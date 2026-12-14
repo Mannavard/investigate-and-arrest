@@ -919,3 +919,6 @@ export function personFace(p: { name: string; tint: string; she?: boolean; age?:
   }
   return url;
 }
+
+/** The palettes, for drawing the same person elsewhere (a figure in the street wears the portrait's clothes). */
+export const FACE_PALETTES = { SKIN, HAIR, CLOTH } as const;

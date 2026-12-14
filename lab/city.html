@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <title>Лаборатория: ночной район</title>
+  <style>
+    :root { color-scheme: dark; }
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #07061a; color: #ebe6f6; font: 12px/1.5 'IBM Plex Mono', monospace; }
+    canvas#screen { display: block; image-rendering: pixelated; cursor: crosshair; }
+    #hud { position: fixed; left: 14px; top: 10px; text-shadow: 0 1px 2px #000; pointer-events: none; }
+    #clock { font-size: 22px; line-height: 1.3; color: #ffe2a8; letter-spacing: 1px; }
+    #where { color: #b9b4d0; }
+    #log { position: fixed; right: 0; top: 0; bottom: 0; width: 250px; background: rgba(10,9,22,0.82); border-left: 1px solid #2a2740; padding: 10px 12px; box-sizing: border-box; overflow: hidden; display: flex; flex-direction: column; }
+    #log b { color: #ff8a8a; font-weight: normal; letter-spacing: 1px; margin-bottom: 6px; }
+    #entries { overflow: auto; flex: 1; }
+    .entry { padding: 5px 0; border-bottom: 1px solid #1e1c30; color: #cfcae0; }
+    .entry .t { color: #ffe2a8; }
+    .entry .c { color: #8fb8ff; }
+    #card { position: fixed; left: 14px; bottom: 40px; width: 500px; max-height: calc(100vh - 120px); overflow: auto; background: rgba(10,9,22,0.92); border: 1px solid #2f2b48; padding: 12px; display: flex; gap: 12px; }
+    #card[hidden] { display: none; }
+    #card .face { width: 128px; height: 128px; image-rendering: pixelated; flex: none; }
+    #card .info { flex: 1; min-width: 0; }
+    #card b { color: #ffe2a8; font-weight: normal; }
+    #card .dim { color: #8a86a0; }
+    #card ul { margin: 8px 0 0; padding: 0; list-style: none; max-height: 170px; overflow: auto; }
+    #card li { color: #a8a4bc; }
+    #card li.now { color: #ebe6f6; }
+    #card li .t { color: #ffe2a8; }
+    #card .links { margin-top: 8px; max-height: 110px; overflow: auto; }
+    #card .link { color: #8fb8ff; cursor: pointer; }
+    #card .link:hover { text-decoration: underline; }
+    #keys { position: fixed; left: 14px; bottom: 10px; right: 264px; color: #6a6684; font-size: 11px; pointer-events: none; }
+  </style>
+</head>
+<body>
+  <canvas id="screen"></canvas>
+  <div id="hud"><div id="clock"></div><div id="where"></div></div>
+  <div id="log"><b>КАМЕРЫ</b><div id="entries"></div></div>
+  <div id="card" hidden></div>
+  <div id="keys">WASD — идти · Shift — быстрее · E / Q — этаж вверх / вниз · F — фонарь · C — конусы камер · R — планы домов · 1 2 3 — скорость времени · колесо — масштаб · клик по человеку — карточка</div>
+  <script type="module" src="./city/main.ts"></script>
+</body>
+</html>

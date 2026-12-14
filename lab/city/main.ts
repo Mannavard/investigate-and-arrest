@@ -1,0 +1,763 @@
+/**
+ * Lab (dev only): walk a generated night district. /lab/city.html?seed=7
+ * WASD — walk, Shift — faster, E/Q — up/down the stairs, F — torch, C — camera cones,
+ * R — floor plans of every building, 1/2/3 — clock speed, wheel — zoom, click a person — his card.
+ */
+import '@fontsource/ibm-plex-mono/400.css';
+import { faceCanvas } from '../../src/render/faceGen';
+import { pixelText } from './font';
+import {
+  ACT_TEXT, FT, GD, MH, MW, NX, NY, ROAD, T, T0, blocksSight, generateCity, inMap, realize, roadX, roadY, whereAt,
+  type Building, type Cam, type Person, type Place,
+} from './gen';
+import { canvas, corners, drawCar, drawDog, drawLying, drawPerson, paintFloor, paintGround, paintOverlay, paintRoofs, shade, signAt, type Look } from './paint';
+
+const q = new URLSearchParams(location.search);
+const seed = Number(q.get('seed') ?? 7);
+const t0 = performance.now();
+const city = generateCity(seed);
+const ground = paintGround(city);
+const roofs = paintRoofs(city);
+const overlay = paintOverlay(city);
+console.info(`city #${seed}: ${city.buildings.length} buildings, ${city.units.length} units, ${city.people.filter((p) => p.resident).length} residents, ${city.people.length} people in all, ${Math.round(performance.now() - t0)} ms`);
+
+const floorCache = new Map<string, HTMLCanvasElement>();
+const floorImg = (b: Building, f: number) => {
+  const k = `${b.id}:${f}`;
+  let c = floorCache.get(k);
+  if (!c) { c = paintFloor(b, f); floorCache.set(k, c); }
+  return c;
+};
+
+// ---- state ----------------------------------------------------------------------------------------
+
+let gameT = 21 * 3600 + 40 * 60;
+let speed = 2;
+let zoom = Number(q.get('zoom') ?? 3);
+let showCams = true;
+let xray = false;
+const bar0 = city.buildings.find((b) => b.kind === 'bar')!;
+const det = {
+  x: bar0.door.x + 0.5 + 2, y: bar0.front === 'S' ? bar0.door.y + 2.5 : bar0.door.y - 1.5,
+  b: -1, f: 0, dx: 0, dy: 1, phase: 0, moving: false, torch: false,
+};
+const DET_LOOK: Look = { coat: '#7a6648', hair: '#2a1c14', skin: '#e3b08c', hat: 'hat', hatColor: '#3a2e26', umbrella: null };
+let camX = det.x * T;
+let camY = det.y * T;
+const keys = new Set<string>();
+
+// ---- DOM ------------------------------------------------------------------------------------------
+
+const screen = document.getElementById('screen') as HTMLCanvasElement;
+const sg = screen.getContext('2d')!;
+const clockEl = document.getElementById('clock')!;
+const whereEl = document.getElementById('where')!;
+const entriesEl = document.getElementById('entries')!;
+const cardEl = document.getElementById('card')!;
+let W = 0;
+let H = 0;
+let sw = 0;
+let sh = 0;
+let scene: HTMLCanvasElement;
+let S: CanvasRenderingContext2D;
+let light: HTMLCanvasElement;
+let L: CanvasRenderingContext2D;
+const LS = 0.5;
+
+function resize() {
+  W = innerWidth;
+  H = innerHeight;
+  screen.width = W;
+  screen.height = H;
+  sg.imageSmoothingEnabled = false;
+  sw = Math.ceil(W / zoom) + 1;
+  sh = Math.ceil(H / zoom) + 1;
+  [scene, S] = canvas(sw, sh);
+  [light, L] = canvas(Math.ceil(sw * LS) + 2, Math.ceil(sh * LS) + 2);
+}
+addEventListener('resize', resize);
+resize();
+
+addEventListener('keydown', (e) => {
+  keys.add(e.code);
+  if (e.code === 'KeyE' || e.code === 'KeyQ') stairs(e.code === 'KeyE' ? 1 : -1);
+  if (e.code === 'KeyF') det.torch = !det.torch;
+  if (e.code === 'KeyC') showCams = !showCams;
+  if (e.code === 'KeyR') xray = !xray;
+  if (e.code === 'Digit1') speed = 2;
+  if (e.code === 'Digit2') speed = 30;
+  if (e.code === 'Digit3') speed = 120;
+  if (e.code === 'Escape') cardEl.hidden = true;
+});
+addEventListener('keyup', (e) => keys.delete(e.code));
+addEventListener('blur', () => keys.clear());
+addEventListener('wheel', (e) => { zoom = Math.max(2, Math.min(5, zoom + (e.deltaY < 0 ? 1 : -1))); resize(); }, { passive: true });
+
+// ---- the detective --------------------------------------------------------------------------------
+
+const passable = (v: number) => v === FT.FLOOR || v === FT.DOOR || v === FT.STAIRS;
+
+function walkTile(tx: number, ty: number): boolean {
+  if (!inMap(tx, ty)) return false;
+  const bi = city.bidx[ty * MW + tx];
+  if (bi < 0) { const v = city.ground[ty * MW + tx]; return v !== GD.BLD && v !== GD.OUTER; }
+  const b = city.buildings[bi];
+  if (det.b === bi) {
+    const fl = b.floors[det.f];
+    const i = (ty - b.y) * b.w + (tx - b.x);
+    return passable(fl.t[i]) && !fl.solid[i];
+  }
+  return det.b < 0 && tx === b.door.x && ty === b.door.y;
+}
+
+/** Cars are solid: parked ones and those on the move. Tile coords in, px compared. */
+function carAt(x: number, y: number): boolean {
+  if (det.b >= 0) return false;
+  const px = x * T;
+  const py = y * T;
+  const hit = (cx: number, cy: number, horiz: boolean) => Math.abs(px - cx) < (horiz ? 22 : 10) + 3 && Math.abs(py - cy) < (horiz ? 10 : 22) + 3;
+  for (const c of city.parked) if (hit(c.x, c.y, c.horiz)) return true;
+  for (const lane of lanes) for (const car of lane.cars) { const q = carXY(lane, car); if (hit(q.x, q.y, lane.horiz)) return true; }
+  return false;
+}
+
+function canStand(x: number, y: number) {
+  const r = 0.28;
+  // Already pressed against a car (it braked late): let him step away.
+  if (carAt(x, y) && !carAt(det.x, det.y)) return false;
+  return walkTile(Math.floor(x - r), Math.floor(y - r)) && walkTile(Math.floor(x + r), Math.floor(y - r))
+    && walkTile(Math.floor(x - r), Math.floor(y + r)) && walkTile(Math.floor(x + r), Math.floor(y + r));
+}
+
+function stairs(d: number) {
+  if (det.b < 0) return;
+  const b = city.buildings[det.b];
+  const lx = Math.floor(det.x) - b.x;
+  const ly = Math.floor(det.y) - b.y;
+  const near = b.stairs.some((s) => Math.abs(s.x - lx) <= 1 && Math.abs(s.y - ly) <= 1);
+  const nf = det.f + d;
+  if (!near || nf < 0 || nf >= b.floors.length) return;
+  const s = b.stairs[0];
+  det.f = nf;
+  if (!canStand(det.x, det.y)) { det.x = b.x + s.x + 0.5; det.y = b.y + s.y + 0.5; }
+}
+
+function moveDetective(dt: number) {
+  let vx = 0;
+  let vy = 0;
+  if (keys.has('KeyW') || keys.has('ArrowUp')) vy -= 1;
+  if (keys.has('KeyS') || keys.has('ArrowDown')) vy += 1;
+  if (keys.has('KeyA') || keys.has('ArrowLeft')) vx -= 1;
+  if (keys.has('KeyD') || keys.has('ArrowRight')) vx += 1;
+  det.moving = vx !== 0 || vy !== 0;
+  if (!det.moving) return;
+  const n = Math.hypot(vx, vy);
+  const v = (keys.has('ShiftLeft') || keys.has('ShiftRight') ? 6 : 3.2) * dt;
+  vx = (vx / n) * v;
+  vy = (vy / n) * v;
+  det.dx = vx;
+  det.dy = vy;
+  det.phase += dt * 14;
+  if (canStand(det.x + vx, det.y)) det.x += vx;
+  if (canStand(det.x, det.y + vy)) det.y += vy;
+  const tx = Math.floor(det.x);
+  const ty = Math.floor(det.y);
+  const bi = city.bidx[ty * MW + tx];
+  if (bi < 0) { det.b = -1; det.f = 0; }
+  else if (bi !== det.b) { det.b = bi; det.f = 0; }
+}
+
+// ---- traffic --------------------------------------------------------------------------------------
+
+interface Lane { horiz: boolean; dir: 1 | -1; pos: number; stops: number[]; len: number; cars: Car[] }
+interface Car { p: number; v: number; vmax: number; color: string }
+const CAR_L = 44;
+const lanes: Lane[] = [];
+{
+  let k = 0;
+  const colors = ['#5a2a2a', '#26344e', '#38383e', '#6a6a62', '#2a4a3a', '#4a3a2a', '#7a7468', '#1e1e22', '#c8a030', '#c8a030'];
+  const mk = (horiz: boolean, dir: 1 | -1, pos: number) => {
+    const len = (horiz ? MW : MH) * T;
+    const stops: number[] = [];
+    const n = horiz ? NX : NY;
+    for (let i = 0; i <= n; i++) {
+      const a0 = horiz ? roadX(i) : roadY(i);
+      stops.push(dir > 0 ? (a0 - 3) * T - 3 : (a0 + ROAD + 3) * T + 3);
+    }
+    const cars: Car[] = [];
+    const count = 2 + (k % 2);
+    for (let c = 0; c < count; c++) {
+      const vmax = 70 + ((k * 37 + c * 53) % 40);
+      cars.push({ p: ((c + 0.3 * (k % 3)) / count) * len, v: vmax, vmax, color: colors[(k * 3 + c * 7) % colors.length] });
+    }
+    k++;
+    lanes.push({ horiz, dir, pos, stops, len, cars });
+  };
+  for (let i = 0; i <= NX; i++) { mk(false, 1, (roadX(i) + 3) * T); mk(false, -1, (roadX(i) + 5) * T); }
+  for (let j = 0; j <= NY; j++) { mk(true, 1, (roadY(j) + 5) * T); mk(true, -1, (roadY(j) + 3) * T); }
+}
+let realT = 0;
+/** Traffic runs on the game clock: faster time, faster cars and lights. */
+let trafficT = 0;
+/** Lights: 0–7 s east-west green, 8–15 s north-south green, a red-all second between. */
+const greenFor = (horiz: boolean) => { const c = trafficT % 16; return horiz ? c < 7 : c >= 8 && c < 15; };
+
+function moveCars(dt: number) {
+  // Who is on the road: the cars brake for them.
+  const bodies: { x: number; y: number }[] = drawn.filter((d) => !d.inside).map((d) => ({ x: d.x * T, y: d.y * T }));
+  if (det.b < 0) bodies.push({ x: det.x * T, y: det.y * T });
+  for (const lane of lanes) {
+    const green = greenFor(lane.horiz);
+    const ordered = lane.cars.slice().sort((a, b) => (a.p - b.p) * lane.dir);
+    ordered.forEach((car, i) => {
+      const ahead = ordered[(i + 1) % ordered.length];
+      let want = car.vmax;
+      const front = car.p + (lane.dir * CAR_L) / 2;
+      if (!green) {
+        for (const s of lane.stops) {
+          const d = (s - front) * lane.dir;
+          if (d > -2 && d < 90) want = Math.min(want, Math.max(0, (d - 2) * 1.6));
+        }
+      }
+      for (const o of bodies) {
+        const across = lane.horiz ? o.y - lane.pos : o.x - lane.pos;
+        if (Math.abs(across) > 14) continue;
+        const d = ((lane.horiz ? o.x : o.y) - front) * lane.dir;
+        if (d > -6 && d < 70) want = Math.min(want, Math.max(0, (d - 8) * 1.8));
+      }
+      if (ahead !== car) {
+        let gap = ((ahead.p - car.p) * lane.dir + lane.len) % lane.len - CAR_L - 8;
+        if (gap < 0) gap = 0;
+        want = Math.min(want, gap * 1.8);
+      }
+      car.v += Math.max(-220 * dt, Math.min(60 * dt, want - car.v));
+      car.p += lane.dir * car.v * dt;
+      if (car.p > lane.len + CAR_L) car.p -= lane.len + 2 * CAR_L;
+      if (car.p < -CAR_L) car.p += lane.len + 2 * CAR_L;
+    });
+  }
+}
+const carXY = (lane: Lane, car: Car) => (lane.horiz ? { x: car.p, y: lane.pos } : { x: lane.pos, y: car.p });
+
+// ---- people & cameras -----------------------------------------------------------------------------
+
+interface Drawn { p: Person | null; x: number; y: number; dx: number; dy: number; moving: boolean; place: Place | null; inside: boolean }
+let drawn: Drawn[] = [];
+/** Rooms with someone awake in them: 'tv' glows blue. Key: building:floor:room. */
+const litRooms = new Map<string, 'warm' | 'tv'>();
+
+function gather(): Drawn[] {
+  const out: Drawn[] = [];
+  litRooms.clear();
+  for (const p of city.people) {
+    if (!p.segs && (p.appears > gameT + 1 || (p.stays.length === 2 && p.appears + 400 < gameT))) continue;
+    const w = whereAt(city, p, gameT);
+    if (w.seg.k === 'walk') { out.push({ p, x: w.x, y: w.y, dx: w.dx, dy: w.dy, moving: true, place: null, inside: false }); continue; }
+    const pl = w.seg.place;
+    if (pl.k === 'edge') continue;
+    if (pl.k === 'out') { out.push({ p, x: w.x, y: w.y, dx: 0, dy: 1, moving: false, place: pl, inside: false }); continue; }
+    const b = city.buildings[pl.b];
+    if (pl.act !== 'sleep') {
+      const ri = b.floors[pl.f].room[Math.floor(pl.y) * b.w + Math.floor(pl.x)];
+      const key = `${b.id}:${pl.f}:${ri}`;
+      if (pl.act === 'tv') { if (!litRooms.has(key)) litRooms.set(key, 'tv'); } else litRooms.set(key, 'warm');
+    }
+    if ((det.b === pl.b && det.f === pl.f) || (xray && pl.f === 0 && det.b !== pl.b)) {
+      const sway = pl.pose ? 0 : Math.sin(gameT / 40 + p.id) * 0.15;
+      out.push({ p, x: b.x + w.x + sway, y: b.y + w.y, dx: 0, dy: 1, moving: false, place: pl, inside: true });
+    }
+  }
+  return out;
+}
+
+const openNow = (b: Building) => !!b.open && gameT >= b.open[0] && gameT < b.open[1];
+const roomLit = (b: Building, f: number, ri: number): false | 'warm' | 'tv' => {
+  const r = b.floors[f].rooms[ri];
+  if (r.unit < 0) return (det.b === b.id && det.f === f) || (f === 0 && openNow(b)) ? 'warm' : litRooms.get(`${b.id}:${f}:${ri}`) ?? false;
+  if (b.open && f === 0) return openNow(b) ? 'warm' : false;
+  return litRooms.get(`${b.id}:${f}:${ri}`) ?? false;
+};
+const tvFlick = (n: number) => 0.55 + 0.45 * Math.abs(Math.sin(realT * 3.1 + n) * Math.sin(realT * 1.7 + n * 2));
+
+interface Seen { cam: Cam; set: Set<number> }
+const seen: Seen[] = city.cams.map((cam) => ({ cam, set: new Set() }));
+let lastScan = gameT;
+
+function inCone(cam: Cam, x: number, y: number) {
+  const dx = x - cam.x;
+  const dy = y - cam.y;
+  const d = Math.hypot(dx, dy);
+  if (d > cam.range || d < 0.3) return false;
+  let a = Math.atan2(dy, dx) - cam.dir;
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  if (Math.abs(a) > cam.fov / 2) return false;
+  for (let s = 0.4; s < d; s += 0.25) if (blocksSight(city, cam.x + (dx / d) * s, cam.y + (dy / d) * s)) return false;
+  return true;
+}
+
+const hhmm = (t: number) => { const m = Math.floor(t / 60); return `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; };
+const heading = (dx: number, dy: number) => (Math.abs(dy) >= Math.abs(dx) ? (dy < 0 ? 'на север' : 'на юг') : dx < 0 ? 'на запад' : 'на восток');
+
+function scanCams() {
+  if (gameT === lastScan) return;
+  lastScan = gameT;
+  const outside = drawn.filter((d) => !d.inside);
+  const all: { id: number; x: number; y: number; dx: number; dy: number; moving: boolean; desc: (cam: Cam) => string }[] = outside.map((d) => ({
+    id: d.p!.id, x: d.x, y: d.y, dx: d.dx, dy: d.dy, moving: d.moving,
+    desc: (cam) => {
+      const p = d.p!;
+      const est = Math.round((p.height + (((p.id * 31 + cam.id * 17) % 9) - 4)) / 5) * 5;
+      const head = p.umbrella ? p.umbrellaName : p.hat === 'hood' ? 'капюшон' : p.hat === 'hat' ? 'шляпа' : p.hat === 'cap' ? 'кепка' : 'без головного убора';
+      return `фигура ~${est} см, ${p.coatName}, ${head}${p.dog ? ', с собакой' : ''}`;
+    },
+  }));
+  if (det.b < 0) all.push({ id: -1, x: det.x, y: det.y, dx: det.dx, dy: det.dy, moving: det.moving, desc: () => 'фигура ~185 см, светлый плащ, шляпа' });
+  for (const s of seen) {
+    const now = new Set<number>();
+    for (const a of all) {
+      if (!inCone(s.cam, a.x, a.y)) continue;
+      now.add(a.id);
+      if (s.set.has(a.id)) continue;
+      const row = document.createElement('div');
+      row.className = 'entry';
+      row.innerHTML = `<span class="t">${hhmm(gameT)}</span> <span class="c">${s.cam.name}</span><br>${a.desc(s.cam)}, ${a.moving ? heading(a.dx, a.dy) : 'стоит'}`;
+      entriesEl.prepend(row);
+      while (entriesEl.childElementCount > 80) entriesEl.lastElementChild!.remove();
+    }
+    s.set = now;
+  }
+}
+
+// ---- card -----------------------------------------------------------------------------------------
+
+function openCard(p: Person) {
+  const face = faceCanvas(p.genome, '#2a2440', true);
+  face.className = 'face';
+  const segs = realize(city, p);
+  const home = p.home !== null ? city.units[p.home] : null;
+  // Merge stays that read the same (two rooms of one bar, say).
+  const stays: { t0: number; t1: number; what: string }[] = [];
+  for (const s of segs) {
+    if (s.k !== 'stay') continue;
+    if (s.place.k === 'edge' && s.t1 === Infinity && s.t0 > gameT + 3600 * 8) continue;
+    const prevStay = stays[stays.length - 1];
+    if (prevStay && prevStay.what === s.place.what) prevStay.t1 = s.t1;
+    else stays.push({ t0: s.t0, t1: s.t1, what: s.place.what });
+  }
+  const rows = stays.map((s) => {
+    const now = gameT >= s.t0 && gameT < s.t1 ? ' class="now"' : '';
+    return `<li${now}><span class="t">${hhmm(Math.max(s.t0, T0))}–${s.t1 === Infinity ? '…' : hhmm(s.t1)}</span> ${s.what}</li>`;
+  }).join('');
+  const w = whereAt(city, p, gameT);
+  const nowText = w.seg.k === 'walk' ? 'идёт по улице' : w.seg.place.what;
+  const work = p.job
+    ? `${p.job.title}, ${p.job.where}${p.status === 'работает' ? `, смена ${hhmm(p.job.from)}–${hhmm(p.job.to)}` : ''}`
+    : p.status;
+  const links = p.links.map((l) => `<span class="link" data-id="${l.to}">${city.people[l.to].name}</span> <span class="dim">— ${l.kind}</span>`).join('<br>');
+  cardEl.innerHTML = '';
+  cardEl.append(face);
+  const info = document.createElement('div');
+  info.className = 'info';
+  info.innerHTML = `<b>${p.name}</b>, ${p.age}<br>${work}<br>${home ? `живёт: ${city.buildings[home.b].address}, ${home.label}` : 'живёт не в районе'}<br>`
+    + `рост ${p.height}, ${p.coatName}${p.umbrella ? `, ${p.umbrellaName}` : ''}${p.dog ? ', собака' : ''}`
+    + (p.habits.length ? `<br><span class="dim">дома обычно:</span> ${p.habits.map((h) => ACT_TEXT[h]).join(', ')}` : '')
+    + `<br><span class="dim">сейчас:</span> ${nowText}`
+    + (links ? `<div class="links">${links}</div>` : '')
+    + `<ul>${rows}</ul>`;
+  for (const el of info.querySelectorAll<HTMLElement>('.link')) el.addEventListener('click', () => openCard(city.people[Number(el.dataset.id)]));
+  cardEl.append(info);
+  cardEl.hidden = false;
+}
+
+screen.addEventListener('click', (e) => {
+  const wx = vx + e.clientX / zoom;
+  const wy = vy + e.clientY / zoom;
+  let best: Drawn | null = null;
+  let bd = 9;
+  for (const d of drawn) {
+    if (!d.p) continue;
+    const dist = Math.hypot(d.x * T - wx, d.y * T - wy);
+    if (dist < bd) { bd = dist; best = d; }
+  }
+  if (best?.p) openCard(best.p);
+  else cardEl.hidden = true;
+});
+
+// ---- lights ---------------------------------------------------------------------------------------
+
+function glow(g: CanvasRenderingContext2D, x: number, y: number, r: number, rgb: string, a: number) {
+  const gr = g.createRadialGradient(x, y, 0, x, y, r);
+  gr.addColorStop(0, `rgba(${rgb},${a})`);
+  gr.addColorStop(0.45, `rgba(${rgb},${a * 0.45})`);
+  gr.addColorStop(1, `rgba(${rgb},0)`);
+  g.fillStyle = gr;
+  g.fillRect(x - r, y - r, r * 2, r * 2);
+}
+
+const hexRgb = (hex: string) => { const n = parseInt(hex.slice(1), 16); return `${(n >> 16) & 255},${(n >> 8) & 255},${n & 255}`; };
+/** A failing lamp: steady most of the time, a short stutter every 8–14 s. */
+const flick = (seedN: number) => { const cyc = 8 + (Math.abs(Math.round(seedN)) % 7); const t = (realT + seedN) % cyc; return t > 0.8 ? 1 : Math.sin(t * 38) > 0.1 ? 1 : 0.2; };
+
+interface Win { b: Building; f: number; x: number; y: number; ri: number; nx: number; ny: number }
+const windows: Win[] = [];
+for (const b of city.buildings)
+  b.floors.forEach((fl, f) => {
+    for (let y = 0; y < b.h; y++)
+      for (let x = 0; x < b.w; x++) {
+        if (fl.t[y * b.w + x] !== FT.WIN) continue;
+        const nx = x === 0 ? -1 : x === b.w - 1 ? 1 : 0;
+        const ny = y === 0 ? -1 : y === b.h - 1 ? 1 : 0;
+        const ri = fl.room[(y - ny) * b.w + (x - nx)];
+        if (ri >= 0) windows.push({ b, f, x, y, ri, nx, ny });
+      }
+  });
+
+let vx = 0;
+let vy = 0;
+const inView = (x: number, y: number, w: number, h: number) => x + w > vx && y + h > vy && x < vx + sw && y < vy + sh;
+
+function torchPoly(): { x: number; y: number }[] {
+  const pts = [{ x: det.x, y: det.y }];
+  const a0 = Math.atan2(mouse.y - det.y * T, mouse.x - det.x * T);
+  for (let i = 0; i <= 24; i++) {
+    const a = a0 - 0.42 + (0.84 * i) / 24;
+    let d = 0;
+    while (d < 9) {
+      const tx = Math.floor(det.x + Math.cos(a) * (d + 0.15));
+      const ty = Math.floor(det.y + Math.sin(a) * (d + 0.15));
+      if (!walkTile(tx, ty) && !isFurn(tx, ty)) break;
+      d += 0.15;
+    }
+    pts.push({ x: det.x + Math.cos(a) * d, y: det.y + Math.sin(a) * d });
+  }
+  return pts;
+}
+const isFurn = (tx: number, ty: number) => {
+  if (det.b < 0) { const v = city.ground[ty * MW + tx]; return v !== GD.BLD && v !== GD.OUTER; }
+  const b = city.buildings[det.b];
+  const i = (ty - b.y) * b.w + (tx - b.x);
+  return tx >= b.x && ty >= b.y && tx < b.x + b.w && ty < b.y + b.h && !!b.floors[det.f].solid[i];
+};
+const mouse = { x: 0, y: 0 };
+screen.addEventListener('mousemove', (e) => { mouse.x = vx + e.clientX / zoom; mouse.y = vy + e.clientY / zoom; });
+
+function lighting(interiors: { b: Building; f: number }[]) {
+  L.setTransform(1, 0, 0, 1, 0, 0);
+  L.globalCompositeOperation = 'source-over';
+  L.fillStyle = '#2e3256';
+  L.fillRect(0, 0, light.width, light.height);
+  L.globalCompositeOperation = 'lighter';
+  L.setTransform(LS, 0, 0, LS, -vx * LS, -vy * LS);
+  for (const l of city.lamps) {
+    if (l.mode === 'dead' || !inView(l.x - 80, l.y - 80, 160, 160)) continue;
+    const a = l.mode === 'flicker' ? flick(l.x + l.y) : 1;
+    glow(L, l.x, l.y, 84, '255,190,120', 0.95 * a);
+  }
+  for (const b of city.buildings) {
+    if (!inView(b.x * T - 80, b.y * T - 80, b.w * T + 160, b.h * T + 160)) continue;
+    const open = b.open && gameT >= b.open[0] && gameT < b.open[1];
+    if (b.sign && open && det.b !== b.id) { const s = signAt(b); glow(L, s.x + 8, s.y + (b.front === 'S' ? 10 : -4), 60, hexRgb(b.sign.color), 0.55); }
+  }
+  for (const w of windows) {
+    const b = w.b;
+    if (w.f > 1 || !inView((b.x + w.x) * T - 40, (b.y + w.y) * T - 40, 80, 80)) continue;
+    const lit = roomLit(b, w.f, w.ri);
+    if (!lit) continue;
+    const cx = (b.x + w.x + 0.5 + w.nx * 0.9) * T;
+    const cy = (b.y + w.y + 0.5 + w.ny * 0.9) * T;
+    const shop = b.open && w.f === 0;
+    const tv = lit === 'tv' ? tvFlick(b.id + w.ri) : 1;
+    glow(L, cx, cy, shop ? 30 : w.f === 0 ? 20 : 14, lit === 'tv' ? '130,160,255' : shop && b.kind === 'shop' ? '200,230,255' : '255,205,140', (shop ? 0.5 : w.f === 0 ? 0.42 : 0.25) * tv);
+  }
+  for (const { b, f } of interiors) {
+    b.floors[f].rooms.forEach((r, ri) => {
+      const lit = roomLit(b, f, ri);
+      if (!lit) return;
+      L.fillStyle = lit === 'tv' ? `rgba(130,160,255,${0.5 * tvFlick(b.id + ri)})`
+        : r.type === 'shop' || r.type === 'laundry' ? 'rgba(200,220,235,0.72)' : 'rgba(255,214,165,0.62)';
+      L.fillRect((b.x + r.x) * T - 2, (b.y + r.y) * T - 2, r.w * T + 4, r.h * T + 4);
+    });
+  }
+  for (const lane of lanes)
+    for (const car of lane.cars) {
+      const { x, y } = carXY(lane, car);
+      if (!inView(x - 120, y - 120, 240, 240)) continue;
+      const ux = lane.horiz ? lane.dir : 0;
+      const uy = lane.horiz ? 0 : lane.dir;
+      const a = Math.atan2(uy, ux);
+      // Two beams, one from each headlight.
+      for (const side of [-7, 7]) {
+        const fx = x + (ux * CAR_L) / 2 - uy * side;
+        const fy = y + (uy * CAR_L) / 2 + ux * side;
+        const gr = L.createRadialGradient(fx, fy, 0, fx, fy, 95);
+        gr.addColorStop(0, 'rgba(255,240,200,0.6)');
+        gr.addColorStop(1, 'rgba(255,240,200,0)');
+        L.fillStyle = gr;
+        L.beginPath();
+        L.moveTo(fx, fy);
+        L.arc(fx, fy, 95, a - 0.2, a + 0.2);
+        L.closePath();
+        L.fill();
+      }
+      glow(L, x - (ux * CAR_L) / 2, y - (uy * CAR_L) / 2, 16, '255,40,40', 0.5);
+    }
+  glow(L, det.x * T, det.y * T, 26, '190,200,255', 0.25);
+  if (det.torch) {
+    const poly = torchPoly();
+    const gr = L.createRadialGradient(det.x * T, det.y * T, 0, det.x * T, det.y * T, 9 * T);
+    gr.addColorStop(0, 'rgba(255,245,220,0.85)');
+    gr.addColorStop(1, 'rgba(255,245,220,0)');
+    L.fillStyle = gr;
+    L.beginPath();
+    poly.forEach((p, i) => (i ? L.lineTo(p.x * T, p.y * T) : L.moveTo(p.x * T, p.y * T)));
+    L.closePath();
+    L.fill();
+  }
+  S.globalCompositeOperation = 'multiply';
+  S.imageSmoothingEnabled = true;
+  S.drawImage(light, 0, 0, light.width, light.height, 0, 0, light.width / LS, light.height / LS);
+  S.imageSmoothingEnabled = false;
+  S.globalCompositeOperation = 'source-over';
+}
+
+function emissive() {
+  S.globalCompositeOperation = 'source-over';
+  for (const l of city.lamps) {
+    if (l.mode === 'dead' || !inView(l.x - 20, l.y - 20, 40, 40)) continue;
+    const a = l.mode === 'flicker' ? flick(l.x + l.y) : 1;
+    if (a < 0.3) continue;
+    S.fillStyle = '#fff0c8';
+    S.fillRect(Math.round(l.x - vx) - 1, Math.round(l.y - vy) - 1, 3, 3);
+    S.globalCompositeOperation = 'lighter';
+    glow(S, l.x - vx, l.y - vy, 12, '255,220,160', 0.35 * a);
+    S.globalCompositeOperation = 'source-over';
+  }
+  for (const b of city.buildings) {
+    if (!inView(b.x * T - 40, b.y * T - 40, b.w * T + 80, b.h * T + 80)) continue;
+    const roofed = det.b !== b.id && !xray;
+    const open = b.open && gameT >= b.open[0] && gameT < b.open[1];
+    if (b.sign && roofed && open) {
+      const s = signAt(b);
+      const dead = b.kind === 'laundry' ? (i: number) => i === 3 && !((realT % 11) < 0.5 && Math.sin(realT * 40) > 0) : undefined;
+      pixelText(S, b.sign.text, s.x - vx, s.y - vy, b.sign.color, dead);
+      S.globalCompositeOperation = 'lighter';
+      glow(S, s.x - vx + b.sign.text.length * 2, s.y - vy + 2, 22, hexRgb(b.sign.color), 0.3);
+      // Its reflection on the wet pavement below.
+      const ry = b.front === 'S' ? (b.y + b.h) * T + 2 : b.y * T - 26;
+      for (let k = 0; k < 6; k++) {
+        const wob = Math.round(Math.sin(realT * 3 + k) * 1.5);
+        S.fillStyle = `rgba(${hexRgb(b.sign.color)},${0.08 - k * 0.01})`;
+        S.fillRect(s.x - vx + wob, ry - vy + k * 4, b.sign.text.length * 4, 2);
+      }
+      S.globalCompositeOperation = 'source-over';
+    }
+  }
+  // Lit windows seen from above: a warm sliver on the roof's edge.
+  for (const w of windows) {
+    const b = w.b;
+    if (det.b === b.id || xray) continue;
+    if (!inView((b.x + w.x) * T, (b.y + w.y) * T, T, T) || !roomLit(b, w.f, w.ri)) continue;
+    const px = (b.x + w.x) * T - vx;
+    const py = (b.y + w.y) * T - vy;
+    S.fillStyle = w.f === 0 && b.open ? (b.kind === 'shop' ? '#d8f0ff' : '#ffc890') : roomLit(b, w.f, w.ri) === 'tv' ? (tvFlick(b.id + w.ri) > 0.75 ? '#a8c0ff' : '#7890d8') : '#e8b870';
+    if (w.ny) S.fillRect(px + 3, py + (w.ny > 0 ? T - 1 : 0), T - 6, 1);
+    else S.fillRect(px + (w.nx > 0 ? T - 1 : 0), py + 3, 1, T - 6);
+  }
+  for (const lane of lanes)
+    for (const car of lane.cars) {
+      const { x, y } = carXY(lane, car);
+      if (!inView(x - 30, y - 30, 60, 60)) continue;
+      const ux = lane.horiz ? lane.dir : 0;
+      const uy = lane.horiz ? 0 : lane.dir;
+      const px = (ox: number, oy: number) => [Math.round(x - vx + ux * ox - uy * oy), Math.round(y - vy + uy * ox + ux * oy)];
+      S.fillStyle = '#fff6d8';
+      for (const oy of [-7, 6]) { const [a, b] = px(21, oy); S.fillRect(a - 1, b - 1, 2, 2); }
+      S.fillStyle = car.v < 10 ? '#ff4040' : '#c02828';
+      for (const oy of [-7, 6]) { const [a, b] = px(-22, oy); S.fillRect(a - 1, b - 1, 2, 2); }
+    }
+  for (let i = 0; i <= NX; i++)
+    for (let j = 0; j <= NY; j++)
+      for (const [cx, cy] of corners(i, j)) {
+        if (!inView(cx - 4, cy - 4, 8, 8)) continue;
+        const h = greenFor(true);
+        const v = greenFor(false);
+        S.fillStyle = h ? '#4fff8a' : '#ff3a3a';
+        S.fillRect(cx - vx - 2, cy - vy - 1, 2, 2);
+        S.fillStyle = v ? '#4fff8a' : '#ff3a3a';
+        S.fillRect(cx - vx + 1, cy - vy - 1, 2, 2);
+      }
+  for (const cam of city.cams) {
+    const x = cam.x * T - vx;
+    const y = cam.y * T - vy;
+    if (x < -20 || y < -20 || x > sw + 20 || y > sh + 20) continue;
+    S.fillStyle = '#18181e';
+    S.fillRect(Math.round(x) - 2, Math.round(y) - 2, 4, 4);
+    S.fillStyle = '#4a4a52';
+    S.fillRect(Math.round(x + Math.cos(cam.dir) * 2) - 1, Math.round(y + Math.sin(cam.dir) * 2) - 1, 2, 2);
+    if (Math.floor(realT * 1.5 + cam.id) % 2) { S.fillStyle = '#ff2a2a'; S.fillRect(Math.round(x) - 1, Math.round(y) - 1, 1, 1); }
+    if (showCams) {
+      S.fillStyle = 'rgba(255,70,70,0.07)';
+      S.strokeStyle = 'rgba(255,90,90,0.3)';
+      S.beginPath();
+      cam.poly.forEach((p, k) => (k ? S.lineTo(p.x * T - vx, p.y * T - vy) : S.moveTo(p.x * T - vx, p.y * T - vy)));
+      S.closePath();
+      S.fill();
+      S.stroke();
+    }
+  }
+}
+
+// ---- rain -----------------------------------------------------------------------------------------
+
+const drops = Array.from({ length: 420 }, (_, i) => ({ x: (i * 97.3) % 2000, y: (i * 61.7) % 1400, v: 380 + (i % 7) * 30, l: 3 + (i % 3) }));
+const splashes: { x: number; y: number; t: number }[] = [];
+const ripples: { x: number; y: number; t: number }[] = [];
+
+/** Under a roof we can see through: the building he is in, or any building with the plans open. */
+function insideCurrent(wx: number, wy: number) {
+  if (xray) {
+    const tx = Math.floor(wx / T);
+    const ty = Math.floor(wy / T);
+    return inMap(tx, ty) && city.bidx[ty * MW + tx] >= 0;
+  }
+  if (det.b < 0) return false;
+  const b = city.buildings[det.b];
+  return wx >= b.x * T && wy >= b.y * T && wx < (b.x + b.w) * T && wy < (b.y + b.h) * T;
+}
+
+function rain(dt: number) {
+  S.fillStyle = 'rgba(165,185,225,0.32)';
+  for (const d of drops) {
+    d.y += d.v * dt;
+    d.x -= d.v * 0.22 * dt;
+    if (d.y > sh + 10) d.y -= sh + 20;
+    if (d.x < -10) d.x += sw + 20;
+    if (d.y > sh + 10 || d.x > sw + 10) continue;
+    const sx = d.x % (sw + 20);
+    if (insideCurrent(sx + vx, d.y + vy)) continue;
+    for (let k = 0; k < d.l; k++) S.fillRect(Math.round(sx + k * 0.22), Math.round(d.y - k), 1, 1);
+  }
+  for (let k = 0; k < 5; k++) splashes.push({ x: Math.random() * sw + vx, y: Math.random() * sh + vy, t: 0 });
+  S.fillStyle = 'rgba(170,190,230,0.28)';
+  for (let i = splashes.length - 1; i >= 0; i--) {
+    const s = splashes[i];
+    s.t += dt;
+    if (s.t > 0.22) { splashes.splice(i, 1); continue; }
+    if (insideCurrent(s.x, s.y)) continue;
+    const r = 1 + Math.round(s.t * 10);
+    const x = Math.round(s.x - vx);
+    const y = Math.round(s.y - vy);
+    S.fillRect(x - r, y, 1, 1); S.fillRect(x + r, y, 1, 1); S.fillRect(x, y - r, 1, 1); S.fillRect(x, y + r, 1, 1);
+  }
+  if (Math.random() < 0.6) {
+    const p = city.puddles[Math.floor(Math.random() * city.puddles.length)];
+    ripples.push({ x: p.x + (Math.random() - 0.5) * p.rx, y: p.y + (Math.random() - 0.5) * p.ry, t: 0 });
+  }
+  S.strokeStyle = 'rgba(160,180,225,0.28)';
+  for (let i = ripples.length - 1; i >= 0; i--) {
+    const r = ripples[i];
+    r.t += dt;
+    if (r.t > 0.7) { ripples.splice(i, 1); continue; }
+    if (!inView(r.x - 10, r.y - 10, 20, 20)) continue;
+    S.beginPath();
+    S.ellipse(Math.round(r.x - vx) + 0.5, Math.round(r.y - vy) + 0.5, 1 + r.t * 7, 0.5 + r.t * 3.5, 0, 0, Math.PI * 2);
+    S.stroke();
+  }
+}
+
+// ---- frame ----------------------------------------------------------------------------------------
+
+function streetName(): string {
+  let best = '';
+  let bd = Infinity;
+  for (let j = 0; j <= NY; j++) { const d = Math.abs(det.y - (roadY(j) + ROAD / 2)); if (d < bd) { bd = d; best = city.streetsH[j]; } }
+  for (let i = 0; i <= NX; i++) { const d = Math.abs(det.x - (roadX(i) + ROAD / 2)); if (d < bd) { bd = d; best = city.streetsV[i]; } }
+  return `ул. ${best}`;
+}
+
+function hud() {
+  clockEl.textContent = `${hhmm(gameT)}  ×${speed / 2}`;
+  if (det.b < 0) { whereEl.textContent = streetName(); return; }
+  const b = city.buildings[det.b];
+  const fl = b.floors[det.f];
+  const ri = fl.room[(Math.floor(det.y) - b.y) * b.w + (Math.floor(det.x) - b.x)];
+  const unit = ri >= 0 && fl.rooms[ri].unit >= 0 ? city.units[fl.rooms[ri].unit] : null;
+  whereEl.textContent = `${b.name}${unit?.label ? `, ${unit.label}` : ''} · ${det.f + 1} эт. из ${b.floors.length}`;
+}
+
+let last = performance.now();
+function frame(now: number) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  step(dt);
+  requestAnimationFrame(frame);
+}
+
+function step(dt: number) {
+  realT += dt;
+  gameT += dt * speed;
+  moveDetective(dt);
+  // Traffic keeps pace with the clock (small steps so the cars still brake in time).
+  let left = Math.min((dt * speed) / 2, 3);
+  while (left > 1e-6) { const h = Math.min(0.05, left); trafficT += h; moveCars(h); left -= h; }
+
+  camX += (det.x * T - camX) * Math.min(1, dt * 6);
+  camY += (det.y * T - camY) * Math.min(1, dt * 6);
+  vx = Math.round(Math.max(0, Math.min(MW * T - sw, camX - sw / 2)));
+  vy = Math.round(Math.max(0, Math.min(MH * T - sh, camY - sh / 2)));
+
+  drawn = gather();
+  scanCams();
+
+  S.globalCompositeOperation = 'source-over';
+  S.drawImage(ground, vx, vy, sw, sh, 0, 0, sw, sh);
+  for (const lane of lanes)
+    for (const car of lane.cars) {
+      const { x, y } = carXY(lane, car);
+      if (inView(x - 30, y - 30, 60, 60)) drawCar(S, x - vx, y - vy, lane.horiz, lane.dir, car.color);
+    }
+  S.drawImage(roofs, vx, vy, sw, sh, 0, 0, sw, sh);
+  const interiors: { b: Building; f: number }[] = [];
+  for (const b of city.buildings) {
+    const mine = det.b === b.id;
+    if (!mine && !xray) continue;
+    if (!inView(b.x * T, b.y * T, b.w * T, b.h * T)) continue;
+    interiors.push({ b, f: mine ? det.f : 0 });
+  }
+  for (const { b, f } of interiors) {
+    if (f > 0) { S.fillStyle = 'rgba(8,8,14,0.55)'; S.fillRect(b.x * T - vx - 6, b.y * T - vy - 6, b.w * T + 12, b.h * T + 12); }
+    S.drawImage(floorImg(b, f), b.x * T - vx, b.y * T - vy);
+  }
+  for (const d of drawn) {
+    const p = d.p!;
+    const px = d.x * T - vx;
+    const py = d.y * T - vy;
+    if (px < -12 || py < -12 || px > sw + 12 || py > sh + 12) continue;
+    const ph = gameT * 6 + p.id;
+    if (p.dog && !d.inside && d.place?.what !== 'дома') {
+      const n = Math.hypot(d.dx, d.dy) || 1;
+      drawDog(S, px - (d.dx / n) * 10 + 5, py - (d.dy / n) * 10 + 4, d.dx, d.dy, ph);
+    }
+    if (d.place?.k === 'in' && d.place.pose === 'lie') drawLying(S, px, py, p, d.place.side ?? 'N');
+    else drawPerson(S, px, py, d.inside ? { ...p, umbrella: null } : p, d.dx, d.dy, ph, d.moving);
+  }
+  drawPerson(S, det.x * T - vx, det.y * T - vy, DET_LOOK, det.dx, det.dy, det.phase, det.moving);
+  S.drawImage(overlay, vx, vy, sw, sh, 0, 0, sw, sh);
+  lighting(interiors);
+  emissive();
+  rain(dt);
+
+  sg.imageSmoothingEnabled = false;
+  sg.drawImage(scene, 0, 0, sw, sh, 0, 0, sw * zoom, sh * zoom);
+  hud();
+}
+requestAnimationFrame(frame);
+
+// For poking at it from the console.
+Object.assign(window, { city, det, shade, setTime: (h: number, m = 0) => { gameT = h * 3600 + m * 60; } });
+Object.defineProperty(window, 'gameT', { get: () => gameT });
+Object.defineProperty(window, 'drawnNow', { get: () => drawn });
+/** Runs n frames by hand (a hidden tab gets no animation frames). */
+Object.assign(window, { tick: (n = 1, dt = 1 / 30) => { for (let i = 0; i < n; i++) step(dt); } });
+Object.assign(window, { openCard });
