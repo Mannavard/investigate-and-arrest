@@ -900,7 +900,7 @@ function drawFolk(inside: boolean) {
     }
     const pl = d.place;
     const hd = turnTo(p.id, headingOf(d.dx, d.dy), dtTurn || 1 / 60);
-    if (pl && pl.pose === 'lie') drawLying(S, px, py, p, pl.k === 'in' ? pl.side ?? 'N' : 'N', realT, p.id);
+    if (pl && pl.pose === 'lie') drawLying(S, px, py, p, pl.k === 'in' ? pl.side ?? 'N' : 'N', realT, p.id, pl.k === 'in' ? pl.span ?? 3 : 1);
     else if (!d.moving && pl && (pl.pose || pl.act)) drawBusy(S, px, py, p, d.dx, d.dy, pl.act, pl.pose === 'sit' ? 'sit' : 'stand', realT, p.id, hd);
     else drawPerson(S, px, py, d.inside ? { ...p, umbrella: null } : p, d.dx, d.dy, ph, d.moving, hd);
   }

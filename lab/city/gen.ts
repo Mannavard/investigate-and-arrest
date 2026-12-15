@@ -80,7 +80,7 @@ export const ACT_TEXT: Record<Act, string> = {
 };
 
 export type Place =
-  | { k: 'in'; b: number; f: number; x: number; y: number; unit: number; what: string; act?: Act; pose?: 'sit' | 'lie'; side?: Side }
+  | { k: 'in'; b: number; f: number; x: number; y: number; unit: number; what: string; act?: Act; pose?: 'sit' | 'lie'; side?: Side; /** Lying: length of the bed or sofa, tiles. */ span?: number }
   | { k: 'out'; x: number; y: number; what: string; act?: Act; pose?: 'sit' | 'lie' }
   | { k: 'edge'; x: number; y: number; what: string; act?: undefined; pose?: undefined };
 export interface Stay { place: Place; until: number }
@@ -1425,7 +1425,7 @@ function deskSeat(rng: Rng, b: Building, f: number): InPlace | null {
 
 // ---- where in a flat each pastime happens ----------------------------------------------------------
 
-interface Spot { x: number; y: number; pose?: 'sit' | 'lie'; side?: Side }
+interface Spot { x: number; y: number; pose?: 'sit' | 'lie'; side?: Side; span?: number }
 const spotCache = new Map<number, Record<Act, Spot[]>>();
 
 function unitSpots(city: City, unitId: number): Record<Act, Spot[]> {
@@ -1464,7 +1464,7 @@ function unitSpots(city: City, unitId: number): Record<Act, Spot[]> {
   for (let y = 0; y < b.h; y++) for (let x = 0; x < w; x++) if (free(x, y) && f.rooms[f.room[y * w + x]].type !== 'bathroom') anyFree.push({ x, y });
   const beds = of('bed').flatMap((p) => {
     const two = p.side === 'N' || p.side === 'S' ? [p.x, p.x + p.w - 1].map((x) => ({ x, y: p.y + p.h / 2 - 0.5 })) : [p.y, p.y + p.h - 1].map((y) => ({ x: p.x + p.w / 2 - 0.5, y }));
-    return two.map((q) => ({ ...q, pose: 'lie' as const, side: p.side }));
+    return two.map((q) => ({ ...q, pose: 'lie' as const, side: p.side, span: p.side === 'N' || p.side === 'S' ? p.h : p.w }));
   });
   const sofas = of('sofa', 'armchair').map((p) => center(p, 'sit'));
   const pick = <T,>(...lists: T[][]) => lists.find((l) => l.length) ?? [];
@@ -1479,7 +1479,11 @@ function unitSpots(city: City, unitId: number): Record<Act, Spot[]> {
     eat: pick(of('table').flatMap(around), sofas, anyFree),
     bath: pick(of('shower', 'bathtub').map((p) => center(p)), bathSpots, anyFree),
     toilet: pick(of('toilet').map((p) => center(p, 'sit')), bathSpots, anyFree),
-    sleep: pick(beds, sofas.map((q) => ({ ...q, pose: 'lie' as const, side: 'W' as Side })), anyFree),
+    sleep: pick(beds, of('sofa').map((p): Spot => {
+      // Along the sofa, head at one arm: a sofa on a north or south wall runs east–west.
+      const across = p.side === 'N' || p.side === 'S';
+      return { ...center(p), pose: 'lie', side: across ? 'W' : 'N', span: across ? p.w : p.h };
+    }), anyFree),
     phone: pick(anyFree, sofas),
     music: pick(sofas, anyFree),
     chores: pick(of('sink', 'washer', 'counter').map((p) => front(p, true)).filter((q): q is Spot => !!q), anyFree, sofas),
@@ -1773,7 +1777,7 @@ function populate(rng: Rng, city: City) {
     const atHome = (act: Act, k = 0): Place => {
       const spots = unitSpots(city, homeUnit!.id)[act];
       const s = spots.length ? spots[k % spots.length] : { x: 1, y: 1 };
-      return { k: 'in', b: homeB!.id, f: homeUnit!.floor, x: s.x, y: s.y, unit: homeUnit!.id, what: `дома: ${ACT_TEXT[act]}`, act, pose: s.pose, side: s.side };
+      return { k: 'in', b: homeB!.id, f: homeUnit!.floor, x: s.x, y: s.y, unit: homeUnit!.id, what: `дома: ${ACT_TEXT[act]}`, act, pose: s.pose, side: s.side, span: s.span };
     };
     const slotInFamily = homeUnit ? homeUnit.residents.indexOf(p.id) : 0;
     // Bedtime: his own.

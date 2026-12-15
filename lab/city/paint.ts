@@ -748,22 +748,53 @@ function umbrellaShadow(color: string): HTMLCanvasElement {
   return cv;
 }
 
-/** Asleep in bed: head on the pillow by the wall (`side`), the blanket over the rest. */
-export function drawLying(g: Ctx, px: number, py: number, p: Look, side: 'N' | 'S' | 'W' | 'E', t = 0, n = 0) {
+/**
+ * Asleep: lying along the bed or sofa with the head on the pillow at `side` (the headboard wall) and
+ * the rest a long hump under the cover. The hump is only light and shade laid over whatever bed is
+ * drawn there, so it takes the blanket's own colour. `span` is the bed's length in tiles; (px, py) is
+ * the middle of the sleeper's half of it. Every half minute or so he turns over: on his back the face
+ * shows, on his side only hair and a shoulder.
+ */
+export function drawLying(g: Ctx, px: number, py: number, p: Look, side: 'N' | 'S' | 'W' | 'E', t = 0, n = 0, span = 3) {
   const X = Math.round(px);
   const Y = Math.round(py);
+  // (ux, uy): toward the head; (vx, vy): across the bed.
   const [ux, uy] = side === 'N' ? [0, -1] : side === 'S' ? [0, 1] : side === 'W' ? [-1, 0] : [1, 0];
-  const cx = X - ux * 2;
-  const cy = Y - uy * 2;
-  const vert = uy !== 0;
-  rect(g, '#4a4a66', vert ? cx - 4 : cx - 5, vert ? cy - 5 : cy - 4, vert ? 9 : 11, vert ? 11 : 9);
-  rect(g, '#5e5e80', vert ? cx - 3 : cx - 4, vert ? cy - 4 : cy - 3, vert ? 7 : 9, vert ? 9 : 7);
-  // Breathing: the blanket's ridge over the chest rises and falls.
-  if (Math.sin(t * 1.6 + n) > 0) rect(g, '#6c6c90', vert ? cx - 2 : cx + uy * 0 - ux * 1 - 1, vert ? cy - uy * 1 - 1 : cy - 2, vert ? 5 : 2, vert ? 2 : 5);
-  const hx = X + ux * 6;
-  const hy = Y + uy * 6;
-  rect(g, p.bald ? p.skin : p.hair, hx - 2, hy - 2, 5, 5);
-  rect(g, shade(p.bald ? p.skin : p.hair, 0.2), hx - 1, hy - 1, 2, 1);
+  const [vx, vy] = [-uy, ux];
+  const half = (span * T) / 2;
+  const prev = g.globalAlpha;
+  /** A pixel at `a` along (toward the head) and `b` across, from the bed's middle. */
+  const px1 = (a: number, b: number, c: string, al = 1) => { g.globalAlpha = prev * al; rect(g, c, X + ux * a + vx * b, Y + uy * a + vy * b, 1, 1); };
+  const area = (a0: number, a1: number, b0: number, b1: number, c: string, al = 1) => { for (let a = a0; a <= a1; a++) for (let b = b0; b <= b1; b++) px1(a, b, c, al); };
+  const headA = Math.round(half - 7); // head centre, a pillow's depth from the headboard
+  const turn = Math.floor((t + n * 7.3) / 30) % 3; // 0 on the back, 1 / 2 on either side
+  const lean = turn === 0 ? 0 : turn === 1 ? -1 : 1;
+  const breath = Math.sin(t * 1.4 + n) > 0 ? 1 : 0;
+  const foot = -Math.round(half - 4);
+  // The hump: shoulders to feet, a shadow down one flank and light along the ridge.
+  area(foot, headA - 4, -3 + lean, 3 + lean, '#000', 0.24);
+  area(foot + 1, headA - 4, -2 + lean, 2 + lean, '#fff', 0.12);
+  area(foot + 2, headA - 6, -1 + lean, -1 + lean + breath, '#fff', 0.1);
+  // Feet: two small bumps at the far end.
+  px1(foot, -2 + lean, '#fff', 0.14); px1(foot, 1 + lean, '#fff', 0.14);
+  // The turned-down edge of the cover across the chest.
+  area(headA - 4, headA - 4, -4, 4, '#fff', 0.22);
+  area(headA - 5, headA - 5, -4, 4, '#000', 0.18);
+  g.globalAlpha = prev;
+  // Shoulder above the cover, on the side he's turned to.
+  if (lean) area(headA - 3, headA - 2, lean * 2, lean * 3, shade(p.skin, -0.1));
+  // Head on the pillow: a dent of shadow, then hair, and the face if he's on his back.
+  const hair = p.bald ? shade(p.skin, -0.05) : p.hair;
+  area(headA - 3, headA + 3, -3 + lean, 3 + lean, '#000', 0.12);
+  g.globalAlpha = prev;
+  area(headA - 2, headA + 2, -2 + lean, 2 + lean, hair);
+  area(headA + 1, headA + 2, -1 + lean, 0 + lean, shade(hair, 0.2));
+  if (turn === 0) {
+    area(headA - 2, headA, -1, 1, p.skin);
+    px1(headA - 1, -1, shade(p.skin, -0.3)); px1(headA - 1, 1, shade(p.skin, -0.3));
+    g.globalAlpha = prev;
+  } else area(headA - 1, headA, lean * 2, lean * 2, p.skin);
+  g.globalAlpha = prev;
 }
 
 export function drawDog(g: Ctx, px: number, py: number, dx: number, dy: number, phase: number) {
