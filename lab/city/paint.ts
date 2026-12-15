@@ -310,10 +310,9 @@ export function paintFloor(b: Building, fi: number): HTMLCanvasElement {
         const r = roomAt(x, y);
         floorTile(x, y, r?.type ?? 'hall');
         const horiz = isWall(tile(x - 1, y)) || isWall(tile(x + 1, y));
-        const outer = x === 0 || y === 0 || x === w - 1 || y === h - 1;
-        const leaf = outer ? '#6a3e22' : '#7a4e2a';
-        if (horiz) { rect(g, WALL.shade, px, py, 1, T); rect(g, WALL.shade, px + T - 1, py, 1, T); rect(g, leaf, px + 1, py + (outer ? 5 : 1), 2, outer ? 2 : T - 2); rect(g, leaf, px + 1, py + 5, T - 2, outer ? 2 : 0); }
-        else { rect(g, WALL.shade, px, py, T, 1); rect(g, WALL.shade, px, py + T - 1, T, 1); rect(g, leaf, px + 1, py + 1, T - 2, 2); }
+        // Jambs only: the leaf is drawn live (open, shut, broken) — see doors in main.ts.
+        if (horiz) { rect(g, WALL.shade, px, py, 1, T); rect(g, WALL.shade, px + T - 1, py, 1, T); }
+        else { rect(g, WALL.shade, px, py, T, 1); rect(g, WALL.shade, px, py + T - 1, T, 1); }
       } else if (v === FT.WALL && b.stair && x === b.stair.a && b.stair.rows.includes(y) && fi === b.floors.length - 1) {
         paintStairWell(g, b, x, y);
       } else if (v === FT.WALL || v === FT.WIN) {

@@ -1,8 +1,9 @@
 /**
- * Lab (dev only): walk a generated night district. /lab/city.html?seed=7
+ * Lab (dev only): walk a generated district, day and night. /lab/city.html?seed=7
  * WASD — walk (stairs too), Shift — faster, T — torch, C — camera cones,
  * R — floor plans of every building, 1/2/3 — clock speed, wheel — zoom, click a person — his card,
- * E — action (pet the stray beside you), F — context (feed it).
+ * E — action (pet the stray beside you, else open/shut the door), F — context (feed it, else the door's menu:
+ * key, lockpick, kick, knock). 4 — a whole day in minutes. Public doors open by themselves.
  */
 import '@fontsource/ibm-plex-mono/400.css';
 import { faceCanvas } from '../../src/render/faceGen';
@@ -91,6 +92,11 @@ resize();
 
 addEventListener('keydown', (e) => {
   keys.add(e.code);
+  if (!menuEl.hidden) {
+    const n = Number(e.code.replace('Digit', ''));
+    if (e.code.startsWith('Digit') && n >= 1) { pick(n - 1); return; }
+    if (e.code === 'KeyF' || e.code === 'Escape') { closeMenu(); return; }
+  }
   if (e.code === 'KeyT') det.torch = !det.torch;
   if (e.code === 'KeyC') showCams = !showCams;
   if (e.code === 'KeyR') xray = !xray;
@@ -98,9 +104,10 @@ addEventListener('keydown', (e) => {
   if (e.code === 'Digit1') speed = 2;
   if (e.code === 'Digit2') speed = 30;
   if (e.code === 'Digit3') speed = 120;
+  if (e.code === 'Digit4') speed = 1200;
   if (e.code === 'Escape') cardEl.hidden = true;
-  if (e.code === 'KeyE' && !e.repeat) { const a = nearest(animals, who()); if (a) pet(a); }
-  if (e.code === 'KeyF' && !e.repeat) { const a = nearest(animals, who()); if (a) feed(a); }
+  if (e.code === 'KeyE' && !e.repeat) { const a = nearest(animals, who()); if (a) pet(a); else action(); }
+  if (e.code === 'KeyF' && !e.repeat) { const a = nearest(animals, who()); if (a) feed(a); else openMenu(); }
 });
 addEventListener('keyup', (e) => keys.delete(e.code));
 addEventListener('blur', () => keys.clear());
@@ -118,9 +125,10 @@ function walkTile(tx: number, ty: number): boolean {
   if (det.b === bi) {
     const fl = b.floors[det.f];
     const i = (ty - b.y) * b.w + (tx - b.x);
+    if (fl.t[i] === FT.DOOR && !doors.get(dkey(bi, det.f, tx - b.x, ty - b.y))?.open) return false;
     return passable(fl.t[i]) && !fl.solid[i];
   }
-  return det.b < 0 && tx === b.door.x && ty === b.door.y;
+  return det.b < 0 && tx === b.door.x && ty === b.door.y && !!doors.get(dkey(bi, 0, tx - b.x, ty - b.y))?.open;
 }
 
 /** Cars are solid: parked ones and those on the move. Tile coords in, px compared. */
@@ -185,6 +193,237 @@ function tryStep(nx: number, ny: number): boolean {
   det.x = nx;
   det.y = ny;
   return true;
+}
+
+// ---- doors ----------------------------------------------------------------------------------------
+
+/**
+ * Every door tile gets a live state. front — the street door; unit — into a flat/office/business;
+ * room — between rooms of one home. lock: 0 none, 1 simple, 2 good. hours — a business front door,
+ * locked outside opening hours until someone forces or keys it (then `locked` rules).
+ */
+interface Door {
+  id: string; b: number; f: number; x: number; y: number; gx: number; gy: number;
+  horiz: boolean; swing: 1 | -1; kind: 'front' | 'unit' | 'room'; unit: number;
+  lock: 0 | 1 | 2; locked: boolean; hours: boolean; open: boolean; broken: boolean;
+  /** A public door (shop, bar, café): swings open for whoever walks up, shuts behind them. */
+  auto: boolean;
+}
+const doors = new Map<string, Door>();
+const doorsOf = new Map<string, Door[]>();
+const dkey = (b: number, f: number, x: number, y: number) => `${b}:${f}:${x}:${y}`;
+const dhash = (a: number, b: number, c: number) => { let h = (a * 73856093) ^ (b * 19349663) ^ (c * 83492791) ^ seed; h = Math.imul(h ^ (h >>> 13), 0x5bd1e995); return ((h ^ (h >>> 15)) >>> 0) % 1000; };
+for (const b of city.buildings)
+  b.floors.forEach((fl, f) => {
+    const list: Door[] = [];
+    for (let y = 0; y < b.h; y++)
+      for (let x = 0; x < b.w; x++) {
+        if (fl.t[y * b.w + x] !== FT.DOOR) continue;
+        const t = (xx: number, yy: number) => (xx < 0 || yy < 0 || xx >= b.w || yy >= b.h ? FT.VOID : fl.t[yy * b.w + xx]);
+        const wallish = (v: number) => v === FT.WALL || v === FT.WIN;
+        const horiz = wallish(t(x - 1, y)) || wallish(t(x + 1, y));
+        const outer = x === 0 || y === 0 || x === b.w - 1 || y === b.h - 1;
+        const roomAt = (xx: number, yy: number) => { const ri = xx < 0 || yy < 0 || xx >= b.w || yy >= b.h ? -1 : fl.room[yy * b.w + xx]; return ri >= 0 ? fl.rooms[ri] : null; };
+        const [ra, rb] = horiz ? [roomAt(x, y - 1), roomAt(x, y + 1)] : [roomAt(x - 1, y), roomAt(x + 1, y)];
+        const ua = ra?.unit ?? -1;
+        const ub = rb?.unit ?? -1;
+        const h = dhash(b.id, f * 100 + x, y);
+        let kind: Door['kind'] = 'room';
+        let swing: 1 | -1 = 1;
+        let unit = ua;
+        if (outer) { kind = 'front'; swing = (horiz ? (y === 0 ? 1 : -1) : x === 0 ? 1 : -1); unit = -1; }
+        else if (ua !== ub) { kind = 'unit'; unit = ua >= 0 && ub < 0 ? ua : ub; swing = unit === ub ? 1 : -1; }
+        else swing = rb ? 1 : -1;
+        const biz = !!b.open;
+        const shopUnit = biz && kind === 'unit' && (ua < 0 || ub < 0) && city.units[unit]?.kind === 'biz' && b.kind !== 'bar';
+        const d: Door = {
+          id: dkey(b.id, f, x, y), b: b.id, f, x, y, gx: b.x + x, gy: b.y + y, horiz, swing, kind, unit,
+          lock: kind === 'room' ? 0 : kind === 'front' ? (biz ? 1 : 2) : h % 3 === 0 ? 2 : 1,
+          locked: kind === 'unit' ? h % 7 !== 0 : kind === 'front' && !biz,
+          hours: (kind === 'front' && biz) || shopUnit,
+          auto: (kind === 'front' && biz) || shopUnit,
+          open: kind === 'room' ? h % 10 < 7 : false,
+          broken: false,
+        };
+        doors.set(d.id, d);
+        list.push(d);
+      }
+    doorsOf.set(`${b.id}:${f}`, list);
+  });
+const isLocked = (d: Door) => !d.broken && d.lock > 0 && (d.hours ? !openNow(city.buildings[d.b]) : d.locked);
+/** What he carries. Lab: the bar's keys (he's a regular), a set of picks. */
+const kit = { picks: true, keys: new Set<string>() };
+for (const d of doors.values()) if (d.b === bar0.id && d.lock > 0) kit.keys.add(d.id);
+
+function doorAtTile(tx: number, ty: number): Door | undefined {
+  const bi = city.bidx[ty * MW + tx];
+  if (bi < 0) return undefined;
+  const b = city.buildings[bi];
+  return doors.get(dkey(bi, det.b === bi ? det.f : 0, tx - b.x, ty - b.y));
+}
+
+/** The door he means: the nearest one within reach, the one he faces winning ties. */
+function doorInReach(): Door | null {
+  const list = det.b < 0
+    ? city.buildings.map((b) => doors.get(dkey(b.id, 0, b.door.x - b.x, b.door.y - b.y))).filter((d): d is Door => !!d)
+    : doorsOf.get(`${det.b}:${det.f}`) ?? [];
+  let best: Door | null = null;
+  let bs = 1.5;
+  const n = Math.hypot(det.dx, det.dy) || 1;
+  for (const d of list) {
+    const ex = d.gx + 0.5 - det.x;
+    const ey = d.gy + 0.5 - det.y;
+    const dist = Math.hypot(ex, ey);
+    if (dist > 1.5) continue;
+    const s = dist - (dist > 0.01 ? ((ex * det.dx + ey * det.dy) / (dist * n)) * 0.4 : 0);
+    if (s < bs) { bs = s; best = d; }
+  }
+  return best;
+}
+
+const onTile = (d: Door) => {
+  const r = 0.28;
+  return [[-r, -r], [r, -r], [-r, r], [r, r]].some(([ox, oy]) => Math.floor(det.x + ox) === d.gx && Math.floor(det.y + oy) === d.gy);
+};
+
+const toastEl = document.getElementById('toast')!;
+let toastT = 0;
+function say(text: string) { toastEl.textContent = text; toastEl.hidden = false; toastT = 2.4; }
+
+function setOpen(d: Door, open: boolean) {
+  if (d.broken || d.open === open) return;
+  if (!open && onTile(d)) return;
+  if (open && isLocked(d)) { say('Заперто.'); return; }
+  d.open = open;
+}
+
+/** E: the plain thing — open or shut the door in reach. False if there is none. */
+function action(): boolean {
+  if (busy) return true;
+  const d = doorInReach();
+  if (!d) return false;
+  setOpen(d, !d.open);
+  return true;
+}
+
+/** A slow job on a door: picking its lock or putting a shoulder to it. Moving off cancels. */
+let busy: { d: Door; kind: 'pick' | 'kick'; t: number; dur: number } | null = null;
+
+function finishBusy() {
+  const { d, kind } = busy!;
+  busy = null;
+  if (kind === 'pick') { d.hours = false; d.locked = false; say('Замок поддался.'); return; }
+  const chance = d.lock === 2 ? 0.18 : d.lock === 1 ? 0.4 : 0.6;
+  if (Math.random() < chance) { d.broken = true; d.open = true; d.hours = false; d.locked = false; say('Дверь распахнулась, косяк в щепках.'); }
+  else say('Дверь выдержала. Грохот на весь этаж.');
+}
+
+function knock(d: Door) {
+  const inside = d.unit >= 0
+    ? city.units[d.unit].residents.map((id) => city.people[id]).filter((p) => { const w = whereAt(city, p, gameT); return w.seg.k === 'stay' && w.seg.place.k === 'in' && w.seg.place.unit === d.unit; })
+    : [];
+  if (!inside.length) say('Тишина.');
+  else if (inside.every((p) => { const w = whereAt(city, p, gameT); return w.seg.k === 'stay' && w.seg.place.k === 'in' && w.seg.place.act === 'sleep'; })) say('Тишина. Потом скрипнула кровать.');
+  else say('За дверью стихли. Никто не открыл.');
+}
+
+// ---- F: what can be done with it ----------------------------------------------------------------
+
+const menuEl = document.getElementById('menu')!;
+let menuDoor: Door | null = null;
+let menuItems: { text: string; ok: boolean; note?: string; run: () => void }[] = [];
+
+function openMenu(): boolean {
+  const d = doorInReach();
+  if (!d || busy) return !!busy;
+  menuDoor = d;
+  const locked = isLocked(d);
+  const key = kit.keys.has(d.id);
+  menuItems = [];
+  if (!d.broken) menuItems.push(d.open ? { text: 'Закрыть', ok: !onTile(d), run: () => setOpen(d, false) } : { text: 'Открыть', ok: !locked, note: locked ? 'заперто' : undefined, run: () => setOpen(d, true) });
+  if (d.lock > 0 && !d.broken) {
+    menuItems.push(locked
+      ? { text: 'Отпереть ключом', ok: key, note: key ? undefined : 'нет ключа', run: () => { d.hours = false; d.locked = false; say('Ключ повернулся.'); } }
+      : { text: 'Запереть ключом', ok: key && !d.open, note: !key ? 'нет ключа' : d.open ? 'открыта' : undefined, run: () => { d.hours = false; d.locked = true; say('Заперто на ключ.'); } });
+    if (locked) {
+      menuItems.push({ text: 'Вскрыть отмычкой', ok: kit.picks, note: d.lock === 2 ? 'хороший замок' : 'простой замок', run: () => { busy = { d, kind: 'pick', t: 0, dur: d.lock === 2 ? 6 : 2.5 }; } });
+      menuItems.push({ text: 'Выбить', ok: true, note: 'шумно', run: () => { busy = { d, kind: 'kick', t: 0, dur: 0.7 }; } });
+    }
+  }
+  if (!d.open && !d.broken) menuItems.push({ text: 'Постучать', ok: true, run: () => knock(d) });
+  if (!menuItems.length) { menuDoor = null; return false; }
+  menuEl.innerHTML = '';
+  menuItems.forEach((it, i) => {
+    const row = document.createElement('div');
+    row.className = it.ok ? 'mi' : 'mi off';
+    row.innerHTML = `<span class="k">${i + 1}</span> ${it.text}${it.note ? ` <span class="n">${it.note}</span>` : ''}`;
+    row.addEventListener('click', (e) => { e.stopPropagation(); pick(i); });
+    menuEl.append(row);
+  });
+  menuEl.hidden = false;
+  return true;
+}
+function closeMenu() { menuEl.hidden = true; menuDoor = null; }
+function pick(i: number) {
+  const it = menuItems[i];
+  if (!it || !it.ok) return;
+  closeMenu();
+  it.run();
+}
+function placeMenu() {
+  if (!menuDoor) return;
+  if (doorInReach() !== menuDoor) { closeMenu(); return; }
+  menuEl.style.left = `${Math.round(((menuDoor.gx + 1.2) * T - vx) * zoom)}px`;
+  menuEl.style.top = `${Math.round(((menuDoor.gy - 0.2) * T - vy) * zoom)}px`;
+}
+
+function tickDoors(dt: number) {
+  for (const d of doors.values()) {
+    if (!d.auto || d.broken) continue;
+    const near = (x: number, y: number) => Math.abs(x - (d.gx + 0.5)) < 1.6 && Math.abs(y - (d.gy + 0.5)) < 1.6;
+    const someone = near(det.x, det.y) || drawn.some((p) => near(p.x, p.y));
+    if (someone && !d.open && !isLocked(d)) d.open = true;
+    else if (!someone && d.open && !onTile(d)) d.open = false;
+  }
+  if (toastT > 0) { toastT -= dt; if (toastT <= 0) toastEl.hidden = true; }
+  if (!busy) return;
+  if (det.moving || doorInReach() !== busy.d) { busy = null; return; }
+  busy.t += dt;
+  if (busy.t >= busy.dur) finishBusy();
+}
+
+const LEAF = { front: '#6d3c1b', unit: '#7a4620', room: '#8a5a2e' };
+/** Leaves on the floor he sees. From the street the roof hides them. */
+function drawDoors(interiors: { b: Building; f: number }[]) {
+  for (const { b, f } of interiors)
+    for (const d of doorsOf.get(`${b.id}:${f}`) ?? []) {
+      const px = d.gx * T - vx;
+      const py = d.gy * T - vy;
+      const col = d.broken ? '#4a2c16' : LEAF[d.kind];
+      const L2 = T - 2;
+      if (!d.open) {
+        if (d.horiz) { S.fillStyle = col; S.fillRect(px + 1, py + 5, L2, 2); S.fillStyle = '#c9a24a'; S.fillRect(px + T - 4, py + (d.swing > 0 ? 7 : 4), 1, 1); }
+        else { S.fillStyle = col; S.fillRect(px + 5, py + 1, 2, L2); S.fillStyle = '#c9a24a'; S.fillRect(px + (d.swing > 0 ? 7 : 4), py + T - 4, 1, 1); }
+        continue;
+      }
+      // Swung on its hinge (left / top jamb) into the room it opens to.
+      S.fillStyle = col;
+      if (d.horiz) S.fillRect(px + 1, d.swing > 0 ? py + 6 : py + 6 - L2, 2, L2);
+      else S.fillRect(d.swing > 0 ? px + 6 : px + 6 - L2, py + 1, L2, 2);
+      if (d.broken) {
+        S.fillStyle = '#b08a5a';
+        if (d.horiz) { S.fillRect(px + T - 2, py + 4, 1, 1); S.fillRect(px + T - 3, py + 7, 1, 1); S.fillRect(px + 3, py + 5, 1, 1); }
+        else { S.fillRect(px + 4, py + T - 2, 1, 1); S.fillRect(px + 7, py + T - 3, 1, 1); S.fillRect(px + 5, py + 3, 1, 1); }
+      }
+    }
+  if (busy) {
+    const px = Math.round(det.x * T - vx) - 8;
+    const py = Math.round(det.y * T - vy) - 16;
+    S.fillStyle = '#0c0a14';
+    S.fillRect(px - 1, py - 1, 18, 4);
+    S.fillStyle = busy.kind === 'pick' ? '#c9a24a' : '#c25a3a';
+    S.fillRect(px, py, Math.round(16 * Math.min(1, busy.t / busy.dur)), 2);
+  }
 }
 
 function moveDetective(dt: number) {
@@ -323,7 +562,35 @@ function gather(): Drawn[] {
   return out;
 }
 
-const openNow = (b: Building) => !!b.open && gameT >= b.open[0] && gameT < b.open[1];
+/** Opening hours run on the time of day, so a café that shut at 21:00 opens again at 07:00. */
+const openNow = (b: Building) => { if (!b.open) return false; const h = gameT % 86400; return (h >= b.open[0] && h < b.open[1]) || (h + 86400 >= b.open[0] && h + 86400 < b.open[1]); };
+
+// ---- day & night ----------------------------------------------------------------------------------
+
+/** Sky over the hours: [hour, multiply colour, darkness 0 day … 1 night]. Late dusk, an overcast rainy day. */
+const SKY: [number, string, number][] = [
+  [0, '#2e3256', 1], [5, '#2e3256', 1], [6, '#5a4e74', 0.8], [7, '#a89aa4', 0.45], [8.5, '#d8d6dc', 0.1],
+  [12, '#e6e6ea', 0], [16.5, '#dcd8dc', 0.05], [18.5, '#c09080', 0.35], [19.5, '#6a4e70', 0.7], [20.5, '#3a3a62', 0.92], [21.5, '#2e3256', 1], [24, '#2e3256', 1],
+];
+const mix = (a: string, b: string, k: number) => {
+  const pa = parseInt(a.slice(1), 16); const pb = parseInt(b.slice(1), 16);
+  const ch = (s: number) => Math.round(((pa >> s) & 255) * (1 - k) + ((pb >> s) & 255) * k);
+  return `rgb(${ch(16)},${ch(8)},${ch(0)})`;
+};
+const sky = { color: '#2e3256', dark: 1 };
+function updateSky() {
+  const h = (gameT / 3600) % 24;
+  let i = 0;
+  while (SKY[i + 1][0] <= h) i++;
+  const [h0, c0, d0] = SKY[i];
+  const [h1, c1, d1] = SKY[i + 1];
+  const k = (h - h0) / (h1 - h0);
+  sky.color = mix(c0, c1, k);
+  sky.dark = d0 + (d1 - d0) * k;
+}
+/** Street lamps come on one by one in the dusk, off again at dawn. */
+const lampOn = (x: number, y: number) => sky.dark > 0.3 + (((x * 7 + y * 13) % 100) / 100) * 0.25;
+
 const roomLit = (b: Building, f: number, ri: number): false | 'warm' | 'tv' => {
   const r = b.floors[f].rooms[ri];
   if (r.unit < 0) return (det.b === b.id && det.f === f) || (f === 0 && openNow(b)) ? 'warm' : litRooms.get(`${b.id}:${f}:${ri}`) ?? false;
@@ -362,7 +629,7 @@ function facadeOf(sl: Slab, face: Face): Facade {
 }
 let spots: Spot[] = [];
 let shapes: Shape[] = [];
-const NIGHT = '#2e3256';
+
 
 interface Seen { cam: Cam; set: Set<number> }
 const seen: Seen[] = city.cams.map((cam) => ({ cam, set: new Set() }));
@@ -530,15 +797,15 @@ screen.addEventListener('mousemove', (e) => { mouse.x = vx + e.clientX / zoom; m
 function lighting(interiors: { b: Building; f: number }[]) {
   L.setTransform(1, 0, 0, 1, 0, 0);
   L.globalCompositeOperation = 'source-over';
-  L.fillStyle = NIGHT;
+  L.fillStyle = sky.color;
   L.fillRect(0, 0, light.width, light.height);
   L.setTransform(LS, 0, 0, LS, -vx * LS, -vy * LS);
   // Relief: walls catch the glow of the sky (more near the top), far to near, roofs back to plain night.
   for (const s of shapes) {
-    if (s.k === 'roof') { L.fillStyle = NIGHT; L.fillRect(s.x + vx, s.y + vy, s.w, s.h); continue; }
+    if (s.k === 'roof') { L.fillStyle = sky.color; L.fillRect(s.x + vx, s.y + vy, s.w, s.h); continue; }
     const gr = L.createLinearGradient(s.bx + vx, s.by + vy, s.tx + vx, s.ty + vy);
-    gr.addColorStop(0, '#3c4070');
-    gr.addColorStop(1, '#7a7cb0');
+    gr.addColorStop(0, mix('#3c4070', '#c8c8d2', 1 - sky.dark));
+    gr.addColorStop(1, mix('#7a7cb0', '#ececf0', 1 - sky.dark));
     L.fillStyle = gr;
     L.beginPath();
     for (let i = 0; i < 8; i += 2) (i ? L.lineTo(s.p[i] + vx, s.p[i + 1] + vy) : L.moveTo(s.p[i] + vx, s.p[i + 1] + vy));
@@ -547,14 +814,14 @@ function lighting(interiors: { b: Building; f: number }[]) {
   }
   L.globalCompositeOperation = 'lighter';
   for (const l of city.lamps) {
-    if (l.mode === 'dead' || !inView(l.x - 80, l.y - 80, 160, 160)) continue;
-    const a = l.mode === 'flicker' ? flick(l.x + l.y) : 1;
+    if (l.mode === 'dead' || !lampOn(l.x, l.y) || !inView(l.x - 80, l.y - 80, 160, 160)) continue;
+    const a = (l.mode === 'flicker' ? flick(l.x + l.y) : 1) * sky.dark;
     glow(L, l.x, l.y, 84, '255,190,120', 0.95 * a);
   }
   for (const b of city.buildings) {
     if (!inView(b.x * T - 80, b.y * T - 80, b.w * T + 160, b.h * T + 160)) continue;
-    const open = b.open && gameT >= b.open[0] && gameT < b.open[1];
-    if (b.sign && open && det.b !== b.id) { const s = signAt(b); glow(L, s.x + 8, s.y + (b.front === 'S' ? 10 : -4), 60, hexRgb(b.sign.color), 0.55); }
+    const open = openNow(b);
+    if (b.sign && open && det.b !== b.id) { const s = signAt(b); glow(L, s.x + 8, s.y + (b.front === 'S' ? 10 : -4), 60, hexRgb(b.sign.color), 0.55 * sky.dark); }
   }
   for (const w of windows) {
     const b = w.b;
@@ -565,23 +832,24 @@ function lighting(interiors: { b: Building; f: number }[]) {
     const cy = (b.y + w.y + 0.5 + w.ny * 0.9) * T;
     const shop = b.open && w.f === 0;
     const tv = lit === 'tv' ? tvFlick(b.id + w.ri) : 1;
-    glow(L, cx, cy, shop ? 30 : w.f === 0 ? 20 : 14, lit === 'tv' ? '130,160,255' : shop && b.kind === 'shop' ? '200,230,255' : '255,205,140', (shop ? 0.5 : w.f === 0 ? 0.42 : 0.25) * tv);
+    glow(L, cx, cy, shop ? 30 : w.f === 0 ? 20 : 14, lit === 'tv' ? '130,160,255' : shop && b.kind === 'shop' ? '200,230,255' : '255,205,140', (shop ? 0.5 : w.f === 0 ? 0.42 : 0.25) * tv * sky.dark);
   }
   // Lit windows on the walls (relief view), where the wall puts them on screen.
-  for (const s of spots) glow(L, s.x + vx, s.y + vy, s.r, s.rgb, s.a);
+  for (const s of spots) glow(L, s.x + vx, s.y + vy, s.r, s.rgb, s.a * sky.dark);
   for (const { b, f } of interiors) {
     b.floors[f].rooms.forEach((r, ri) => {
       const lit = roomLit(b, f, ri);
       if (!lit) return;
-      L.fillStyle = lit === 'tv' ? `rgba(130,160,255,${0.5 * tvFlick(b.id + ri)})`
-        : r.type === 'shop' || r.type === 'laundry' ? 'rgba(200,220,235,0.72)' : 'rgba(255,214,165,0.62)';
+      const k = 0.15 + 0.85 * sky.dark;
+      L.fillStyle = lit === 'tv' ? `rgba(130,160,255,${0.5 * tvFlick(b.id + ri) * k})`
+        : r.type === 'shop' || r.type === 'laundry' ? `rgba(200,220,235,${0.72 * k})` : `rgba(255,214,165,${0.62 * k})`;
       L.fillRect((b.x + r.x) * T - 2, (b.y + r.y) * T - 2, r.w * T + 4, r.h * T + 4);
     });
   }
   for (const lane of lanes)
     for (const car of lane.cars) {
       const { x, y } = carXY(lane, car);
-      if (!inView(x - 120, y - 120, 240, 240)) continue;
+      if (sky.dark < 0.25 || !inView(x - 120, y - 120, 240, 240)) continue;
       const ux = lane.horiz ? lane.dir : 0;
       const uy = lane.horiz ? 0 : lane.dir;
       const a = Math.atan2(uy, ux);
@@ -590,7 +858,7 @@ function lighting(interiors: { b: Building; f: number }[]) {
         const fx = x + (ux * CAR_L) / 2 - uy * side;
         const fy = y + (uy * CAR_L) / 2 + ux * side;
         const gr = L.createRadialGradient(fx, fy, 0, fx, fy, 95);
-        gr.addColorStop(0, 'rgba(255,240,200,0.6)');
+        gr.addColorStop(0, `rgba(255,240,200,${0.6 * sky.dark})`);
         gr.addColorStop(1, 'rgba(255,240,200,0)');
         L.fillStyle = gr;
         L.beginPath();
@@ -601,7 +869,7 @@ function lighting(interiors: { b: Building; f: number }[]) {
       }
       glow(L, x - (ux * CAR_L) / 2, y - (uy * CAR_L) / 2, 16, '255,40,40', 0.5);
     }
-  glow(L, det.x * T, det.y * T, 26, '190,200,255', 0.25);
+  glow(L, det.x * T, det.y * T, 26, '190,200,255', 0.25 * sky.dark);
   if (det.torch) {
     const poly = torchPoly();
     const gr = L.createRadialGradient(det.x * T, det.y * T, 0, det.x * T, det.y * T, 9 * T);
@@ -623,7 +891,7 @@ function lighting(interiors: { b: Building; f: number }[]) {
 function emissive() {
   S.globalCompositeOperation = 'source-over';
   for (const l of city.lamps) {
-    if (l.mode === 'dead' || !inView(l.x - 20, l.y - 20, 40, 40)) continue;
+    if (l.mode === 'dead' || !lampOn(l.x, l.y) || !inView(l.x - 20, l.y - 20, 40, 40)) continue;
     const a = l.mode === 'flicker' ? flick(l.x + l.y) : 1;
     if (a < 0.3) continue;
     S.fillStyle = '#fff0c8';
@@ -635,7 +903,7 @@ function emissive() {
   for (const b of city.buildings) {
     if (!inView(b.x * T - 40, b.y * T - 40, b.w * T + 80, b.h * T + 80)) continue;
     const roofed = det.b !== b.id && !xray;
-    const open = b.open && gameT >= b.open[0] && gameT < b.open[1];
+    const open = openNow(b);
     if (b.sign && roofed && open) {
       const s = signAt(b);
       const dead = b.kind === 'laundry' ? (i: number) => i === 3 && !((realT % 11) < 0.5 && Math.sin(realT * 40) > 0) : undefined;
@@ -656,7 +924,7 @@ function emissive() {
   // Lit windows seen from above: a warm sliver on the roof's edge.
   for (const w of windows) {
     const b = w.b;
-    if (det.b === b.id || xray || relief) continue;
+    if (det.b === b.id || xray || relief || sky.dark < 0.4) continue;
     if (!inView((b.x + w.x) * T, (b.y + w.y) * T, T, T) || !roomLit(b, w.f, w.ri)) continue;
     const px = (b.x + w.x) * T - vx;
     const py = (b.y + w.y) * T - vy;
@@ -798,7 +1066,9 @@ function frame(now: number) {
 function step(dt: number) {
   realT += dt;
   gameT += dt * speed;
+  updateSky();
   moveDetective(dt);
+  tickDoors(dt);
   stepAnimals(city, animals, who(), dt);
   // Traffic keeps pace with the clock (small steps so the cars still brake in time).
   let left = Math.min((dt * speed) / 2, 3);
@@ -831,6 +1101,7 @@ function step(dt: number) {
       if (f > 0) { S.fillStyle = 'rgba(8,8,14,0.55)'; S.fillRect(b.x * T - vx - 6, b.y * T - vy - 6, b.w * T + 12, b.h * T + 12); }
       S.drawImage(floorImg(b, f), b.x * T - vx, b.y * T - vy);
     }
+    drawDoors(interiors);
   };
   const drawDet = () => drawPerson(S, det.x * T - vx, det.y * T - vy, DET_LOOK, det.dx, det.dy, det.phase, det.moving);
   spots = [];
@@ -868,6 +1139,7 @@ function step(dt: number) {
   sg.imageSmoothingEnabled = false;
   sg.drawImage(scene, 0, 0, sw, sh, 0, 0, sw * zoom, sh * zoom);
   hud();
+  placeMenu();
 }
 
 /** Each figure's heading eases round to where it is going instead of snapping (rad/s). */
@@ -913,4 +1185,4 @@ Object.defineProperty(window, 'gameT', { get: () => gameT });
 Object.defineProperty(window, 'drawnNow', { get: () => drawn });
 /** Runs n frames by hand (a hidden tab gets no animation frames). */
 Object.assign(window, { tick: (n = 1, dt = 1 / 30) => { for (let i = 0; i < n; i++) step(dt); } });
-Object.assign(window, { openCard, animals });
+Object.assign(window, { openCard, animals, doors, kit });
