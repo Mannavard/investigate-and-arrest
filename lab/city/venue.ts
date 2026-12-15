@@ -137,6 +137,7 @@ function framed(g: Ctx, x: number, y: number, w: number, h: number, side: Side, 
   draw(horiz ? w : h, horiz ? h : w);
   g.restore();
 }
+const STEEL = '#9aa2ac', STEEL_HI = '#c8d0d8', STEEL_LO = '#6a727c';
 const BOTTLES = ['#3a6a3a', '#7a4a1a', '#c8c0a8', '#2a4a6a', '#8a2a2a', '#d8a030'];
 
 /** Shelves of bottles against the wall behind a bar. */
@@ -201,7 +202,19 @@ const bench = (wood: string, back: string) => (g: Ctx, W: number, D: number) => 
   R(g, wood, 0, 3, W, D - 5);
   for (let i = 12; i < W; i += 12) R(g, back, i, 3, 1, D - 5);
 };
+/** A board on the wall: a timetable at a station; elsewhere a whiteboard — the roster in marker, photos
+ *  and notes pinned up, magnets. Seen from above it is shallow: it hangs, it doesn't stand. */
 const board = (g: Ctx, W: number, _D: number) => {
+  R(g, 'rgba(0,0,0,0.35)', 1, 4, W - 2, 2);
+  R(g, '#8a8e98', 0, 0, W, 5);
+  R(g, '#e8eaee', 1, 1, W - 2, 3);
+  for (let x = 3; x < W / 2; x += 4) R(g, '#3a5aa8', x, 2, 2, 1);
+  R(g, '#c83a3a', W / 2 - 3, 1, 1, 1);
+  R(g, '#d8c8a0', W / 2 + 1, 1, 3, 3); R(g, '#e8e0c8', W / 2 + 6, 1, 3, 2); R(g, '#a8b8d0', W / 2 + 11, 2, 3, 2);
+  R(g, '#3ac870', W - 5, 1, 1, 1); R(g, '#e8b030', W - 3, 3, 1, 1);
+  R(g, '#2a2c32', 2, 4, 6, 1);
+};
+const timetable = (g: Ctx, W: number, _D: number) => {
   R(g, '#1a1a1e', 0, 0, W, 5);
   for (let i = 0; i < 3; i++) { R(g, '#ffd23a', 2, 1 + i, W / 3, 1); R(g, '#e8e8ee', W / 2, 1 + i, W / 3, 1); }
 };
@@ -226,21 +239,116 @@ const hbed = (g: Ctx, W: number, D: number) => {
   R(g, '#6a8ac0', 2, 9, W - 4, 1);
   R(g, '#3ac870', W - 3, 0, 2, 1);
 };
+/** A cell bunk: a steel shelf bolted to the wall, a thin blue mattress, a grey blanket, a flat pillow
+ *  at the head (canonical: length along x, the wall at the top). */
 const cot = (g: Ctx, W: number, D: number) => {
-  R(g, '#4a4c52', 0, 1, W, D - 2);
-  R(g, '#6a6c64', 1, 2, W - 2, D - 4);
-  R(g, '#8a8a80', 1, 2, 5, D - 4);
+  R(g, 'rgba(0,0,0,0.35)', 1, 2, W - 1, D - 2);
+  R(g, STEEL_LO, 0, 0, W, D - 1); R(g, STEEL, 0, 0, W, 1);
+  R(g, '#3a4a5e', 1, 1, W - 2, D - 3);
+  R(g, '#d8d8d0', 2, 2, 5, D - 5); R(g, '#b8b8b0', 2, D - 4, 5, 1);
+  R(g, '#5a5a62', 8, 1, W - 9, D - 3); R(g, '#6a6a72', 8, 1, 1, D - 3);
 };
 const medcab = (g: Ctx, W: number, D: number) => {
   R(g, '#c8ccd4', 1, 0, W - 2, D - 3);
   R(g, '#c02828', W / 2 - 2, 3, 4, 1); R(g, '#c02828', W / 2 - 0.5, 1.5, 1, 4);
 };
-const pdesk = (g: Ctx, W: number, D: number) => {
-  R(g, 'rgba(0,0,0,0.35)', 2, 2, W - 2, D - 2);
-  R(g, '#3a3e48', 0, 0, W, D - 1);
-  R(g, '#4a4e5a', 1, 1, W - 2, D - 3);
-  R(g, '#1a1c22', 4, 1, 7, 5); R(g, '#5a8ac8', 5, 2, 5, 3);
-  R(g, '#e8e4d8', W - 10, 4, 6, 4);
+/**
+ * An officer's desk, one workplace (canonical: back edge at the top, the chair below the left half).
+ * Left half: the monitor at the back facing the chair, keyboard, mouse on its pad. Right half: case
+ * papers, a folder, the phone, a mug.
+ */
+const workdesk = (g: Ctx, W: number, D: number) => {
+  R(g, 'rgba(0,0,0,0.35)', 1, 2, W - 1, D - 1);
+  R(g, '#2e2a26', 0, 0, W, D - 1);
+  R(g, '#5c564e', 0, 0, W, D - 3); R(g, '#6e685e', 0, 0, W, 1);
+  // monitor: foot, then the screen seen from above, lit side toward the sitter
+  R(g, '#1a1a1e', 5, 1, 2, 1);
+  R(g, '#121216', 2, 2, 8, 2); R(g, '#6ab0ff', 3, 3, 6, 1);
+  // keyboard and mouse
+  R(g, '#b8bcc4', 2, 5, 7, 2); for (let x = 3; x < 8; x += 2) R(g, '#80848e', x, 5, 1, 1);
+  R(g, '#26262c', 9, 5, 3, 3); R(g, '#d8dce0', 10, 5, 1, 2);
+  // the other half: a case file open, the phone
+  R(g, '#e8e4d8', 14, 2, 5, 4); R(g, '#a8783a', 13, 2, 1, 4); R(g, '#b8b4a8', 15, 3, 3, 1);
+  R(g, '#1a1a1e', 20, 2, 3, 3); R(g, '#3ac870', 21, 3, 1, 1);
+  // the screen panel along the back edge that parts the desk from the one behind it
+  R(g, '#2a3242', 0, 0, W, 1);
+};
+const pdeskL = workdesk;
+const pdeskR = (g: Ctx, W: number, D: number) => { g.save(); g.translate(W, 0); g.scale(-1, 1); workdesk(g, W, D); g.restore(); };
+const pdesk = workdesk;
+/** A low swing gate at the end of the front desk: posts and a rail you push through. Not solid. */
+const gate = (g: Ctx, W: number, D: number) => {
+  R(g, 'rgba(0,0,0,0.3)', 1, D - 3, W - 2, 2);
+  R(g, '#5a544c', 0, 1, 2, D - 2); R(g, '#6e685e', 0, 1, 2, 1); // post against the desk
+  R(g, '#6a645c', 2, D - 6, W - 3, 3); R(g, '#8a8478', 2, D - 6, W - 3, 1); // the half-door
+  R(g, '#c9a24a', W - 2, D - 5, 1, 1);
+};
+/** Door mat inside the street door. */
+const mat = (g: Ctx, W: number, D: number) => {
+  R(g, '#241c1a', 1, 2, W - 2, D - 4); R(g, '#3a2e2a', 2, 3, W - 4, D - 6);
+  for (let y = 4; y < D - 3; y += 2) R(g, '#2c2220', 2, y, W - 4, 1);
+};
+const printer = (g: Ctx, W: number, D: number) => {
+  R(g, 'rgba(0,0,0,0.35)', 2, 2, W - 2, D - 3);
+  R(g, '#8a8e98', 1, 0, W - 2, D - 4); R(g, '#c8ccd4', 1, 0, W - 2, 1);
+  R(g, '#3a3e48', 2, 3, W - 4, 1);
+  R(g, '#f4f2ea', 3, 5, W - 6, 4); R(g, '#d8d4c8', 4, 6, W - 8, 1);
+  R(g, '#3ac870', W - 3, 1, 1, 1);
+};
+/** Coffee corner: a low cabinet, the machine, mugs, a jar of sugar. */
+const coffee = (g: Ctx, W: number, D: number) => {
+  R(g, 'rgba(0,0,0,0.35)', 1, 2, W - 1, D - 3);
+  R(g, '#3a2e26', 0, 0, W, D - 3); R(g, '#4e3e32', 0, 0, W, 1);
+  R(g, '#1a1a1e', 1, 1, 5, 6); R(g, '#3a3a42', 2, 2, 3, 2); R(g, '#c83a2a', 4, 5, 1, 1);
+  dot(g, '#e8e4d8', 8, 3, 1.4); R(g, '#3a2214', 8, 3, 1, 1);
+  dot(g, '#c8b088', 10, 6, 1.4);
+};
+/** Water cooler: the blue bottle seen from above on its white stand. */
+const water = (g: Ctx, W: number, D: number) => {
+  R(g, 'rgba(0,0,0,0.35)', 3, 3, W - 4, D - 4);
+  R(g, '#d8dce0', 2, 1, W - 4, D - 3);
+  dot(g, '#4a88c8', W / 2, D / 2 - 1, 3.6); dot(g, '#7ab8e8', W / 2 - 1, D / 2 - 2, 1.6);
+};
+/** A cell's steel toilet with its little basin on top. */
+const steelwc = (g: Ctx, W: number, D: number) => {
+  R(g, 'rgba(0,0,0,0.35)', 3, 1, W - 5, D - 2);
+  R(g, STEEL_LO, 3, 0, W - 6, 3); R(g, STEEL_HI, 3, 0, W - 6, 1); // the basin block on the wall
+  R(g, '#2a3038', W / 2 - 1, 1, 2, 1);
+  R(g, STEEL, 3, 3, W - 6, 6); R(g, STEEL, 4, 9, W - 8, 1); // the bowl, rounded at the front
+  R(g, '#3a424c', 5, 4, W - 10, 4);
+};
+/** Cell bars along the corridor edge (canonical: the edge at the top), with their stripes of shadow. */
+const barsAt = (g: Ctx, W: number, door: boolean) => {
+  for (let x = 0; x < W; x += 3) R(g, 'rgba(0,0,0,0.28)', x, 2, 1, 4);
+  R(g, '#2a2c32', 0, 0, W, 2);
+  for (let x = 0; x < W; x += 3) { R(g, door ? '#a8b0ba' : '#8a929c', x, 0, 2, 2); R(g, '#d8e0e8', x, 0, 1, 1); }
+  if (door) { R(g, '#4a4e58', 0, 0, 1, 2); R(g, '#c9a24a', W - 2, 1, 2, 1); }
+};
+const bars = (g: Ctx, W: number, _D: number) => barsAt(g, W, false);
+const bardoor = (g: Ctx, W: number, _D: number) => barsAt(g, W, true);
+/** Interview table: bare steel, a recorder with its red light, a case file, the cuff ring. */
+const itable = (g: Ctx, W: number, D: number) => {
+  R(g, 'rgba(0,0,0,0.35)', 1, 3, W - 1, D - 4);
+  R(g, '#4a4e58', 0, 2, W, D - 5); R(g, '#7a7e88', 0, 2, W, 1);
+  R(g, '#1a1a1e', 3, 4, 5, 3); R(g, '#e83030', 4, 5, 1, 1); R(g, '#5a5e68', 6, 5, 1, 1);
+  R(g, '#a8783a', 13, 4, 6, 4); R(g, '#e8e4d8', 14, 4, 4, 1);
+  dot(g, STEEL_HI, W / 2, D - 4, 1);
+};
+/** A camera high in the corner (canonical: the wall at the top), the red light showing it's on. */
+const camera = (g: Ctx, _W: number, _D: number) => {
+  R(g, '#1a1a1e', 1, 0, 4, 3); R(g, '#3a3e48', 2, 1, 2, 1); R(g, '#e83030', 4, 2, 1, 1);
+};
+/** A staff WC's toilet: the cistern against the wall, the bowl and its seat. */
+const wctoilet = (g: Ctx, W: number, D: number) => {
+  R(g, 'rgba(0,0,0,0.3)', 3, 1, W - 5, D - 2);
+  R(g, '#c8ccd2', 3, 0, W - 6, 3); R(g, '#eef0f2', 3, 0, W - 6, 1);
+  dot(g, '#e8ecf0', W / 2, 7, 3.6); dot(g, '#a8c0d0', W / 2, 7, 2);
+};
+/** Basin under a mirror, the tap at the back. */
+const wcbasin = (g: Ctx, W: number, _D: number) => {
+  R(g, '#a8d0e0', 1, 0, W - 2, 1);
+  R(g, '#d8dce0', 2, 1, W - 4, 6); R(g, '#b8c8d4', 3, 2, W - 6, 4);
+  R(g, STEEL_HI, W / 2 - 1, 1, 2, 1);
 };
 const xray = (g: Ctx, W: number, D: number) => {
   R(g, '#2a2c32', 0, 1, W, D - 2);
@@ -296,7 +404,6 @@ const vanity = (g: Ctx, W: number, _D: number) => {
 };
 
 // ---- the same piece, drawn for its place -----------------------------------------------------------
-const STEEL = '#9aa2ac', STEEL_HI = '#c8d0d8', STEEL_LO = '#6a727c';
 
 /** Commercial kitchen: a six-burner range with the hood's edge, a steel double sink, a steel upright
  *  fridge, a steel prep table with a cutting board. */
@@ -336,11 +443,21 @@ const filing = (g: Ctx, W: number, D: number) => {
   for (let x = 6; x < W; x += 6) R(g, '#4a4e58', x, 0, 1, D - 2);
   for (let x = 2; x < W; x += 6) R(g, '#c8ccd4', x, D - 5, 2, 1);
 };
+/** Office chair from above: five-star base just showing, a padded seat with armrests, the back on the
+ *  far side from the desk (canonical: the back at the top, the desk below). Outlined to stand off the floor. */
 const ochair = (g: Ctx, W: number, D: number) => {
-  dot(g, 'rgba(0,0,0,0.3)', W / 2 + 1, D / 2 + 1, 4);
-  for (let a = 0; a < 5; a++) R(g, '#2a2a30', W / 2 + Math.round(Math.cos(a * 1.26) * 4), D / 2 + Math.round(Math.sin(a * 1.26) * 4), 1, 1);
-  dot(g, '#1e1e24', W / 2, D / 2 + 1, 3);
-  R(g, '#2a2a32', W / 2 - 3, 1, 6, 2);
+  dot(g, 'rgba(0,0,0,0.35)', W / 2 + 1, D / 2 + 2, 5);
+  for (let a = 0; a < 5; a++) {
+    const ex = W / 2 + Math.round(Math.cos(a * 1.2566 + 0.3) * 5), ey = D / 2 + 1 + Math.round(Math.sin(a * 1.2566 + 0.3) * 5);
+    R(g, '#121216', ex, ey, 1, 1);
+  }
+  R(g, '#15161b', 1, 3, W - 2, D - 4); // outline of seat + arms
+  R(g, '#2c2f38', 1, 4, 2, 5); R(g, '#2c2f38', W - 3, 4, 2, 5); // armrests
+  R(g, '#4a4e5c', 3, 4, W - 6, D - 6); // seat
+  R(g, '#5c6172', 3, 4, W - 6, 1);
+  R(g, '#15161b', 2, 0, W - 4, 4); // back
+  R(g, '#3a3e4a', 3, 1, W - 6, 2);
+  R(g, '#5c6172', 3, 1, W - 6, 1);
 };
 const rchair = (g: Ctx, W: number, D: number) => {
   // Upholstered dining chair: dark wood frame, burgundy seat, a curved back.
@@ -380,8 +497,22 @@ const dcounter = (g: Ctx, W: number, D: number) => {
   R(g, '#8a2a2e', 0, 0, W, D); R(g, '#e8e0d0', 0, 1, W, D - 4); R(g, '#d8d0bc', 0, 4, W, 1);
   R(g, STEEL_HI, 0, D - 3, W, 1);
 };
+/** A front desk: the staff's worktop (top, canonical), a glass screen, the public's ledge (bottom). */
 const scounter = (g: Ctx, W: number, D: number) => {
-  R(g, '#3a3e48', 0, 0, W, D); R(g, '#8a8e98', 0, D - 4, W, 3); R(g, '#a8acb6', 0, D - 4, W, 1);
+  R(g, 'rgba(0,0,0,0.35)', 0, D - 1, W, 1);
+  R(g, '#3e3a36', 0, 0, W, D - 1);
+  R(g, '#6a645c', 0, 1, W, D - 7); R(g, '#7a746a', 0, 1, W, 1);
+  R(g, '#2a3a44', 0, D - 6, W, 2); R(g, '#a8d8ec', 0, D - 6, W, 1); // glass, its top edge catching light
+  R(g, '#5a544c', 0, D - 4, W, 3); R(g, '#6e685e', 0, D - 4, W, 1);
+};
+/** The same desk with a duty officer's place: monitor facing the staff side, keyboard and mouse, phone. */
+const fdesk = (g: Ctx, W: number, D: number) => {
+  scounter(g, W, D);
+  R(g, '#1a1a1e', 4, 4, 4, 1); // monitor foot
+  R(g, '#121216', 2, 5, 8, 1); R(g, '#6ab0ff', 3, 4, 6, 1); // screen edge-on, its glow toward the officer
+  R(g, '#b8bcc4', 2, 2, 6, 1); R(g, '#8a8e98', 3, 2, 1, 1); R(g, '#8a8e98', 5, 2, 1, 1);
+  R(g, '#d8dce0', 9, 2, 1, 1);
+  R(g, '#d8c060', W - 3, D - 3, 1, 1); // bell for the public
 };
 /** Back rooms: plastic crates (food and drink), steel shelving with cartons. */
 const crates2 = (g: Ctx, W: number, D: number) => {
@@ -397,7 +528,7 @@ const shelving = (g: Ctx, W: number, D: number) => {
 export function paintVenue(g: Ctx, kind: string, x: number, y: number, w: number, h: number, side: Side): boolean {
   const F: Record<string, (g: Ctx, W: number, D: number) => void> = {
     range, ssink, cfridge, prep, odesk, filing, ochair, rchair, cooler, gondola, checkout, barcounter, dcounter, scounter, crates2, shelving,
-    wcstall, urinal, vanity, backbar, till, espresso, piecase, taps, stall, crates, rack, kiosk, board, vending, gurney, hbed, cot, medcab, pdesk, xray, judge, witness, ctable, pew,
+    wcstall, urinal, vanity, backbar, till, espresso, piecase, taps, stall, crates, rack, kiosk, board, timetable, vending, gurney, hbed, cot, medcab, pdesk, pdeskL, pdeskR, fdesk, gate, mat, printer, coffee, water, steelwc, bars, bardoor, itable, camera, wctoilet, wcbasin, xray, judge, witness, ctable, pew,
     mbench: bench('#6a5a7a', '#4a3e58'), sbench: bench('#8a8e98', '#5a5e68'), wbench: bench('#4a6a7a', '#34505e'),
   };
   if (F[kind]) { framed(g, x, y, w, h, side, (W, D) => F[kind](g, W, D)); return true; }
