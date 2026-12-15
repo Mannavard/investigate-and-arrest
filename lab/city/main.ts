@@ -1069,7 +1069,7 @@ function step(dt: number) {
   updateSky();
   moveDetective(dt);
   tickDoors(dt);
-  stepAnimals(city, animals, who(), dt);
+  stepAnimals(city, animals, who(), dt, lanes.flatMap((l) => l.cars.map((c) => { const p = carXY(l, c); return { x: p.x / T, y: p.y / T, hw: (l.horiz ? 22 : 10) / T, hh: (l.horiz ? 10 : 22) / T }; })));
   // Traffic keeps pace with the clock (small steps so the cars still brake in time).
   let left = Math.min((dt * speed) / 2, 3);
   while (left > 1e-6) { const h = Math.min(0.05, left); trafficT += h; moveCars(h); left -= h; }
