@@ -3,6 +3,7 @@
  * tree canopies — and the small moving sprites (people, dogs, cars). Everything drawn in code.
  */
 import { paintFurniture } from '../../src/render/furniture';
+import { paintVenue } from './venue';
 import { FT, GD, MH, MW, O, ROAD, T, inHRoad, inVRoad, roadX, roadY, NX, NY, type Building, type City, type RoomType } from './gen';
 
 type Ctx = CanvasRenderingContext2D;
@@ -194,7 +195,8 @@ function roof(g: Ctx, x: number, y: number, w: number, h: number, base: string, 
   }
 }
 
-export function paintRoofs(city: City): HTMLCanvasElement {
+/** `signs`: the dark sign boards along the roof edge (the flat view); the relief view hangs them on the wall. */
+export function paintRoofs(city: City, signs = true): HTMLCanvasElement {
   const [c, g] = canvas(MW * T, MH * T);
   city.outer.forEach((r, i) => roof(g, r.x * T, r.y * T, r.w * T, r.h * T, r.roof, i + 999, i % 2 === 0, 4));
   for (const b of city.buildings) {
@@ -221,7 +223,7 @@ export function paintRoofs(city: City): HTMLCanvasElement {
       disc(g, '#4a3626', tx, ty, 4);
       rect(g, '#6a5038', tx - 1, ty - 6, 2, 1);
     }
-    if (b.sign) {
+    if (b.sign && signs) {
       const tw = b.sign.text.length * 4 + 3;
       const sx = Math.round((b.door.x + 0.5) * T - tw / 2);
       const sy = b.front === 'S' ? y + b.h * T - 9 : y + 2;
@@ -256,6 +258,19 @@ const FLOORS: Record<RoomType, [string, string, Pattern]> = {
   shop: ['#3a3d46', '#30333b', 'check'],
   laundry: ['#2a3a48', '#22303c', 'check'],
   cafe: ['#3a3026', '#2e261e', 'check'],
+  // Burgundy carpet with a small figure; black-and-cream diner tiles.
+  restaurant: ['#3e1c26', '#52283a', 'carpet'],
+  diner: ['#3c3a40', '#222026', 'check'],
+  mall: ['#3a3844', '#44424e', 'check'],
+  market: ['#34302a', '#2c2822', 'plain'],
+  station: ['#34363c', '#2c2e34', 'check'],
+  reception: ['#2c3a3e', '#344448', 'check'],
+  ward: ['#2e3a40', '#283238', 'plain'],
+  precinct: ['#2a2e3a', '#323646', 'plank'],
+  cells: ['#26262a', '#2e2e32', 'plain'],
+  lobby: ['#3a3630', '#2e2a26', 'check'],
+  courtroom: ['#3a2a22', '#2e2018', 'plank'],
+  wc: ['#2e3a44', '#26323a', 'check'],
 };
 const WALL = { base: '#4a4566', top: '#6d6794', shade: '#2a2640' };
 
@@ -291,10 +306,7 @@ export function paintFloor(b: Building, fi: number): HTMLCanvasElement {
       const py = y * T;
       const ri = f.room[y * w + x];
       if (v === FT.FLOOR) floorTile(x, y, ri >= 0 ? f.rooms[ri].type : 'hall');
-      else if (v === FT.STAIRS) {
-        rect(g, '#3e3a4c', px, py, T, T);
-        for (let k = 0; k < 4; k++) { rect(g, '#5a5468', px + 1, py + k * 3, T - 2, 2); rect(g, '#2a2636', px + 1, py + k * 3 + 2, T - 2, 1); }
-      } else if (v === FT.DOOR) {
+      else if (v === FT.STAIRS) paintStairTile(g, b, x, y); else if (v === FT.DOOR) {
         const r = roomAt(x, y);
         floorTile(x, y, r?.type ?? 'hall');
         const horiz = isWall(tile(x - 1, y)) || isWall(tile(x + 1, y));
@@ -302,6 +314,8 @@ export function paintFloor(b: Building, fi: number): HTMLCanvasElement {
         const leaf = outer ? '#6a3e22' : '#7a4e2a';
         if (horiz) { rect(g, WALL.shade, px, py, 1, T); rect(g, WALL.shade, px + T - 1, py, 1, T); rect(g, leaf, px + 1, py + (outer ? 5 : 1), 2, outer ? 2 : T - 2); rect(g, leaf, px + 1, py + 5, T - 2, outer ? 2 : 0); }
         else { rect(g, WALL.shade, px, py, T, 1); rect(g, WALL.shade, px, py + T - 1, T, 1); rect(g, leaf, px + 1, py + 1, T - 2, 2); }
+      } else if (v === FT.WALL && b.stair && x === b.stair.a && b.stair.rows.includes(y) && fi === b.floors.length - 1) {
+        paintStairWell(g, b, x, y);
       } else if (v === FT.WALL || v === FT.WIN) {
         rect(g, WALL.base, px, py, T, T);
         if (!isWall(tile(x, y - 1))) rect(g, WALL.top, px, py, T, 2);
@@ -313,8 +327,82 @@ export function paintFloor(b: Building, fi: number): HTMLCanvasElement {
         }
       }
     }
-  for (const p of f.furn) paintFurniture(g, p.kind, p.x * T, p.y * T, p.w * T, p.h * T, p.side);
+  for (const p of f.furn) if (!paintVenue(g, p.look ?? p.kind, p.x * T, p.y * T, p.w * T, p.h * T, p.side)) paintFurniture(g, p.kind, p.x * T, p.y * T, p.w * T, p.h * T, p.side);
   return c;
+}
+
+/**
+ * One tile of the dog-leg stair. Treads are lit by height: flight A climbs from this floor toward the
+ * landing (lighter as it rises), flight B drops from this floor to the landing below (darker as it
+ * sinks), so the plan reads which way each goes. A rail runs between them; the landing is plain.
+ */
+const STAIR_BASE = '#5a5468';
+function paintStairTile(g: Ctx, b: Building, x: number, y: number) {
+  const px = x * T;
+  const py = y * T;
+  const s = b.stair;
+  if (!s) { rect(g, '#3e3a4c', px, py, T, T); return; }
+  if (y === s.land) {
+    rect(g, '#4a4658', px, py, T, T);
+    rect(g, '#55516a', px + 1, py + 1, T - 2, T - 2);
+    return;
+  }
+  const up = x === s.a;
+  const n = s.rows.length * 4;
+  const toLand = Math.sign(s.land - y);
+  // Distance of the row from the entry end, 0 = first row walked onto from the corridor.
+  const q = s.rows.length - 1 - s.rows.indexOf(y);
+  rect(g, '#2a2636', px, py, T, T);
+  for (let t = 0; t < 4; t++) {
+    // Tread index from the corridor end: 0 … n-1 toward the landing.
+    const kk = q * 4 + (toLand < 0 ? 3 - t : t);
+    const h = (kk + 1) / n;
+    const lift = up ? -0.08 + 0.3 * h : -0.08 - 0.4 * h;
+    const ty = py + t * 3;
+    rect(g, shade(STAIR_BASE, lift), px + 1, ty, T - 2, 2);
+    // The riser faces down the slope: a dark lip on the lower side of each tread.
+    rect(g, shade(STAIR_BASE, lift - 0.35), px + 1, toLand < 0 ? ty + 2 : ty, T - 2, 1);
+  }
+  // Rail between the flights, on A's side of the shared edge.
+  const railX = s.a < s.b ? (s.a + 1) * T - 1 : s.a * T;
+  if (up) { rect(g, '#2a2636', railX - (s.a < s.b ? 1 : -1), py, 1, T); rect(g, '#9a94b4', railX, py, 1, T); }
+}
+
+/**
+ * Top floor: no flight up, so where it would be there is the open stairwell — a dark drop with the
+ * flight from the floor below faint at the bottom, fenced by a balustrade on its open sides (the
+ * landing, the other flight, the corridor). Solid for walking, like a wall.
+ */
+function paintStairWell(g: Ctx, b: Building, x: number, y: number) {
+  const s = b.stair!;
+  const px = x * T;
+  const py = y * T;
+  rect(g, '#121019', px, py, T, T);
+  const toLand = Math.sign(s.land - y);
+  for (let t = 0; t < 4; t++) {
+    const ty = py + t * 3;
+    rect(g, shade(STAIR_BASE, -0.62), px + 2, ty, T - 4, 2);
+  }
+  // Shadow cast down into the well by its rims.
+  rect(g, 'rgba(0,0,0,0.45)', px, py, T, 2);
+  rect(g, 'rgba(0,0,0,0.45)', px, py, 2, T);
+  const RAIL = '#9a94b4';
+  const POST = '#c8c2dc';
+  // Toward the other flight.
+  const bx = s.b > s.a ? px + T - 2 : px;
+  rect(g, '#2a2636', bx + (s.b > s.a ? -1 : 2), py, 1, T);
+  rect(g, RAIL, bx, py, 2, T);
+  // Toward the landing (on the row next to it) and toward the corridor (on the last row).
+  const nearLand = Math.abs(s.land - y) === 1;
+  const nearHall = y === s.rows[s.rows.length - 1];
+  for (const [on, side] of [[nearLand, toLand], [nearHall, -toLand]] as const) {
+    if (!on) continue;
+    const ry = side < 0 ? py : py + T - 2;
+    rect(g, '#2a2636', px, side < 0 ? ry + 2 : ry - 1, T, 1);
+    rect(g, RAIL, px, ry, T, 2);
+    rect(g, POST, px, ry, 2, 2);
+    rect(g, POST, px + T - 2, ry, 2, 2);
+  }
 }
 
 // ---- overlay: what's above the people (tree canopies, awnings) ----------------------------------------
@@ -360,67 +448,308 @@ const HEADS: Record<string, { at: [number, number]; rows: string[] }> = {
   cap: { at: [3, 4], rows: ['.qq.', 'qqqq', 'qQqq', '.vv.'] },
   hat: { at: [2, 3], rows: ['.BBBB.', 'BqqqqB', 'BqQqqB', 'BqqqqB', 'BqqqqB', '.BBBB.'] },
 };
-const FEET: number[][][] = [[], [[3, 8], [4, 8], [5, 2], [6, 2]], [[5, 8], [6, 8], [3, 2], [4, 2]]];
+/** Walk cycle: frame 0 stands, frames 1–8 are one full stride (left foot forward at 3, right at 7). */
+export const WALK_FRAMES = 8;
+/** Sprite grid: the 10×10 figure with a 2 px margin so feet and swinging arms fit outside it. */
+const N = 14;
+const M = 2;
 const spriteCache = new Map<string, HTMLCanvasElement>();
+const shadowCache = new Map<HTMLCanvasElement, HTMLCanvasElement>();
 
-function sprite(p: Look, facing: 'N' | 'S' | 'E' | 'W', frame: number): HTMLCanvasElement {
+/** How the figure holds itself: standing, or sitting with the knees ahead; `hands` brings both hands in front. */
+export type Body = 'stand' | 'sit';
+/**
+ * Turned freely, as the old top-down city games did: one figure drawn facing south and rotated to any
+ * heading, cached in TURNS steps (11.25°). Heading θ: 0 is south, θ = atan2(-dx, dy).
+ */
+export const TURNS = 32;
+export const headingOf = (dx: number, dy: number) => (!dx && !dy ? 0 : Math.atan2(-dx, dy));
+export function octant(dx: number, dy: number): number { return turnStep(headingOf(dx, dy)); }
+export function turnStep(th: number): number {
+  return ((Math.round(th / ((Math.PI * 2) / TURNS)) % TURNS) + TURNS) % TURNS;
+}
+const stepAngle = (k: number) => (k * Math.PI * 2) / TURNS;
+function sprite(p: Look, facing: number, frame: number, body: Body = 'stand', hands = false): HTMLCanvasElement {
   const head = p.hat === 'hat' ? 'hat' : p.hat === 'hood' ? 'hood' : p.hat === 'cap' ? 'cap' : p.bald ? 'bald' : 'hair';
-  const key = `${p.coat}${p.hair}${p.skin}${head}${p.hatColor}${facing}${frame}`;
+  const hold = !!p.umbrella;
+  const key = `${p.coat}${p.hair}${p.skin}${head}${p.hatColor}${facing}${frame}${hold}${body}${hands}`;
   const hit = spriteCache.get(key);
   if (hit) return hit;
-  const N = 10;
   const grid: (string | null)[][] = Array.from({ length: N }, () => Array(N).fill(null));
   const col: Record<string, string> = {
     d: shade(p.coat, -0.35), c: p.coat, l: shade(p.coat, 0.16), h: p.hair, H: shade(p.hair, 0.22), s: p.skin, S: shade(p.skin, 0.15),
-    B: shade(p.hatColor, -0.25), q: p.hatColor, Q: shade(p.hatColor, 0.18), v: shade(p.hatColor, -0.35), f: '#24222c',
+    B: shade(p.hatColor, -0.25), q: p.hatColor, Q: shade(p.hatColor, 0.18), v: shade(p.hatColor, -0.35), f: '#24222c', t: '#34323e',
   };
-  for (const [x, y] of FEET[frame]) grid[y][x] = col.f;
-  BODY.forEach((row, y) => [...row].forEach((ch, x) => { if (ch !== '.') grid[y][x] = col[ch]; }));
+  const put = (x: number, y: number, c: string) => { if (x + M >= 0 && y + M >= 0 && x + M < N && y + M < N) grid[y + M][x + M] = c; };
+  // Drawn facing south (+y is forward). s: -1…1, how far the left leg is ahead.
+  const s = frame === 0 ? 0 : Math.sin(((frame - 1) * Math.PI * 2) / WALK_FRAMES);
+  const leg = Math.round(s * 3);
+  if (body === 'sit') {
+    // Thighs out in front of the coat, the knees a shade lighter, shoe tips past them.
+    for (const x0 of [3, 5]) {
+      for (const y of [8, 9]) { put(x0, y, col.t); put(x0 + 1, y, col.t); }
+      put(x0, 10, col.f); put(x0 + 1, 10, col.f);
+    }
+  } else for (const [x0, d] of [[3, leg], [5, -leg]] as const) {
+    // Trouser leg from the hips to the foot, then the shoe (only what sticks out of the coat shows).
+    const fy = 4 + d;
+    for (let y = Math.min(4, fy); y <= Math.max(5, fy + 1); y++) { put(x0, y, col.t); put(x0 + 1, y, col.t); }
+    const toe = d >= 0 ? fy + 1 : fy;
+    put(x0, toe, col.f); put(x0 + 1, toe, col.f);
+  }
+  BODY.forEach((row, y) => [...row].forEach((ch, x) => { if (ch !== '.') put(x, y, col[ch]); }));
+  // Arms hang along the coat's sides (seen from above they hide in its outline) and swing against
+  // the legs: when the left foot is ahead the left hand goes back. Only the swung part shows past the
+  // front or back of the coat: a sleeve, then the hand at its end.
+  const arm = (x: number, a: number) => {
+    if (a === 0) return;
+    const dir = Math.sign(a);
+    for (let k = 1; k <= Math.abs(a); k++) put(x, dir > 0 ? 7 + k : 3 - k, k === Math.abs(a) ? col.s : col.d);
+  };
+  const swing = Math.round(s * 2);
+  if (hands) {
+    // Forearms brought in over the lap: sleeve, then the hand.
+    put(1, 8, col.d); put(2, 9, col.s);
+    put(8, 8, col.d); put(7, 9, col.s);
+  } else arm(0, -swing);
+  if (hands) { /* both hands already placed */ } else if (hold) {
+    // Umbrella hand: forearm up and forward, the fist under the canopy just ahead of the shoulder.
+    put(9, 8, col.d);
+    put(8, 8, col.s);
+  } else arm(9, swing);
   const hd = HEADS[head];
   const isHead: boolean[][] = Array.from({ length: N }, () => Array(N).fill(false));
-  hd.rows.forEach((row, y) => [...row].forEach((ch, x) => { if (ch !== '.') { grid[y + hd.at[1]][x + hd.at[0]] = col[ch]; isHead[y + hd.at[1]][x + hd.at[0]] = true; } }));
+  hd.rows.forEach((row, y) => [...row].forEach((ch, x) => { if (ch !== '.') { grid[y + hd.at[1] + M][x + hd.at[0] + M] = col[ch]; isHead[y + hd.at[1] + M][x + hd.at[0] + M] = true; } }));
   // A dark collar round the head, so grey hair on a grey coat still reads.
   for (let y = 0; y < N; y++)
     for (let x = 0; x < N; x++)
-      if (!isHead[y][x] && grid[y][x] && grid[y][x] !== col.f && [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => isHead[y + dy]?.[x + dx])) grid[y][x] = shade(p.coat, -0.55);
+      if (!isHead[y][x] && grid[y][x] && grid[y][x] !== col.f && grid[y][x] !== col.t && grid[y][x] !== col.s && [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => isHead[y + dy]?.[x + dx])) grid[y][x] = shade(p.coat, -0.55);
   const [c, g] = canvas(N, N);
+  const mid = (N - 1) / 2;
+  // Turn about the grid's centre, eight ways: each screen pixel takes the body pixel it came from, so
+  // the four straight sides are exact turns and the diagonals the nearest pixels of a 45° one.
+  const th = stepAngle(facing);
+  const cs = Math.round(Math.cos(th) * 1e6) / 1e6;
+  const sn = Math.round(Math.sin(th) * 1e6) / 1e6;
   for (let y = 0; y < N; y++)
     for (let x = 0; x < N; x++) {
-      const v = grid[y][x];
+      const ru = x - mid;
+      const rw = y - mid;
+      const sx = Math.round(ru * cs + rw * sn + mid + 0.001);
+      const sy = Math.round(-ru * sn + rw * cs + mid);
+      const v = grid[sy]?.[sx];
       if (!v) continue;
-      // Turn about the grid's centre (4.5, 4.5): every side gets the same shape.
-      const u = x - 4.5;
-      const w = y - 4.5;
-      const [ru, rw] = facing === 'S' ? [u, w] : facing === 'N' ? [-u, -w] : facing === 'E' ? [w, -u] : [-w, u];
       g.fillStyle = v;
-      g.fillRect(ru + 4.5, rw + 4.5, 1, 1);
+      g.fillRect(x, y, 1, 1);
     }
   spriteCache.set(key, c);
   return c;
 }
 
+/** The same figure as a flat dark silhouette: its shadow moves its legs and arms with it. */
+function shadowOf(sp: HTMLCanvasElement): HTMLCanvasElement {
+  let sh = shadowCache.get(sp);
+  if (!sh) {
+    const [c, g] = canvas(N, N);
+    g.drawImage(sp, 0, 0);
+    g.globalCompositeOperation = 'source-in';
+    g.fillStyle = '#000';
+    g.fillRect(0, 0, N, N);
+    shadowCache.set(sp, (sh = c));
+  }
+  return sh;
+}
+
 /** A person from above. (dx, dy) is where he faces; `phase` swings the feet. */
-export function drawPerson(g: Ctx, px: number, py: number, p: Look, dx: number, dy: number, phase: number, moving: boolean) {
+export function drawPerson(g: Ctx, px: number, py: number, p: Look, dx: number, dy: number, phase: number, moving: boolean, heading?: number) {
   const X = Math.round(px);
   const Y = Math.round(py);
-  const facing = Math.abs(dy) >= Math.abs(dx) ? (dy < 0 ? 'N' : 'S') : dx < 0 ? 'W' : 'E';
-  g.fillStyle = 'rgba(0,0,0,0.25)';
-  g.fillRect(X - 4, Y - 2, 10, 6);
-  g.fillRect(X - 3, Y - 3, 8, 8);
-  g.drawImage(sprite(p, facing, moving ? (Math.sin(phase) > 0 ? 1 : 2) : 0), X - 5, Y - 5);
+  const facing = heading === undefined ? octant(dx, dy) : turnStep(heading);
+  // phase: 2π per full stride.
+  const frame = moving ? 1 + (((Math.floor((phase / (Math.PI * 2)) * WALK_FRAMES) % WALK_FRAMES) + WALK_FRAMES) % WALK_FRAMES) : 0;
+  const sp = sprite(p, facing, frame);
+  const prev = g.globalAlpha;
+  g.globalAlpha = prev * 0.35;
+  g.drawImage(shadowOf(sp), X - 7 + 2, Y - 7 + 2);
+  g.globalAlpha = prev;
+  g.drawImage(sp, X - 7, Y - 7);
   if (p.umbrella) {
-    disc(g, shade(p.umbrella, -0.4), X, Y, 6);
-    disc(g, p.umbrella, X, Y, 5);
-    g.fillStyle = shade(p.umbrella, 0.18);
-    g.fillRect(X - 5, Y, 11, 1);
-    g.fillRect(X, Y - 5, 1, 11);
-    rect(g, shade(p.umbrella, -0.15), X + 1, Y + 1, 3, 3);
-    rect(g, '#d8d4c8', X, Y, 1, 1);
+    // Held in the right hand: the canopy sits a little to that side and ahead, not on the head.
+    const [ou, ow] = [1.5, 1];
+    const th = stepAngle(facing);
+    const [ox, oy] = [ou * Math.cos(th) - ow * Math.sin(th), ou * Math.sin(th) + ow * Math.cos(th)];
+    const ux = Math.round(X + ox);
+    const uy = Math.round(Y + oy);
+    const um = umbrellaImg(p.umbrella);
+    const R = UMB_R;
+    g.globalAlpha = prev * 0.3;
+    g.drawImage(umbrellaShadow(p.umbrella), ux - R + 3, uy - R + 3);
+    g.globalAlpha = prev;
+    g.drawImage(um, ux - R, uy - R);
   }
 }
 
+/**
+ * Someone at something: sitting or standing still, with what they're doing in their hands — a book, a
+ * plate, a glass, a pan, a cigarette, a phone at the ear, the shower running. `t` is real seconds (for
+ * the little loops: a page turned, a glass raised, steam), `n` staggers people.
+ */
+export function drawBusy(g: Ctx, px: number, py: number, p: Look, dx: number, dy: number, act: string | undefined, body: Body, t: number, n: number, heading?: number) {
+  const facing = heading === undefined ? octant(dx, dy) : turnStep(heading);
+  const handsActs = ['read', 'pc', 'eat', 'cook', 'chores', 'wash', 'serve', 'toilet', 'tv'];
+  const hands = handsActs.includes(act ?? '');
+  const lift = (period: number, len: number) => ((t + n * 1.37) % period) < len;
+  let X = Math.round(px);
+  let Y = Math.round(py);
+  // Headphones: the head nods to the beat.
+  if (act === 'music' && Math.floor(t * 2.2 + n) % 2) { X += Math.round(-Math.sin(stepAngle(facing))); Y += Math.round(Math.cos(stepAngle(facing))); }
+  const look = act === 'bath' ? { ...p, coat: shade(p.skin, -0.08), hat: null, umbrella: null } : { ...p, umbrella: null };
+  const sp = sprite(look, facing, 0, body, hands);
+  const prev = g.globalAlpha;
+  g.globalAlpha = prev * 0.35;
+  g.drawImage(shadowOf(sp), X - 7 + 2, Y - 7 + 2);
+  g.globalAlpha = prev;
+  g.drawImage(sp, X - 7, Y - 7);
+  // Body-grid point (south-facing, +y ahead) to the screen, turned like the sprite.
+  const at = (x: number, y: number): [number, number] => {
+    const u = x + M - (N - 1) / 2;
+    const w = y + M - (N - 1) / 2;
+    const th = stepAngle(facing);
+    const [ru, rw] = [u * Math.cos(th) - w * Math.sin(th), u * Math.sin(th) + w * Math.cos(th)];
+    return [Math.round(X - 7 + (N - 1) / 2 + ru), Math.round(Y - 7 + (N - 1) / 2 + rw)];
+  };
+  const dot = (x: number, y: number, c: string, a = 1) => { const [sx, sy] = at(x, y); g.globalAlpha = prev * a; rect(g, c, sx, sy, 1, 1); g.globalAlpha = prev; };
+  const box = (x0: number, y0: number, x1: number, y1: number, c: string, a = 1) => { for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) dot(x, y, c, a); };
+  switch (act) {
+    case 'read': {
+      box(3, 9, 6, 10, '#d9d0b6');
+      dot(4, 9, '#9a8f74'); dot(4, 10, '#9a8f74');
+      if (lift(9, 0.4)) box(5, 9, 6, 10, '#f2ead4');
+      break;
+    }
+    case 'pc': {
+      // Typing: the hands take turns; the screen's light on the lap.
+      if (Math.floor(t * 7 + n) % 2) dot(2, 10, p.skin); else dot(7, 10, p.skin);
+      const f = 0.25 + 0.1 * Math.sin(t * 5 + n);
+      box(2, 11, 7, 11, '#8fc4ff', f);
+      break;
+    }
+    case 'tv': dot(7, 9, '#1c1b22'); break;
+    case 'eat': {
+      box(3, 10, 6, 11, '#e8e4da');
+      dot(4, 10, '#b5653a'); dot(5, 11, '#7a9a4a');
+      // Now and then a forkful to the mouth.
+      if (lift(4, 0.7)) { dot(7, 9, p.skin, 0); dot(6, 7, p.skin); dot(7, 8, shade(p.coat, -0.35)); }
+      break;
+    }
+    case 'drink': {
+      const up = lift(6, 1.2);
+      const [gx, gy] = up ? [6, 7] : [7, 10];
+      if (up) { dot(7, 8, shade(p.coat, -0.35)); }
+      else { dot(8, 9, shade(p.coat, -0.35)); dot(7, 9, p.skin); }
+      dot(gx, gy, '#d49a3a'); dot(gx, gy - 1 + (up ? 0 : 0), '#f3e3b0', 0.8);
+      break;
+    }
+    case 'cook': {
+      box(3, 10, 6, 12, '#2a2a30'); box(4, 11, 5, 11, '#6b5a40');
+      dot(Math.floor(t * 3 + n) % 2 ? 4 : 5, 11, '#c9b089');
+      for (let k = 0; k < 3; k++) {
+        const ph = (t * 0.6 + k / 3 + n * 0.1) % 1;
+        dot(4 + ((k * 2) % 3) - 1 + Math.round(ph * 2), 10 - Math.round(ph * 4), '#d8d8e0', 0.5 * (1 - ph));
+      }
+      break;
+    }
+    case 'chores': case 'wash': case 'serve': {
+      // A cloth going to and fro.
+      const k = Math.round(Math.sin(t * 2.4 + n) * 2);
+      dot(4 + k, 10, '#e9e6dc'); dot(5 + k, 10, '#c9c6bc');
+      break;
+    }
+    case 'toilet': {
+      box(4, 9, 5, 9, '#202028');
+      dot(4, 9, '#9fd0ff', 0.6 + 0.3 * Math.sin(t * 2 + n));
+      break;
+    }
+    case 'phone': {
+      dot(8, 5, shade(p.coat, -0.35)); dot(7, 5, p.skin); dot(7, 4, '#202028');
+      if (lift(3, 1.5)) dot(7, 4, '#9fd0ff', 0.5);
+      break;
+    }
+    case 'music': dot(2, 5, '#202028'); dot(7, 5, '#202028'); dot(3, 3, '#202028'); dot(4, 3, '#202028'); dot(5, 3, '#202028'); dot(6, 3, '#202028'); break;
+    case 'smoke': {
+      const up = lift(7, 1.5);
+      const [ex, ey] = up ? [6, 7] : [8, 9];
+      dot(up ? 7 : 8, 8, p.skin);
+      dot(ex, ey, '#ff8a3a', up ? 1 : 0.5 + 0.3 * Math.sin(t * 4 + n));
+      for (let k = 0; k < 4; k++) {
+        const ph = (t * 0.35 + k / 4 + n * 0.13) % 1;
+        dot(ex + Math.round(Math.sin(ph * 6 + k) * 1.5) - Math.round(ph * 3), ey - Math.round(ph * 6), '#c9c9d4', 0.45 * (1 - ph));
+      }
+      break;
+    }
+    case 'shop': if (lift(5, 1)) { dot(8, 8, shade(p.coat, -0.35)); dot(8, 9, p.skin); } break;
+    case 'bath': {
+      // Shower running: drops round him, a haze of steam.
+      g.globalAlpha = prev * 0.18;
+      disc(g, '#dfe8f0', X, Y, 7);
+      g.globalAlpha = prev;
+      for (let k = 0; k < 10; k++) {
+        const h1 = Math.sin(k * 12.9898 + Math.floor(t * 8) * 78.233 + n) * 43758.5453;
+        const r = h1 - Math.floor(h1);
+        const h2 = Math.sin(k * 4.1 + Math.floor(t * 8) * 9.7 + n) * 9631.3;
+        const q = h2 - Math.floor(h2);
+        rect(g, '#bfe0ff', X - 6 + Math.floor(r * 13), Y - 6 + Math.floor(q * 13), 1, 1);
+      }
+      break;
+    }
+  }
+}
+
+/** Umbrella canopy seen from above: eight panels in two shades, a scalloped rim between the rib
+ *  tips, light from the upper left, the ferrule in the middle. */
+const UMB_R = 7;
+const umbrellaCache = new Map<string, HTMLCanvasElement>();
+function umbrellaImg(color: string): HTMLCanvasElement {
+  let c = umbrellaCache.get(color);
+  if (c) return c;
+  const S = UMB_R * 2 + 1;
+  const [cv, g] = canvas(S, S);
+  for (let y = 0; y < S; y++)
+    for (let x = 0; x < S; x++) {
+      const dx = x - UMB_R;
+      const dy = y - UMB_R;
+      const r = Math.hypot(dx, dy);
+      const a = Math.atan2(dy, dx);
+      // Ribs every 45°; the rim reaches out at the rib tips and dips between them.
+      const rim = UMB_R + 0.4 - 0.9 * (1 - Math.abs(Math.cos(a * 4)));
+      if (r > rim) continue;
+      const panel = Math.floor((a + Math.PI * 2) / (Math.PI / 4)) % 2;
+      // Dome: lit toward the upper left, darker toward the rim.
+      const lightK = (-(dx + dy) / (UMB_R * 2)) * 0.25 - (r / UMB_R) * 0.18 + (panel ? 0.06 : -0.06);
+      g.fillStyle = r > rim - 1 ? shade(color, -0.35) : shade(color, lightK);
+      g.fillRect(x, y, 1, 1);
+    }
+  g.fillStyle = '#cfcab8';
+  g.fillRect(UMB_R, UMB_R, 1, 1);
+  umbrellaCache.set(color, cv);
+  return cv;
+}
+const umbrellaShadowCache = new Map<string, HTMLCanvasElement>();
+function umbrellaShadow(color: string): HTMLCanvasElement {
+  let c = umbrellaShadowCache.get(color);
+  if (c) return c;
+  const src = umbrellaImg(color);
+  const [cv, g] = canvas(src.width, src.height);
+  g.drawImage(src, 0, 0);
+  g.globalCompositeOperation = 'source-in';
+  g.fillStyle = '#000';
+  g.fillRect(0, 0, cv.width, cv.height);
+  umbrellaShadowCache.set(color, cv);
+  return cv;
+}
+
 /** Asleep in bed: head on the pillow by the wall (`side`), the blanket over the rest. */
-export function drawLying(g: Ctx, px: number, py: number, p: Look, side: 'N' | 'S' | 'W' | 'E') {
+export function drawLying(g: Ctx, px: number, py: number, p: Look, side: 'N' | 'S' | 'W' | 'E', t = 0, n = 0) {
   const X = Math.round(px);
   const Y = Math.round(py);
   const [ux, uy] = side === 'N' ? [0, -1] : side === 'S' ? [0, 1] : side === 'W' ? [-1, 0] : [1, 0];
@@ -429,6 +758,8 @@ export function drawLying(g: Ctx, px: number, py: number, p: Look, side: 'N' | '
   const vert = uy !== 0;
   rect(g, '#4a4a66', vert ? cx - 4 : cx - 5, vert ? cy - 5 : cy - 4, vert ? 9 : 11, vert ? 11 : 9);
   rect(g, '#5e5e80', vert ? cx - 3 : cx - 4, vert ? cy - 4 : cy - 3, vert ? 7 : 9, vert ? 9 : 7);
+  // Breathing: the blanket's ridge over the chest rises and falls.
+  if (Math.sin(t * 1.6 + n) > 0) rect(g, '#6c6c90', vert ? cx - 2 : cx + uy * 0 - ux * 1 - 1, vert ? cy - uy * 1 - 1 : cy - 2, vert ? 5 : 2, vert ? 2 : 5);
   const hx = X + ux * 6;
   const hy = Y + uy * 6;
   rect(g, p.bald ? p.skin : p.hair, hx - 2, hy - 2, 5, 5);

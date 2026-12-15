@@ -1,6 +1,6 @@
 /**
  * Lab (dev only): walk a generated night district. /lab/city.html?seed=7
- * WASD — walk, Shift — faster, E/Q — up/down the stairs, F — torch, C — camera cones,
+ * WASD — walk (stairs too), Shift — faster, F — torch, C — camera cones,
  * R — floor plans of every building, 1/2/3 — clock speed, wheel — zoom, click a person — his card.
  */
 import '@fontsource/ibm-plex-mono/400.css';
@@ -10,7 +10,8 @@ import {
   ACT_TEXT, FT, GD, MH, MW, NX, NY, ROAD, T, T0, blocksSight, generateCity, inMap, realize, roadX, roadY, whereAt,
   type Building, type Cam, type Person, type Place,
 } from './gen';
-import { canvas, corners, drawCar, drawDog, drawLying, drawPerson, paintFloor, paintGround, paintOverlay, paintRoofs, shade, signAt, type Look } from './paint';
+import { canvas, corners, drawBusy, headingOf, drawCar, drawDog, drawLying, drawPerson, paintFloor, paintGround, paintOverlay, paintRoofs, shade, signAt, type Look } from './paint';
+import { drawSlab, facadeSig, paintFacade, specFor, type Env, type Face, type Facade, type Lit, type Shape, type Slab, type Spot } from './relief';
 
 const q = new URLSearchParams(location.search);
 const seed = Number(q.get('seed') ?? 7);
@@ -36,10 +37,16 @@ let speed = 2;
 let zoom = Number(q.get('zoom') ?? 3);
 let showCams = true;
 let xray = false;
+/**
+ * V: flat roofs (as before) or boxes with walls, GTA-style. ?relief=0 starts flat.
+ * ?lean: how far a roof slides at the screen's edge, in its own heights (1 = as far as it is tall).
+ */
+let relief = q.get('relief') !== '0';
+const LEAN = Number(q.get('lean') ?? 1.4);
 const bar0 = city.buildings.find((b) => b.kind === 'bar')!;
 const det = {
   x: bar0.door.x + 0.5 + 2, y: bar0.front === 'S' ? bar0.door.y + 2.5 : bar0.door.y - 1.5,
-  b: -1, f: 0, dx: 0, dy: 1, phase: 0, moving: false, torch: false,
+  b: -1, f: 0, half: false, dx: 0, dy: 1, phase: 0, moving: false, torch: false,
 };
 const DET_LOOK: Look = { coat: '#7a6648', hair: '#2a1c14', skin: '#e3b08c', hat: 'hat', hatColor: '#3a2e26', umbrella: null };
 let camX = det.x * T;
@@ -80,10 +87,10 @@ resize();
 
 addEventListener('keydown', (e) => {
   keys.add(e.code);
-  if (e.code === 'KeyE' || e.code === 'KeyQ') stairs(e.code === 'KeyE' ? 1 : -1);
   if (e.code === 'KeyF') det.torch = !det.torch;
   if (e.code === 'KeyC') showCams = !showCams;
   if (e.code === 'KeyR') xray = !xray;
+  if (e.code === 'KeyV') relief = !relief;
   if (e.code === 'Digit1') speed = 2;
   if (e.code === 'Digit2') speed = 30;
   if (e.code === 'Digit3') speed = 120;
@@ -129,17 +136,49 @@ function canStand(x: number, y: number) {
     && walkTile(Math.floor(x - r), Math.floor(y + r)) && walkTile(Math.floor(x + r), Math.floor(y + r));
 }
 
-function stairs(d: number) {
-  if (det.b < 0) return;
+/**
+ * Where on the dog-leg stair a spot is: flight A (up from the floor shown), flight B (up to it from the
+ * landing below), the landing, or off the stair.
+ */
+function stairZone(x: number, y: number): 'A' | 'B' | 'L' | null {
+  if (det.b < 0) return null;
   const b = city.buildings[det.b];
-  const lx = Math.floor(det.x) - b.x;
-  const ly = Math.floor(det.y) - b.y;
-  const near = b.stairs.some((s) => Math.abs(s.x - lx) <= 1 && Math.abs(s.y - ly) <= 1);
-  const nf = det.f + d;
-  if (!near || nf < 0 || nf >= b.floors.length) return;
-  const s = b.stairs[0];
-  det.f = nf;
-  if (!canStand(det.x, det.y)) { det.x = b.x + s.x + 0.5; det.y = b.y + s.y + 0.5; }
+  const s = b.stair;
+  if (!s) return null;
+  const lx = Math.floor(x) - b.x;
+  const ly = Math.floor(y) - b.y;
+  if (lx !== s.a && lx !== s.b) return null;
+  if (ly === s.land) return 'L';
+  if (s.rows.includes(ly)) return lx === s.a ? 'A' : 'B';
+  return null;
+}
+
+/**
+ * One step to (nx, ny). The stairs are walked, not keyed: up flight A to the landing and the next
+ * floor is drawn (he is now on the half-landing below it); along the landing and down flight B into
+ * its corridor. Back down: up B to the landing (same floor drawn), across to A, and the floor below.
+ * `det.half` says he is on the landing below the floor shown.
+ */
+function tryStep(nx: number, ny: number): boolean {
+  const z0 = stairZone(det.x, det.y);
+  const z1 = stairZone(nx, ny);
+  if (z0 !== z1) {
+    // The rail between the two flights.
+    if ((z0 === 'A' && z1 === 'B') || (z0 === 'B' && z1 === 'A')) return false;
+    const was = { f: det.f, half: det.half };
+    if (z1 === 'L' && z0 === null) return false;
+    if (z1 === 'L' && z0 === 'A' && !det.half) {
+      if (det.f + 1 >= city.buildings[det.b].floors.length) return false;
+      det.f++;
+      det.half = true;
+    } else if (z1 === 'L' && z0 === 'B' && !det.half) det.half = true;
+    else if (z0 === 'L' && z1 === 'A' && det.half) { det.f--; det.half = false; }
+    else if (z0 === 'B' && z1 === null && det.half) det.half = false;
+    if (!canStand(nx, ny)) { det.f = was.f; det.half = was.half; return false; }
+  } else if (!canStand(nx, ny)) return false;
+  det.x = nx;
+  det.y = ny;
+  return true;
 }
 
 function moveDetective(dt: number) {
@@ -157,14 +196,20 @@ function moveDetective(dt: number) {
   vy = (vy / n) * v;
   det.dx = vx;
   det.dy = vy;
-  det.phase += dt * 14;
-  if (canStand(det.x + vx, det.y)) det.x += vx;
-  if (canStand(det.x, det.y + vy)) det.y += vy;
+  const x0 = det.x;
+  const y0 = det.y;
+  tryStep(det.x + vx, det.y);
+  tryStep(det.x, det.y + vy);
+  // Feet follow the ground actually covered: a stride is ~0.7 tile, so running steps faster,
+  // and pressing against a wall doesn't walk on the spot.
+  const moved = Math.hypot(det.x - x0, det.y - y0);
+  det.moving = moved > 1e-4;
+  det.phase += moved * 4.5;
   const tx = Math.floor(det.x);
   const ty = Math.floor(det.y);
   const bi = city.bidx[ty * MW + tx];
-  if (bi < 0) { det.b = -1; det.f = 0; }
-  else if (bi !== det.b) { det.b = bi; det.f = 0; }
+  if (bi < 0) { det.b = -1; det.f = 0; det.half = false; }
+  else if (bi !== det.b) { det.b = bi; det.f = 0; det.half = false; }
 }
 
 // ---- traffic --------------------------------------------------------------------------------------
@@ -263,8 +308,10 @@ function gather(): Drawn[] {
       if (pl.act === 'tv') { if (!litRooms.has(key)) litRooms.set(key, 'tv'); } else litRooms.set(key, 'warm');
     }
     if ((det.b === pl.b && det.f === pl.f) || (xray && pl.f === 0 && det.b !== pl.b)) {
-      const sway = pl.pose ? 0 : Math.sin(gameT / 40 + p.id) * 0.15;
-      out.push({ p, x: b.x + w.x + sway, y: b.y + w.y, dx: 0, dy: 1, moving: false, place: pl, inside: true });
+      const sway = pl.pose || pl.act ? 0 : Math.sin(gameT / 40 + p.id) * 0.15;
+      // `side` is where their back is: they face the other way (the table, the counter, the TV).
+      const [fx, fy] = pl.side === 'N' ? [0, 1] : pl.side === 'S' ? [0, -1] : pl.side === 'W' ? [1, 0] : pl.side === 'E' ? [-1, 0] : [0, 1];
+      out.push({ p, x: b.x + w.x + sway, y: b.y + w.y, dx: fx, dy: fy, moving: false, place: pl, inside: true });
     }
   }
   return out;
@@ -278,6 +325,38 @@ const roomLit = (b: Building, f: number, ri: number): false | 'warm' | 'tv' => {
   return litRooms.get(`${b.id}:${f}:${ri}`) ?? false;
 };
 const tvFlick = (n: number) => 0.55 + 0.45 * Math.abs(Math.sin(realT * 3.1 + n) * Math.sin(realT * 1.7 + n * 2));
+
+// ---- relief: buildings as boxes -------------------------------------------------------------------
+
+const slabs: Slab[] = [
+  ...city.outer.map((r, i) => ({ id: 1000 + i, x: r.x * T, y: r.y * T, w: r.w * T, h: r.h * T, floors: 3 + ((i * 5 + r.x) % 5), roof: r.roof, b: null })),
+  ...city.buildings.map((b) => ({ id: b.id, x: b.x * T, y: b.y * T, w: b.w * T, h: b.h * T, floors: b.floors.length, roof: b.roof, b })),
+];
+let roofsRelief: HTMLCanvasElement | null = null;
+const env: Env = {
+  open: (b) => openNow(b),
+  lit: (b, face) => (f, i): Lit => {
+    // The room just inside that wall tile.
+    const [ix, iy] = face === 'N' ? [i, 1] : face === 'S' ? [i, b.h - 2] : face === 'W' ? [1, i] : [b.w - 2, i];
+    const ri = b.floors[f].room[iy * b.w + ix];
+    return ri >= 0 ? roomLit(b, f, ri) : false;
+  },
+};
+const facades = new Map<string, { f: Facade; t: number }>();
+/** A facade, painted again only when its lit windows change (checked twice a second). */
+function facadeOf(sl: Slab, face: Face): Facade {
+  const key = `${sl.id}:${face}`;
+  const hit = facades.get(key);
+  if (hit && (!sl.b || realT - hit.t < 0.5)) return hit.f;
+  const spec = specFor(sl, face, env);
+  if (hit) { hit.t = realT; if (facadeSig(spec) === hit.f.sig) return hit.f; }
+  const f = paintFacade(spec);
+  facades.set(key, { f, t: realT });
+  return f;
+}
+let spots: Spot[] = [];
+let shapes: Shape[] = [];
+const NIGHT = '#2e3256';
 
 interface Seen { cam: Cam; set: Set<number> }
 const seen: Seen[] = city.cams.map((cam) => ({ cam, set: new Set() }));
@@ -445,10 +524,22 @@ screen.addEventListener('mousemove', (e) => { mouse.x = vx + e.clientX / zoom; m
 function lighting(interiors: { b: Building; f: number }[]) {
   L.setTransform(1, 0, 0, 1, 0, 0);
   L.globalCompositeOperation = 'source-over';
-  L.fillStyle = '#2e3256';
+  L.fillStyle = NIGHT;
   L.fillRect(0, 0, light.width, light.height);
-  L.globalCompositeOperation = 'lighter';
   L.setTransform(LS, 0, 0, LS, -vx * LS, -vy * LS);
+  // Relief: walls catch the glow of the sky (more near the top), far to near, roofs back to plain night.
+  for (const s of shapes) {
+    if (s.k === 'roof') { L.fillStyle = NIGHT; L.fillRect(s.x + vx, s.y + vy, s.w, s.h); continue; }
+    const gr = L.createLinearGradient(s.bx + vx, s.by + vy, s.tx + vx, s.ty + vy);
+    gr.addColorStop(0, '#3c4070');
+    gr.addColorStop(1, '#7a7cb0');
+    L.fillStyle = gr;
+    L.beginPath();
+    for (let i = 0; i < 8; i += 2) (i ? L.lineTo(s.p[i] + vx, s.p[i + 1] + vy) : L.moveTo(s.p[i] + vx, s.p[i + 1] + vy));
+    L.closePath();
+    L.fill();
+  }
+  L.globalCompositeOperation = 'lighter';
   for (const l of city.lamps) {
     if (l.mode === 'dead' || !inView(l.x - 80, l.y - 80, 160, 160)) continue;
     const a = l.mode === 'flicker' ? flick(l.x + l.y) : 1;
@@ -470,6 +561,8 @@ function lighting(interiors: { b: Building; f: number }[]) {
     const tv = lit === 'tv' ? tvFlick(b.id + w.ri) : 1;
     glow(L, cx, cy, shop ? 30 : w.f === 0 ? 20 : 14, lit === 'tv' ? '130,160,255' : shop && b.kind === 'shop' ? '200,230,255' : '255,205,140', (shop ? 0.5 : w.f === 0 ? 0.42 : 0.25) * tv);
   }
+  // Lit windows on the walls (relief view), where the wall puts them on screen.
+  for (const s of spots) glow(L, s.x + vx, s.y + vy, s.r, s.rgb, s.a);
   for (const { b, f } of interiors) {
     b.floors[f].rooms.forEach((r, ri) => {
       const lit = roomLit(b, f, ri);
@@ -540,9 +633,10 @@ function emissive() {
     if (b.sign && roofed && open) {
       const s = signAt(b);
       const dead = b.kind === 'laundry' ? (i: number) => i === 3 && !((realT % 11) < 0.5 && Math.sin(realT * 40) > 0) : undefined;
-      pixelText(S, b.sign.text, s.x - vx, s.y - vy, b.sign.color, dead);
+      // In relief the sign hangs on the wall (painted with the facade); only its reflection stays here.
+      if (!relief) pixelText(S, b.sign.text, s.x - vx, s.y - vy, b.sign.color, dead);
       S.globalCompositeOperation = 'lighter';
-      glow(S, s.x - vx + b.sign.text.length * 2, s.y - vy + 2, 22, hexRgb(b.sign.color), 0.3);
+      if (!relief) glow(S, s.x - vx + b.sign.text.length * 2, s.y - vy + 2, 22, hexRgb(b.sign.color), 0.3);
       // Its reflection on the wet pavement below.
       const ry = b.front === 'S' ? (b.y + b.h) * T + 2 : b.y * T - 26;
       for (let k = 0; k < 6; k++) {
@@ -556,7 +650,7 @@ function emissive() {
   // Lit windows seen from above: a warm sliver on the roof's edge.
   for (const w of windows) {
     const b = w.b;
-    if (det.b === b.id || xray) continue;
+    if (det.b === b.id || xray || relief) continue;
     if (!inView((b.x + w.x) * T, (b.y + w.y) * T, T, T) || !roomLit(b, w.f, w.ri)) continue;
     const px = (b.x + w.x) * T - vx;
     const py = (b.y + w.y) * T - vy;
@@ -683,7 +777,8 @@ function hud() {
   const fl = b.floors[det.f];
   const ri = fl.room[(Math.floor(det.y) - b.y) * b.w + (Math.floor(det.x) - b.x)];
   const unit = ri >= 0 && fl.rooms[ri].unit >= 0 ? city.units[fl.rooms[ri].unit] : null;
-  whereEl.textContent = `${b.name}${unit?.label ? `, ${unit.label}` : ''} · ${det.f + 1} эт. из ${b.floors.length}`;
+  const level = det.half ? `лестница, ${det.f}–${det.f + 1} эт.` : `${det.f + 1} эт. из ${b.floors.length}`;
+  whereEl.textContent = `${b.name}${unit?.label ? `, ${unit.label}` : ''} · ${level}`;
 }
 
 let last = performance.now();
@@ -717,7 +812,6 @@ function step(dt: number) {
       const { x, y } = carXY(lane, car);
       if (inView(x - 30, y - 30, 60, 60)) drawCar(S, x - vx, y - vy, lane.horiz, lane.dir, car.color);
     }
-  S.drawImage(roofs, vx, vy, sw, sh, 0, 0, sw, sh);
   const interiors: { b: Building; f: number }[] = [];
   for (const b of city.buildings) {
     const mine = det.b === b.id;
@@ -725,11 +819,67 @@ function step(dt: number) {
     if (!inView(b.x * T, b.y * T, b.w * T, b.h * T)) continue;
     interiors.push({ b, f: mine ? det.f : 0 });
   }
-  for (const { b, f } of interiors) {
-    if (f > 0) { S.fillStyle = 'rgba(8,8,14,0.55)'; S.fillRect(b.x * T - vx - 6, b.y * T - vy - 6, b.w * T + 12, b.h * T + 12); }
-    S.drawImage(floorImg(b, f), b.x * T - vx, b.y * T - vy);
+  const drawInteriors = () => {
+    for (const { b, f } of interiors) {
+      if (f > 0) { S.fillStyle = 'rgba(8,8,14,0.55)'; S.fillRect(b.x * T - vx - 6, b.y * T - vy - 6, b.w * T + 12, b.h * T + 12); }
+      S.drawImage(floorImg(b, f), b.x * T - vx, b.y * T - vy);
+    }
+  };
+  const drawDet = () => drawPerson(S, det.x * T - vx, det.y * T - vy, DET_LOOK, det.dx, det.dy, det.phase, det.moving);
+  spots = [];
+  shapes = [];
+  if (relief) {
+    // Street level first (people, trees), then the boxes over it, far ones first; the building
+    // he is in (or every one, with the plans open) stays a flat plan.
+    drawFolk(false);
+    if (det.b < 0) drawDet();
+    S.drawImage(overlay, vx, vy, sw, sh, 0, 0, sw, sh);
+    roofsRelief ??= paintRoofs(city, false);
+    const v = { cx: sw / 2, cy: sh / 2, vx, vy, sw, sh, k: LEAN / (Math.max(sw, sh) / 2) };
+    const wx = vx + v.cx;
+    const wy = vy + v.cy;
+    const dist = (s: Slab) => Math.hypot(s.x + s.w / 2 - wx, s.y + s.h / 2 - wy);
+    const boxes = slabs.filter((s) => !s.b || (det.b !== s.b.id && !xray)).sort((a, b) => dist(b) - dist(a));
+    for (const s of boxes) drawSlab(S, s, v, (face) => facadeOf(s, face), roofsRelief, spots, shapes);
+    drawInteriors();
+    drawFolk(true);
+    if (det.b >= 0) drawDet();
+  } else {
+    S.drawImage(roofs, vx, vy, sw, sh, 0, 0, sw, sh);
+    drawInteriors();
+    drawFolk(false);
+    drawFolk(true);
+    drawDet();
+    S.drawImage(overlay, vx, vy, sw, sh, 0, 0, sw, sh);
   }
+  lighting(interiors);
+  emissive();
+  rain(dt);
+
+  sg.imageSmoothingEnabled = false;
+  sg.drawImage(scene, 0, 0, sw, sh, 0, 0, sw * zoom, sh * zoom);
+  hud();
+}
+
+/** Each figure's heading eases round to where it is going instead of snapping (rad/s). */
+const headings = new Map<number, number>();
+let lastTurnT = 0;
+const TURN_RATE = 9;
+function turnTo(id: number, target: number, dt: number): number {
+  const cur = headings.get(id);
+  if (cur === undefined) { headings.set(id, target); return target; }
+  let d = target - cur;
+  d = Math.atan2(Math.sin(d), Math.cos(d));
+  const step = Math.sign(d) * Math.min(Math.abs(d), TURN_RATE * dt);
+  const h = cur + step;
+  headings.set(id, h);
+  return h;
+}
+function drawFolk(inside: boolean) {
+  const dtTurn = Math.min(0.1, Math.max(0, realT - lastTurnT));
+  if (!inside) lastTurnT = realT;
   for (const d of drawn) {
+    if (d.inside !== inside) continue;
     const p = d.p!;
     const px = d.x * T - vx;
     const py = d.y * T - vy;
@@ -739,18 +889,12 @@ function step(dt: number) {
       const n = Math.hypot(d.dx, d.dy) || 1;
       drawDog(S, px - (d.dx / n) * 10 + 5, py - (d.dy / n) * 10 + 4, d.dx, d.dy, ph);
     }
-    if (d.place?.k === 'in' && d.place.pose === 'lie') drawLying(S, px, py, p, d.place.side ?? 'N');
-    else drawPerson(S, px, py, d.inside ? { ...p, umbrella: null } : p, d.dx, d.dy, ph, d.moving);
+    const pl = d.place;
+    const hd = turnTo(p.id, headingOf(d.dx, d.dy), dtTurn || 1 / 60);
+    if (pl && pl.pose === 'lie') drawLying(S, px, py, p, pl.k === 'in' ? pl.side ?? 'N' : 'N', realT, p.id);
+    else if (!d.moving && pl && (pl.pose || pl.act)) drawBusy(S, px, py, p, d.dx, d.dy, pl.act, pl.pose === 'sit' ? 'sit' : 'stand', realT, p.id, hd);
+    else drawPerson(S, px, py, d.inside ? { ...p, umbrella: null } : p, d.dx, d.dy, ph, d.moving, hd);
   }
-  drawPerson(S, det.x * T - vx, det.y * T - vy, DET_LOOK, det.dx, det.dy, det.phase, det.moving);
-  S.drawImage(overlay, vx, vy, sw, sh, 0, 0, sw, sh);
-  lighting(interiors);
-  emissive();
-  rain(dt);
-
-  sg.imageSmoothingEnabled = false;
-  sg.drawImage(scene, 0, 0, sw, sh, 0, 0, sw * zoom, sh * zoom);
-  hud();
 }
 requestAnimationFrame(frame);
 
