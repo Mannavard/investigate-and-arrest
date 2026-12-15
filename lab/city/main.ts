@@ -1,7 +1,8 @@
 /**
  * Lab (dev only): walk a generated night district. /lab/city.html?seed=7
  * WASD — walk (stairs too), Shift — faster, F — torch, C — camera cones,
- * R — floor plans of every building, 1/2/3 — clock speed, wheel — zoom, click a person — his card.
+ * R — floor plans of every building, 1/2/3 — clock speed, wheel — zoom, click a person — his card,
+ * E — pet the stray cat or dog beside you, Q — feed it.
  */
 import '@fontsource/ibm-plex-mono/400.css';
 import { faceCanvas } from '../../src/render/faceGen';
@@ -11,6 +12,7 @@ import {
   type Building, type Cam, type Person, type Place,
 } from './gen';
 import { canvas, corners, drawBusy, headingOf, drawCar, drawDog, drawLying, drawPerson, paintFloor, paintGround, paintOverlay, paintRoofs, shade, signAt, type Look } from './paint';
+import { drawAnimals, feed, nearest, pet, spawnAnimals, stepAnimals } from './animals';
 import { drawSlab, facadeSig, paintFacade, specFor, type Env, type Face, type Facade, type Lit, type Shape, type Slab, type Spot } from './relief';
 
 const q = new URLSearchParams(location.search);
@@ -49,6 +51,8 @@ const det = {
   b: -1, f: 0, half: false, dx: 0, dy: 1, phase: 0, moving: false, torch: false,
 };
 const DET_LOOK: Look = { coat: '#7a6648', hair: '#2a1c14', skin: '#e3b08c', hat: 'hat', hatColor: '#3a2e26', umbrella: null };
+const animals = spawnAnimals(city, seed, det);
+const who = () => ({ x: det.x, y: det.y, outside: det.b < 0, running: det.moving && (keys.has('ShiftLeft') || keys.has('ShiftRight')) });
 let camX = det.x * T;
 let camY = det.y * T;
 const keys = new Set<string>();
@@ -95,6 +99,8 @@ addEventListener('keydown', (e) => {
   if (e.code === 'Digit2') speed = 30;
   if (e.code === 'Digit3') speed = 120;
   if (e.code === 'Escape') cardEl.hidden = true;
+  if (e.code === 'KeyE' && !e.repeat) { const a = nearest(animals, who()); if (a) pet(a); }
+  if (e.code === 'KeyQ' && !e.repeat) { const a = nearest(animals, who()); if (a) feed(a); }
 });
 addEventListener('keyup', (e) => keys.delete(e.code));
 addEventListener('blur', () => keys.clear());
@@ -793,6 +799,7 @@ function step(dt: number) {
   realT += dt;
   gameT += dt * speed;
   moveDetective(dt);
+  stepAnimals(city, animals, who(), dt);
   // Traffic keeps pace with the clock (small steps so the cars still brake in time).
   let left = Math.min((dt * speed) / 2, 3);
   while (left > 1e-6) { const h = Math.min(0.05, left); trafficT += h; moveCars(h); left -= h; }
@@ -832,6 +839,7 @@ function step(dt: number) {
     // Street level first (people, trees), then the boxes over it, far ones first; the building
     // he is in (or every one, with the plans open) stays a flat plan.
     drawFolk(false);
+    drawAnimals(S, animals, vx, vy, sw, sh, realT, nearest(animals, who()));
     if (det.b < 0) drawDet();
     S.drawImage(overlay, vx, vy, sw, sh, 0, 0, sw, sh);
     roofsRelief ??= paintRoofs(city, false);
@@ -848,6 +856,7 @@ function step(dt: number) {
     S.drawImage(roofs, vx, vy, sw, sh, 0, 0, sw, sh);
     drawInteriors();
     drawFolk(false);
+    drawAnimals(S, animals, vx, vy, sw, sh, realT, nearest(animals, who()));
     drawFolk(true);
     drawDet();
     S.drawImage(overlay, vx, vy, sw, sh, 0, 0, sw, sh);
@@ -904,4 +913,4 @@ Object.defineProperty(window, 'gameT', { get: () => gameT });
 Object.defineProperty(window, 'drawnNow', { get: () => drawn });
 /** Runs n frames by hand (a hidden tab gets no animation frames). */
 Object.assign(window, { tick: (n = 1, dt = 1 / 30) => { for (let i = 0; i < n; i++) step(dt); } });
-Object.assign(window, { openCard });
+Object.assign(window, { openCard, animals });
