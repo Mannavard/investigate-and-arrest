@@ -109,6 +109,15 @@ export function paintGround(city: City): HTMLCanvasElement {
       rect(g, '#34353d', x * T, (y0 + 6) * T - 1, T, 1);
     }
   }
+  // Stop bars: a white line across each lane where the cars wait for the light, short of the crosswalk.
+  for (let i = 0; i <= NX; i++)
+    for (let j = 0; j <= NY; j++) {
+      const ax = roadX(i), ay = roadY(j);
+      rect(g, '#b8b8b4', (ax + 2) * T, (ay - 3) * T - 3, 2 * T, 2);           // southbound
+      rect(g, '#b8b8b4', (ax + 4) * T, (ay + ROAD + 3) * T + 1, 2 * T, 2);    // northbound
+      rect(g, '#b8b8b4', (ax - 3) * T - 3, (ay + 4) * T, 2, 2 * T);           // eastbound
+      rect(g, '#b8b8b4', (ax + ROAD + 3) * T + 1, (ay + 2) * T, 2, 2 * T);    // westbound
+    }
   // Parking lots: stall lines.
   for (let y = 0; y < MH; y++)
     for (let x = 0; x < MW; x++)
@@ -244,7 +253,7 @@ export function signAt(b: Building): { x: number; y: number } {
 
 // ---- interiors ------------------------------------------------------------------------------------
 
-type Pattern = 'plank' | 'check' | 'carpet' | 'plain';
+type Pattern = 'plank' | 'check' | 'carpet' | 'plain' | 'vinyl' | 'smalltile';
 const FLOORS: Record<RoomType, [string, string, Pattern]> = {
   living: ['#3a2a26', '#2c1f1e', 'plank'],
   hall: ['#2f2a2c', '#252024', 'plank'],
@@ -266,11 +275,12 @@ const FLOORS: Record<RoomType, [string, string, Pattern]> = {
   station: ['#34363c', '#2c2e34', 'check'],
   reception: ['#2c3a3e', '#344448', 'check'],
   ward: ['#2e3a40', '#283238', 'plain'],
-  precinct: ['#2a2e3a', '#323646', 'plank'],
-  cells: ['#26262a', '#2e2e32', 'plain'],
+  precinct: ['#353946', '#2c303a', 'vinyl'],
+  cells: ['#2e2e32', '#38383c', 'plain'],
+  interview: ['#30323a', '#282a31', 'vinyl'],
   lobby: ['#3a3630', '#2e2a26', 'check'],
   courtroom: ['#3a2a22', '#2e2018', 'plank'],
-  wc: ['#2e3a44', '#26323a', 'check'],
+  wc: ['#3a4650', '#2e3a44', 'smalltile'],
 };
 const WALL = { base: '#4a4566', top: '#6d6794', shade: '#2a2640' };
 
@@ -287,14 +297,29 @@ export function paintFloor(b: Building, fi: number): HTMLCanvasElement {
     }
     return null;
   };
+  // Public buildings: the corridors are stone-tiled like the rest, not a home's boards.
+  const publicHall = b.kind !== 'flat' && b.kind !== 'office' && !!b.floors[0].rooms.find((r) => r.type === 'precinct' || r.type === 'reception' || r.type === 'lobby' || r.type === 'courtroom' || r.type === 'station');
   const floorTile = (x: number, y: number, type: RoomType) => {
-    const [base, accent, pattern] = FLOORS[type];
+    const [base, accent, pattern] = type === 'hall' && publicHall ? FLOORS.precinct : FLOORS[type];
     const px = x * T;
     const py = y * T;
     rect(g, base, px, py, T, T);
     g.fillStyle = accent;
     const hh = hash(x, y, b.id);
-    if (pattern === 'plank') { rect(g, accent, px, py + 3, T, 1); rect(g, accent, px, py + 9, T, 1); rect(g, accent, px + (hh % T), py, 1, 3); rect(g, accent, px + ((hh >>> 4) % T), py + 4, 1, 5); }
+    if (pattern === 'plank') {
+      // Boards 4 px wide running along the room; a butt joint now and then, never in a brick bond.
+      for (let k = 0; k < 3; k++) {
+        rect(g, accent, px, py + k * 4 + 3, T, 1);
+        if (((hh >>> (k * 5)) & 7) === 0) rect(g, accent, px + ((hh >>> (k * 3 + 2)) % T), py + k * 4, 1, 3);
+      }
+    }
+    else if (pattern === 'vinyl') {
+      // Big vinyl tiles: two tiles of ours to one of theirs, faint joints, a scuff here and there.
+      if (x % 2 === 0) rect(g, accent, px, py, 1, T);
+      if (y % 2 === 0) rect(g, accent, px, py, T, 1);
+      if ((hh & 15) === 0) rect(g, accent, px + 3 + (hh >>> 4) % 6, py + 4 + (hh >>> 8) % 5, 2, 1);
+    }
+    else if (pattern === 'smalltile') { for (let k = 0; k < T; k += 4) { rect(g, accent, px + k, py, 1, T); rect(g, accent, px, py + k, T, 1); } }
     else if (pattern === 'check') { if ((x + y) % 2) rect(g, accent, px, py, T, T); rect(g, 'rgba(0,0,0,.25)', px, py, T, 1); rect(g, 'rgba(0,0,0,.25)', px, py, 1, T); }
     else if (pattern === 'carpet') { rect(g, accent, px + 2, py + 2, 2, 2); rect(g, accent, px + 8, py + 8, 2, 2); }
     else rect(g, accent, px + (hh % 10), py + ((hh >>> 5) % 10), 2, 1);
@@ -311,8 +336,14 @@ export function paintFloor(b: Building, fi: number): HTMLCanvasElement {
         floorTile(x, y, r?.type ?? 'hall');
         const horiz = isWall(tile(x - 1, y)) || isWall(tile(x + 1, y));
         // Jambs only: the leaf is drawn live (open, shut, broken) — see doors in main.ts.
-        if (horiz) { rect(g, WALL.shade, px, py, 1, T); rect(g, WALL.shade, px + T - 1, py, 1, T); }
-        else { rect(g, WALL.shade, px, py, T, 1); rect(g, WALL.shade, px, py + T - 1, T, 1); }
+        // A light sill across the opening, the jambs in the wall's own colours, so a doorway reads as one.
+        if (horiz) {
+          rect(g, '#4a4658', px + 2, py + 4, T - 4, 4); rect(g, '#5a566a', px + 2, py + 4, T - 4, 1);
+          rect(g, WALL.base, px, py, 2, T); rect(g, WALL.top, px, py, 2, 1); rect(g, WALL.base, px + T - 2, py, 2, T); rect(g, WALL.top, px + T - 2, py, 2, 1);
+        } else {
+          rect(g, '#4a4658', px + 4, py + 2, 4, T - 4); rect(g, '#5a566a', px + 4, py + 2, 1, T - 4);
+          rect(g, WALL.base, px, py, T, 2); rect(g, WALL.top, px, py, T, 1); rect(g, WALL.base, px, py + T - 2, T, 2); rect(g, WALL.top, px, py + T - 2, T, 1);
+        }
       } else if (v === FT.WALL && b.stair && x === b.stair.a && b.stair.rows.includes(y) && fi === b.floors.length - 1) {
         paintStairWell(g, b, x, y);
       } else if (v === FT.WALL || v === FT.WIN) {

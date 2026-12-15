@@ -11,11 +11,11 @@ import { pixelText } from './font';
 import {
   ACT_TEXT, FT, GD, MH, MW, NX, NY, ROAD, T, T0, blocksSight, generateCity, inMap, realize, roadX, roadY, whereAt,
   type Building, type Cam, type Person, type Place,
-  signalAt, type Signal,
+  pedAt, signalAt,
 } from './gen';
 import { canvas, corners, drawBusy, headingOf, drawCar, drawDog, drawLying, drawPerson, paintFloor, paintGround, paintOverlay, paintRoofs, shade, signAt, type Look } from './paint';
 import { drawAnimals, feed, nearest, pet, spawnAnimals, stepAnimals } from './animals';
-import { LAMP_Z, drawLamp, drawSignal, drawTree, lift } from './props';
+import { LAMP_ARM, LAMP_Z, drawCorner, drawLamp, drawTree, lift, type Glint, type Ped, type Signal } from './props';
 import { drawSlab, facadeSig, paintFacade, specFor, type Env, type Face, type Facade, type Lit, type Shape, type Slab, type Spot } from './relief';
 
 const q = new URLSearchParams(location.search);
@@ -38,7 +38,8 @@ const floorImg = (b: Building, f: number) => {
 
 // ---- state ----------------------------------------------------------------------------------------
 
-let gameT = 21 * 3600 + 40 * 60;
+// ?time=13.5: start at that hour (lab only).
+let gameT = q.get('time') ? Number(q.get('time')) * 3600 : 21 * 3600 + 40 * 60;
 let speed = 2;
 let zoom = Number(q.get('zoom') ?? 3);
 let showCams = true;
@@ -59,7 +60,12 @@ const startB = q.get('start') ? city.buildings.find((b) => b.kind === q.get('sta
 if (startB) {
   det.b = startB.id; det.x = startB.door.x + 0.5; det.y = startB.front === 'S' ? startB.door.y - 1.5 : startB.door.y + 2.5;
   det.dy = startB.front === 'S' ? -1 : 1;
+  // &at=4,3 — a tile inside it (building coords) instead of the door.
+  const at = q.get('at')?.split(',').map(Number);
+  if (at?.length === 2) { det.x = startB.x + at[0] + 0.5; det.y = startB.y + at[1] + 0.5; }
 }
+// ?at=x,y: start on the street at that tile (lab only).
+if (q.get('at')) { const [ax, ay] = q.get('at')!.split(',').map(Number); det.x = ax + 0.5; det.y = ay + 0.5; det.b = -1; }
 const DET_LOOK: Look = { coat: '#7a6648', hair: '#2a1c14', skin: '#e3b08c', hat: 'hat', hatColor: '#3a2e26', umbrella: null };
 const animals = spawnAnimals(city, seed, det);
 const who = () => ({ x: det.x, y: det.y, outside: det.b < 0, running: det.moving && (keys.has('ShiftLeft') || keys.has('ShiftRight')) });
@@ -499,6 +505,35 @@ let realT = 0;
 /** The lights run on the game clock, the same one the walkers wait on. */
 const lightFor = (horiz: boolean) => signalAt(horiz, gameT);
 
+let glints: Glint[] = [];
+/**
+ * The four signal poles of every crossing (right-hand traffic, far-side heads, as in New York):
+ * southbound cars look at the arm from the south-west pole, northbound at the north-east one,
+ * eastbound at the south-east one, westbound at the north-west one. Each arm reaches to the middle
+ * of its lanes. Every pole also carries the walk heads for the two crosswalks that start there.
+ */
+function signalCorners() {
+  const ew = lightFor(true);
+  const ns = lightFor(false);
+  const pe = pedAt(true, gameT);
+  const pn = pedAt(false, gameT);
+  const out: { px: number; py: number; ax: number; ay: number; fx: number; fy: number; sig: Signal; ped: { dx: number; dy: number; s: Ped }[] }[] = [];
+  for (let i = 0; i <= NX; i++)
+    for (let j = 0; j <= NY; j++) {
+      const [nw, ne, sw_, se] = corners(i, j);
+      const x0 = roadX(i) * T;
+      const y0 = roadY(j) * T;
+      const ped = (sx: number, sy: number) => [{ dx: 3 * sx, dy: 0, s: pe }, { dx: 0, dy: 3 * sy, s: pn }];
+      out.push(
+        { px: sw_[0], py: sw_[1], ax: x0 + 3 * T, ay: sw_[1], fx: 0, fy: -1, sig: ns, ped: ped(1, -1) },
+        { px: ne[0], py: ne[1], ax: x0 + 5 * T, ay: ne[1], fx: 0, fy: 1, sig: ns, ped: ped(-1, 1) },
+        { px: se[0], py: se[1], ax: se[0], ay: y0 + 5 * T, fx: -1, fy: 0, sig: ew, ped: ped(-1, -1) },
+        { px: nw[0], py: nw[1], ax: nw[0], ay: y0 + 3 * T, fx: 1, fy: 0, sig: ew, ped: ped(1, 1) },
+      );
+    }
+  return out;
+}
+
 function moveCars(dt: number) {
   // Who is on the road: the cars brake for them.
   const bodies: { x: number; y: number }[] = drawn.filter((d) => !d.inside).map((d) => ({ x: d.x * T, y: d.y * T }));
@@ -598,6 +633,20 @@ function updateSky() {
   sky.color = mix(c0, c1, k);
   sky.dark = d0 + (d1 - d0) * k;
 }
+/** The two arms of a lamp reach across the pavement: one over the road, one over the walk. */
+const lampAxes = new Map<object, [number, number]>();
+function lampAxis(l: { x: number; y: number }): [number, number] {
+  let a = lampAxes.get(l);
+  if (!a) {
+    const tx = Math.floor(l.x / T), ty = Math.floor(l.y / T);
+    const road = (x: number, y: number) => { const g = city.ground[y * MW + x]; return g === GD.ROAD || g === GD.PARK; };
+    const h = [1, 2, 3].some((d) => road(tx + d, ty) || road(tx - d, ty));
+    a = h ? [1, 0] : [0, 1];
+    lampAxes.set(l, a);
+  }
+  return a;
+}
+const lampLit = (l: { x: number; y: number; mode: string }) => l.mode !== 'dead' && lampOn(l.x, l.y) && (l.mode !== 'flicker' || flick(l.x + l.y) > 0.5);
 /** Street lamps come on one by one in the dusk, off again at dawn. */
 const lampOn = (x: number, y: number) => sky.dark > 0.3 + (((x * 7 + y * 13) % 100) / 100) * 0.25;
 
@@ -828,7 +877,9 @@ function lighting(interiors: { b: Building; f: number }[]) {
   for (const l of city.lamps) {
     if (l.mode === 'dead' || !lampOn(l.x, l.y) || !inView(l.x - 80, l.y - 80, 160, 160)) continue;
     const a = (l.mode === 'flicker' ? flick(l.x + l.y) : 1) * sky.dark;
-    glow(L, l.x, l.y, 84, '255,190,120', 0.95 * a);
+    // A pool of light on the ground under each of the two heads.
+    const [ax, ay] = lampAxis(l);
+    for (const s of [-1, 1]) glow(L, l.x + ax * s * LAMP_ARM, l.y + ay * s * LAMP_ARM, 64, '255,190,120', 0.8 * a);
   }
   for (const b of city.buildings) {
     if (!inView(b.x * T - 80, b.y * T - 80, b.w * T + 160, b.h * T + 160)) continue;
@@ -906,12 +957,14 @@ function emissive() {
     if (l.mode === 'dead' || !lampOn(l.x, l.y) || !inView(l.x - 20, l.y - 20, 40, 40)) continue;
     const a = l.mode === 'flicker' ? flick(l.x + l.y) : 1;
     if (a < 0.3) continue;
-    // In relief the bulb is up on its post.
-    const [bx, by] = rv ? lift(rv, l.x, l.y, LAMP_Z) : [l.x - vx, l.y - vy];
-    S.fillStyle = '#fff0c8';
-    S.fillRect(Math.round(bx) - 1, Math.round(by) - 1, 3, 3);
+    // No bright point: the bulbs are under the shades. Only a soft haze round each head in the rain.
+    const [ax, ay] = lampAxis(l);
+    const view = rv ?? { cx: sw / 2, cy: sh / 2, vx, vy, sw, sh, k: 0 };
     S.globalCompositeOperation = 'lighter';
-    glow(S, bx, by, 12, '255,220,160', 0.35 * a);
+    for (const s of [-1, 1]) {
+      const [hx, hy] = lift(view, l.x + ax * s * LAMP_ARM, l.y + ay * s * LAMP_ARM, rv ? LAMP_Z - 1 : 0);
+      glow(S, hx, hy, 10, '255,210,150', 0.12 * a);
+    }
     S.globalCompositeOperation = 'source-over';
   }
   for (const b of city.buildings) {
@@ -958,16 +1011,14 @@ function emissive() {
       S.fillStyle = car.v < 10 ? '#ff4040' : '#c02828';
       for (const oy of [-7, 6]) { const [a, b] = px(-22, oy); S.fillRect(a - 1, b - 1, 2, 2); }
     }
-  for (let i = 0; i <= NX; i++)
-    for (let j = 0; j <= NY; j++)
-      for (const [cx, cy] of corners(i, j)) {
-        if (rv || !inView(cx - 4, cy - 4, 8, 8)) continue;
-        const col = (s: Signal) => (s === 'g' ? '#4fff8a' : s === 'y' ? '#ffc23a' : '#ff3a3a');
-        S.fillStyle = col(lightFor(true));
-        S.fillRect(cx - vx - 2, cy - vy - 1, 2, 2);
-        S.fillStyle = col(lightFor(false));
-        S.fillRect(cx - vx + 1, cy - vy - 1, 2, 2);
-      }
+  // Lit signal lamps stay bright through the night shading, with a little halo.
+  for (const g of glints) {
+    S.fillStyle = g.rgb;
+    S.fillRect(g.x, g.y, g.w, g.h);
+    S.globalCompositeOperation = 'lighter';
+    glow(S, g.x + g.w / 2, g.y + g.h / 2, 6, hexRgb(g.rgb), 0.5);
+    S.globalCompositeOperation = 'source-over';
+  }
   for (const cam of city.cams) {
     const x = cam.x * T - vx;
     const y = cam.y * T - vy;
@@ -1119,6 +1170,7 @@ function step(dt: number) {
   const drawDet = () => drawPerson(S, det.x * T - vx, det.y * T - vy, DET_LOOK, det.dx, det.dy, det.phase, det.moving);
   spots = [];
   shapes = [];
+  glints = [];
   if (relief) {
     // Street level first (people, trees), then the boxes over it, far ones first; the building
     // he is in (or every one, with the plans open) stays a flat plan.
@@ -1139,12 +1191,8 @@ function step(dt: number) {
     const at = (x: number, y: number) => Math.hypot(x - wx, y - wy);
     for (const s of slabs) if (!s.b || (det.b !== s.b.id && !xray)) items.push({ d: dist(s), draw: () => drawSlab(S, s, v, (face) => facadeOf(s, face), roofsRelief!, spots, shapes) });
     for (const t of city.trees) if (near(t.x, t.y, 60)) items.push({ d: at(t.x, t.y), draw: () => drawTree(S, v, t) });
-    for (const l of city.lamps) if (near(l.x, l.y, 60)) items.push({ d: at(l.x, l.y), draw: () => drawLamp(S, v, l.x, l.y) });
-    const ew = lightFor(true);
-    const ns = lightFor(false);
-    for (let i = 0; i <= NX; i++)
-      for (let j = 0; j <= NY; j++)
-        for (const [cx, cy] of corners(i, j)) if (near(cx, cy, 50)) items.push({ d: at(cx, cy), draw: () => drawSignal(S, v, cx, cy, ew, ns) });
+    for (const l of city.lamps) if (near(l.x, l.y, 60)) items.push({ d: at(l.x, l.y), draw: () => { const [ax, ay] = lampAxis(l); drawLamp(S, v, l.x, l.y, ax, ay, lampLit(l)); } });
+    for (const c of signalCorners()) if (near(c.px, c.py, 60)) items.push({ d: at(c.px, c.py), draw: () => drawCorner(S, v, c.px, c.py, c.ax, c.ay, c.fx, c.fy, c.sig, c.ped, realT, glints) });
     items.sort((a, b) => b.d - a.d);
     for (const it of items) it.draw();
     drawInteriors();
@@ -1159,6 +1207,9 @@ function step(dt: number) {
     drawFolk(true);
     drawDet();
     S.drawImage(overlay, vx, vy, sw, sh, 0, 0, sw, sh);
+    const flat = { cx: sw / 2, cy: sh / 2, vx, vy, sw, sh, k: 0 };
+    for (const l of city.lamps) if (inView(l.x - 20, l.y - 20, 40, 40)) { const [ax, ay] = lampAxis(l); drawLamp(S, flat, l.x, l.y, ax, ay, lampLit(l)); }
+    for (const c of signalCorners()) if (inView(c.px - 60, c.py - 60, 120, 120)) drawCorner(S, flat, c.px, c.py, c.ax, c.ay, c.fx, c.fy, c.sig, c.ped, realT, glints);
   }
   lighting(interiors);
   emissive();

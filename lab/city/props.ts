@@ -47,28 +47,114 @@ export function drawTree(S: Ctx, v: View, t: { x: number; y: number; r: number }
   }
 }
 
-export const LAMP_Z = 26;
-/** A lamp post with a short arm; returns where the bulb is on screen. */
-export function drawLamp(S: Ctx, v: View, x: number, y: number): [number, number] {
-  post(S, v, x, y, LAMP_Z, '#3a3a44');
-  const [hx, hy] = lift(v, x, y, LAMP_Z);
-  S.fillStyle = '#22222a';
-  S.fillRect(Math.round(hx) - 2, Math.round(hy) - 2, 4, 4);
-  return [hx, hy];
+export const LAMP_Z = 28;
+/** How far each arm reaches from the post, world px. */
+export const LAMP_ARM = 8;
+/**
+ * A double street lamp: the post rises, splits into two arms that curve out and up (along `ax, ay`,
+ * one each way), and each ends in a shade, a grey dish seen from above with its dark rim. The bulb
+ * is under the dish, so from above you don't see it, only the light it throws on the ground.
+ */
+export function drawLamp(S: Ctx, v: View, x: number, y: number, ax: number, ay: number, on: boolean) {
+  // Base plinth, then the post.
+  const [bx, by] = lift(v, x, y, 0);
+  S.fillStyle = '#1a1a20';
+  S.fillRect(Math.round(bx) - 2, Math.round(by) - 2, 5, 5);
+  post(S, v, x, y, LAMP_Z - 6, '#2c2c34');
+  for (const side of [-1, 1]) {
+    // The arm: out and up in a curve.
+    for (let k = 0; k <= LAMP_ARM; k++) {
+      const f = k / LAMP_ARM;
+      const [px, py] = lift(v, x + ax * side * k, y + ay * side * k, LAMP_Z - 6 + Math.sqrt(f) * 6);
+      S.fillStyle = '#34343e';
+      S.fillRect(Math.round(px) - 1, Math.round(py) - 1, 2, 2);
+    }
+    const hx = x + ax * side * LAMP_ARM, hy = y + ay * side * LAMP_ARM;
+    // The underside glows a little where it shows past the rim.
+    if (on) {
+      const [ux, uy] = lift(v, hx, hy, LAMP_Z - 1);
+      S.fillStyle = '#e8c060';
+      S.fillRect(Math.round(ux) - 2, Math.round(uy) - 1, 4, 3);
+    }
+    const [sx, sy] = lift(v, hx, hy, LAMP_Z);
+    const cx = Math.round(sx), cy = Math.round(sy);
+    // The dish: an oval laid along the arm, dark rim, grey top, one highlight.
+    const long = ax !== 0;
+    const [w, h] = long ? [7, 5] : [5, 7];
+    S.fillStyle = '#18181e';
+    S.fillRect(cx - (w >> 1), cy - (h >> 1) + 1, w, h - 2);
+    S.fillRect(cx - (w >> 1) + 1, cy - (h >> 1), w - 2, h);
+    S.fillStyle = '#5c606a';
+    S.fillRect(cx - (w >> 1) + 1, cy - (h >> 1) + 1, w - 2, h - 2);
+    S.fillStyle = '#80848e';
+    S.fillRect(cx - 1, cy - 1, 1, 1);
+  }
 }
 
-export const SIGNAL_Z = 17;
-/** A traffic-light post: the box at the top shows both directions, east-west left, north-south right. */
-export function drawSignal(S: Ctx, v: View, x: number, y: number, ew: Signal, ns: Signal) {
-  post(S, v, x, y, SIGNAL_Z, '#2c2c34');
-  const [hx, hy] = lift(v, x, y, SIGNAL_Z);
-  const bx = Math.round(hx) - 3;
-  const by = Math.round(hy) - 3;
-  S.fillStyle = '#121216';
-  S.fillRect(bx, by, 7, 5);
-  const col = (s: Signal) => (s === 'g' ? '#4fff8a' : s === 'y' ? '#ffc23a' : '#ff3a3a');
-  S.fillStyle = col(ew);
-  S.fillRect(bx + 1, by + 1, 2, 3);
-  S.fillStyle = col(ns);
-  S.fillRect(bx + 4, by + 1, 2, 3);
+export type Ped = 'walk' | 'flash' | 'stop';
+/** A lamp that is lit right now, for the glow pass after the night shading. Screen px. */
+export interface Glint { x: number; y: number; rgb: string; w: number; h: number }
+
+const ARM_Z = 24;
+const HEAD_Z = 17;
+const PED_Z = 11;
+
+/**
+ * One corner of a crossing, New York style. The pole stands on the kerb; a mast arm reaches out over
+ * the lanes of the traffic that arrives on this side (signals are far-side, on the driver's right,
+ * so the head hangs past the crossing and looks back at the cars waiting at the line). The head is
+ * three lamps one above another — red on top, yellow, green — with the lit one bright. Low on the
+ * pole, a pedestrian head for each crosswalk leaving this corner: the white walking figure, the
+ * orange hand (flashing while the crossing clears).
+ *
+ * (px, py): the pole; (ax, ay): the end of the arm over the lanes; (fx, fy): the way the head looks
+ * (toward oncoming cars). `ped` lists the two pedestrian heads: offset from the pole and state.
+ */
+export function drawCorner(S: Ctx, v: View, px: number, py: number, ax: number, ay: number, fx: number, fy: number,
+  sig: Signal, ped: { dx: number; dy: number; s: Ped }[], t: number, glints: Glint[]) {
+  // Pole, a little thicker than a lamp post, galvanised grey.
+  for (let h = 0; h <= ARM_Z; h++) {
+    const [x, y] = lift(v, px, py, h);
+    S.fillStyle = h < 4 ? '#3a3e46' : '#7c828c';
+    S.fillRect(Math.round(x) - 1, Math.round(y) - 1, 3, 3);
+  }
+  // Mast arm out over the road.
+  const n = Math.ceil(Math.hypot(ax - px, ay - py));
+  for (let k = 0; k <= n; k++) {
+    const [x, y] = lift(v, px + ((ax - px) * k) / n, py + ((ay - py) * k) / n, ARM_Z);
+    S.fillStyle = '#8a909a';
+    S.fillRect(Math.round(x) - 1, Math.round(y) - 1, 3, 2);
+  }
+  // Head hanging from the arm: a yellow-painted housing (as in NY), lamps on the side toward the cars.
+  for (let z = HEAD_Z - 1; z <= ARM_Z; z++) {
+    const [x, y] = lift(v, ax, ay, z);
+    // The hanger above, then the housing: black with the yellow backplate showing round it.
+    if (z > HEAD_Z + 7) { S.fillStyle = '#8a909a'; S.fillRect(Math.round(x) - 1, Math.round(y) - 1, 2, 2); continue; }
+    S.fillStyle = '#c8a020';
+    S.fillRect(Math.round(x) - 3, Math.round(y) - 3, 6, 6);
+    S.fillStyle = '#16161a';
+    S.fillRect(Math.round(x) - 2, Math.round(y) - 2, 4, 4);
+  }
+  const lamps: [Signal, number, string, string][] = [['r', HEAD_Z + 6, '#ff3a30', '#3a1010'], ['y', HEAD_Z + 3, '#ffb22a', '#3a2a08'], ['g', HEAD_Z, '#3aff9a', '#0c2a18']];
+  for (const [s, z, on, off] of lamps) {
+    const [x, y] = lift(v, ax + fx * 2, ay + fy * 2, z);
+    const rx = Math.round(x) - 1, ry = Math.round(y) - 1;
+    S.fillStyle = s === sig ? on : off;
+    S.fillRect(rx, ry, 2, 2);
+    if (s === sig) glints.push({ x: rx, y: ry, rgb: on, w: 2, h: 2 });
+  }
+  // Pedestrian heads.
+  for (const p of ped) {
+    const [x, y] = lift(v, px + p.dx, py + p.dy, PED_Z);
+    const rx = Math.round(x) - 2, ry = Math.round(y) - 2;
+    S.fillStyle = '#1a1a1e';
+    S.fillRect(rx, ry, 4, 4);
+    const lit = p.s === 'walk' || p.s === 'stop' || Math.floor(t * 2) % 2 === 0;
+    if (!lit) continue;
+    const col = p.s === 'walk' ? '#f4f4f0' : '#ff7a1a';
+    S.fillStyle = col;
+    // The figure is tall and thin, the hand a squat block.
+    if (p.s === 'walk') S.fillRect(rx + 1, ry, 1, 4); else S.fillRect(rx + 1, ry + 1, 2, 2);
+    glints.push(p.s === 'walk' ? { x: rx + 1, y: ry, rgb: col, w: 1, h: 4 } : { x: rx + 1, y: ry + 1, rgb: col, w: 2, h: 2 });
+  }
 }

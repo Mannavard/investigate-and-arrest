@@ -53,6 +53,12 @@ export function signalAt(horiz: boolean, t: number): Signal {
 }
 /** The walk light for people going east-west (`horiz`, over the north-south roads) or north-south. */
 export const walkAt = (horiz: boolean, t: number) => phaseOf(horiz, t) < WALK;
+/** The pedestrian head, New York style: walking figure, then the flashing hand till the cars' red, then the steady hand. */
+export type Ped = 'walk' | 'flash' | 'stop';
+export function pedAt(horiz: boolean, t: number): Ped {
+  const c = phaseOf(horiz, t);
+  return c < WALK ? 'walk' : c < GREEN + YELLOW ? 'flash' : 'stop';
+}
 /** The earliest time ≥ t he may step onto a crossing going that way. */
 function nextWalk(horiz: boolean, t: number): number {
   const c = phaseOf(horiz, t);
@@ -686,7 +692,7 @@ function furnishHall(_rng: Rng, f: Floor, w: number, h: number, front: 'N' | 'S'
     // Ticket windows across the back (the cashier behind, in the aisle by the wall), the timetable
     // beside them, rows of benches facing it, a vending machine by the door.
     for (let d = 1; d <= 4; d++) group([one(d === 2 ? 'ticket' : 'counter', d, 1, 'N')]);
-    group([one('board', r.w - 4, 0, 'N', 3, 1)]);
+    group([one('timetable', r.w - 4, 0, 'N', 3, 1)]);
     for (let k = 4; k + 1 <= r.h - 2; k += 3)
       for (let d = 1; d + 3 <= r.w - 1; d += 4) group([one('sbench', d, k, 'S', 3, 1)]);
     group([one('vending', r.w - 1, r.h - 3, 'E')]);
@@ -723,7 +729,7 @@ function furnishHall(_rng: Rng, f: Floor, w: number, h: number, front: 'N' | 'S'
     first(...[mid - 1, mid - 2, mid, 1, r.w - 4].map((d) => () => group([one('board', d, 0, 'N', 3, 1)])));
     first(...[0, 1, 2].map((d) => () => group([one('filing', d, 0, 'N')])));
     first(...[r.w - 1, r.w - 2].map((d) => () => group([one('filing', d, 0, 'N')])));
-    first(...[2, 3, 4, 1].map((d) => () => group([one('printer', d, 0, 'N')])));
+    first(...Array.from({ length: r.w - 2 }, (_, i) => i + 1).map((d) => () => group([one('printer', d, 0, 'N')])));
     first(...[r.w - 3, r.w - 4, r.w - 2].map((d) => () => group([one('coffee', d, 0, 'N')])));
     group([one('filing', 0, fk - 2, 'W')]);
     group([one('water', r.w - 1, fk - 2, 'E')]);
@@ -1917,7 +1923,7 @@ function populate(rng: Rng, city: City) {
         return postAt(rng, city, b, ['stall'], what, { back: true, act: 'serve' });
       case 'bus':
         if (/касс/.test(title)) return postAt(rng, city, b, ['ticket', 'counter'], what, { back: true, act: 'serve' });
-        return postAt(rng, city, b, ['board'], what, { act: 'work' });
+        return postAt(rng, city, b, ['timetable'], what, { act: 'work' });
       case 'hospital':
         if (/регистратор/.test(title)) return postAt(rng, city, b, ['counter'], what, { back: true, floors: [0], act: 'serve' });
         if (/охран/.test(title)) return postAt(rng, city, b, ['vending'], what, { floors: [0], act: 'work' });
