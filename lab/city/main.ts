@@ -15,7 +15,7 @@ import {
 } from './gen';
 import { canvas, corners, drawBusy, headingOf, drawCar, drawDog, drawLying, drawPerson, paintFloor, paintGround, paintOverlay, paintRoofs, shade, signAt, type Look } from './paint';
 import { drawAnimals, feed, nearest, pet, spawnAnimals, stepAnimals } from './animals';
-import { LAMP_ARM, LAMP_Z, drawCorner, drawLamp, drawTree, lift, type Glint, type Ped, type Signal } from './props';
+import { LAMP_ARM, drawCorner, drawLamp, drawParkLamp, drawTree, lift, type Glint, type Ped, type Signal } from './props';
 import { drawSlab, facadeSig, paintFacade, specFor, type Env, type Face, type Facade, type Lit, type Shape, type Slab, type Spot } from './relief';
 
 const q = new URLSearchParams(location.search);
@@ -421,10 +421,17 @@ function drawDoors(interiors: { b: Building; f: number }[]) {
         else { S.fillStyle = col; S.fillRect(px + 5, py + 1, 2, L2); S.fillStyle = '#c9a24a'; S.fillRect(px + (d.swing > 0 ? 7 : 4), py + T - 4, 1, 1); }
         continue;
       }
-      // Swung on its hinge (left / top jamb) into the room it opens to.
+      // Swung on its hinge (left / top jamb) into the room it opens to: the path it swept, faint on the
+      // floor as on a plan, then the leaf itself — a panel with its lit edge, not a stick.
+      S.strokeStyle = 'rgba(201,162,74,0.4)';
+      S.lineWidth = 1;
+      S.beginPath();
+      if (d.horiz) S.arc(px + 1, py + 6, L2, d.swing > 0 ? 0 : -Math.PI / 2, d.swing > 0 ? Math.PI / 2 : 0);
+      else S.arc(px + 6, py + 1, L2, d.swing > 0 ? 0 : Math.PI / 2, d.swing > 0 ? Math.PI / 2 : Math.PI);
+      S.stroke();
       S.fillStyle = col;
-      if (d.horiz) S.fillRect(px + 1, d.swing > 0 ? py + 6 : py + 6 - L2, 2, L2);
-      else S.fillRect(d.swing > 0 ? px + 6 : px + 6 - L2, py + 1, L2, 2);
+      if (d.horiz) { S.fillRect(px + 1, d.swing > 0 ? py + 6 : py + 6 - L2, 3, L2); S.fillStyle = '#b07a44'; S.fillRect(px + 3, d.swing > 0 ? py + 6 : py + 6 - L2, 1, L2); }
+      else { S.fillRect(d.swing > 0 ? px + 6 : px + 6 - L2, py + 1, L2, 3); S.fillStyle = '#b07a44'; S.fillRect(d.swing > 0 ? px + 6 : px + 6 - L2, py + 3, L2, 1); }
       if (d.broken) {
         S.fillStyle = '#b08a5a';
         if (d.horiz) { S.fillRect(px + T - 2, py + 4, 1, 1); S.fillRect(px + T - 3, py + 7, 1, 1); S.fillRect(px + 3, py + 5, 1, 1); }
@@ -634,19 +641,24 @@ function updateSky() {
   sky.dark = d0 + (d1 - d0) * k;
 }
 /** The two arms of a lamp reach across the pavement: one over the road, one over the walk. */
-const lampAxes = new Map<object, [number, number]>();
-function lampAxis(l: { x: number; y: number }): [number, number] {
+const lampAxes = new Map<object, [number, number] | null>();
+/** The arms' direction for a street lamp; null for a lamp in the park (single, post-top). */
+function lampAxis(l: { x: number; y: number }): [number, number] | null {
   let a = lampAxes.get(l);
-  if (!a) {
+  if (a === undefined) {
     const tx = Math.floor(l.x / T), ty = Math.floor(l.y / T);
     const road = (x: number, y: number) => { const g = city.ground[y * MW + x]; return g === GD.ROAD || g === GD.PARK; };
     const h = [1, 2, 3].some((d) => road(tx + d, ty) || road(tx - d, ty));
-    a = h ? [1, 0] : [0, 1];
+    const vtc = [1, 2, 3].some((d) => road(tx, ty + d) || road(tx, ty - d));
+    a = h ? [1, 0] : vtc ? [0, 1] : null;
     lampAxes.set(l, a);
   }
   return a;
 }
-const lampLit = (l: { x: number; y: number; mode: string }) => l.mode !== 'dead' && lampOn(l.x, l.y) && (l.mode !== 'flicker' || flick(l.x + l.y) > 0.5);
+function drawAnyLamp(v: import('./relief').View, l: { x: number; y: number }) {
+  const ax = lampAxis(l);
+  if (ax) drawLamp(S, v, l.x, l.y, ax[0], ax[1]); else drawParkLamp(S, v, l.x, l.y);
+}
 /** Street lamps come on one by one in the dusk, off again at dawn. */
 const lampOn = (x: number, y: number) => sky.dark > 0.3 + (((x * 7 + y * 13) % 100) / 100) * 0.25;
 
@@ -878,8 +890,9 @@ function lighting(interiors: { b: Building; f: number }[]) {
     if (l.mode === 'dead' || !lampOn(l.x, l.y) || !inView(l.x - 80, l.y - 80, 160, 160)) continue;
     const a = (l.mode === 'flicker' ? flick(l.x + l.y) : 1) * sky.dark;
     // A pool of light on the ground under each of the two heads.
-    const [ax, ay] = lampAxis(l);
-    for (const s of [-1, 1]) glow(L, l.x + ax * s * LAMP_ARM, l.y + ay * s * LAMP_ARM, 64, '255,190,120', 0.8 * a);
+    const ax = lampAxis(l);
+    if (!ax) { glow(L, l.x, l.y, 60, '255,200,140', 0.75 * a); continue; }
+    for (const s of [-1, 1]) glow(L, l.x + ax[0] * s * LAMP_ARM, l.y + ax[1] * s * LAMP_ARM, 64, '255,190,120', 0.8 * a);
   }
   for (const b of city.buildings) {
     if (!inView(b.x * T - 80, b.y * T - 80, b.w * T + 160, b.h * T + 160)) continue;
@@ -953,20 +966,6 @@ function lighting(interiors: { b: Building; f: number }[]) {
 
 function emissive() {
   S.globalCompositeOperation = 'source-over';
-  for (const l of city.lamps) {
-    if (l.mode === 'dead' || !lampOn(l.x, l.y) || !inView(l.x - 20, l.y - 20, 40, 40)) continue;
-    const a = l.mode === 'flicker' ? flick(l.x + l.y) : 1;
-    if (a < 0.3) continue;
-    // No bright point: the bulbs are under the shades. Only a soft haze round each head in the rain.
-    const [ax, ay] = lampAxis(l);
-    const view = rv ?? { cx: sw / 2, cy: sh / 2, vx, vy, sw, sh, k: 0 };
-    S.globalCompositeOperation = 'lighter';
-    for (const s of [-1, 1]) {
-      const [hx, hy] = lift(view, l.x + ax * s * LAMP_ARM, l.y + ay * s * LAMP_ARM, rv ? LAMP_Z - 1 : 0);
-      glow(S, hx, hy, 10, '255,210,150', 0.12 * a);
-    }
-    S.globalCompositeOperation = 'source-over';
-  }
   for (const b of city.buildings) {
     if (!inView(b.x * T - 40, b.y * T - 40, b.w * T + 80, b.h * T + 80)) continue;
     const roofed = det.b !== b.id && !xray;
@@ -1191,7 +1190,7 @@ function step(dt: number) {
     const at = (x: number, y: number) => Math.hypot(x - wx, y - wy);
     for (const s of slabs) if (!s.b || (det.b !== s.b.id && !xray)) items.push({ d: dist(s), draw: () => drawSlab(S, s, v, (face) => facadeOf(s, face), roofsRelief!, spots, shapes) });
     for (const t of city.trees) if (near(t.x, t.y, 60)) items.push({ d: at(t.x, t.y), draw: () => drawTree(S, v, t) });
-    for (const l of city.lamps) if (near(l.x, l.y, 60)) items.push({ d: at(l.x, l.y), draw: () => { const [ax, ay] = lampAxis(l); drawLamp(S, v, l.x, l.y, ax, ay, lampLit(l)); } });
+    for (const l of city.lamps) if (near(l.x, l.y, 60)) items.push({ d: at(l.x, l.y), draw: () => drawAnyLamp(v, l) });
     for (const c of signalCorners()) if (near(c.px, c.py, 60)) items.push({ d: at(c.px, c.py), draw: () => drawCorner(S, v, c.px, c.py, c.ax, c.ay, c.fx, c.fy, c.sig, c.ped, realT, glints) });
     items.sort((a, b) => b.d - a.d);
     for (const it of items) it.draw();
@@ -1208,7 +1207,7 @@ function step(dt: number) {
     drawDet();
     S.drawImage(overlay, vx, vy, sw, sh, 0, 0, sw, sh);
     const flat = { cx: sw / 2, cy: sh / 2, vx, vy, sw, sh, k: 0 };
-    for (const l of city.lamps) if (inView(l.x - 20, l.y - 20, 40, 40)) { const [ax, ay] = lampAxis(l); drawLamp(S, flat, l.x, l.y, ax, ay, lampLit(l)); }
+    for (const l of city.lamps) if (inView(l.x - 20, l.y - 20, 40, 40)) drawAnyLamp(flat, l);
     for (const c of signalCorners()) if (inView(c.px - 60, c.py - 60, 120, 120)) drawCorner(S, flat, c.px, c.py, c.ax, c.ay, c.fx, c.fy, c.sig, c.ped, realT, glints);
   }
   lighting(interiors);

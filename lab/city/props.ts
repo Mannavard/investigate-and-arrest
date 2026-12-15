@@ -55,7 +55,7 @@ export const LAMP_ARM = 8;
  * one each way), and each ends in a shade, a grey dish seen from above with its dark rim. The bulb
  * is under the dish, so from above you don't see it, only the light it throws on the ground.
  */
-export function drawLamp(S: Ctx, v: View, x: number, y: number, ax: number, ay: number, on: boolean) {
+export function drawLamp(S: Ctx, v: View, x: number, y: number, ax: number, ay: number) {
   // Base plinth, then the post.
   const [bx, by] = lift(v, x, y, 0);
   S.fillStyle = '#1a1a20';
@@ -70,12 +70,6 @@ export function drawLamp(S: Ctx, v: View, x: number, y: number, ax: number, ay: 
       S.fillRect(Math.round(px) - 1, Math.round(py) - 1, 2, 2);
     }
     const hx = x + ax * side * LAMP_ARM, hy = y + ay * side * LAMP_ARM;
-    // The underside glows a little where it shows past the rim.
-    if (on) {
-      const [ux, uy] = lift(v, hx, hy, LAMP_Z - 1);
-      S.fillStyle = '#e8c060';
-      S.fillRect(Math.round(ux) - 2, Math.round(uy) - 1, 4, 3);
-    }
     const [sx, sy] = lift(v, hx, hy, LAMP_Z);
     const cx = Math.round(sx), cy = Math.round(sy);
     // The dish: an oval laid along the arm, dark rim, grey top, one highlight.
@@ -89,6 +83,26 @@ export function drawLamp(S: Ctx, v: View, x: number, y: number, ax: number, ay: 
     S.fillStyle = '#80848e';
     S.fillRect(cx - 1, cy - 1, 1, 1);
   }
+}
+
+export const PARK_Z = 18;
+/**
+ * A park lamp: a slim post with one lantern on top under a round cap. From above only the dark cap
+ * shows, the glass is under it.
+ */
+export function drawParkLamp(S: Ctx, v: View, x: number, y: number) {
+  const [bx, by] = lift(v, x, y, 0);
+  S.fillStyle = '#1a1e1a';
+  S.fillRect(Math.round(bx) - 2, Math.round(by) - 2, 4, 4);
+  post(S, v, x, y, PARK_Z - 2, '#26302a');
+  const [cx, cy] = lift(v, x, y, PARK_Z).map(Math.round) as [number, number];
+  S.fillStyle = '#121614';
+  S.fillRect(cx - 2, cy - 3, 5, 7);
+  S.fillRect(cx - 3, cy - 2, 7, 5);
+  S.fillStyle = '#2e3a32';
+  S.fillRect(cx - 2, cy - 2, 5, 5);
+  S.fillStyle = '#46564a';
+  S.fillRect(cx - 1, cy - 1, 1, 1);
 }
 
 export type Ped = 'walk' | 'flash' | 'stop';
