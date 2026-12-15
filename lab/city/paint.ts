@@ -406,7 +406,8 @@ function paintStairWell(g: Ctx, b: Building, x: number, y: number) {
 
 // ---- overlay: what's above the people (tree canopies, awnings) ----------------------------------------
 
-export function paintOverlay(city: City): HTMLCanvasElement {
+/** `trees`: false in the relief view, where the trees stand up as props instead. */
+export function paintOverlay(city: City, trees = true): HTMLCanvasElement {
   const [c, g] = canvas(MW * T, MH * T);
   for (const b of city.buildings) {
     if (!b.sign) continue;
@@ -416,7 +417,7 @@ export function paintOverlay(city: City): HTMLCanvasElement {
     for (let k = 0; k < 3 * T; k += 4) rect(g, k % 8 ? col : shade(col, -0.4), x + k, y, 4, T - 2);
     rect(g, shade(col, -0.55), x, b.front === 'S' ? y + T - 3 : y, 3 * T, 1);
   }
-  for (const t of city.trees) {
+  for (const t of trees ? city.trees : []) {
     disc(g, 'rgba(0,0,0,0.35)', t.x + 4, t.y + 4, t.r);
     disc(g, '#12241a', t.x, t.y, t.r);
     disc(g, '#18301e', t.x - 1, t.y - 1, t.r - 2);

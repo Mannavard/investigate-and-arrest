@@ -11,9 +11,11 @@ import { pixelText } from './font';
 import {
   ACT_TEXT, FT, GD, MH, MW, NX, NY, ROAD, T, T0, blocksSight, generateCity, inMap, realize, roadX, roadY, whereAt,
   type Building, type Cam, type Person, type Place,
+  signalAt, type Signal,
 } from './gen';
 import { canvas, corners, drawBusy, headingOf, drawCar, drawDog, drawLying, drawPerson, paintFloor, paintGround, paintOverlay, paintRoofs, shade, signAt, type Look } from './paint';
 import { drawAnimals, feed, nearest, pet, spawnAnimals, stepAnimals } from './animals';
+import { LAMP_Z, drawLamp, drawSignal, drawTree, lift } from './props';
 import { drawSlab, facadeSig, paintFacade, specFor, type Env, type Face, type Facade, type Lit, type Shape, type Slab, type Spot } from './relief';
 
 const q = new URLSearchParams(location.search);
@@ -23,6 +25,7 @@ const city = generateCity(seed);
 const ground = paintGround(city);
 const roofs = paintRoofs(city);
 const overlay = paintOverlay(city);
+const overlayRelief = paintOverlay(city, false);
 console.info(`city #${seed}: ${city.buildings.length} buildings, ${city.units.length} units, ${city.people.filter((p) => p.resident).length} residents, ${city.people.length} people in all, ${Math.round(performance.now() - t0)} ms`);
 
 const floorCache = new Map<string, HTMLCanvasElement>();
@@ -51,6 +54,12 @@ const det = {
   x: bar0.door.x + 0.5 + 2, y: bar0.front === 'S' ? bar0.door.y + 2.5 : bar0.door.y - 1.5,
   b: -1, f: 0, half: false, dx: 0, dy: 1, phase: 0, moving: false, torch: false,
 };
+// ?start=police (any building kind): begin inside that building, just past its street door.
+const startB = q.get('start') ? city.buildings.find((b) => b.kind === q.get('start')) : undefined;
+if (startB) {
+  det.b = startB.id; det.x = startB.door.x + 0.5; det.y = startB.front === 'S' ? startB.door.y - 1.5 : startB.door.y + 2.5;
+  det.dy = startB.front === 'S' ? -1 : 1;
+}
 const DET_LOOK: Look = { coat: '#7a6648', hair: '#2a1c14', skin: '#e3b08c', hat: 'hat', hatColor: '#3a2e26', umbrella: null };
 const animals = spawnAnimals(city, seed, det);
 const who = () => ({ x: det.x, y: det.y, outside: det.b < 0, running: det.moving && (keys.has('ShiftLeft') || keys.has('ShiftRight')) });
@@ -487,26 +496,27 @@ const lanes: Lane[] = [];
   for (let j = 0; j <= NY; j++) { mk(true, 1, (roadY(j) + 5) * T); mk(true, -1, (roadY(j) + 3) * T); }
 }
 let realT = 0;
-/** Traffic runs on the game clock: faster time, faster cars and lights. */
-let trafficT = 0;
-/** Lights: 0–7 s east-west green, 8–15 s north-south green, a red-all second between. */
-const greenFor = (horiz: boolean) => { const c = trafficT % 16; return horiz ? c < 7 : c >= 8 && c < 15; };
+/** The lights run on the game clock, the same one the walkers wait on. */
+const lightFor = (horiz: boolean) => signalAt(horiz, gameT);
 
 function moveCars(dt: number) {
   // Who is on the road: the cars brake for them.
   const bodies: { x: number; y: number }[] = drawn.filter((d) => !d.inside).map((d) => ({ x: d.x * T, y: d.y * T }));
   if (det.b < 0) bodies.push({ x: det.x * T, y: det.y * T });
   for (const lane of lanes) {
-    const green = greenFor(lane.horiz);
+    const sig = lightFor(lane.horiz);
     const ordered = lane.cars.slice().sort((a, b) => (a.p - b.p) * lane.dir);
     ordered.forEach((car, i) => {
       const ahead = ordered[(i + 1) % ordered.length];
       let want = car.vmax;
       const front = car.p + (lane.dir * CAR_L) / 2;
-      if (!green) {
+      if (sig !== 'g') {
         for (const s of lane.stops) {
           const d = (s - front) * lane.dir;
-          if (d > -2 && d < 90) want = Math.min(want, Math.max(0, (d - 2) * 1.6));
+          // On yellow only a car that can still stop comfortably does; one at the line goes through.
+          // On red everyone short of the line stops.
+          const canStop = d > (car.v * car.v) / (2 * 140) + 4;
+          if (d > -2 && d < 90 && (sig === 'r' ? d > -2 : canStop)) want = Math.min(want, Math.max(0, (d - 2) * 1.6));
         }
       }
       for (const o of bodies) {
@@ -542,7 +552,7 @@ function gather(): Drawn[] {
   for (const p of city.people) {
     if (!p.segs && (p.appears > gameT + 1 || (p.stays.length === 2 && p.appears + 400 < gameT))) continue;
     const w = whereAt(city, p, gameT);
-    if (w.seg.k === 'walk') { out.push({ p, x: w.x, y: w.y, dx: w.dx, dy: w.dy, moving: true, place: null, inside: false }); continue; }
+    if (w.seg.k === 'walk') { out.push({ p, x: w.x, y: w.y, dx: w.dx, dy: w.dy, moving: !w.still, place: null, inside: false }); continue; }
     const pl = w.seg.place;
     if (pl.k === 'edge') continue;
     if (pl.k === 'out') { out.push({ p, x: w.x, y: w.y, dx: 0, dy: 1, moving: false, place: pl, inside: false }); continue; }
@@ -606,6 +616,8 @@ const slabs: Slab[] = [
   ...city.buildings.map((b) => ({ id: b.id, x: b.x * T, y: b.y * T, w: b.w * T, h: b.h * T, floors: b.floors.length, roof: b.roof, b })),
 ];
 let roofsRelief: HTMLCanvasElement | null = null;
+/** This frame's relief projection, null in the flat view. */
+let rv: import('./relief').View | null = null;
 const env: Env = {
   open: (b) => openNow(b),
   lit: (b, face) => (f, i): Lit => {
@@ -894,10 +906,12 @@ function emissive() {
     if (l.mode === 'dead' || !lampOn(l.x, l.y) || !inView(l.x - 20, l.y - 20, 40, 40)) continue;
     const a = l.mode === 'flicker' ? flick(l.x + l.y) : 1;
     if (a < 0.3) continue;
+    // In relief the bulb is up on its post.
+    const [bx, by] = rv ? lift(rv, l.x, l.y, LAMP_Z) : [l.x - vx, l.y - vy];
     S.fillStyle = '#fff0c8';
-    S.fillRect(Math.round(l.x - vx) - 1, Math.round(l.y - vy) - 1, 3, 3);
+    S.fillRect(Math.round(bx) - 1, Math.round(by) - 1, 3, 3);
     S.globalCompositeOperation = 'lighter';
-    glow(S, l.x - vx, l.y - vy, 12, '255,220,160', 0.35 * a);
+    glow(S, bx, by, 12, '255,220,160', 0.35 * a);
     S.globalCompositeOperation = 'source-over';
   }
   for (const b of city.buildings) {
@@ -947,12 +961,11 @@ function emissive() {
   for (let i = 0; i <= NX; i++)
     for (let j = 0; j <= NY; j++)
       for (const [cx, cy] of corners(i, j)) {
-        if (!inView(cx - 4, cy - 4, 8, 8)) continue;
-        const h = greenFor(true);
-        const v = greenFor(false);
-        S.fillStyle = h ? '#4fff8a' : '#ff3a3a';
+        if (rv || !inView(cx - 4, cy - 4, 8, 8)) continue;
+        const col = (s: Signal) => (s === 'g' ? '#4fff8a' : s === 'y' ? '#ffc23a' : '#ff3a3a');
+        S.fillStyle = col(lightFor(true));
         S.fillRect(cx - vx - 2, cy - vy - 1, 2, 2);
-        S.fillStyle = v ? '#4fff8a' : '#ff3a3a';
+        S.fillStyle = col(lightFor(false));
         S.fillRect(cx - vx + 1, cy - vy - 1, 2, 2);
       }
   for (const cam of city.cams) {
@@ -1072,7 +1085,7 @@ function step(dt: number) {
   stepAnimals(city, animals, who(), dt, lanes.flatMap((l) => l.cars.map((c) => { const p = carXY(l, c); return { x: p.x / T, y: p.y / T, hw: (l.horiz ? 22 : 10) / T, hh: (l.horiz ? 10 : 22) / T }; })));
   // Traffic keeps pace with the clock (small steps so the cars still brake in time).
   let left = Math.min((dt * speed) / 2, 3);
-  while (left > 1e-6) { const h = Math.min(0.05, left); trafficT += h; moveCars(h); left -= h; }
+  while (left > 1e-6) { const h = Math.min(0.05, left); moveCars(h); left -= h; }
 
   camX += (det.x * T - camX) * Math.min(1, dt * 6);
   camY += (det.y * T - camY) * Math.min(1, dt * 6);
@@ -1112,18 +1125,33 @@ function step(dt: number) {
     drawFolk(false);
     drawAnimals(S, animals, vx, vy, sw, sh, realT, nearest(animals, who()));
     if (det.b < 0) drawDet();
-    S.drawImage(overlay, vx, vy, sw, sh, 0, 0, sw, sh);
+    S.drawImage(overlayRelief, vx, vy, sw, sh, 0, 0, sw, sh);
     roofsRelief ??= paintRoofs(city, false);
     const v = { cx: sw / 2, cy: sh / 2, vx, vy, sw, sh, k: LEAN / (Math.max(sw, sh) / 2) };
     const wx = vx + v.cx;
     const wy = vy + v.cy;
     const dist = (s: Slab) => Math.hypot(s.x + s.w / 2 - wx, s.y + s.h / 2 - wy);
-    const boxes = slabs.filter((s) => !s.b || (det.b !== s.b.id && !xray)).sort((a, b) => dist(b) - dist(a));
-    for (const s of boxes) drawSlab(S, s, v, (face) => facadeOf(s, face), roofsRelief, spots, shapes);
+    rv = v;
+    // Boxes and the tall things on the street together, far ones first, so a near tree hides a
+    // far wall and a near wall hides a far lamp.
+    const items: { d: number; draw: () => void }[] = [];
+    const near = (x: number, y: number, m: number) => inView(x - m, y - m, 2 * m, 2 * m);
+    const at = (x: number, y: number) => Math.hypot(x - wx, y - wy);
+    for (const s of slabs) if (!s.b || (det.b !== s.b.id && !xray)) items.push({ d: dist(s), draw: () => drawSlab(S, s, v, (face) => facadeOf(s, face), roofsRelief!, spots, shapes) });
+    for (const t of city.trees) if (near(t.x, t.y, 60)) items.push({ d: at(t.x, t.y), draw: () => drawTree(S, v, t) });
+    for (const l of city.lamps) if (near(l.x, l.y, 60)) items.push({ d: at(l.x, l.y), draw: () => drawLamp(S, v, l.x, l.y) });
+    const ew = lightFor(true);
+    const ns = lightFor(false);
+    for (let i = 0; i <= NX; i++)
+      for (let j = 0; j <= NY; j++)
+        for (const [cx, cy] of corners(i, j)) if (near(cx, cy, 50)) items.push({ d: at(cx, cy), draw: () => drawSignal(S, v, cx, cy, ew, ns) });
+    items.sort((a, b) => b.d - a.d);
+    for (const it of items) it.draw();
     drawInteriors();
     drawFolk(true);
     if (det.b >= 0) drawDet();
   } else {
+    rv = null;
     S.drawImage(roofs, vx, vy, sw, sh, 0, 0, sw, sh);
     drawInteriors();
     drawFolk(false);
