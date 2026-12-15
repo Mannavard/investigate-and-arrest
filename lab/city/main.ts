@@ -1,8 +1,8 @@
 /**
  * Lab (dev only): walk a generated night district. /lab/city.html?seed=7
- * WASD — walk (stairs too), Shift — faster, F — torch, C — camera cones,
+ * WASD — walk (stairs too), Shift — faster, T — torch, C — camera cones,
  * R — floor plans of every building, 1/2/3 — clock speed, wheel — zoom, click a person — his card,
- * E — pet the stray cat or dog beside you, Q — feed it.
+ * E — action (pet the stray beside you), F — context (feed it).
  */
 import '@fontsource/ibm-plex-mono/400.css';
 import { faceCanvas } from '../../src/render/faceGen';
@@ -91,7 +91,7 @@ resize();
 
 addEventListener('keydown', (e) => {
   keys.add(e.code);
-  if (e.code === 'KeyF') det.torch = !det.torch;
+  if (e.code === 'KeyT') det.torch = !det.torch;
   if (e.code === 'KeyC') showCams = !showCams;
   if (e.code === 'KeyR') xray = !xray;
   if (e.code === 'KeyV') relief = !relief;
@@ -100,7 +100,7 @@ addEventListener('keydown', (e) => {
   if (e.code === 'Digit3') speed = 120;
   if (e.code === 'Escape') cardEl.hidden = true;
   if (e.code === 'KeyE' && !e.repeat) { const a = nearest(animals, who()); if (a) pet(a); }
-  if (e.code === 'KeyQ' && !e.repeat) { const a = nearest(animals, who()); if (a) feed(a); }
+  if (e.code === 'KeyF' && !e.repeat) { const a = nearest(animals, who()); if (a) feed(a); }
 });
 addEventListener('keyup', (e) => keys.delete(e.code));
 addEventListener('blur', () => keys.clear());

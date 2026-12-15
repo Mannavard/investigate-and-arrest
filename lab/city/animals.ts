@@ -1,6 +1,6 @@
 /**
  * Street animals of the City lab: stray cats and dogs that wander the yards, parks and pavements.
- * Walk up slowly and press E to pet one, Q to feed it. A stray trusts you little at first: run at it
+ * Walk up slowly and press E (action) to pet one, F (context) to feed it. A stray trusts you little at first: run at it
  * and it bolts; pet or feed it and it warms up. A fed animal follows you for a while.
  */
 import { GD, MW, T, inMap, type City } from './gen';
