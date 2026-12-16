@@ -9,10 +9,11 @@ import '@fontsource/ibm-plex-mono/400.css';
 import { faceCanvas } from '../../src/render/faceGen';
 import { pixelText } from './font';
 import {
-  ACT_TEXT, FT, GD, MH, MW, NX, NY, ROAD, T, T0, blocksSight, generateCity, inMap, realize, roadX, roadY, whereAt,
+  ACT_TEXT, FT, GD, MH, MW, NX, NY, ROAD, T, T0, blocksSight, generateCity, inMap, roadX, roadY,
   type Building, type Cam, type Person, type Place,
   pedAt, signalAt,
 } from './gen';
+import { locate, realize, stairStep, stairZone, stayAt } from './move';
 import { canvas, corners, drawBusy, headingOf, drawCar, drawDog, drawLying, drawPerson, paintFloor, paintGround, paintOverlay, paintRoofs, shade, signAt, type Look } from './paint';
 import { actionsFor, drawAnimals, nearest, pet, spawnAnimals, stepAnimals, type Animal } from './animals';
 import { LAMP_ARM, drawCorner, drawLamp, drawParkLamp, drawTree, lift, type Glint, type Ped, type Signal } from './props';
@@ -178,45 +179,30 @@ function canStand(x: number, y: number) {
 }
 
 /**
- * Where on the dog-leg stair a spot is: flight A (up from the floor shown), flight B (up to it from the
- * landing below), the landing, or off the stair.
- */
-function stairZone(x: number, y: number): 'A' | 'B' | 'L' | null {
-  if (det.b < 0) return null;
-  const b = city.buildings[det.b];
-  const s = b.stair;
-  if (!s) return null;
-  const lx = Math.floor(x) - b.x;
-  const ly = Math.floor(y) - b.y;
-  if (lx !== s.a && lx !== s.b) return null;
-  if (ly === s.land) return 'L';
-  if (s.rows.includes(ly)) return lx === s.a ? 'A' : 'B';
-  return null;
-}
-
-/**
- * One step to (nx, ny). The stairs are walked, not keyed: up flight A to the landing and the next
- * floor is drawn (he is now on the half-landing below it); along the landing and down flight B into
- * its corridor. Back down: up B to the landing (same floor drawn), across to A, and the floor below.
- * `det.half` says he is on the landing below the floor shown.
+ * One step to (nx, ny). The stairs are walked, not keyed — the same rule people follow (move.ts):
+ * up flight A to the landing and the next floor is drawn (he is on the half-landing below it); along
+ * the landing and down flight B into its corridor. `det.half` says he is on the landing below the floor shown.
  */
 function tryStep(nx: number, ny: number): boolean {
-  const z0 = stairZone(det.x, det.y);
-  const z1 = stairZone(nx, ny);
-  if (z0 !== z1) {
-    // The rail between the two flights.
-    if ((z0 === 'A' && z1 === 'B') || (z0 === 'B' && z1 === 'A')) return false;
-    const was = { f: det.f, half: det.half };
-    if (z1 === 'L' && z0 === null) return false;
-    if (z1 === 'L' && z0 === 'A' && !det.half) {
-      if (det.f + 1 >= city.buildings[det.b].floors.length) return false;
-      det.f++;
-      det.half = true;
-    } else if (z1 === 'L' && z0 === 'B' && !det.half) det.half = true;
-    else if (z0 === 'L' && z1 === 'A' && det.half) { det.f--; det.half = false; }
-    else if (z0 === 'B' && z1 === null && det.half) det.half = false;
-    if (!canStand(nx, ny)) { det.f = was.f; det.half = was.half; return false; }
-  } else if (!canStand(nx, ny)) return false;
+  if (det.b >= 0) {
+    const b = city.buildings[det.b];
+    const z0 = stairZone(b, Math.floor(det.x) - b.x, Math.floor(det.y) - b.y);
+    const z1 = stairZone(b, Math.floor(nx) - b.x, Math.floor(ny) - b.y);
+    if (z0 !== null || z1 !== null) {
+      // On the stairs only the step he stands on counts: his shoulder over the next flight is no wall
+      // (on the top floor flight A is walled, and a body check there would stop him at the landing).
+      const st = stairStep(b, det.f, det.half, z0, z1);
+      if (!st) return false;
+      const was = { f: det.f, half: det.half };
+      det.f = st.f;
+      det.half = st.half;
+      if (!walkTile(Math.floor(nx), Math.floor(ny))) { det.f = was.f; det.half = was.half; return false; }
+      det.x = nx;
+      det.y = ny;
+      return true;
+    }
+  }
+  if (!canStand(nx, ny)) return false;
   det.x = nx;
   det.y = ny;
   return true;
@@ -262,14 +248,18 @@ for (const b of city.buildings)
         else if (ua !== ub) { kind = 'unit'; unit = ua >= 0 && ub < 0 ? ua : ub; swing = unit === ub ? 1 : -1; }
         else swing = rb ? 1 : -1;
         const biz = !!b.open;
-        const shopUnit = biz && kind === 'unit' && (ua < 0 || ub < 0) && city.units[unit]?.kind === 'biz' && b.kind !== 'bar';
+        const shopUnit = b.kind === 'mall' && kind === 'unit' && (ua < 0 || ub < 0) && city.units[unit]?.kind === 'biz';
+        // Locks are where they are in life: the street door, a flat's or an office's own door, a shop
+        // front in the mall after hours. Toilets, storerooms, the way to the stairs — no lock.
+        const own = kind === 'unit' && (city.units[unit]?.kind === 'flat' || city.units[unit]?.kind === 'office');
+        const inner = kind === 'room' || (kind === 'unit' && !own && !shopUnit);
         const d: Door = {
           id: dkey(b.id, f, x, y), b: b.id, f, x, y, gx: b.x + x, gy: b.y + y, horiz, swing, kind, unit,
-          lock: kind === 'room' ? 0 : kind === 'front' ? (biz ? 1 : 2) : h % 3 === 0 ? 2 : 1,
-          locked: kind === 'unit' ? h % 7 !== 0 : kind === 'front' && !biz,
+          lock: inner ? 0 : kind === 'front' ? (biz ? 1 : 2) : shopUnit ? 1 : h % 3 === 0 ? 2 : 1,
+          locked: own ? h % 7 !== 0 : kind === 'front' && !biz,
           hours: (kind === 'front' && biz) || shopUnit,
           auto: (kind === 'front' && biz) || shopUnit,
-          open: kind === 'room' ? h % 10 < 7 : false,
+          open: inner ? h % 10 < 7 : false,
           broken: false,
         };
         doors.set(d.id, d);
@@ -319,15 +309,21 @@ function say(text: string) { toastEl.textContent = text; toastEl.hidden = false;
 
 // ---- the case -------------------------------------------------------------------------------------
 
-const kase: CaseUI | null = caseOn ? startCase({ city, now: () => gameT, advance: (s) => { gameT += s; }, det, say }, Number(q.get('case') ?? 1)) : null;
+/** Game seconds still to play out fast: what an action (a question, a search) took. */
+let skip = 0;
+const kase: CaseUI | null = caseOn ? startCase({ city, now: () => gameT + skip, advance: (s) => { skip += s; }, det, say }, Number(q.get('case') ?? 1)) : null;
 let caseTarget: Target | null = null;
 const COP_LOOK: Look = { coat: '#1e2a4a', hair: '#2a1c14', skin: '#d8a888', hat: 'cap', hatColor: '#141c34', umbrella: null };
+/** The duty prosecutor: a dark plum suit, grey hair. */
+const PROS_LOOK: Look = { coat: '#3e2c44', hair: '#a8a8b0', skin: '#e0b898', hat: null, hatColor: '#000', umbrella: null };
 if (kase) {
   const k = kase.k;
   if (!q.get('time')) gameT = k.call + 60;
   // The patrol left the street door and the flat's door open.
   for (const d of doors.values())
     if (d.b === k.b.id && (d.kind === 'front' || (d.kind === 'unit' && d.unit === k.unit.id))) { d.locked = false; d.open = true; }
+  // The court's duty entrance is open all night: the prosecutor on duty takes cases.
+  for (const d of doors.values()) if (d.b === kase.courthouse.id && d.kind === 'front') { d.hours = false; d.locked = false; }
   // His own flat: an empty one near the station; he has the keys.
   const pol = kase.police;
   const homeU = city.units
@@ -372,27 +368,29 @@ const knocked = new Set<string>();
 function knock(d: Door) {
   if (kase) {
     const b = city.buildings[d.b];
-    const awakeIn = (p: Person, unit?: number) => { const w = whereAt(city, p, gameT); return w.seg.k === 'stay' && w.seg.place.k === 'in' && w.seg.place.b === b.id && (unit === undefined || w.seg.place.unit === unit); };
+    // In the house (walking its stairs counts), or in that flat.
+    const awakeIn = (p: Person, unit?: number) => { const w = locate(city, p, gameT); return w.b === b.id && (unit === undefined || (w.place?.k === 'in' && w.place.unit === unit)); };
+    const sleeping = (p: Person) => stayAt(city, p, gameT)?.act === 'sleep';
     if (d.kind === 'front' && (b.kind === 'flat' || b.kind === 'office')) {
       const there = b.units.flatMap((u) => city.units[u].residents).map((id) => city.people[id]).filter((p) => awakeIn(p));
-      if (there.some((p) => { const w = whereAt(city, p, gameT); return w.seg.k === 'stay' && w.seg.place.act !== 'sleep'; })) { d.locked = false; say('Щёлкнул замок: открыли по домофону.'); }
+      if (there.some((p) => !sleeping(p))) { d.locked = false; say('Щёлкнул замок: открыли по домофону.'); }
       else say('Никто не отвечает.');
       return;
     }
     if (d.kind === 'unit') {
       const there = city.units[d.unit].residents.map((id) => city.people[id]).filter((p) => awakeIn(p, d.unit));
       if (!there.length) { say('Тишина.'); return; }
-      const asleep = there.every((p) => { const w = whereAt(city, p, gameT); return w.seg.k === 'stay' && w.seg.place.act === 'sleep'; });
+      const asleep = there.every(sleeping);
       if (asleep && !knocked.has(d.id)) { knocked.add(d.id); say('Тишина. Потом скрипнула кровать.'); return; }
       d.locked = false; d.open = true; say(asleep ? 'Открыли, заспанные.' : 'Открыли.');
       return;
     }
   }
   const inside = d.unit >= 0
-    ? city.units[d.unit].residents.map((id) => city.people[id]).filter((p) => { const w = whereAt(city, p, gameT); return w.seg.k === 'stay' && w.seg.place.k === 'in' && w.seg.place.unit === d.unit; })
+    ? city.units[d.unit].residents.map((id) => city.people[id]).filter((p) => { const pl = stayAt(city, p, gameT); return pl?.k === 'in' && pl.unit === d.unit; })
     : [];
   if (!inside.length) say('Тишина.');
-  else if (inside.every((p) => { const w = whereAt(city, p, gameT); return w.seg.k === 'stay' && w.seg.place.k === 'in' && w.seg.place.act === 'sleep'; })) say('Тишина. Потом скрипнула кровать.');
+  else if (inside.every((p) => stayAt(city, p, gameT)?.act === 'sleep')) say('Тишина. Потом скрипнула кровать.');
   else say('За дверью стихли. Никто не открыл.');
 }
 
@@ -461,7 +459,8 @@ function pick(i: number) {
 function placeMenu() {
   if (menuCase) {
     const m = menuCase;
-    const gone = m.target ? (caseTarget?.k !== m.target.k || (caseTarget.k === 'clue' ? caseTarget.c !== (m.target as { c: unknown }).c : caseTarget.p !== (m.target as { p: unknown }).p)) : Math.hypot(det.x - m.x, det.y - m.y) > 1;
+    const same = (a: Target, z: Target) => a.k === z.k && (a.k === 'clue' ? a.c === (z as typeof a).c : a.k === 'person' ? a.p === (z as typeof a).p : true);
+    const gone = m.target ? !caseTarget || !same(caseTarget, m.target) : Math.hypot(det.x - m.x, det.y - m.y) > 1;
     if (gone) { closeMenu(); return; }
     menuEl.style.left = `${Math.round(((m.x + 0.8) * T - vx) * zoom)}px`;
     menuEl.style.top = `${Math.round(((m.y - 0.8) * T - vy) * zoom)}px`;
@@ -536,7 +535,7 @@ function drawDoors(interiors: { b: Building; f: number }[]) {
 }
 
 function moveDetective(dt: number) {
-  if (kase?.busy) { det.moving = false; return; }
+  if (kase?.busy || skip > 0) { det.moving = false; return; }
   let vx = 0;
   let vy = 0;
   if (keys.has('KeyW') || keys.has('ArrowUp')) vy -= 1;
@@ -681,9 +680,15 @@ function gather(): Drawn[] {
   litRooms.clear();
   for (const p of city.people) {
     if (!p.segs && (p.appears > gameT + 1 || (p.stays.length === 2 && p.appears + 400 < gameT))) continue;
-    const w = whereAt(city, p, gameT);
-    if (w.seg.k === 'walk') { out.push({ p, x: w.x, y: w.y, dx: w.dx, dy: w.dy, moving: !w.still, place: null, inside: false }); continue; }
-    const pl = w.seg.place;
+    const w = locate(city, p, gameT);
+    const seen = (b: number, f: number) => (det.b === b && det.f === f) || (xray && f === 0 && det.b !== b);
+    if (!w.place) {
+      // Walking: the street, or the corridors and stairs of a house.
+      if (w.b < 0) out.push({ p, x: w.x, y: w.y, dx: w.dx, dy: w.dy, moving: w.moving, place: null, inside: false });
+      else if (seen(w.b, w.f)) out.push({ p, x: w.x, y: w.y, dx: w.dx, dy: w.dy, moving: w.moving, place: null, inside: true });
+      continue;
+    }
+    const pl = w.place;
     if (pl.k === 'edge') continue;
     if (pl.k === 'out') { out.push({ p, x: w.x, y: w.y, dx: 0, dy: 1, moving: false, place: pl, inside: false }); continue; }
     const b = city.buildings[pl.b];
@@ -692,13 +697,14 @@ function gather(): Drawn[] {
       const key = `${b.id}:${pl.f}:${ri}`;
       if (pl.act === 'tv') { if (!litRooms.has(key)) litRooms.set(key, 'tv'); } else litRooms.set(key, 'warm');
     }
-    if ((det.b === pl.b && det.f === pl.f) || (xray && pl.f === 0 && det.b !== pl.b)) {
-      const sway = pl.pose || pl.act ? 0 : Math.sin(gameT / 40 + p.id) * 0.15;
+    if (seen(pl.b, pl.f)) {
+      const sway = pl.pose || pl.act || p.held !== undefined ? 0 : Math.sin(gameT / 40 + p.id) * 0.15;
       // `side` is where their back is: they face the other way (the table, the counter, the TV).
-      const [fx, fy] = pl.side === 'N' ? [0, 1] : pl.side === 'S' ? [0, -1] : pl.side === 'W' ? [1, 0] : pl.side === 'E' ? [-1, 0] : [0, 1];
-      out.push({ p, x: b.x + w.x + sway, y: b.y + w.y, dx: fx, dy: fy, moving: false, place: pl, inside: true });
+      out.push({ p, x: w.x + sway, y: w.y, dx: w.dx, dy: w.dy, moving: false, place: pl, inside: true });
     }
   }
+  // Someone stopped to talk turns to the detective.
+  for (const d of out) if (d.p && d.p.held !== undefined) { d.dx = det.x - d.x; d.dy = det.y - d.y; d.moving = false; }
   return out;
 }
 
@@ -752,6 +758,8 @@ const lampOn = (x: number, y: number) => sky.dark > 0.3 + (((x * 7 + y * 13) % 1
 
 const roomLit = (b: Building, f: number, ri: number): false | 'warm' | 'tv' => {
   const r = b.floors[f].rooms[ri];
+  // The duty prosecutor works all night: his office is lit.
+  if (kase && b.id === kase.pros.b && f === kase.pros.f && b.floors[f].room[(Math.floor(kase.pros.y) - b.y) * b.w + Math.floor(kase.pros.x) - b.x] === ri) return 'warm';
   if (r.unit < 0) return (det.b === b.id && det.f === f) || (f === 0 && openNow(b)) ? 'warm' : litRooms.get(`${b.id}:${f}:${ri}`) ?? false;
   if (b.open && f === 0) return openNow(b) ? 'warm' : false;
   return litRooms.get(`${b.id}:${f}:${ri}`) ?? false;
@@ -875,8 +883,8 @@ function openCard(p: Person) {
     const now = gameT >= s.t0 && gameT < s.t1 ? ' class="now"' : '';
     return `<li${now}><span class="t">${hhmm(Math.max(s.t0, T0))}–${s.t1 === Infinity ? '…' : hhmm(s.t1)}</span> ${s.what}</li>`;
   }).join('');
-  const w = whereAt(city, p, gameT);
-  const nowText = w.seg.k === 'walk' ? 'идёт по улице' : w.seg.place.what;
+  const w = locate(city, p, gameT);
+  const nowText = w.place ? w.place.what : w.b < 0 ? 'идёт по улице' : `идёт: ${city.buildings[w.b].name}`;
   const work = p.job
     ? `${p.job.title}, ${p.job.where}${p.status === 'работает' ? `, смена ${hhmm(p.job.from)}–${hhmm(p.job.to)}` : ''}`
     : p.status;
@@ -1229,13 +1237,16 @@ function frame(now: number) {
 
 function step(dt: number) {
   realT += dt;
-  gameT += dt * speed;
+  // Time an action took runs by fast, never in a jump: a minute and a half in a blink, an hour in a few seconds.
+  const ff = skip > 0 ? Math.min(skip, Math.max(600, skip * 2.5) * dt) : 0;
+  skip -= ff;
+  gameT += dt * speed + ff;
   updateSky();
   moveDetective(dt);
   tickDoors(dt);
   stepAnimals(city, animals, who(), dt, lanes.flatMap((l) => l.cars.map((c) => { const p = carXY(l, c); return { x: p.x / T, y: p.y / T, hw: (l.horiz ? 22 : 10) / T, hh: (l.horiz ? 10 : 22) / T }; })));
   // Traffic keeps pace with the clock (small steps so the cars still brake in time).
-  let left = Math.min((dt * speed) / 2, 3);
+  let left = Math.min((dt * speed + ff) / 2, 3);
   while (left > 1e-6) { const h = Math.min(0.05, left); moveCars(h); left -= h; }
 
   camX += (det.x * T - camX) * Math.min(1, dt * 6);
@@ -1268,7 +1279,7 @@ function step(dt: number) {
       S.drawImage(floorImg(b, f), b.x * T - vx, b.y * T - vy);
     }
     drawDoors(interiors);
-    kase?.drawFloor(S, vx, vy, (x, y) => drawPerson(S, x, y, COP_LOOK, 0, 1, 0, false));
+    kase?.drawFloor(S, vx, vy, (x, y, who) => drawPerson(S, x, y, who === 'pros' ? PROS_LOOK : COP_LOOK, 0, 1, 0, false));
   };
   const drawDet = () => drawPerson(S, det.x * T - vx, det.y * T - vy, DET_LOOK, det.dx, det.dy, det.phase, det.moving);
   spots = [];
@@ -1364,7 +1375,7 @@ function drawFolk(inside: boolean) {
 requestAnimationFrame(frame);
 
 // For poking at it from the console.
-Object.assign(window, { city, det, shade, setTime: (h: number, m = 0) => { gameT = h * 3600 + m * 60; } });
+Object.assign(window, { city, det, doors, shade, setTime: (h: number, m = 0) => { gameT = h * 3600 + m * 60; } });
 Object.defineProperty(window, 'gameT', { get: () => gameT });
 Object.defineProperty(window, 'drawnNow', { get: () => drawn });
 /** Runs n frames by hand (a hidden tab gets no animation frames). */

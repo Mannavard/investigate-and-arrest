@@ -3,22 +3,27 @@
  * the scene in the flat, the lab, camera recordings, the arrest and the court.
  */
 import { faceCanvas } from '../../src/render/faceGen';
-import { MW, T, T0, findPath, type Building, type Cam, type City, type Person, type Place } from './gen';
+import { MW, T, T0, type Building, type Cam, type City, type Person, type Place } from './gen';
+import { findPath, hold, indoorPath, letGo, type Spot } from './move';
 import { shade } from './paint';
 import {
-  footage, he, hhmm, headWear, makeCase, motiveSays, nowOf, sawOf, tellEvening, witnessesFor,
+  footage, he, hhmm, headWear, makeCase, motiveSays, nowOf, sawOf, tellEvening, unitDoor, witnessesFor,
   type Case, type Cat, type Clue, type CamRow, type Note, type Tag,
 } from './case';
 
 type Ctx = CanvasRenderingContext2D;
 export interface Host {
   city: City;
+  /** The case's clock: an action that takes time has already taken it, even while the world catches up. */
   now(): number;
+  /** Time spent on something: the world plays it out quickly. */
   advance(sec: number): void;
-  det: { x: number; y: number; b: number; f: number };
+  det: { x: number; y: number; b: number; f: number; half: boolean };
   say(text: string): void;
 }
-export type Target = { k: 'clue'; c: Clue; d: number } | { k: 'person'; p: Person; d: number; x: number; y: number };
+export type Target = { k: 'clue'; c: Clue; d: number } | { k: 'person'; p: Person; d: number; x: number; y: number }
+  /** The prosecutor on duty, at his desk in the court. */
+  | { k: 'pros'; d: number; x: number; y: number };
 export interface MenuItem { text: string; ok: boolean; note?: string; run: () => void }
 
 // ---- what carries over between cases ------------------------------------------------------------------
@@ -135,7 +140,8 @@ export class CaseUI {
   arrested: Person | null = null;
   private savedSegs: Person['segs'] = null;
   private charge: Record<Cat, number> = { motive: 0, opp: 0, phys: 0 };
-  route: { x: number; y: number; label: string; path: Int32Array | null; at: number } | null = null;
+  /** Where the dots lead: a street door (x, y global), and inside that house, a spot on a floor. */
+  route: { x: number; y: number; label: string; path: Int32Array | null; inner: Int32Array | null; at: number; spot: (Spot & { b: number }) | null } | null = null;
   talking: Person | null = null;
   private asked = new Set<string>();
   private tab: 'case' | 'people' | 'notes' | 'cams' | 'charge' = 'case';
@@ -143,6 +149,11 @@ export class CaseUI {
   closed = false;
   home: { b: Building; unit: number } | null = null;
   readonly police: Building;
+  /** Where the case goes: the court, and the duty prosecutor's place in it (global tile centre). */
+  readonly courthouse: Building;
+  readonly pros: { b: number; f: number; x: number; y: number };
+  /** Standing at the prosecutor's desk: the case can be handed over. */
+  private withPros = false;
 
   private banner = el('div');
   private board = el('div');
@@ -154,6 +165,8 @@ export class CaseUI {
     this.h = host;
     this.k = kase;
     this.police = host.city.buildings.find((b) => b.kind === 'police')!;
+    this.courthouse = host.city.buildings.find((b) => b.kind === 'court') ?? this.police;
+    this.pros = prosSpot(this.courthouse);
     const style = el('style');
     style.textContent = CSS;
     document.head.append(style);
@@ -211,9 +224,16 @@ export class CaseUI {
       this.renderBoard();
     }
     const d = this.h.det;
+    const near = d.b === this.pros.b && d.f === this.pros.f && Math.hypot(d.x - this.pros.x, d.y - this.pros.y) < 2.5;
+    if (near !== this.withPros) { this.withPros = near; if (this.tab === 'charge') this.renderBoard(); }
     const atScene = d.b === this.k.b.id && d.f === this.k.unit.floor;
-    if (atScene && !this.banner.classList.contains('small')) { this.banner.classList.add('small'); if (this.route?.label === 'scene') this.route = null; this.renderBanner(); }
-    if (this.route && this.route.label !== 'scene' && this.route.label !== 'free' && d.b >= 0 && this.h.city.bidx[Math.floor(this.route.y) * MW + Math.floor(this.route.x)] === d.b) this.route = null;
+    if (atScene && !this.banner.classList.contains('small')) { this.banner.classList.add('small'); this.renderBanner(); }
+    // There: the dots go.
+    const r = this.route;
+    if (r?.spot && d.b === r.spot.b && d.f === r.spot.f && !d.half) {
+      const B = this.h.city.buildings[r.spot.b];
+      if (Math.hypot(d.x - (B.x + r.spot.x + 0.5), d.y - (B.y + r.spot.y + 0.5)) < 1.6) { this.route = null; this.renderBanner(); this.renderBoard(); }
+    } else if (r && !r.spot && d.b >= 0 && this.h.city.bidx[Math.floor(r.y) * MW + Math.floor(r.x)] === d.b) this.route = null;
   }
 
   // ---- what is in reach ----
@@ -226,6 +246,10 @@ export class CaseUI {
       const dist = Math.hypot(c.x - d.x, c.y - d.y);
       if (dist < 1.35 && (!best || dist < best.d)) best = { k: 'clue', c, d: dist };
     }
+    if (d.b === this.pros.b && d.f === this.pros.f) {
+      const dist = Math.hypot(this.pros.x - d.x, this.pros.y - d.y);
+      if (dist < 1.5 && (!best || dist < best.d)) best = { k: 'pros', d: dist, x: this.pros.x, y: this.pros.y };
+    }
     for (const q of drawn) {
       if (!q.p || q.p === this.k.victim) continue;
       const dist = Math.hypot(q.x - d.x, q.y - d.y);
@@ -237,6 +261,7 @@ export class CaseUI {
   /** E: the plain thing. */
   act(t: Target) {
     if (t.k === 'person') this.openTalk(t.p);
+    else if (t.k === 'pros') this.toPros();
     else this.examine(t.c);
   }
 
@@ -251,6 +276,7 @@ export class CaseUI {
       }
       return items;
     }
+    if (t.k === 'pros') return [{ text: 'Передать дело', ok: !!this.arrested && !this.closed, note: this.closed ? 'дело в суде' : !this.arrested ? 'нет задержанного' : undefined, run: () => this.toPros() }];
     const c = t.c;
     const items: MenuItem[] = [{ text: c.kind === 'patrol' ? 'Выслушать доклад' : 'Осмотреть', ok: true, run: () => this.examine(c) }];
     if (c.takeable) items.push({ text: 'Изъять', ok: !c.taken, note: c.taken ? 'изъято' : undefined, run: () => this.take(c) });
@@ -367,6 +393,7 @@ export class CaseUI {
 
   private arrest(p: Person) {
     const now = this.h.now();
+    letGo(this.h.city, p, now);
     const segs = (p.segs ?? []).slice();
     this.savedSegs = p.segs;
     const cell = this.cellPlace();
@@ -403,6 +430,8 @@ export class CaseUI {
 
   private openTalk(p: Person) {
     this.talking = p;
+    // He stops for the talk; the rest of his evening waits.
+    hold(p, this.h.now());
     const keys = document.getElementById('keys');
     if (keys) keys.hidden = true;
     this.meet(p);
@@ -411,6 +440,7 @@ export class CaseUI {
     this.renderBoard();
   }
   closeTalk() {
+    if (this.talking) letGo(this.h.city, this.talking, this.h.now());
     this.talking = null;
     this.talkEl.hidden = true;
     const keys = document.getElementById('keys');
@@ -570,8 +600,31 @@ export class CaseUI {
 
   // ---- routes ----
 
-  routeTo(x: number, y: number, label: string) { this.route = { x, y, label, path: null, at: -1 }; }
-  private routeToB(b: Building, label: string) { this.routeTo(b.door.x, b.door.y, label); }
+  routeTo(x: number, y: number, label: string, spot: (Spot & { b: number }) | null = null) { this.route = { x, y, label, path: null, inner: null, at: -1, spot }; }
+  /** To a house; with a flat, on to its door, up the stairs. */
+  private routeToB(b: Building, label: string, unit = -1) {
+    const u = unit >= 0 ? this.h.city.units[unit] : null;
+    const door = u && (u.floor > 0 || b.kind !== 'flat') ? unitDoor(b, u.floor, u.id) : null;
+    this.routeTo(b.door.x, b.door.y, label, door ? { b: b.id, f: u!.floor, x: door.ox, y: door.oy } : null);
+  }
+  private routeToPros() {
+    const b = this.courthouse;
+    this.routeTo(b.door.x, b.door.y, 'pros', { b: b.id, f: this.pros.f, x: Math.floor(this.pros.x) - b.x, y: Math.floor(this.pros.y) - b.y });
+  }
+  /** At the prosecutor's desk: what he has to say, and the charge laid out to hand over. */
+  private toPros() {
+    if (this.closed) { this.h.say('Прокурор: «Дело уже в суде».'); return; }
+    if (!this.arrested) { this.h.say('Прокурор: «Кого обвиняем? Задержанного нет».'); return; }
+    this.h.say('Прокурор: «Показывайте, что у вас».');
+    this.tab = 'charge';
+    this.board.hidden = false;
+    this.renderBoard();
+  }
+  private routeToScene() {
+    const k = this.k;
+    const pc = k.clues.find((c) => c.kind === 'patrol')!;
+    this.routeTo(k.b.door.x, k.b.door.y, 'scene', { b: k.b.id, f: k.unit.floor, x: Math.floor(pc.x) - k.b.x, y: Math.floor(pc.y) - k.b.y });
+  }
 
   // ---- court ----
 
@@ -641,10 +694,12 @@ export class CaseUI {
     const k = this.k;
     this.banner.hidden = this.closed;
     this.banner.innerHTML = '';
-    this.banner.append(el('span', 'red', 'УБИЙСТВО'), el('span', 'addr', esc(k.address)), el('span', 'dim', `вызов ${hhmm(k.call)}`));
+    // Which floor, and whose door one goes in by when the flat is over a shop.
+    const where = `${k.unit.floor + 1} этаж${k.b.kind !== 'flat' ? ` · здание: ${k.b.name}` : ''}`;
+    this.banner.append(el('span', 'red', 'УБИЙСТВО'), el('span', 'addr', esc(k.address)), el('span', 'dim', esc(where)), el('span', 'dim', `вызов ${hhmm(k.call)}`));
     if (!this.banner.classList.contains('small')) {
       const r = el('span', `btn${this.route?.label === 'scene' ? ' on' : ''}`, 'Маршрут');
-      r.addEventListener('click', () => { if (this.route?.label === 'scene') this.route = null; else this.routeTo(k.b.door.x, k.b.door.y, 'scene'); this.renderBanner(); });
+      r.addEventListener('click', () => { if (this.route?.label === 'scene') this.route = null; else this.routeToScene(); this.renderBanner(); });
       this.banner.append(r);
     }
   }
@@ -671,7 +726,13 @@ export class CaseUI {
   private placeRow(body: HTMLElement, name: string, b: Building, label: string, extra = '') {
     const row = el('div', 'row', `${esc(name)} <span class="dim">${esc(extra || b.address)}</span> `);
     const r = el('span', `btn${this.route?.label === label ? ' on' : ''}`, 'маршрут');
-    r.addEventListener('click', () => { if (this.route?.label === label) this.route = null; else this.routeToB(b, label); this.renderBoard(); this.renderBanner(); });
+    r.addEventListener('click', () => {
+      if (this.route?.label === label) this.route = null;
+      else if (label === 'scene') this.routeToScene();
+      else if (label === 'pros') this.routeToPros();
+      else this.routeToB(b, label, label === 'home' && this.home ? this.home.unit : -1);
+      this.renderBoard(); this.renderBanner();
+    });
     row.append(r);
     body.append(row);
   }
@@ -691,6 +752,7 @@ export class CaseUI {
     body.append(el('h3', '', 'Места'));
     this.placeRow(body, 'Место преступления', k.b, 'scene', k.address);
     this.placeRow(body, 'Отдел', this.police, 'office');
+    this.placeRow(body, 'Прокурор', this.courthouse, 'pros', this.courthouse.name);
     if (this.home) this.placeRow(body, 'Дом', this.home.b, 'home', `${this.home.b.address}, ${this.h.city.units[this.home.unit].label}`);
     const bag = k.clues.filter((c) => c.taken);
     if (bag.length || this.lab.length) {
@@ -732,7 +794,7 @@ export class CaseUI {
         const b = city.buildings[home.b];
         const lab = `p${p.id}`;
         const r = el('span', `btn${this.route?.label === lab ? ' on' : ''}`, 'маршрут');
-        r.addEventListener('click', () => { if (this.route?.label === lab) this.route = null; else this.routeToB(b, lab); this.renderBoard(); });
+        r.addEventListener('click', () => { if (this.route?.label === lab) this.route = null; else this.routeToB(b, lab, home.id); this.renderBoard(); });
         marks.append(r);
       }
       info.append(marks);
@@ -815,25 +877,31 @@ export class CaseUI {
       const chosen = this.notes.find((x) => x.id === this.charge[cat]);
       if (chosen) body.append(el('div', 'row dim', esc(chosen.text)));
     }
+    // The case is handed over in person, at the prosecutor's desk.
+    if (!this.withPros) this.placeRow(body, 'Прокурор', this.courthouse, 'pros', this.courthouse.name);
     const acts = el('div', 'marks');
-    const go = el('span', 'btn', 'Передать дело в суд');
-    go.addEventListener('click', () => this.court());
+    if (this.withPros) {
+      const go = el('span', 'btn', 'Передать дело в суд');
+      go.addEventListener('click', () => this.court());
+      acts.append(go);
+    }
     const rel = el('span', 'btn', 'Отпустить');
     rel.addEventListener('click', () => this.release());
-    acts.append(go, rel);
+    acts.append(rel);
     body.append(acts);
   }
 
   // ---- drawing ----
 
   /** On the floor of the flat: what lies there, the patrolman at the door. */
-  drawFloor(S: Ctx, vx: number, vy: number, drawPerson: (x: number, y: number) => void) {
+  drawFloor(S: Ctx, vx: number, vy: number, drawPerson: (x: number, y: number, who: 'cop' | 'pros') => void) {
     const d = this.h.det;
+    if (d.b === this.pros.b && d.f === this.pros.f) drawPerson(this.pros.x * T - vx, this.pros.y * T - vy, 'pros');
     for (const c of this.k.clues) {
       if (c.b !== d.b || c.f !== d.f) continue;
       const px = Math.round(c.x * T - vx);
       const py = Math.round(c.y * T - vy);
-      if (c.kind === 'patrol') { if (this.h.now() >= this.k.call + 480) drawPerson(c.x * T - vx, c.y * T - vy); continue; }
+      if (c.kind === 'patrol') { if (this.h.now() >= this.k.call + 480) drawPerson(c.x * T - vx, c.y * T - vy, 'cop'); continue; }
       if (!c.taken) drawThing(S, c, px, py, this.k.weapon);
       if (c.seen && c.kind !== 'door' && c.kind !== 'body') { S.fillStyle = '#e8c040'; S.fillRect(px + 4, py - 6, 3, 3); S.fillStyle = '#7a5a10'; S.fillRect(px + 4, py - 4, 3, 1); }
     }
@@ -846,32 +914,51 @@ export class CaseUI {
     if (this.route) {
       const r = this.route;
       if (!r.path || realT - r.at > 0.5) {
-        const from = d.b >= 0 ? city.buildings[d.b].door : { x: Math.floor(d.x), y: Math.floor(d.y) };
-        r.path = findPath(city, from, { x: r.x, y: r.y });
+        // Indoors: through this house's corridors and stairs (to the spot, or out to the street door).
+        const B = d.b >= 0 ? city.buildings[d.b] : null;
+        const here: Spot | null = B ? { f: d.f, x: Math.floor(d.x) - B.x, y: Math.floor(d.y) - B.y, half: d.half } : null;
+        const sameHouse = !!B && r.spot?.b === B.id;
+        r.inner = B && here ? indoorPath(B, here, sameHouse ? r.spot! : 'door') : null;
+        r.path = sameHouse ? new Int32Array(0) : findPath(city, B ? B.door : { x: Math.floor(d.x), y: Math.floor(d.y) }, { x: r.x, y: r.y });
         r.at = realT;
       }
       // Dots running toward the place, every other tile.
       const ph = Math.floor(realT * 4) % 2;
-      for (let i = 1; i < r.path.length; i++) {
-        if ((i + ph) % 2) continue;
-        const x = Math.round((r.path[i] % MW) * T + T / 2 - vx);
-        const y = Math.round(Math.floor(r.path[i] / MW) * T + T / 2 - vy);
-        if (x < -4 || y < -4 || x > S.canvas.width + 4 || y > S.canvas.height + 4) continue;
+      const dot = (tx: number, ty: number) => {
+        const x = Math.round(tx * T + T / 2 - vx);
+        const y = Math.round(ty * T + T / 2 - vy);
+        if (x < -4 || y < -4 || x > S.canvas.width + 4 || y > S.canvas.height + 4) return;
         S.fillStyle = 'rgba(40,24,6,0.6)';
         S.fillRect(x - 2, y - 2, 4, 4);
         S.fillStyle = '#ffd678';
         S.fillRect(x - 1, y - 1, 2, 2);
+      };
+      if (r.inner && d.b >= 0) {
+        const B = city.buildings[d.b];
+        const n = B.w * B.h;
+        for (let i = 1; i < r.inner.length; i++) {
+          if ((i + ph) % 2) continue;
+          const v = r.inner[i];
+          // Only the steps on the floor in view.
+          if (Math.floor(v / n) >> 1 !== d.f) continue;
+          const loc = v % n;
+          dot(B.x + (loc % B.w), B.y + Math.floor(loc / B.w));
+        }
       }
+      if (d.b < 0 || !r.spot || r.spot.b !== d.b) for (let i = 1; i < r.path.length; i++) if (!((i + ph) % 2)) dot(r.path[i] % MW, Math.floor(r.path[i] / MW));
+      // The ring: on the spot when it is on this floor, else at the house's street door.
+      const B = r.spot ? city.buildings[r.spot.b] : null;
+      const [rx, ry] = B && r.spot && d.b === B.id && d.f === r.spot.f ? [B.x + r.spot.x, B.y + r.spot.y] : [r.x, r.y];
       const pulse = 4 + (Math.sin(realT * 4) + 1) * 2;
       S.strokeStyle = 'rgba(255,214,120,0.9)';
       S.beginPath();
-      S.arc(r.x * T + T / 2 - vx, r.y * T + T / 2 - vy, pulse + 3, 0, Math.PI * 2);
+      S.arc(rx * T + T / 2 - vx, ry * T + T / 2 - vy, pulse + 3, 0, Math.PI * 2);
       S.stroke();
     }
     if (target && !this.busy) {
       const [x, y] = target.k === 'clue' ? [target.c.x, target.c.y] : [target.x, target.y];
       const px = Math.round(x * T - vx);
-      const py = Math.round(y * T - vy) - (target.k === 'person' ? 17 : 9) - Math.round(Math.sin(realT * 5));
+      const py = Math.round(y * T - vy) - (target.k === 'clue' ? 9 : 17) - Math.round(Math.sin(realT * 5));
       S.fillStyle = '#ffe2a8';
       S.fillRect(px - 2, py, 5, 1); S.fillRect(px - 1, py + 1, 3, 1); S.fillRect(px, py + 2, 1, 1);
     }
@@ -917,6 +1004,28 @@ export class CaseUI {
     area(6, 7, 2, 2, shade(p.skin, -0.1)); dot(5, 2, p.skin);
     area(9, 9, -1, 1, shade(hair, -0.3));
   }
+}
+
+/**
+ * The duty prosecutor's place: at a desk in an office of the court's ground floor (the court works by
+ * day; the duty office by night), on a tile one can walk up to from the street door.
+ */
+function prosSpot(b: Building): { b: number; f: number; x: number; y: number } {
+  const fl = b.floors[0];
+  const free = (x: number, y: number) => x > 0 && y > 0 && x < b.w - 1 && y < b.h - 1 && fl.t[y * b.w + x] === 2 && !fl.solid[y * b.w + x];
+  const desks = fl.furn.filter((p) => p.kind === 'desk' || p.kind === 'counter');
+  // Right at a desk's edge (side by side, not across a corner).
+  const byDesk = (x: number, y: number) => desks.some((p) =>
+    (x >= p.x && x < p.x + p.w && (y === p.y - 1 || y === p.y + p.h)) || (y >= p.y && y < p.y + p.h && (x === p.x - 1 || x === p.x + p.w)));
+  const rooms = ['office', 'lobby', 'precinct'];
+  for (const type of rooms)
+    for (let y = 1; y < b.h - 1; y++)
+      for (let x = 1; x < b.w - 1; x++) {
+        const ri = fl.room[y * b.w + x];
+        if (ri < 0 || fl.rooms[ri].type !== type || !free(x, y) || !byDesk(x, y)) continue;
+        if (indoorPath(b, 'door', { f: 0, x, y })) return { b: b.id, f: 0, x: b.x + x + 0.5, y: b.y + y + 0.5 };
+      }
+  return { b: b.id, f: 0, x: b.door.x + 0.5, y: b.door.y + (b.front === 'S' ? -1.5 : 2.5) };
 }
 
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);

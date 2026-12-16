@@ -60,7 +60,7 @@ export function pedAt(horiz: boolean, t: number): Ped {
   return c < WALK ? 'walk' : c < GREEN + YELLOW ? 'flash' : 'stop';
 }
 /** The earliest time ≥ t he may step onto a crossing going that way. */
-function nextWalk(horiz: boolean, t: number): number {
+export function nextWalk(horiz: boolean, t: number): number {
   const c = phaseOf(horiz, t);
   return c < WALK ? t : t + (LIGHT_CYCLE - c);
 }
@@ -119,7 +119,9 @@ export type Place =
 export interface Stay { place: Place; until: number }
 export type Seg =
   | { k: 'stay'; place: Place; t0: number; t1: number }
-  | { k: 'walk'; path: Int32Array; t0: number; t1: number; /** Arrival at each tile, and when he leaves it (later at a red light). */ at: Float64Array; go: Float64Array };
+  | { k: 'walk'; path: Int32Array; t0: number; t1: number; /** Arrival at each tile, and when he leaves it (later at a red light). */ at: Float64Array; go: Float64Array }
+  /** Inside building `b`: each step packs (level, y, x), level = floor × 2 + (on the half-landing below it). */
+  | { k: 'iwalk'; b: number; path: Int32Array; t0: number; t1: number; at: Float64Array };
 
 /** A job: where, and the hours (seconds from midnight; `to` past 24 h runs into the next day). */
 export interface Job { title: string; where: string; b: number | null; from: number; to: number }
@@ -154,6 +156,8 @@ export interface Person {
   sleepAt: number;
   stays: Stay[];
   segs: Seg[] | null;
+  /** Stopped by the detective since this time (talking): stays where he is until let go. */
+  held?: number;
   /** Before this time he is off the map: no need to work out his walks yet. */
   appears: number;
   ox: number;
@@ -1306,111 +1310,6 @@ function placeCams(rng: Rng, city: City) {
     const range = 8 + rng.int(0, 3);
     city.cams.push({ id: city.cams.length + 1, b: b.id, x, y, dir, fov, range, name: b.kind === 'flat' ? b.address : b.name, poly: sightPoly(city, x, y, dir, fov, range) });
   }
-}
-
-// ---- people ---------------------------------------------------------------------------------------
-
-const pedOk = (v: number) => v === GD.WALK || v === GD.CROSS || v === GD.YARD || v === GD.GRASS || v === GD.LOT;
-const prev = new Int32Array(MW * MH);
-const queue = new Int32Array(MW * MH);
-
-/** Shortest walk on pavements and crossings (4-way BFS). */
-export function findPath(city: City, from: Pt, to: Pt): Int32Array {
-  const s = at(from.x, from.y);
-  const e = at(to.x, to.y);
-  prev.fill(-2);
-  let qh = 0;
-  let qt = 0;
-  queue[qt++] = s;
-  prev[s] = -1;
-  while (qh < qt) {
-    const i = queue[qh++];
-    if (i === e) break;
-    const x = i % MW;
-    const y = (i - x) / MW;
-    const nb = [x > 0 ? i - 1 : -1, x < MW - 1 ? i + 1 : -1, y > 0 ? i - MW : -1, y < MH - 1 ? i + MW : -1];
-    // Diagonals too, but never cutting a corner: both straight neighbours must be walkable.
-    const ok = (j: number) => j >= 0 && pedOk(city.ground[j]);
-    if (ok(nb[0]) && ok(nb[2])) nb.push(i - MW - 1);
-    if (ok(nb[1]) && ok(nb[2])) nb.push(i - MW + 1);
-    if (ok(nb[0]) && ok(nb[3])) nb.push(i + MW - 1);
-    if (ok(nb[1]) && ok(nb[3])) nb.push(i + MW + 1);
-    for (const j of nb) {
-      if (j < 0 || prev[j] !== -2) continue;
-      if (j !== e && !pedOk(city.ground[j])) continue;
-      prev[j] = i;
-      queue[qt++] = j;
-    }
-  }
-  if (prev[e] === -2) return new Int32Array([s, e]);
-  const out: number[] = [];
-  for (let i = e; i !== -1; i = prev[i]) out.push(i);
-  return Int32Array.from(out.reverse());
-}
-
-const entryOf = (city: City, p: Place): Pt => (p.k === 'in' ? city.buildings[p.b].door : { x: Math.floor(p.x), y: Math.floor(p.y) });
-const sameRoof = (a: Place, b: Place) => a.k === 'in' && b.k === 'in' && a.b === b.b;
-
-/** Walking pace, but at the kerb of a crossing he waits for his walk light. */
-function walkTimes(city: City, path: Int32Array, t0: number) {
-  const at = new Float64Array(path.length);
-  const go = new Float64Array(path.length);
-  let t = t0;
-  for (let i = 0; i < path.length; i++) {
-    at[i] = t;
-    const b = path[i + 1];
-    if (b !== undefined && city.ground[b] === GD.CROSS && city.ground[path[i]] !== GD.CROSS) {
-      const dx = Math.abs((b % MW) - (path[i] % MW));
-      const dy = Math.abs(Math.floor(b / MW) - Math.floor(path[i] / MW));
-      t = nextWalk(dx >= dy, t);
-    }
-    go[i] = t;
-    t += 1 / SPEED;
-  }
-  return { at, go };
-}
-
-export function realize(city: City, p: Person): Seg[] {
-  if (p.segs) return p.segs;
-  const segs: Seg[] = [];
-  let t = T0;
-  p.stays.forEach((s, i) => {
-    const last = i === p.stays.length - 1;
-    const dep = last ? Infinity : Math.max(s.until, t + 30);
-    segs.push({ k: 'stay', place: s.place, t0: t, t1: dep });
-    if (last) return;
-    const next = p.stays[i + 1].place;
-    // Room to room under one roof: no street walk.
-    if (sameRoof(s.place, next)) { t = dep; return; }
-    const path = findPath(city, entryOf(city, s.place), entryOf(city, next));
-    const { at, go } = walkTimes(city, path, dep);
-    segs.push({ k: 'walk', path, t0: dep, t1: at[at.length - 1], at, go });
-    t = at[at.length - 1];
-  });
-  p.segs = segs;
-  return segs;
-}
-
-/** Where he is at time t: on the street (tile coords, float) or inside a place. */
-export function whereAt(city: City, p: Person, t: number): { seg: Seg; x: number; y: number; dx: number; dy: number; still?: boolean } {
-  const segs = realize(city, p);
-  let seg = segs[0];
-  for (const s of segs) if (t >= s.t0) seg = s; else break;
-  if (seg.k === 'walk') {
-    const n = seg.path.length;
-    let lo = 0, hi = n - 1;
-    while (lo < hi) { const m = (lo + hi + 1) >> 1; if (seg.at[m] <= t) lo = m; else hi = m - 1; }
-    const i = lo;
-    const a = seg.path[i];
-    const b = seg.path[Math.min(i + 1, n - 1)];
-    const ax = a % MW, ay = (a - ax) / MW, bx = b % MW, by = (b - bx) / MW;
-    const still = i < n - 1 && t < seg.go[i];
-    const f = i >= n - 1 || still ? 0 : Math.min(1, (t - seg.go[i]) * SPEED);
-    return { seg, x: ax + (bx - ax) * f + 0.5 + p.ox, y: ay + (by - ay) * f + 0.5 + p.oy, dx: bx - ax, dy: by - ay, still };
-  }
-  const pl = seg.place;
-  if (pl.k === 'in') return { seg, x: pl.x + 0.5, y: pl.y + 0.5, dx: 0, dy: 1 };
-  return { seg, x: pl.x, y: pl.y, dx: 0, dy: 1 };
 }
 
 type InPlace = Place & { k: 'in' };

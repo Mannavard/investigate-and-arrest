@@ -11,9 +11,10 @@
  */
 import { Rng } from '../../src/core/rng';
 import {
-  FT, MW, NX, NY, ROAD, SPEED, blocksSight, findPath, realize, roadX, roadY, whereAt,
+  FT, MW, NX, NY, ROAD, SPEED, blocksSight, roadX, roadY,
   type Building, type Cam, type City, type Person, type Place, type Seg, type Stay, type Unit,
 } from './gen';
+import { findPath, locate, realize, stayAt } from './move';
 
 export type Motive = 'debt' | 'work' | 'ex' | 'heir' | 'partner';
 export type Cat = 'motive' | 'opp' | 'phys';
@@ -114,7 +115,6 @@ function freeTiles(b: Building, f: number, uid: number) {
 
 // ---- where he was ----------------------------------------------------------------------------------
 
-const stayAt = (city: City, p: Person, t: number): Place | null => { const w = whereAt(city, p, t); return w.seg.k === 'stay' ? w.seg.place : null; };
 const homeAt = (city: City, p: Person, t: number, awake = true) => { const pl = stayAt(city, p, t); return !!pl && pl.k === 'in' && pl.unit === p.home && (!awake || pl.act !== 'sleep'); };
 const during = (a: number, b: number, ok: (t: number) => boolean) => { for (let t = a; t <= b; t += 120) if (!ok(t)) return false; return ok(b); };
 
@@ -248,10 +248,11 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
   K.segs = null;
   const segs = realize(city, K);
   const vi = segs.findIndex((s) => s.k === 'stay' && s.place === visit);
-  if (vi < 1 || !segs[vi + 1] || segs[vi + 1].k !== 'walk') return undo();
+  const home = segs.findIndex((s, i) => i > vi && s.k === 'stay');
+  if (vi < 1 || home < 0) return undo();
   const arr = segs[vi].t0;
   const leave = segs[vi].t1;
-  const back = segs[vi + 1].t1;
+  const back = segs[home].t0;
   if (!during(arr - 120, leave, (t) => homeAt(city, V, t))) return undo();
   const tk = leave - rng.int(2, 5) * 60;
   if (tk < arr + 240) return undo();
@@ -284,7 +285,7 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
   // Who met him on the way, out on the street.
   const saw = new Map<number, Fact>();
   for (const s of segs) {
-    if (s.k !== 'walk' || (Math.abs(s.t0 - dep) > 60 && Math.abs(s.t0 - leave) > 2)) continue;
+    if (s.k !== 'walk' || s.t0 < dep - 1 || s.t1 > back + 1) continue;
     for (let i = 0; i < s.path.length; i += 2) {
       const t = s.at[i];
       const x = (s.path[i] % MW) + 0.5;
@@ -293,8 +294,8 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
       for (const q of P) {
         // Only people one can find again: those who live or work here, not someone passing through.
         if (q === K || q === V || saw.has(q.id) || q.appears > t || !(q.resident || (q.job?.b ?? null) !== null)) continue;
-        const w = whereAt(city, q, t);
-        if (w.seg.k === 'stay' && w.seg.place.k !== 'out') continue;
+        const w = locate(city, q, t);
+        if (w.b >= 0) continue;
         const d = Math.hypot(w.x - x, w.y - y);
         if (d > 5) continue;
         const close = d < 3;
@@ -458,6 +459,8 @@ export function footage(city: City, cam: Cam, t0: number, t1: number, who: Perso
         if (pl.k === 'out' && inCone(city, cam, pl.x, pl.y)) rows.push({ t: Math.max(s.t0, t0), pid: p.id, text: `${camLook(p, cam)}, стоит` });
         continue;
       }
+      // Cameras look at the street only.
+      if (s.k === 'iwalk') continue;
       let was = false;
       for (let i = 0; i < s.path.length; i++) {
         const t = s.at[i];
@@ -611,9 +614,11 @@ export function sawOf(city: City, A: Person, S: Person, a: number, b: number, no
 /** Where S is now, as a housemate would put it. */
 export function nowOf(city: City, A: Person, S: Person, now: number): string | null {
   if (A.home === null || A.home !== S.home) return null;
-  const w = whereAt(city, S, now);
-  if (w.seg.k === 'stay' && w.seg.place.k === 'in' && w.seg.place.unit === S.home) return null;
-  if (w.seg.k === 'walk') return `Сейчас ${he(S, 'его', 'её')} нет — ${he(S, 'ушёл', 'ушла')} куда-то.`;
-  const tl = told(city, S, w.seg.place);
+  const w = locate(city, S, now);
+  const homeB = city.units[S.home].b;
+  // At home, or just about the house.
+  if ((w.place?.k === 'in' && w.place.unit === S.home) || (!w.place && w.b === homeB)) return null;
+  if (!w.place) return `Сейчас ${he(S, 'его', 'её')} нет — ${he(S, 'ушёл', 'ушла')} куда-то.`;
+  const tl = told(city, S, w.place);
   return `Сейчас ${he(S, 'его', 'её')} нет — ${tl ? tl.text : 'где-то в городе'}.`;
 }
