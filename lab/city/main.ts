@@ -2,8 +2,8 @@
  * Lab (dev only): walk a generated district, day and night. /lab/city.html?seed=7
  * WASD — walk (stairs too), Shift — faster, T — torch, C — camera cones,
  * R — floor plans of every building, 1/2/3 — clock speed, wheel — zoom, click a person — his card,
- * E — action (pet the stray beside you, else open/shut the door), F — context (feed it, else the door's menu:
- * key, lockpick, kick, knock). 4 — a whole day in minutes. Public doors open by themselves.
+ * E — action (pet the stray beside you, else open/shut the door), F — context menu of whatever is beside you
+ * (an animal: pet, feed, send away; a door: key, lockpick, kick, knock). Every kind of thing gets one. 4 — a whole day in minutes. Public doors open by themselves.
  */
 import '@fontsource/ibm-plex-mono/400.css';
 import { faceCanvas } from '../../src/render/faceGen';
@@ -14,9 +14,10 @@ import {
   pedAt, signalAt,
 } from './gen';
 import { canvas, corners, drawBusy, headingOf, drawCar, drawDog, drawLying, drawPerson, paintFloor, paintGround, paintOverlay, paintRoofs, shade, signAt, type Look } from './paint';
-import { drawAnimals, feed, nearest, pet, spawnAnimals, stepAnimals } from './animals';
+import { actionsFor, drawAnimals, nearest, pet, spawnAnimals, stepAnimals, type Animal } from './animals';
 import { LAMP_ARM, drawCorner, drawLamp, drawParkLamp, drawTree, lift, type Glint, type Ped, type Signal } from './props';
 import { drawSlab, facadeSig, paintFacade, specFor, type Env, type Face, type Facade, type Lit, type Shape, type Slab, type Spot } from './relief';
+import { startCase, type CaseUI, type MenuItem, type Target } from './caseui';
 
 const q = new URLSearchParams(location.search);
 const seed = Number(q.get('seed') ?? 7);
@@ -56,7 +57,10 @@ const det = {
   b: -1, f: 0, half: false, dx: 0, dy: 1, phase: 0, moving: false, torch: false,
 };
 // ?start=police (any building kind): begin inside that building, just past its street door.
-const startB = q.get('start') ? city.buildings.find((b) => b.kind === q.get('start')) : undefined;
+// The case (?case=0 turns it off): the day begins at the detective's office.
+const caseOn = q.get('case') !== '0';
+const startKind = q.get('start') ?? (caseOn && !q.get('at') ? 'police' : null);
+const startB = startKind ? city.buildings.find((b) => b.kind === startKind) : undefined;
 if (startB) {
   det.b = startB.id; det.x = startB.door.x + 0.5; det.y = startB.front === 'S' ? startB.door.y - 1.5 : startB.door.y + 2.5;
   det.dy = startB.front === 'S' ? -1 : 1;
@@ -106,12 +110,15 @@ addEventListener('resize', resize);
 resize();
 
 addEventListener('keydown', (e) => {
+  // Typing in the board's fields is not walking.
+  if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
   keys.add(e.code);
   if (!menuEl.hidden) {
     const n = Number(e.code.replace('Digit', ''));
     if (e.code.startsWith('Digit') && n >= 1) { pick(n - 1); return; }
     if (e.code === 'KeyF' || e.code === 'Escape') { closeMenu(); return; }
   }
+  if (kase?.key(e.code)) { e.preventDefault(); return; }
   if (e.code === 'KeyT') det.torch = !det.torch;
   if (e.code === 'KeyC') showCams = !showCams;
   if (e.code === 'KeyR') xray = !xray;
@@ -121,8 +128,13 @@ addEventListener('keydown', (e) => {
   if (e.code === 'Digit3') speed = 120;
   if (e.code === 'Digit4') speed = 1200;
   if (e.code === 'Escape') cardEl.hidden = true;
-  if (e.code === 'KeyE' && !e.repeat) { const a = nearest(animals, who()); if (a) pet(a); else action(); }
-  if (e.code === 'KeyF' && !e.repeat) { const a = nearest(animals, who()); if (a) feed(a); else openMenu(); }
+  if (e.code === 'KeyE' && !e.repeat) { const a = nearest(animals, who()); if (a) pet(a); else if (kase && caseTarget) kase.act(caseTarget); else action(); }
+  if (e.code === 'KeyF' && !e.repeat) {
+    const a = nearest(animals, who());
+    if (a) openAnimalMenu(a);
+    else if (kase && caseTarget) openCaseMenu(kase.menu(caseTarget), caseTarget);
+    else if (!openMenu() && kase) openCaseMenu(kase.placeMenu(), null);
+  }
 });
 addEventListener('keyup', (e) => keys.delete(e.code));
 addEventListener('blur', () => keys.clear());
@@ -305,6 +317,29 @@ const toastEl = document.getElementById('toast')!;
 let toastT = 0;
 function say(text: string) { toastEl.textContent = text; toastEl.hidden = false; toastT = 2.4; }
 
+// ---- the case -------------------------------------------------------------------------------------
+
+const kase: CaseUI | null = caseOn ? startCase({ city, now: () => gameT, advance: (s) => { gameT += s; }, det, say }, Number(q.get('case') ?? 1)) : null;
+let caseTarget: Target | null = null;
+const COP_LOOK: Look = { coat: '#1e2a4a', hair: '#2a1c14', skin: '#d8a888', hat: 'cap', hatColor: '#141c34', umbrella: null };
+if (kase) {
+  const k = kase.k;
+  if (!q.get('time')) gameT = k.call + 60;
+  // The patrol left the street door and the flat's door open.
+  for (const d of doors.values())
+    if (d.b === k.b.id && (d.kind === 'front' || (d.kind === 'unit' && d.unit === k.unit.id))) { d.locked = false; d.open = true; }
+  // His own flat: an empty one near the station; he has the keys.
+  const pol = kase.police;
+  const homeU = city.units
+    .filter((u) => u.kind === 'flat' && !u.residents.length && u.b !== k.b.id && city.buildings[u.b].kind === 'flat')
+    .sort((a, b) => Math.hypot(city.buildings[a.b].door.x - pol.door.x, city.buildings[a.b].door.y - pol.door.y) - Math.hypot(city.buildings[b.b].door.x - pol.door.x, city.buildings[b.b].door.y - pol.door.y))[0];
+  if (homeU) {
+    kase.home = { b: city.buildings[homeU.b], unit: homeU.id };
+    for (const d of doors.values()) if (d.b === homeU.b && (d.kind === 'front' || d.unit === homeU.id) && d.lock > 0) kit.keys.add(d.id);
+  }
+  kase.renderBoard();
+}
+
 function setOpen(d: Door, open: boolean) {
   if (d.broken || d.open === open) return;
   if (!open && onTile(d)) return;
@@ -333,7 +368,26 @@ function finishBusy() {
   else say('Дверь выдержала. Грохот на весь этаж.');
 }
 
+const knocked = new Set<string>();
 function knock(d: Door) {
+  if (kase) {
+    const b = city.buildings[d.b];
+    const awakeIn = (p: Person, unit?: number) => { const w = whereAt(city, p, gameT); return w.seg.k === 'stay' && w.seg.place.k === 'in' && w.seg.place.b === b.id && (unit === undefined || w.seg.place.unit === unit); };
+    if (d.kind === 'front' && (b.kind === 'flat' || b.kind === 'office')) {
+      const there = b.units.flatMap((u) => city.units[u].residents).map((id) => city.people[id]).filter((p) => awakeIn(p));
+      if (there.some((p) => { const w = whereAt(city, p, gameT); return w.seg.k === 'stay' && w.seg.place.act !== 'sleep'; })) { d.locked = false; say('Щёлкнул замок: открыли по домофону.'); }
+      else say('Никто не отвечает.');
+      return;
+    }
+    if (d.kind === 'unit') {
+      const there = city.units[d.unit].residents.map((id) => city.people[id]).filter((p) => awakeIn(p, d.unit));
+      if (!there.length) { say('Тишина.'); return; }
+      const asleep = there.every((p) => { const w = whereAt(city, p, gameT); return w.seg.k === 'stay' && w.seg.place.act === 'sleep'; });
+      if (asleep && !knocked.has(d.id)) { knocked.add(d.id); say('Тишина. Потом скрипнула кровать.'); return; }
+      d.locked = false; d.open = true; say(asleep ? 'Открыли, заспанные.' : 'Открыли.');
+      return;
+    }
+  }
   const inside = d.unit >= 0
     ? city.units[d.unit].residents.map((id) => city.people[id]).filter((p) => { const w = whereAt(city, p, gameT); return w.seg.k === 'stay' && w.seg.place.k === 'in' && w.seg.place.unit === d.unit; })
     : [];
@@ -346,6 +400,7 @@ function knock(d: Door) {
 
 const menuEl = document.getElementById('menu')!;
 let menuDoor: Door | null = null;
+let menuAnimal: Animal | null = null;
 let menuItems: { text: string; ok: boolean; note?: string; run: () => void }[] = [];
 
 function openMenu(): boolean {
@@ -361,12 +416,30 @@ function openMenu(): boolean {
       ? { text: 'Отпереть ключом', ok: key, note: key ? undefined : 'нет ключа', run: () => { d.hours = false; d.locked = false; say('Ключ повернулся.'); } }
       : { text: 'Запереть ключом', ok: key && !d.open, note: !key ? 'нет ключа' : d.open ? 'открыта' : undefined, run: () => { d.hours = false; d.locked = true; say('Заперто на ключ.'); } });
     if (locked) {
-      menuItems.push({ text: 'Вскрыть отмычкой', ok: kit.picks, note: d.lock === 2 ? 'хороший замок' : 'простой замок', run: () => { busy = { d, kind: 'pick', t: 0, dur: d.lock === 2 ? 6 : 2.5 }; } });
+      menuItems.push({ text: 'Вскрыть отмычкой', ok: kit.picks, note: d.lock === 2 ? 'хороший замок' : 'простой замок', run: () => { busy = { d, kind: 'pick', t: 0, dur: d.lock === 2 ? (kase?.picksFast ? 3 : 6) : 2.5 }; } });
       menuItems.push({ text: 'Выбить', ok: true, note: 'шумно', run: () => { busy = { d, kind: 'kick', t: 0, dur: 0.7 }; } });
     }
   }
   if (!d.open && !d.broken) menuItems.push({ text: 'Постучать', ok: true, run: () => knock(d) });
+  if (kase && d.kind === 'front') menuItems.push(...kase.doorMenu(city.buildings[d.b]));
   if (!menuItems.length) { menuDoor = null; return false; }
+  return showMenu();
+}
+/** The case's menus: a person or a thing in reach, or what the place offers. */
+let menuCase: { target: Target | null; x: number; y: number } | null = null;
+function openCaseMenu(items: MenuItem[], t: Target | null): boolean {
+  if (!items.length) return false;
+  const [x, y] = t ? (t.k === 'clue' ? [t.c.x, t.c.y] : [t.x, t.y]) : [det.x, det.y];
+  menuCase = { target: t, x, y };
+  menuItems = items;
+  return showMenu();
+}
+function openAnimalMenu(a: Animal): boolean {
+  menuAnimal = a;
+  menuItems = actionsFor(a);
+  return showMenu();
+}
+function showMenu(): boolean {
   menuEl.innerHTML = '';
   menuItems.forEach((it, i) => {
     const row = document.createElement('div');
@@ -378,7 +451,7 @@ function openMenu(): boolean {
   menuEl.hidden = false;
   return true;
 }
-function closeMenu() { menuEl.hidden = true; menuDoor = null; }
+function closeMenu() { menuEl.hidden = true; menuDoor = null; menuAnimal = null; menuCase = null; }
 function pick(i: number) {
   const it = menuItems[i];
   if (!it || !it.ok) return;
@@ -386,6 +459,20 @@ function pick(i: number) {
   it.run();
 }
 function placeMenu() {
+  if (menuCase) {
+    const m = menuCase;
+    const gone = m.target ? (caseTarget?.k !== m.target.k || (caseTarget.k === 'clue' ? caseTarget.c !== (m.target as { c: unknown }).c : caseTarget.p !== (m.target as { p: unknown }).p)) : Math.hypot(det.x - m.x, det.y - m.y) > 1;
+    if (gone) { closeMenu(); return; }
+    menuEl.style.left = `${Math.round(((m.x + 0.8) * T - vx) * zoom)}px`;
+    menuEl.style.top = `${Math.round(((m.y - 0.8) * T - vy) * zoom)}px`;
+    return;
+  }
+  if (menuAnimal) {
+    if (nearest(animals, who()) !== menuAnimal) { closeMenu(); return; }
+    menuEl.style.left = `${Math.round(((menuAnimal.x + 0.8) * T - vx) * zoom)}px`;
+    menuEl.style.top = `${Math.round(((menuAnimal.y - 0.8) * T - vy) * zoom)}px`;
+    return;
+  }
   if (!menuDoor) return;
   if (doorInReach() !== menuDoor) { closeMenu(); return; }
   menuEl.style.left = `${Math.round(((menuDoor.gx + 1.2) * T - vx) * zoom)}px`;
@@ -449,6 +536,7 @@ function drawDoors(interiors: { b: Building; f: number }[]) {
 }
 
 function moveDetective(dt: number) {
+  if (kase?.busy) { det.moving = false; return; }
   let vx = 0;
   let vy = 0;
   if (keys.has('KeyW') || keys.has('ArrowUp')) vy -= 1;
@@ -759,6 +847,19 @@ function scanCams() {
 function openCard(p: Person) {
   const face = faceCanvas(p.genome, '#2a2440', true);
   face.className = 'face';
+  if (kase && !q.get('debug')) {
+    // In a case he sees a face and what a person wears; a name only once they've met.
+    cardEl.innerHTML = '';
+    cardEl.append(face);
+    const known = kase.known.has(p.id);
+    const info = document.createElement('div');
+    info.className = 'info';
+    info.innerHTML = `<b>${known ? p.name : p.sex === 'm' ? 'Незнакомец' : 'Незнакомка'}</b>${known ? `, ${p.age}` : ''}<br>`
+      + `<span class="dim">на глаз:</span> ~${Math.round(p.height / 5) * 5} см, ${p.coatName}${p.umbrella ? `, ${p.umbrellaName}` : p.hat === 'hood' ? ', капюшон' : p.hat === 'hat' ? ', шляпа' : p.hat === 'cap' ? ', кепка' : ''}${p.dog ? ', с собакой' : ''}`;
+    cardEl.append(info);
+    cardEl.hidden = false;
+    return;
+  }
   const segs = realize(city, p);
   const home = p.home !== null ? city.units[p.home] : null;
   // Merge stays that read the same (two rooms of one bar, say).
@@ -1139,11 +1240,13 @@ function step(dt: number) {
 
   camX += (det.x * T - camX) * Math.min(1, dt * 6);
   camY += (det.y * T - camY) * Math.min(1, dt * 6);
-  vx = Math.round(Math.max(0, Math.min(MW * T - sw, camX - sw / 2)));
+  // The view's middle is the part the side panel leaves free.
+  const free = sw - (kase ? kase.panel : 250) / zoom;
+  vx = Math.round(Math.max(0, Math.min(MW * T - sw, camX - free / 2)));
   vy = Math.round(Math.max(0, Math.min(MH * T - sh, camY - sh / 2)));
 
   drawn = gather();
-  scanCams();
+  if (kase) { kase.tick(); caseTarget = kase.reach(drawn); } else scanCams();
 
   S.globalCompositeOperation = 'source-over';
   S.drawImage(ground, vx, vy, sw, sh, 0, 0, sw, sh);
@@ -1165,6 +1268,7 @@ function step(dt: number) {
       S.drawImage(floorImg(b, f), b.x * T - vx, b.y * T - vy);
     }
     drawDoors(interiors);
+    kase?.drawFloor(S, vx, vy, (x, y) => drawPerson(S, x, y, COP_LOOK, 0, 1, 0, false));
   };
   const drawDet = () => drawPerson(S, det.x * T - vx, det.y * T - vy, DET_LOOK, det.dx, det.dy, det.phase, det.moving);
   spots = [];
@@ -1212,6 +1316,7 @@ function step(dt: number) {
   }
   lighting(interiors);
   emissive();
+  kase?.overlay(S, vx, vy, realT, caseTarget);
   rain(dt);
 
   sg.imageSmoothingEnabled = false;
@@ -1249,6 +1354,7 @@ function drawFolk(inside: boolean) {
       drawDog(S, px - (d.dx / n) * 10 + 5, py - (d.dy / n) * 10 + 4, d.dx, d.dy, ph);
     }
     const pl = d.place;
+    if (kase && p === kase.k.victim && pl?.what === 'мёртв') { kase.drawCorpse(S, px, py, p); continue; }
     const hd = turnTo(p.id, headingOf(d.dx, d.dy), dtTurn || 1 / 60);
     if (pl && pl.pose === 'lie') drawLying(S, px, py, p, pl.k === 'in' ? pl.side ?? 'N' : 'N', realT, p.id, pl.k === 'in' ? pl.span ?? 3 : 1);
     else if (!d.moving && pl && (pl.pose || pl.act)) drawBusy(S, px, py, p, d.dx, d.dy, pl.act, pl.pose === 'sit' ? 'sit' : 'stand', realT, p.id, hd);
@@ -1263,4 +1369,4 @@ Object.defineProperty(window, 'gameT', { get: () => gameT });
 Object.defineProperty(window, 'drawnNow', { get: () => drawn });
 /** Runs n frames by hand (a hidden tab gets no animation frames). */
 Object.assign(window, { tick: (n = 1, dt = 1 / 30) => { for (let i = 0; i < n; i++) step(dt); } });
-Object.assign(window, { openCard, animals, doors, kit });
+Object.assign(window, { openCard, animals, doors, kit, kase });

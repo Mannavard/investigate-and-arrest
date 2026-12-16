@@ -1,0 +1,938 @@
+/**
+ * Lab (dev only): the case on screen — the call at the top, the board on the right, talking to people,
+ * the scene in the flat, the lab, camera recordings, the arrest and the court.
+ */
+import { faceCanvas } from '../../src/render/faceGen';
+import { MW, T, T0, findPath, type Building, type Cam, type City, type Person, type Place } from './gen';
+import { shade } from './paint';
+import {
+  footage, he, hhmm, headWear, makeCase, motiveSays, nowOf, sawOf, tellEvening, witnessesFor,
+  type Case, type Cat, type Clue, type CamRow, type Note, type Tag,
+} from './case';
+
+type Ctx = CanvasRenderingContext2D;
+export interface Host {
+  city: City;
+  now(): number;
+  advance(sec: number): void;
+  det: { x: number; y: number; b: number; f: number };
+  say(text: string): void;
+}
+export type Target = { k: 'clue'; c: Clue; d: number } | { k: 'person'; p: Person; d: number; x: number; y: number };
+export interface MenuItem { text: string; ok: boolean; note?: string; run: () => void }
+
+// ---- what carries over between cases ------------------------------------------------------------------
+
+interface Meta { points: number; lab: number; archive: boolean; picks: boolean; solved: number; lost: number }
+const META_KEY = 'city.case.meta';
+const meta: Meta = { points: 0, lab: 1, archive: false, picks: false, solved: 0, lost: 0, ...JSON.parse(localStorage.getItem(META_KEY) ?? '{}') };
+const saveMeta = () => localStorage.setItem(META_KEY, JSON.stringify(meta));
+const LAB_MIN = [0, 40, 20, 10];
+const UPGRADES: { id: string; name: string; what: string; cost: number; has: () => boolean; buy: () => void; place: 'office' | 'home' }[] = [
+  { id: 'lab2', name: 'Лаборатория: второй эксперт', what: 'результаты за 20 минут', cost: 3, has: () => meta.lab >= 2, buy: () => { meta.lab = 2; }, place: 'office' },
+  { id: 'lab3', name: 'Лаборатория: ночная смена', what: 'результаты за 10 минут', cost: 5, has: () => meta.lab >= 3, buy: () => { meta.lab = Math.max(meta.lab, 3); }, place: 'office' },
+  { id: 'archive', name: 'Доступ к городским камерам', what: 'записи всех камер — из отдела', cost: 4, has: () => meta.archive, buy: () => { meta.archive = true; }, place: 'office' },
+  { id: 'picks', name: 'Хороший набор отмычек', what: 'хороший замок — за 3 секунды', cost: 2, has: () => meta.picks, buy: () => { meta.picks = true; }, place: 'home' },
+];
+
+// ---- styles & DOM -------------------------------------------------------------------------------------
+
+const CSS = `
+#bannerWrap { position: fixed; left: 290px; right: 344px; top: 10px; display: flex; justify-content: center; pointer-events: none; }
+#banner { pointer-events: auto; background: rgba(24,8,14,0.92); border: 1px solid #7a2a34; padding: 6px 14px; display: flex; flex-wrap: wrap; justify-content: center; column-gap: 14px; align-items: baseline; }
+#banner > * { white-space: nowrap; }
+#banner[hidden] { display: none; }
+#banner .red { color: #ff6a6a; letter-spacing: 2px; }
+#banner .addr { color: #ffe2a8; }
+#banner .dim, #board .dim, #talk .dim, #verdict .dim, #shop .dim { color: #8a86a0; }
+#banner.small { padding: 3px 10px; opacity: 0.85; }
+.btn { color: #8fb8ff; cursor: pointer; border: 1px solid #2f3a5a; padding: 0 6px; background: rgba(20,24,44,0.8); font: inherit; }
+.btn:hover { background: #2a2f52; }
+.btn.on { color: #ffe2a8; border-color: #6a5a30; }
+.btn.off { color: #5a5874; border-color: #24223a; cursor: default; }
+#board { position: fixed; right: 0; top: 0; bottom: 0; width: 330px; background: rgba(10,9,22,0.9); border-left: 1px solid #2a2740; box-sizing: border-box; display: flex; flex-direction: column; }
+#board[hidden] { display: none; }
+#board .tabs { display: flex; border-bottom: 1px solid #2a2740; }
+#board .tab { flex: 1; text-align: center; padding: 6px 0; cursor: pointer; color: #8a86a0; }
+#board .tab.on { color: #ffe2a8; background: #16142a; }
+#board .tab .dot { color: #ff8a8a; }
+#board .body { flex: 1; overflow: auto; padding: 10px 12px; }
+#board h3 { margin: 10px 0 4px; font-weight: normal; color: #ff8a8a; letter-spacing: 1px; font-size: 12px; }
+#board h3:first-child { margin-top: 0; }
+#board .row { padding: 5px 0; border-bottom: 1px solid #1e1c30; color: #cfcae0; }
+#board .t { color: #ffe2a8; }
+#board .src { color: #8fb8ff; }
+#board .who { display: flex; gap: 8px; align-items: flex-start; }
+#board .who canvas { width: 40px; height: 40px; image-rendering: pixelated; flex: none; }
+#board .who .nm { color: #ffe2a8; }
+#board .marks { display: flex; gap: 4px; margin-top: 3px; flex-wrap: wrap; }
+#board .mark { cursor: pointer; border: 1px solid #2f2b48; padding: 0 5px; color: #8a86a0; }
+#board .mark.yes { color: #9ee69e; border-color: #3a6a3a; }
+#board .mark.no { color: #ff8a8a; border-color: #6a2a34; }
+#board .cam { cursor: pointer; }
+#board .cam:hover { background: #16142a; }
+#board .cam.pin { color: #ffe2a8; }
+#board select { width: 100%; background: #14122a; color: #ebe6f6; border: 1px solid #2f2b48; font: inherit; margin: 2px 0 8px; }
+#board input[type=time] { background: #14122a; color: #ebe6f6; border: 1px solid #2f2b48; font: inherit; }
+#talk { position: fixed; left: 14px; bottom: 40px; width: calc(100vw - 372px); max-width: 760px; max-height: calc(100vh - 140px); background: rgba(10,9,22,0.95); border: 1px solid #4a4260; display: flex; gap: 12px; padding: 12px; box-sizing: border-box; }
+#talk[hidden] { display: none; }
+#talk canvas { width: 96px; height: 96px; image-rendering: pixelated; flex: none; }
+#talk .col { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+#talk .nm { color: #ffe2a8; }
+#talk .log { flex: 1; overflow: auto; margin: 6px 0; max-height: 260px; }
+#talk .q { color: #8fb8ff; margin-top: 6px; }
+#talk .a { color: #ebe6f6; }
+#talk .qs { display: flex; flex-direction: column; gap: 1px; }
+#talk .qi { cursor: pointer; color: #cfcae0; }
+#talk .qi:hover { color: #ffe2a8; }
+#talk .qi .k { color: #ffe2a8; }
+#talk .qi.done { color: #6a6684; }
+#talk .about { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+#verdict, #shop { position: fixed; inset: 0; background: rgba(6,5,14,0.82); display: flex; align-items: center; justify-content: center; }
+#verdict[hidden], #shop[hidden] { display: none; }
+#verdict .paper, #shop .paper { width: 520px; background: #14122a; border: 1px solid #4a4260; padding: 18px 22px; position: relative; }
+#verdict h2, #shop h2 { font-weight: normal; color: #ffe2a8; letter-spacing: 2px; margin: 0 0 10px; font-size: 16px; }
+#verdict .stamp { position: absolute; right: 22px; top: 14px; border: 2px solid #c25a3a; color: #ff7a5a; padding: 2px 10px; letter-spacing: 3px; transform: rotate(-6deg); }
+#verdict .stamp.ok { border-color: #4a8a4a; color: #9ee69e; }
+#verdict .ok { color: #9ee69e; }
+#verdict .no { color: #ff8a8a; }
+#verdict .row, #shop .row { padding: 4px 0; border-bottom: 1px solid #24223a; }
+#verdict .acts, #shop .acts { margin-top: 14px; display: flex; gap: 8px; justify-content: flex-end; }
+`;
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', html = ''): HTMLElementTagNameMap[K] {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (html) e.innerHTML = html;
+  return e;
+}
+const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+
+// ---- the case -----------------------------------------------------------------------------------------
+
+export function startCase(host: Host, n: number) {
+  const { city } = host;
+  const t0 = performance.now();
+  const kase = makeCase(city, n);
+  if (!kase) { console.warn('no case could be made in this city'); return null; }
+  console.info(`case ${n}: ${kase.victim.name} killed ${hhmm(kase.tk)} by ${kase.killer.name} (${kase.suspects.find((s) => s.killer)!.motive}); ${Math.round(performance.now() - t0)} ms`);
+  return new CaseUI(host, kase);
+}
+
+interface Tape { cam: Cam; t1: number; rows: CamRow[] }
+interface Answer { text: string; tags: Tag[]; who?: Person[] }
+
+export class CaseUI {
+  readonly k: Case;
+  private h: Host;
+  notes: Note[] = [];
+  private nid = 1;
+  known = new Set<number>();
+  private marks = new Map<number, { m: number; a: number }>();
+  private lab: { c: Clue; ready: number }[] = [];
+  private tapes: Tape[] = [];
+  private pinned = new Map<string, number>();
+  arrested: Person | null = null;
+  private savedSegs: Person['segs'] = null;
+  private charge: Record<Cat, number> = { motive: 0, opp: 0, phys: 0 };
+  route: { x: number; y: number; label: string; path: Int32Array | null; at: number } | null = null;
+  talking: Person | null = null;
+  private asked = new Set<string>();
+  private tab: 'case' | 'people' | 'notes' | 'cams' | 'charge' = 'case';
+  private fresh = new Set<string>();
+  closed = false;
+  home: { b: Building; unit: number } | null = null;
+  readonly police: Building;
+
+  private banner = el('div');
+  private board = el('div');
+  private talkEl = el('div');
+  private verdictEl = el('div');
+  private shopEl = el('div');
+
+  constructor(host: Host, kase: Case) {
+    this.h = host;
+    this.k = kase;
+    this.police = host.city.buildings.find((b) => b.kind === 'police')!;
+    const style = el('style');
+    style.textContent = CSS;
+    document.head.append(style);
+    this.banner.id = 'banner';
+    this.board.id = 'board';
+    this.talkEl.id = 'talk';
+    this.talkEl.hidden = true;
+    this.verdictEl.id = 'verdict';
+    this.verdictEl.hidden = true;
+    this.shopEl.id = 'shop';
+    this.shopEl.hidden = true;
+    const wrap = el('div');
+    wrap.id = 'bannerWrap';
+    wrap.append(this.banner);
+    document.body.append(wrap, this.board, this.talkEl, this.verdictEl, this.shopEl);
+    const log = document.getElementById('log');
+    if (log) log.style.display = 'none';
+    const keys = document.getElementById('keys');
+    if (keys) keys.style.right = '344px';
+    this.renderBanner();
+    this.renderBoard();
+  }
+
+  // ---- notes ----
+
+  /**
+   * A line on the board. `who`: the people it names (many share a name, so never read from the text);
+   * a motive names its owner too. Proofs of presence and lab traces name no one.
+   */
+  private note(kind: Note['kind'], src: string, text: string, tags: Tag[], key: string, who: Person[] = []): Note | null {
+    if (this.notes.some((x) => x.key === key)) return null;
+    const n: Note = { id: this.nid++, t: this.h.now(), src, text, tags, kind, key };
+    this.notes.push(n);
+    this.fresh.add('notes');
+    const P = this.h.city.people;
+    for (const p of [...who, ...tags.filter((t) => t.cat === 'motive').map((t) => P[t.about])]) if (p !== this.k.victim) this.meet(p);
+    return n;
+  }
+  meet(p: Person, mark = true) {
+    if (this.known.has(p.id)) return;
+    this.known.add(p.id);
+    this.marks.set(p.id, { m: 0, a: 0 });
+    if (mark) this.fresh.add('people');
+  }
+
+  // ---- time ----
+
+  tick() {
+    const now = this.h.now();
+    for (const j of this.lab.slice()) {
+      if (now < j.ready) continue;
+      this.lab.splice(this.lab.indexOf(j), 1);
+      this.note('lab', 'Лаборатория', j.c.lab!.text, j.c.lab!.tags, `lab:${j.c.kind}`);
+      this.h.say('Лаборатория: результаты готовы.');
+      this.renderBoard();
+    }
+    const d = this.h.det;
+    const atScene = d.b === this.k.b.id && d.f === this.k.unit.floor;
+    if (atScene && !this.banner.classList.contains('small')) { this.banner.classList.add('small'); if (this.route?.label === 'scene') this.route = null; this.renderBanner(); }
+    if (this.route && this.route.label !== 'scene' && this.route.label !== 'free' && d.b >= 0 && this.h.city.bidx[Math.floor(this.route.y) * MW + Math.floor(this.route.x)] === d.b) this.route = null;
+  }
+
+  // ---- what is in reach ----
+
+  reach(drawn: { p: Person | null; x: number; y: number }[]): Target | null {
+    const d = this.h.det;
+    let best: Target | null = null;
+    for (const c of this.k.clues) {
+      if (c.b !== d.b || c.f !== d.f || (c.kind === 'patrol' && this.h.now() < this.k.call + 480)) continue;
+      const dist = Math.hypot(c.x - d.x, c.y - d.y);
+      if (dist < 1.35 && (!best || dist < best.d)) best = { k: 'clue', c, d: dist };
+    }
+    for (const q of drawn) {
+      if (!q.p || q.p === this.k.victim) continue;
+      const dist = Math.hypot(q.x - d.x, q.y - d.y);
+      if (dist < 1.5 && (!best || dist < best.d - 0.2)) best = { k: 'person', p: q.p, d: dist, x: q.x, y: q.y };
+    }
+    return best;
+  }
+
+  /** E: the plain thing. */
+  act(t: Target) {
+    if (t.k === 'person') this.openTalk(t.p);
+    else this.examine(t.c);
+  }
+
+  /** F: everything that can be done with it. */
+  menu(t: Target): MenuItem[] {
+    if (t.k === 'person') {
+      const p = t.p;
+      const items: MenuItem[] = [{ text: 'Поговорить', ok: true, run: () => this.openTalk(p) }];
+      if (this.known.has(p.id)) {
+        if (this.arrested === p) items.push({ text: 'Отпустить', ok: true, run: () => this.release() });
+        else items.push({ text: 'Задержать', ok: !this.arrested && !this.closed, note: this.arrested ? 'уже есть задержанный' : undefined, run: () => this.arrest(p) });
+      }
+      return items;
+    }
+    const c = t.c;
+    const items: MenuItem[] = [{ text: c.kind === 'patrol' ? 'Выслушать доклад' : 'Осмотреть', ok: true, run: () => this.examine(c) }];
+    if (c.takeable) items.push({ text: 'Изъять', ok: !c.taken, note: c.taken ? 'изъято' : undefined, run: () => this.take(c) });
+    return items;
+  }
+
+  /** F with nothing in reach: what the place offers. */
+  placeMenu(): MenuItem[] {
+    const d = this.h.det;
+    const items: MenuItem[] = [];
+    if (d.b === this.police.id) {
+      const bag = this.k.clues.filter((c) => c.taken && !c.sent);
+      items.push({ text: 'Сдать улики в лабораторию', ok: bag.length > 0, note: bag.length ? `${bag.length}` : 'нечего сдавать', run: () => this.sendLab() });
+      if (meta.archive) items.push({ text: 'Записи всех камер района', ok: true, run: () => this.fetchAll() });
+      items.push({ text: 'Улучшения', ok: true, run: () => this.openShop('office') });
+    }
+    if (this.home && d.b === this.home.b.id) {
+      items.push({ text: 'Отдохнуть час', ok: true, run: () => { this.h.advance(3600); this.h.say('Час прошёл.'); } });
+      items.push({ text: 'Улучшения', ok: true, run: () => this.openShop('home') });
+    }
+    return items;
+  }
+
+  /** On a building's street door: its camera's recording. */
+  doorMenu(b: Building): MenuItem[] {
+    const cams = this.h.city.cams.filter((c) => c.b === b.id);
+    return cams.map((cam) => {
+      const had = this.tapes.find((t) => t.cam === cam);
+      return { text: had ? 'Забрать свежую запись камеры' : 'Забрать запись камеры', ok: true, run: () => this.fetch(cam) };
+    });
+  }
+
+  // ---- the scene ----
+
+  private examine(c: Clue) {
+    const k = this.k;
+    const V = k.victim;
+    const first = !c.seen;
+    c.seen = true;
+    if (first) this.h.advance(c.kind === 'papers' || c.kind === 'phone' ? 240 : 120);
+    switch (c.kind) {
+      case 'patrol':
+        this.meet(V, false);
+        this.note('scene', 'Патрульный', `Вызов в ${hhmm(k.call)}. Звонил${he(k.caller, '', 'а')} ${k.caller.name}, ${this.h.city.units[k.caller.home!].label}: слышал${he(k.caller, '', 'а')} шум. Дверь была не заперта. В квартире ${he(V, 'хозяин', 'хозяйка')} — ${V.name}, ${V.age}, ${he(V, 'жил один', 'жила одна')}. Ничего не трогали.`, [], 'patrol', [k.caller]);
+        break;
+      case 'body': {
+        this.meet(V, false);
+        const job = cap(V.job ? `${V.job.title}, ${V.job.where}` : V.status);
+        this.note('scene', 'Тело', `${V.name}, ${V.age}. ${job}. ${k.cause}. Судмедэксперт: смерть наступила между ${hhmm(k.win[0])} и ${hhmm(k.win[1])}.`, [], 'body');
+        break;
+      }
+      case 'door':
+        this.note('scene', 'Дверь', 'Замок цел, следов взлома нет. Ключ изнутри, в замке.', [], 'door');
+        break;
+      case 'weapon':
+        this.note('scene', cap(c.name), `${cap(c.name)} у тела, в крови. Своя вещь: ${c.name === 'кухонный нож' ? 'из набора на кухне' : 'стояла в комнате'}.`, [], 'weapon');
+        break;
+      case 'cups':
+        this.note('scene', 'Чашки', 'Две чашки на столе. Из обеих пили — был гость.', [], 'cups');
+        break;
+      case 'papers':
+        for (const p of k.papers) this.note('paper', p.title, p.text, p.tags, `paper:${p.title}`);
+        break;
+      case 'phone':
+        for (const m of k.phone) this.note('paper', 'Телефон', m.text, m.tags, `phone:${m.text}`);
+        break;
+    }
+    this.tab = 'notes';
+    this.renderBanner();
+    this.renderBoard();
+  }
+
+  private take(c: Clue) {
+    if (!c.seen) this.examine(c);
+    c.taken = true;
+    this.h.say(`Изъято: ${c.name}.`);
+    this.renderBoard();
+  }
+
+  private sendLab() {
+    const now = this.h.now();
+    for (const c of this.k.clues.filter((x) => x.taken && !x.sent)) {
+      c.sent = true;
+      this.lab.push({ c, ready: now + LAB_MIN[meta.lab] * 60 });
+    }
+    this.h.say(`Лаборатория: будет к ${hhmm(now + LAB_MIN[meta.lab] * 60)}.`);
+    this.renderBoard();
+  }
+
+  private fetch(cam: Cam) {
+    this.h.advance(180);
+    const now = this.h.now();
+    const rows = footage(this.h.city, cam, T0, now);
+    const old = this.tapes.find((t) => t.cam === cam);
+    if (old) { old.rows = rows; old.t1 = now; } else this.tapes.push({ cam, t1: now, rows });
+    this.h.say(`Запись камеры «${cam.name}»: ${rows.length} человек.`);
+    this.tab = 'cams';
+    this.fresh.add('cams');
+    this.renderBoard();
+  }
+  private fetchAll() {
+    this.h.advance(300);
+    const now = this.h.now();
+    for (const cam of this.h.city.cams) {
+      const rows = footage(this.h.city, cam, T0, now);
+      const old = this.tapes.find((t) => t.cam === cam);
+      if (old) { old.rows = rows; old.t1 = now; } else this.tapes.push({ cam, t1: now, rows });
+    }
+    this.tab = 'cams';
+    this.renderBoard();
+  }
+
+  // ---- people ----
+
+  private arrest(p: Person) {
+    const now = this.h.now();
+    const segs = (p.segs ?? []).slice();
+    this.savedSegs = p.segs;
+    const cell = this.cellPlace();
+    p.segs = [...segs.filter((s) => s.t0 < now), { k: 'stay', place: cell, t0: now, t1: Infinity }];
+    this.arrested = p;
+    this.meet(p);
+    this.h.say(`${p.name}: задержан${he(p, '', 'а')}, патруль везёт в участок.`);
+    this.closeTalk();
+    this.tab = 'charge';
+    this.renderBoard();
+  }
+  private release() {
+    const p = this.arrested;
+    if (!p) return;
+    p.segs = this.savedSegs;
+    this.arrested = null;
+    this.charge = { motive: 0, opp: 0, phys: 0 };
+    this.h.say(`${p.name}: отпущен${he(p, '', 'а')}.`);
+    this.renderBoard();
+  }
+  private cellPlace(): Place {
+    const b = this.police;
+    const fl = b.floors[0];
+    for (let y = 0; y < b.h; y++)
+      for (let x = 0; x < b.w; x++) {
+        const i = y * b.w + x;
+        const ri = fl.room[i];
+        if (ri >= 0 && fl.rooms[ri].type === 'cells' && fl.t[i] === 2 && !fl.solid[i]) return { k: 'in', b: b.id, f: 0, x, y, unit: fl.rooms[ri].unit, what: `задержан: ${b.name}`, pose: 'sit', side: 'N' };
+      }
+    return { k: 'in', b: b.id, f: 0, x: b.door.x - b.x, y: b.door.y - b.y + (b.front === 'S' ? -2 : 2), unit: -1, what: `задержан: ${b.name}` };
+  }
+
+  // ---- talking ----
+
+  private openTalk(p: Person) {
+    this.talking = p;
+    const keys = document.getElementById('keys');
+    if (keys) keys.hidden = true;
+    this.meet(p);
+    this.talkEl.hidden = false;
+    this.renderTalk([]);
+    this.renderBoard();
+  }
+  closeTalk() {
+    this.talking = null;
+    this.talkEl.hidden = true;
+    const keys = document.getElementById('keys');
+    if (keys) keys.hidden = false;
+  }
+
+  private window(): [number, number] {
+    const k = this.k;
+    const examined = k.clues.find((c) => c.kind === 'body')!.seen;
+    return examined ? [k.win[0] - 1800, k.win[1] + 1800] : [T0, this.h.now()];
+  }
+
+  private questions(p: Person): { key: string; text: string; ask: () => Answer }[] {
+    const k = this.k;
+    const V = k.victim;
+    const city = this.h.city;
+    const now = this.h.now();
+    const [a, b] = this.window();
+    const span = a === T0 ? 'этим вечером' : `с ${hhmm(a)} до ${hhmm(b)}`;
+    const sus = k.suspects.find((s) => s.p === p);
+    const out: { key: string; text: string; ask: () => Answer }[] = [];
+    if (this.known.has(V.id) && p !== V) out.push({
+      key: 'knew', text: `Вы знали ${he(V, 'погибшего', 'погибшую')}?`, ask: () => {
+        if (sus) return { text: motiveSays(sus.motive, p, V), tags: [] };
+        const l = V.links.find((x) => x.to === p.id);
+        if (!l && p.home !== null && city.units[p.home].b === k.b.id) return { text: `Только в лицо: живём в одном доме.`, tags: [] };
+        if (!l) return { text: `Нет. Не знал${he(p, '', 'а')} ${he(V, 'его', 'её')}.`, tags: [] };
+        if (/сосед/.test(l.kind)) return { text: `${cap(he(V, 'сосед', 'соседка'))}. Здоровались на лестнице, иногда болтали.`, tags: [] };
+        if (/друг|подруга/.test(l.kind)) return { text: `Мы дружили. Не могу поверить.`, tags: [] };
+        if (/коллега/.test(l.kind)) return { text: 'Работали вместе.', tags: [] };
+        return { text: `${cap(l.kind)}.`, tags: [] };
+      },
+    });
+    out.push({
+      key: `where:${a}`, text: `Где вы были ${span}?`, ask: () => ({ text: tellEvening(city, p, a, b, now, p === k.killer ? k.claim : undefined), tags: [] }),
+    });
+    if (this.asked.has(`${p.id}:where:${a}`)) out.push({
+      key: `alibi:${a}`, text: 'Кто может это подтвердить?', ask: () => {
+        const ws = witnessesFor(city, p, a, b, now, p === k.killer ? k.claim : undefined).filter((q) => q !== V);
+        if (!ws.length) return { text: `Никто. Я ${he(p, 'был один', 'была одна')}.`, tags: [] };
+        return { text: `${ws.map((q) => q.name + (q.job?.b != null && q.home !== p.home ? ` (${q.job.title})` : '')).join(', ')}.`, tags: [], who: ws };
+      },
+    });
+    out.push({
+      key: 'saw', text: 'Видели или слышали что-нибудь?', ask: () => {
+        const parts: string[] = [];
+        const tags: Tag[] = [];
+        const h = k.heard.get(p.id);
+        if (h) parts.push(h);
+        if (p === k.caller) parts.push(`Я и позвонил${he(p, '', 'а')} в полицию.`);
+        const s = k.saw.get(p.id);
+        if (s) { parts.push(s.text); tags.push(...s.tags); }
+        return { text: parts.length ? parts.join(' ') : 'Нет. Ничего такого.', tags };
+      },
+    });
+    if (this.known.has(V.id) && p !== k.killer) out.push({
+      key: 'enemies', text: `Кто мог желать ${he(V, 'ему', 'ей')} зла?`, ask: () => {
+        const g = k.gossip.get(p.id);
+        if (!g?.length) return { text: `Не знаю. Врагов у ${he(V, 'него', 'неё')} вроде не было.`, tags: [] };
+        return { text: g.map((f) => f.text).join(' '), tags: g.flatMap((f) => f.tags) };
+      },
+    });
+    if (p === k.killer && this.known.has(V.id)) out.push({
+      key: 'enemies', text: `Кто мог желать ${he(V, 'ему', 'ей')} зла?`, ask: () => ({ text: 'Понятия не имею. Мы не так близко общались.', tags: [] }),
+    });
+    return out;
+  }
+
+  private aboutQ(p: Person, s: Person): Answer {
+    const k = this.k;
+    const city = this.h.city;
+    const now = this.h.now();
+    const [a, b] = this.window();
+    const parts: string[] = [];
+    const tags: Tag[] = [];
+    const l = p.links.find((x) => x.to === s.id);
+    if (l) parts.push(`${cap(l.kind)}.`);
+    const g = (k.gossip.get(p.id) ?? []).filter((f) => f.about === s.id);
+    for (const f of g) { parts.push(f.text); tags.push(...f.tags); }
+    if (p !== k.killer) {
+      const seen = sawOf(city, p, s, Math.max(a, T0), b, now, k.tk);
+      if (seen) { parts.push(seen.text); tags.push(...seen.tags); }
+    }
+    const nw = nowOf(city, p, s, now);
+    if (nw) parts.push(nw);
+    if (!parts.length) parts.push(`Не знаю ${he(s, 'такого', 'такую')}.`);
+    return { text: parts.join(' '), tags };
+  }
+
+  private renderTalk(log: { q: string; a: string }[]) {
+    const p = this.talking;
+    if (!p) return;
+    const k = this.k;
+    this.talkEl.innerHTML = '';
+    const face = faceCanvas(p.genome, '#2a2440', true);
+    this.talkEl.append(face);
+    const col = el('div', 'col');
+    const job = p.job ? `${p.job.title}, ${p.job.where}` : p.status;
+    col.append(el('div', '', `<span class="nm">${esc(p.name)}</span>, ${p.age} · <span class="dim">${esc(job)} · ~${Math.round(p.height / 5) * 5} см, ${esc(p.coatName)}, ${esc(headWear(p))}</span>`));
+    const logEl = el('div', 'log');
+    for (const r of log) { logEl.append(el('div', 'q', `— ${esc(r.q)}`), el('div', 'a', `— ${esc(r.a)}`)); }
+    col.append(logEl);
+    const qs = el('div', 'qs');
+    const list = this.questions(p);
+    const ask = (key: string, text: string, fn: () => Answer) => {
+      const once = `${p.id}:${key}`;
+      this.h.advance(90);
+      const ans = fn();
+      this.asked.add(once);
+      this.note('talk', p.name, `«${text}» — ${ans.text}`, ans.tags, `talk:${once}:${ans.text.length}`, ans.who);
+      log.push({ q: text, a: ans.text });
+      this.renderTalk(log);
+      this.renderBoard();
+    };
+    list.forEach((q, i) => {
+      const done = this.asked.has(`${p.id}:${q.key}`);
+      const row = el('div', `qi${done ? ' done' : ''}`, `<span class="k">${i + 1}</span> ${esc(q.text)}`);
+      row.addEventListener('click', () => ask(q.key, q.text, q.ask));
+      qs.append(row);
+    });
+    this.talkKeys = list.map((q) => () => ask(q.key, q.text, q.ask));
+    const others = [...this.known].map((id) => this.h.city.people[id]).filter((s) => s !== p && s !== k.victim);
+    if (others.length) {
+      const ab = el('div', 'about', '<span class="dim">спросить о:</span>');
+      for (const s of others) {
+        const done = this.asked.has(`${p.id}:about:${s.id}`);
+        const b = el('span', `btn${done ? ' off' : ''}`, esc(s.name));
+        b.addEventListener('click', () => ask(`about:${s.id}`, `${s.name} — что можете сказать?`, () => this.aboutQ(p, s)));
+        ab.append(b);
+      }
+      qs.append(ab);
+    }
+    const bye = el('div', 'qi', '<span class="k">Esc</span> Закончить разговор');
+    bye.addEventListener('click', () => this.closeTalk());
+    qs.append(bye);
+    col.append(qs);
+    this.talkEl.append(col);
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+  talkKeys: (() => void)[] = [];
+
+  /** Keys while talking: digits ask, Esc ends. True if the key was used. */
+  key(code: string): boolean {
+    if (!this.verdictEl.hidden || !this.shopEl.hidden) {
+      if (code === 'Escape') { this.verdictEl.hidden = true; this.shopEl.hidden = true; }
+      return true;
+    }
+    if (code === 'Tab') { this.board.hidden = !this.board.hidden; return true; }
+    if (!this.talking) return false;
+    if (code === 'Escape') { this.closeTalk(); return true; }
+    if (code.startsWith('Digit')) { const i = Number(code.slice(5)) - 1; this.talkKeys[i]?.(); return true; }
+    return ['KeyE', 'KeyF'].includes(code);
+  }
+  get busy() { return !!this.talking || !this.verdictEl.hidden || !this.shopEl.hidden; }
+  /** Screen px the board takes on the right. */
+  get panel() { return this.board.hidden ? 0 : 330; }
+
+  // ---- routes ----
+
+  routeTo(x: number, y: number, label: string) { this.route = { x, y, label, path: null, at: -1 }; }
+  private routeToB(b: Building, label: string) { this.routeTo(b.door.x, b.door.y, label); }
+
+  // ---- court ----
+
+  private court() {
+    const k = this.k;
+    const acc = this.arrested!;
+    const cats: [Cat, string][] = [['motive', 'Мотив'], ['opp', 'Возможность'], ['phys', 'Улика']];
+    const res = cats.map(([cat, name]) => {
+      const n = this.notes.find((x) => x.id === this.charge[cat]);
+      const ok = !!n && n.tags.some((t) => t.cat === cat && t.about === acc.id);
+      return { cat, name, n, ok };
+    });
+    const proven = res.filter((r) => r.ok).length;
+    const guilty = acc === k.killer && proven >= 2;
+    const years = proven === 3 ? 22 : 14;
+    const pts = guilty ? proven + 1 : 0;
+    if (guilty) { meta.points += pts; meta.solved++; } else meta.lost++;
+    saveMeta();
+    this.closed = true;
+    const paper = el('div', 'paper');
+    paper.append(el('h2', '', 'Приговор'));
+    paper.append(el('div', guilty ? 'stamp ok' : 'stamp', guilty ? 'ЗАКРЫТО' : 'ОТЛОЖЕНО'));
+    paper.append(el('div', 'row', `Обвиняем${he(acc, 'ый', 'ая')}: <b>${esc(acc.name)}</b>`));
+    for (const r of res) paper.append(el('div', 'row', `<span class="${r.ok ? 'ok' : 'no'}">${r.ok ? '✓' : '✗'}</span> ${r.name}: <span class="dim">${r.n ? esc(short(r.n.text, 110)) : 'не указано'}</span>`));
+    paper.append(el('div', 'row', guilty
+      ? `Виновен${he(acc, '', 'а')}. ${years} лет. <span class="dim">Отделу: +${pts}</span>`
+      : acc === k.killer ? `Суд отпустил за недостатком доказательств. Дело отложено.` : `Суд оправдал. Дело отложено.`));
+    const acts = el('div', 'acts');
+    const next = el('span', 'btn', 'Следующее дело');
+    next.addEventListener('click', () => { const q = new URLSearchParams(location.search); q.set('case', String(k.n + 1)); location.search = q.toString(); });
+    const stay = el('span', 'btn', 'Остаться в городе');
+    stay.addEventListener('click', () => { this.verdictEl.hidden = true; });
+    acts.append(stay, next);
+    paper.append(acts);
+    this.verdictEl.innerHTML = '';
+    this.verdictEl.append(paper);
+    this.verdictEl.hidden = false;
+    this.renderBanner();
+    this.renderBoard();
+  }
+
+  private openShop(place: 'office' | 'home') {
+    const paper = el('div', 'paper');
+    paper.append(el('h2', '', place === 'office' ? 'Отдел' : 'Дом'));
+    paper.append(el('div', 'row', `<span class="dim">Раскрыто дел: ${meta.solved} · отложено: ${meta.lost} · очки отдела:</span> <span style="color:#ffe2a8">${meta.points}</span>`));
+    for (const u of UPGRADES.filter((x) => x.place === place)) {
+      const row = el('div', 'row', `${esc(u.name)} <span class="dim">— ${esc(u.what)}</span> `);
+      const b = el('span', `btn${u.has() ? ' on' : meta.points < u.cost ? ' off' : ''}`, u.has() ? 'есть' : `${u.cost}`);
+      if (!u.has() && meta.points >= u.cost) b.addEventListener('click', () => { meta.points -= u.cost; u.buy(); saveMeta(); this.openShop(place); });
+      row.append(b);
+      paper.append(row);
+    }
+    const acts = el('div', 'acts');
+    const close = el('span', 'btn', 'Закрыть');
+    close.addEventListener('click', () => { this.shopEl.hidden = true; });
+    acts.append(close);
+    paper.append(acts);
+    this.shopEl.innerHTML = '';
+    this.shopEl.append(paper);
+    this.shopEl.hidden = false;
+  }
+  get picksFast() { return meta.picks; }
+
+  // ---- banner & board ----
+
+  renderBanner() {
+    const k = this.k;
+    this.banner.hidden = this.closed;
+    this.banner.innerHTML = '';
+    this.banner.append(el('span', 'red', 'УБИЙСТВО'), el('span', 'addr', esc(k.address)), el('span', 'dim', `вызов ${hhmm(k.call)}`));
+    if (!this.banner.classList.contains('small')) {
+      const r = el('span', `btn${this.route?.label === 'scene' ? ' on' : ''}`, 'Маршрут');
+      r.addEventListener('click', () => { if (this.route?.label === 'scene') this.route = null; else this.routeTo(k.b.door.x, k.b.door.y, 'scene'); this.renderBanner(); });
+      this.banner.append(r);
+    }
+  }
+
+  renderBoard() {
+    const tabs: [typeof this.tab, string][] = [['case', 'Дело'], ['people', 'Люди'], ['notes', 'Записи'], ['cams', 'Камеры'], ['charge', 'Суд']];
+    this.fresh.delete(this.tab);
+    this.board.innerHTML = '';
+    const bar = el('div', 'tabs');
+    for (const [id, name] of tabs) {
+      const t = el('div', `tab${this.tab === id ? ' on' : ''}`, `${name}${this.fresh.has(id) ? ' <span class="dot">•</span>' : ''}`);
+      t.addEventListener('click', () => { this.tab = id; this.renderBoard(); });
+      bar.append(t);
+    }
+    const body = el('div', 'body');
+    this.board.append(bar, body);
+    if (this.tab === 'case') this.boardCase(body);
+    if (this.tab === 'people') this.boardPeople(body);
+    if (this.tab === 'notes') this.boardNotes(body);
+    if (this.tab === 'cams') this.boardCams(body);
+    if (this.tab === 'charge') this.boardCharge(body);
+  }
+
+  private placeRow(body: HTMLElement, name: string, b: Building, label: string, extra = '') {
+    const row = el('div', 'row', `${esc(name)} <span class="dim">${esc(extra || b.address)}</span> `);
+    const r = el('span', `btn${this.route?.label === label ? ' on' : ''}`, 'маршрут');
+    r.addEventListener('click', () => { if (this.route?.label === label) this.route = null; else this.routeToB(b, label); this.renderBoard(); this.renderBanner(); });
+    row.append(r);
+    body.append(row);
+  }
+
+  private boardCase(body: HTMLElement) {
+    const k = this.k;
+    const V = k.victim;
+    body.append(el('h3', '', 'Дело'));
+    if (this.known.has(V.id)) {
+      const who = el('div', 'who');
+      const f = faceCanvas(V.genome, '#2a2440');
+      who.append(f, el('div', '', `<span class="nm">${esc(V.name)}</span>, ${V.age}<br><span class="dim">${esc(V.job ? `${V.job.title}, ${V.job.where}` : V.status)}</span>`));
+      body.append(who);
+    } else body.append(el('div', 'row dim', 'Личность — на месте.'));
+    const bodyClue = k.clues.find((c) => c.kind === 'body')!;
+    if (bodyClue.seen) body.append(el('div', 'row', `${esc(k.cause)}. Смерть: <span class="t">${hhmm(k.win[0])}–${hhmm(k.win[1])}</span>`));
+    body.append(el('h3', '', 'Места'));
+    this.placeRow(body, 'Место преступления', k.b, 'scene', k.address);
+    this.placeRow(body, 'Отдел', this.police, 'office');
+    if (this.home) this.placeRow(body, 'Дом', this.home.b, 'home', `${this.home.b.address}, ${this.h.city.units[this.home.unit].label}`);
+    const bag = k.clues.filter((c) => c.taken);
+    if (bag.length || this.lab.length) {
+      body.append(el('h3', '', 'Улики'));
+      for (const c of bag) {
+        const j = this.lab.find((x) => x.c === c);
+        const st = j ? `в лаборатории, к ${hhmm(j.ready)}` : c.sent ? 'готово' : 'с собой';
+        body.append(el('div', 'row', `${esc(cap(c.name))} <span class="dim">— ${st}</span>`));
+      }
+    }
+  }
+
+  private boardPeople(body: HTMLElement) {
+    const city = this.h.city;
+    const V = this.k.victim;
+    const list = [...this.known].map((id) => city.people[id]).filter((p) => p !== V);
+    if (!list.length) { body.append(el('div', 'dim', 'Пока никого.')); return; }
+    for (const p of list) {
+      const row = el('div', 'row who');
+      const f = faceCanvas(p.genome, '#2a2440');
+      row.append(f);
+      const info = el('div');
+      const l = V.links.find((x) => x.to === p.id);
+      const home = p.home !== null ? city.units[p.home] : null;
+      const addr = home ? `${city.buildings[home.b].address}, ${home.label}` : 'не в районе';
+      info.innerHTML = `<span class="nm">${esc(p.name)}</span>, ${p.age}${l ? ` <span class="dim">— ${esc(l.kind)}</span>` : ''}${this.arrested === p ? ' <span style="color:#ff8a8a">задержан' + he(p, '', 'а') + '</span>' : ''}<br>`
+        + `<span class="dim">${esc(p.job ? `${p.job.title}, ${p.job.where}` : p.status)}<br>${esc(addr)} · ~${Math.round(p.height / 5) * 5} см, ${esc(p.coatName)}</span>`;
+      const marks = el('div', 'marks');
+      const m = this.marks.get(p.id)!;
+      const mk = (label: string, key: 'm' | 'a') => {
+        const v = m[key];
+        const b = el('span', `mark${v === 1 ? ' yes' : v === 2 ? ' no' : ''}`, `${label} ${v === 1 ? '✓' : v === 2 ? '✗' : '?'}`);
+        b.addEventListener('click', () => { m[key] = (m[key] + 1) % 3; this.renderBoard(); });
+        marks.append(b);
+      };
+      mk('мотив', 'm');
+      mk('алиби', 'a');
+      if (home) {
+        const b = city.buildings[home.b];
+        const lab = `p${p.id}`;
+        const r = el('span', `btn${this.route?.label === lab ? ' on' : ''}`, 'маршрут');
+        r.addEventListener('click', () => { if (this.route?.label === lab) this.route = null; else this.routeToB(b, lab); this.renderBoard(); });
+        marks.append(r);
+      }
+      info.append(marks);
+      row.append(info);
+      body.append(row);
+    }
+  }
+
+  private boardNotes(body: HTMLElement) {
+    if (!this.notes.length) { body.append(el('div', 'dim', 'Пока пусто.')); return; }
+    for (const n of this.notes.slice().reverse()) body.append(el('div', 'row', `<span class="t">${hhmm(n.t)}</span> <span class="src">${esc(n.src)}</span><br>${esc(n.text)}`));
+  }
+
+  private camFrom = '';
+  private camTo = '';
+  private camLook = '';
+  private boardCams(body: HTMLElement) {
+    if (!this.tapes.length) { body.append(el('div', 'dim', 'Записей нет.')); return; }
+    const k = this.k;
+    const bodySeen = k.clues.find((c) => c.kind === 'body')!.seen;
+    if (!this.camFrom) { this.camFrom = bodySeen ? hhmm(k.win[0] - 3600) : '20:00'; this.camTo = bodySeen ? hhmm(k.win[1] + 3600) : '06:00'; }
+    const filt = el('div', 'row', '<span class="dim">с</span> ');
+    const i0 = el('input'); i0.type = 'time'; i0.value = this.camFrom;
+    const i1 = el('input'); i1.type = 'time'; i1.value = this.camTo;
+    i0.addEventListener('change', () => { this.camFrom = i0.value; this.renderBoard(); });
+    i1.addEventListener('change', () => { this.camTo = i1.value; this.renderBoard(); });
+    filt.append(i0, el('span', 'dim', ' до '), i1);
+    // A word of the look: «коричнев», «185», «зонт».
+    const look = el('input');
+    look.type = 'search';
+    look.placeholder = 'приметы';
+    look.value = this.camLook;
+    look.style.cssText = 'width:100%;margin-top:4px;background:#14122a;color:#ebe6f6;border:1px solid #2f2b48;font:inherit';
+    look.addEventListener('input', () => { this.camLook = look.value; this.renderBoard(); const again = this.board.querySelector<HTMLInputElement>('input[type=search]'); again?.focus(); again?.setSelectionRange(look.value.length, look.value.length); });
+    filt.append(look);
+    body.append(filt);
+    const sec = (s: string) => { const [h, m] = s.split(':').map(Number); const v = h * 3600 + m * 60; return v < 12 * 3600 ? v + 86400 : v; };
+    const a = sec(this.camFrom);
+    const b = sec(this.camTo);
+    for (const tp of this.tapes) {
+      body.append(el('h3', '', `${esc(tp.cam.name)} <span class="dim">· до ${hhmm(tp.t1)}</span>`));
+      const words = this.camLook.toLowerCase().split(/\s+/).filter(Boolean);
+      const rows = tp.rows.filter((r) => r.t >= a && r.t <= b && words.every((w) => r.text.toLowerCase().includes(w)));
+      if (!rows.length) body.append(el('div', 'row dim', 'никого'));
+      for (const r of rows) {
+        const key = `cam:${tp.cam.id}:${r.t}:${r.pid}`;
+        const pin = this.pinned.has(key);
+        const row = el('div', `row cam${pin ? ' pin' : ''}`, `<span class="t">${hhmm(r.t)}</span> ${pin ? '★ ' : ''}${esc(r.text)}`);
+        row.addEventListener('click', () => {
+          if (pin) { const id = this.pinned.get(key)!; this.notes = this.notes.filter((x) => x.id !== id); this.pinned.delete(key); }
+          else {
+            const near = Math.hypot(tp.cam.x - (k.b.door.x + 0.5), tp.cam.y - (k.b.door.y + 0.5)) < 45;
+            const tags: Tag[] = near && Math.abs(r.t - k.tk) <= 45 * 60 ? [{ cat: 'opp', about: r.pid }] : [];
+            const n = this.note('cam', `Камера «${tp.cam.name}»`, `${hhmm(r.t)}: ${r.text}`, tags, key);
+            if (n) this.pinned.set(key, n.id);
+          }
+          this.renderBoard();
+        });
+        body.append(row);
+      }
+    }
+  }
+
+  private boardCharge(body: HTMLElement) {
+    const acc = this.arrested;
+    if (this.closed) { body.append(el('div', 'dim', 'Дело закрыто.')); return; }
+    if (!acc) { body.append(el('div', 'dim', 'Задержанных нет.')); return; }
+    const who = el('div', 'who');
+    who.append(faceCanvas(acc.genome, '#2a2440'), el('div', '', `<span class="nm">${esc(acc.name)}</span>, ${acc.age}<br><span class="dim">в участке</span>`));
+    body.append(who);
+    const cats: [Cat, string][] = [['motive', 'Мотив'], ['opp', 'Возможность'], ['phys', 'Улика']];
+    for (const [cat, name] of cats) {
+      body.append(el('h3', '', name));
+      const sel = el('select');
+      sel.append(new Option('—', '0'));
+      for (const n of this.notes) sel.append(new Option(`${hhmm(n.t)} ${n.src}: ${short(n.text, 70)}`, String(n.id)));
+      sel.value = String(this.charge[cat]);
+      sel.addEventListener('change', () => { this.charge[cat] = Number(sel.value); this.renderBoard(); });
+      body.append(sel);
+      const chosen = this.notes.find((x) => x.id === this.charge[cat]);
+      if (chosen) body.append(el('div', 'row dim', esc(chosen.text)));
+    }
+    const acts = el('div', 'marks');
+    const go = el('span', 'btn', 'Передать дело в суд');
+    go.addEventListener('click', () => this.court());
+    const rel = el('span', 'btn', 'Отпустить');
+    rel.addEventListener('click', () => this.release());
+    acts.append(go, rel);
+    body.append(acts);
+  }
+
+  // ---- drawing ----
+
+  /** On the floor of the flat: what lies there, the patrolman at the door. */
+  drawFloor(S: Ctx, vx: number, vy: number, drawPerson: (x: number, y: number) => void) {
+    const d = this.h.det;
+    for (const c of this.k.clues) {
+      if (c.b !== d.b || c.f !== d.f) continue;
+      const px = Math.round(c.x * T - vx);
+      const py = Math.round(c.y * T - vy);
+      if (c.kind === 'patrol') { if (this.h.now() >= this.k.call + 480) drawPerson(c.x * T - vx, c.y * T - vy); continue; }
+      if (!c.taken) drawThing(S, c, px, py, this.k.weapon);
+      if (c.seen && c.kind !== 'door' && c.kind !== 'body') { S.fillStyle = '#e8c040'; S.fillRect(px + 4, py - 6, 3, 3); S.fillStyle = '#7a5a10'; S.fillRect(px + 4, py - 4, 3, 1); }
+    }
+  }
+
+  /** After the night shading: the route, and a mark over what is in reach. */
+  overlay(S: Ctx, vx: number, vy: number, realT: number, target: Target | null) {
+    const city = this.h.city;
+    const d = this.h.det;
+    if (this.route) {
+      const r = this.route;
+      if (!r.path || realT - r.at > 0.5) {
+        const from = d.b >= 0 ? city.buildings[d.b].door : { x: Math.floor(d.x), y: Math.floor(d.y) };
+        r.path = findPath(city, from, { x: r.x, y: r.y });
+        r.at = realT;
+      }
+      // Dots running toward the place, every other tile.
+      const ph = Math.floor(realT * 4) % 2;
+      for (let i = 1; i < r.path.length; i++) {
+        if ((i + ph) % 2) continue;
+        const x = Math.round((r.path[i] % MW) * T + T / 2 - vx);
+        const y = Math.round(Math.floor(r.path[i] / MW) * T + T / 2 - vy);
+        if (x < -4 || y < -4 || x > S.canvas.width + 4 || y > S.canvas.height + 4) continue;
+        S.fillStyle = 'rgba(40,24,6,0.6)';
+        S.fillRect(x - 2, y - 2, 4, 4);
+        S.fillStyle = '#ffd678';
+        S.fillRect(x - 1, y - 1, 2, 2);
+      }
+      const pulse = 4 + (Math.sin(realT * 4) + 1) * 2;
+      S.strokeStyle = 'rgba(255,214,120,0.9)';
+      S.beginPath();
+      S.arc(r.x * T + T / 2 - vx, r.y * T + T / 2 - vy, pulse + 3, 0, Math.PI * 2);
+      S.stroke();
+    }
+    if (target && !this.busy) {
+      const [x, y] = target.k === 'clue' ? [target.c.x, target.c.y] : [target.x, target.y];
+      const px = Math.round(x * T - vx);
+      const py = Math.round(y * T - vy) - (target.k === 'person' ? 17 : 9) - Math.round(Math.sin(realT * 5));
+      S.fillStyle = '#ffe2a8';
+      S.fillRect(px - 2, py, 5, 1); S.fillRect(px - 1, py + 1, 3, 1); S.fillRect(px, py + 2, 1, 1);
+    }
+  }
+  /** A body on the floor, lying across: arms flung out, a dark pool spreading from the head. */
+  drawCorpse(g: Ctx, px: number, py: number, p: Person) {
+    const side = this.k.body.side;
+    const X = Math.round(px);
+    const Y = Math.round(py);
+    // (ux, uy) toward the head, (wx, wy) across the body.
+    const [ux, uy] = side === 'N' ? [0, -1] : side === 'S' ? [0, 1] : side === 'W' ? [-1, 0] : [1, 0];
+    const [wx, wy] = [-uy, ux];
+    const dot = (a: number, b: number, c: string) => { g.fillStyle = c; g.fillRect(X + ux * a + wx * b, Y + uy * a + wy * b, 1, 1); };
+    const area = (a0: number, a1: number, b0: number, b1: number, c: string) => { for (let a = a0; a <= a1; a++) for (let b = b0; b <= b1; b++) dot(a, b, c); };
+    // The pool, past the head and out to one side.
+    g.fillStyle = '#3a0408';
+    g.beginPath();
+    g.ellipse(X + ux * 8 + wx * 2, Y + uy * 8 + wy * 2, uy ? 6 : 8, uy ? 8 : 6, 0, 0, Math.PI * 2);
+    g.fill();
+    g.fillStyle = '#5a0a10';
+    g.beginPath();
+    g.ellipse(X + ux * 7 + wx * 3, Y + uy * 7 + wy * 3, uy ? 3 : 5, uy ? 5 : 3, 0, 0, Math.PI * 2);
+    g.fill();
+    // A shadow under him.
+    g.fillStyle = 'rgba(0,0,0,0.35)';
+    g.fillRect(X - 9, Y - 3, 18, 7);
+    const coat = p.coat;
+    const dark = shade(coat, -0.4);
+    const trousers = '#23202a';
+    // Legs, one bent.
+    area(-9, -3, 1, 2, trousers); area(-9, -6, -2, -1, trousers); area(-5, -3, -3, -2, trousers);
+    area(-10, -10, 1, 2, '#141014'); area(-7, -7, -3, -2, '#141014');
+    // Body: shoulders broad, a fold of shadow.
+    area(-3, 4, -3, 3, coat);
+    area(-3, 4, 3, 3, dark);
+    area(0, 0, -3, 3, shade(coat, -0.15));
+    // Arms flung out: one up past the head, one out to the side.
+    area(3, 4, -6, -4, coat); area(5, 7, -7, -6, coat); dot(8, -7, p.skin); dot(8, -8, p.skin);
+    area(1, 2, 4, 6, coat); area(-1, 0, 7, 7, coat); dot(-2, 7, p.skin);
+    // Head, turned to the floor.
+    const hair = p.bald ? shade(p.skin, -0.05) : p.hair;
+    area(5, 8, -2, 2, hair);
+    area(6, 7, 2, 2, shade(p.skin, -0.1)); dot(5, 2, p.skin);
+    area(9, 9, -1, 1, shade(hair, -0.3));
+  }
+}
+
+const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
+const short = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
+
+function drawThing(S: Ctx, c: Clue, px: number, py: number, weapon: string) {
+  const r = (col: string, x: number, y: number, w: number, h: number) => { S.fillStyle = col; S.fillRect(px + x, py + y, w, h); };
+  switch (c.kind) {
+    case 'weapon':
+      if (weapon === 'кухонный нож') { r('#c8ccd4', -3, 0, 5, 1); r('#3a2414', 2, -1, 3, 2); r('#6a0c10', -1, 1, 2, 1); }
+      else if (weapon === 'бронзовая статуэтка') { r('#8a6a2a', -1, -3, 3, 6); r('#c8a050', 0, -3, 1, 5); r('#6a0c10', 1, 2, 2, 1); }
+      else { r('#5a5a62', -2, -2, 5, 4); r('#2a2a30', -1, -1, 3, 2); r('#6a0c10', 2, 1, 2, 1); }
+      break;
+    case 'phone': r('#101018', -1, -2, 3, 5); r('#4a78c8', 0, -1, 1, 2); break;
+    case 'papers': r('#d8d2c0', -3, -2, 5, 4); r('#ebe6d8', -1, -1, 5, 4); r('#8a8478', 0, 0, 3, 1); r('#8a8478', 0, 2, 2, 1); break;
+    case 'cups': r('#e8e4dc', -3, -1, 2, 2); r('#e8e4dc', 1, 0, 2, 2); r('#5a3a1a', 2, 0, 1, 1); break;
+  }
+}
+

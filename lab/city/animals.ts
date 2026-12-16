@@ -152,19 +152,30 @@ export function pet(a: Animal) {
   }
 }
 
-/** F: feed — or, to a dog already following you, send it away. */
+/** Send away a dog that follows you. */
+export function shoo(a: Animal) {
+  a.owner = false;
+  a.trust = 0.1;
+  pop(a, '…', '#8a86a0');
+  const ang = Math.atan2(a.dy, a.dx) + Math.PI;
+  a.tx = a.x + Math.cos(ang) * 8;
+  a.ty = a.y + Math.sin(ang) * 8;
+  setMode(a, 'shooed', 6);
+}
+
+/** What can be done with this animal: the context menu (F). The first item is also E. */
+export function actionsFor(a: Animal): { text: string; ok: boolean; note?: string; run: () => void }[] {
+  const out: { text: string; ok: boolean; note?: string; run: () => void }[] = [
+    { text: 'Погладить', ok: true, run: () => pet(a) },
+    { text: 'Покормить', ok: a.mode !== 'onCar', note: a.mode === 'onCar' ? 'не спустится' : undefined, run: () => feed(a) },
+  ];
+  if (a.kind === 'dog' && a.owner) out.push({ text: 'Прогнать', ok: true, run: () => shoo(a) });
+  return out;
+}
+
+/** Feed it. */
 export function feed(a: Animal) {
   if (!idle(a)) return;
-  if (a.kind === 'dog' && a.owner) {
-    a.owner = false;
-    a.trust = 0.1;
-    pop(a, '…', '#8a86a0');
-    const ang = Math.atan2(a.dy, a.dx) + Math.PI;
-    a.tx = a.x + Math.cos(ang) * 8;
-    a.ty = a.y + Math.sin(ang) * 8;
-    setMode(a, 'shooed', 6);
-    return;
-  }
   if (a.mode === 'onCar') { pop(a, '…', '#8a86a0'); return; } // won't come down for it
   setMode(a, 'eat', a.kind === 'cat' ? 3 : 2.5);
   a.trust = Math.min(1, a.trust + (a.kind === 'dog' ? 0.5 : 0.1));
