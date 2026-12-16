@@ -314,9 +314,7 @@ export class CaseUI {
   private examine(c: Clue) {
     const k = this.k;
     const V = k.victim;
-    const first = !c.seen;
     c.seen = true;
-    if (first) this.h.advance(c.kind === 'papers' || c.kind === 'phone' ? 240 : 120);
     switch (c.kind) {
       case 'patrol':
         this.meet(V, false);
@@ -367,7 +365,6 @@ export class CaseUI {
   }
 
   private fetch(cam: Cam) {
-    this.h.advance(180);
     const now = this.h.now();
     const rows = footage(this.h.city, cam, T0, now);
     const old = this.tapes.find((t) => t.cam === cam);
@@ -378,7 +375,6 @@ export class CaseUI {
     this.renderBoard();
   }
   private fetchAll() {
-    this.h.advance(300);
     const now = this.h.now();
     for (const cam of this.h.city.cams) {
       const rows = footage(this.h.city, cam, T0, now);
@@ -546,8 +542,8 @@ export class CaseUI {
     const qs = el('div', 'qs');
     const list = this.questions(p);
     const ask = (key: string, text: string, fn: () => Answer) => {
+      // A question takes the time it takes to ask: the clock runs on as usual, no skip.
       const once = `${p.id}:${key}`;
-      this.h.advance(90);
       const ans = fn();
       this.asked.add(once);
       this.note('talk', p.name, `«${text}» — ${ans.text}`, ans.tags, `talk:${once}:${ans.text.length}`, ans.who);
