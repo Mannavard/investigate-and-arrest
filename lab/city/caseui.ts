@@ -2,12 +2,13 @@
  * Lab (dev only): the case on screen — the call at the top, the board on the right, talking to people,
  * the scene in the flat, the lab, camera recordings, the arrest and the court.
  */
-import { faceCanvas } from '../../src/render/faceGen';
+import { faceCanvas, makeGenome } from '../../src/render/faceGen';
+import { Dialogue, type Choice, type Page, type Speaker } from './dialogue';
 import { MW, T, T0, type Building, type Cam, type City, type Person, type Place } from './gen';
 import { findPath, hold, indoorPath, letGo, type Spot } from './move';
 import { shade } from './paint';
 import {
-  footage, he, hhmm, headWear, makeCase, motiveSays, nowOf, sawOf, tellEvening, unitDoor, witnessesFor,
+  footage, he, hhmm, makeCase, motiveSays, nowOf, sawOf, tellEvening, unitDoor, witnessesFor,
   type Case, type Cat, type Clue, type CamRow, type Note, type Tag,
 } from './case';
 
@@ -49,7 +50,7 @@ const CSS = `
 #banner[hidden] { display: none; }
 #banner .red { color: #ff6a6a; letter-spacing: 2px; }
 #banner .addr { color: #ffe2a8; }
-#banner .dim, #board .dim, #talk .dim, #verdict .dim, #shop .dim { color: #8a86a0; }
+#banner .dim, #board .dim, #verdict .dim, #shop .dim { color: #8a86a0; }
 #banner.small { padding: 3px 10px; opacity: 0.85; }
 .btn { color: #8fb8ff; cursor: pointer; border: 1px solid #2f3a5a; padding: 0 6px; background: rgba(20,24,44,0.8); font: inherit; }
 .btn:hover { background: #2a2f52; }
@@ -79,20 +80,6 @@ const CSS = `
 #board .cam.pin { color: #ffe2a8; }
 #board select { width: 100%; background: #14122a; color: #ebe6f6; border: 1px solid #2f2b48; font: inherit; margin: 2px 0 8px; }
 #board input[type=time] { background: #14122a; color: #ebe6f6; border: 1px solid #2f2b48; font: inherit; }
-#talk { position: fixed; left: 14px; bottom: 40px; width: calc(100vw - 372px); max-width: 760px; max-height: calc(100vh - 140px); background: rgba(10,9,22,0.95); border: 1px solid #4a4260; display: flex; gap: 12px; padding: 12px; box-sizing: border-box; }
-#talk[hidden] { display: none; }
-#talk canvas { width: 96px; height: 96px; image-rendering: pixelated; flex: none; }
-#talk .col { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-#talk .nm { color: #ffe2a8; }
-#talk .log { flex: 1; overflow: auto; margin: 6px 0; max-height: 260px; }
-#talk .q { color: #8fb8ff; margin-top: 6px; }
-#talk .a { color: #ebe6f6; }
-#talk .qs { display: flex; flex-direction: column; gap: 1px; }
-#talk .qi { cursor: pointer; color: #cfcae0; }
-#talk .qi:hover { color: #ffe2a8; }
-#talk .qi .k { color: #ffe2a8; }
-#talk .qi.done { color: #6a6684; }
-#talk .about { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 #verdict, #shop { position: fixed; inset: 0; background: rgba(6,5,14,0.82); display: flex; align-items: center; justify-content: center; }
 #verdict[hidden], #shop[hidden] { display: none; }
 #verdict .paper, #shop .paper { width: 520px; background: #14122a; border: 1px solid #4a4260; padding: 18px 22px; position: relative; }
@@ -157,7 +144,11 @@ export class CaseUI {
 
   private banner = el('div');
   private board = el('div');
-  private talkEl = el('div');
+  /** Everything said and seen comes up here, at the bottom; the board on the right is the log. */
+  private dlg = new Dialogue();
+  /** Calls waiting for the box to be free (the lab ringing back). */
+  private calls: Page[] = [];
+  private faces = new Map<number, Speaker>();
   private verdictEl = el('div');
   private shopEl = el('div');
 
@@ -172,8 +163,6 @@ export class CaseUI {
     document.head.append(style);
     this.banner.id = 'banner';
     this.board.id = 'board';
-    this.talkEl.id = 'talk';
-    this.talkEl.hidden = true;
     this.verdictEl.id = 'verdict';
     this.verdictEl.hidden = true;
     this.shopEl.id = 'shop';
@@ -181,7 +170,7 @@ export class CaseUI {
     const wrap = el('div');
     wrap.id = 'bannerWrap';
     wrap.append(this.banner);
-    document.body.append(wrap, this.board, this.talkEl, this.verdictEl, this.shopEl);
+    document.body.append(wrap, this.board, this.verdictEl, this.shopEl);
     const log = document.getElementById('log');
     if (log) log.style.display = 'none';
     const keys = document.getElementById('keys');
@@ -220,9 +209,11 @@ export class CaseUI {
       if (now < j.ready) continue;
       this.lab.splice(this.lab.indexOf(j), 1);
       this.note('lab', 'Лаборатория', j.c.lab!.text, j.c.lab!.tags, `lab:${j.c.kind}`);
-      this.h.say('Лаборатория: результаты готовы.');
+      this.calls.push({ who: this.labMan, text: `Готово. ${j.c.lab!.text}` });
       this.renderBoard();
     }
+    // The lab rings when he is free to listen.
+    if (this.calls.length && !this.busy) this.dlg.show(this.calls.splice(0));
     const d = this.h.det;
     const near = d.b === this.pros.b && d.f === this.pros.f && Math.hypot(d.x - this.pros.x, d.y - this.pros.y) < 2.5;
     if (near !== this.withPros) { this.withPros = near; if (this.tab === 'charge') this.renderBoard(); }
@@ -315,37 +306,48 @@ export class CaseUI {
     const k = this.k;
     const V = k.victim;
     c.seen = true;
+    // What is found goes to the board as a note, and comes up in the box as it is found.
+    const pages: Page[] = [];
+    // The detective's own eye: the thing's name over what he sees, no face.
+    const eye: Speaker = { name: c.kind === 'body' ? 'Тело' : cap(c.name), sub: 'осмотр' };
+    const seen = (src: string, text: string, key: string, who: Speaker = eye, tags: Tag[] = [], meet: Person[] = []) => {
+      this.note(c.kind === 'papers' || c.kind === 'phone' ? 'paper' : 'scene', src, text, tags, key, meet);
+      pages.push({ who, text });
+    };
     switch (c.kind) {
       case 'patrol':
         this.meet(V, false);
-        this.note('scene', 'Патрульный', `Вызов в ${hhmm(k.call)}. Звонил${he(k.caller, '', 'а')} ${k.caller.name}, ${this.h.city.units[k.caller.home!].label}: слышал${he(k.caller, '', 'а')} шум. Дверь была не заперта. В квартире ${he(V, 'хозяин', 'хозяйка')} — ${V.name}, ${V.age}, ${he(V, 'жил один', 'жила одна')}. Ничего не трогали.`, [], 'patrol', [k.caller]);
+        seen('Патрульный', `Вызов в ${hhmm(k.call)}. Звонил${he(k.caller, '', 'а')} ${k.caller.name}, ${this.h.city.units[k.caller.home!].label}: слышал${he(k.caller, '', 'а')} шум. Дверь была не заперта. В квартире ${he(V, 'хозяин', 'хозяйка')} — ${V.name}, ${V.age}, ${he(V, 'жил один', 'жила одна')}. Ничего не трогали.`, 'patrol', this.cop, [], [k.caller]);
         break;
       case 'body': {
         this.meet(V, false);
         const job = cap(V.job ? `${V.job.title}, ${V.job.where}` : V.status);
         this.note('scene', 'Тело', `${V.name}, ${V.age}. ${job}. ${k.cause}. Судмедэксперт: смерть наступила между ${hhmm(k.win[0])} и ${hhmm(k.win[1])}.`, [], 'body');
+        pages.push({ who: eye, text: `${V.name}, ${V.age}. ${job}. ${k.cause}.` });
+        pages.push({ who: this.medic, text: `Смерть наступила между ${hhmm(k.win[0])} и ${hhmm(k.win[1])}.` });
         break;
       }
       case 'door':
-        this.note('scene', 'Дверь', 'Замок цел, следов взлома нет. Ключ изнутри, в замке.', [], 'door');
+        seen('Дверь', 'Замок цел, следов взлома нет. Ключ изнутри, в замке.', 'door');
         break;
       case 'weapon':
-        this.note('scene', cap(c.name), `${cap(c.name)} у тела, в крови. Своя вещь: ${c.name === 'кухонный нож' ? 'из набора на кухне' : 'стояла в комнате'}.`, [], 'weapon');
+        seen(cap(c.name), `${cap(c.name)} у тела, в крови. Своя вещь: ${c.name === 'кухонный нож' ? 'из набора на кухне' : 'стояла в комнате'}.`, 'weapon');
         break;
       case 'cups':
-        this.note('scene', 'Чашки', 'Две чашки на столе. Из обеих пили — был гость.', [], 'cups');
+        seen('Чашки', 'Две чашки на столе. Из обеих пили — был гость.', 'cups');
         break;
       case 'papers':
-        for (const p of k.papers) this.note('paper', p.title, p.text, p.tags, `paper:${p.title}`);
+        for (const p of k.papers) seen(p.title, p.text, `paper:${p.title}`, { name: p.title, sub: 'бумаги на столе' }, p.tags);
         break;
       case 'phone':
-        for (const m of k.phone) this.note('paper', 'Телефон', m.text, m.tags, `phone:${m.text}`);
+        for (const m of k.phone) seen('Телефон', m.text, `phone:${m.text}`, { name: 'Телефон', sub: 'сообщения' }, m.tags);
         break;
     }
-    this.tab = 'notes';
     this.renderBanner();
     this.renderBoard();
+    if (pages.length) this.dlg.show(pages);
   }
+
 
   private take(c: Clue) {
     if (!c.seen) this.examine(c);
@@ -428,19 +430,57 @@ export class CaseUI {
     this.talking = p;
     // He stops for the talk; the rest of his evening waits.
     hold(p, this.h.now());
-    const keys = document.getElementById('keys');
-    if (keys) keys.hidden = true;
     this.meet(p);
-    this.talkEl.hidden = false;
-    this.renderTalk([]);
     this.renderBoard();
+    this.talkMenu(p, 'Да?');
   }
   closeTalk() {
     if (this.talking) letGo(this.h.city, this.talking, this.h.now());
     this.talking = null;
-    this.talkEl.hidden = true;
-    const keys = document.getElementById('keys');
-    if (keys) keys.hidden = false;
+    this.dlg.close();
+  }
+
+  /** How a person shows in the box: face, name, what they do. */
+  private speakerOf(p: Person): Speaker {
+    let s = this.faces.get(p.id);
+    if (!s) { s = { name: p.name, sub: p.job ? `${p.job.title}, ${p.job.where}` : p.status, face: faceCanvas(p.genome, '#2a2440', true) }; this.faces.set(p.id, s); }
+    return s;
+  }
+  /** People of the job, not of the city: a face made from a name. */
+  private staff(key: string, name: string, sub: string, sex: 'm' | 'f', age: 0 | 1 | 2): Speaker {
+    const id = -1 - [...key].reduce((h, c) => h * 31 + c.charCodeAt(0), 7) % 100000;
+    let s = this.faces.get(id);
+    if (!s) { s = { name, sub, face: faceCanvas({ ...makeGenome(`${key}${this.h.city.seed}`, { sex, age }), clothes: 'coat' }, '#2a2440', true) }; this.faces.set(id, s); }
+    return s;
+  }
+  private get cop() { return this.staff('cop', 'Патрульный', 'первым на месте', 'm', 1); }
+  private get medic() { return this.staff('medic', 'Судмедэксперт', 'на месте', 'f', 1); }
+  private get labMan() { return this.staff('lab', 'Лаборатория', 'по телефону', 'm', 0); }
+  private get prosecutor() { return this.staff('pros', 'Прокурор', 'дежурный', 'm', 2); }
+
+  /** The questions, under the person's last line. */
+  private talkMenu(p: Person, line: string | null) {
+    const sp = this.speakerOf(p);
+    const ch: Choice[] = this.questions(p).map((q) => ({ text: q.text, done: this.asked.has(`${p.id}:${q.key}`), run: () => this.askQ(p, q.key, q.text, q.ask) }));
+    const others = [...this.known].map((id) => this.h.city.people[id]).filter((s) => s !== p && s !== this.k.victim);
+    if (others.length) ch.push({ text: 'Спросить о человеке…', run: () => this.aboutMenu(p) });
+    this.dlg.choose(sp, line, ch, () => this.closeTalk());
+  }
+  private aboutMenu(p: Person) {
+    const others = [...this.known].map((id) => this.h.city.people[id]).filter((s) => s !== p && s !== this.k.victim);
+    this.dlg.choose(this.speakerOf(p), null, others.map((s) => ({
+      text: s.name, done: this.asked.has(`${p.id}:about:${s.id}`),
+      run: () => this.askQ(p, `about:${s.id}`, `${s.name} — что можете сказать?`, () => this.aboutQ(p, s)),
+    })), () => this.talkMenu(p, null), 'Назад');
+  }
+  /** A question takes the time it takes to ask: the clock runs on as usual, no skip. */
+  private askQ(p: Person, key: string, text: string, fn: () => Answer) {
+    const once = `${p.id}:${key}`;
+    const ans = fn();
+    this.asked.add(once);
+    this.note('talk', p.name, `«${text}» — ${ans.text}`, ans.tags, `talk:${once}:${ans.text.length}`, ans.who);
+    this.renderBoard();
+    this.dlg.show([{ who: this.speakerOf(p), asked: text, text: ans.text }], () => this.talkMenu(p, null), () => this.closeTalk());
   }
 
   private window(): [number, number] {
@@ -526,71 +566,16 @@ export class CaseUI {
     return { text: parts.join(' '), tags };
   }
 
-  private renderTalk(log: { q: string; a: string }[]) {
-    const p = this.talking;
-    if (!p) return;
-    const k = this.k;
-    this.talkEl.innerHTML = '';
-    const face = faceCanvas(p.genome, '#2a2440', true);
-    this.talkEl.append(face);
-    const col = el('div', 'col');
-    const job = p.job ? `${p.job.title}, ${p.job.where}` : p.status;
-    col.append(el('div', '', `<span class="nm">${esc(p.name)}</span>, ${p.age} · <span class="dim">${esc(job)} · ~${Math.round(p.height / 5) * 5} см, ${esc(p.coatName)}, ${esc(headWear(p))}</span>`));
-    const logEl = el('div', 'log');
-    for (const r of log) { logEl.append(el('div', 'q', `— ${esc(r.q)}`), el('div', 'a', `— ${esc(r.a)}`)); }
-    col.append(logEl);
-    const qs = el('div', 'qs');
-    const list = this.questions(p);
-    const ask = (key: string, text: string, fn: () => Answer) => {
-      // A question takes the time it takes to ask: the clock runs on as usual, no skip.
-      const once = `${p.id}:${key}`;
-      const ans = fn();
-      this.asked.add(once);
-      this.note('talk', p.name, `«${text}» — ${ans.text}`, ans.tags, `talk:${once}:${ans.text.length}`, ans.who);
-      log.push({ q: text, a: ans.text });
-      this.renderTalk(log);
-      this.renderBoard();
-    };
-    list.forEach((q, i) => {
-      const done = this.asked.has(`${p.id}:${q.key}`);
-      const row = el('div', `qi${done ? ' done' : ''}`, `<span class="k">${i + 1}</span> ${esc(q.text)}`);
-      row.addEventListener('click', () => ask(q.key, q.text, q.ask));
-      qs.append(row);
-    });
-    this.talkKeys = list.map((q) => () => ask(q.key, q.text, q.ask));
-    const others = [...this.known].map((id) => this.h.city.people[id]).filter((s) => s !== p && s !== k.victim);
-    if (others.length) {
-      const ab = el('div', 'about', '<span class="dim">спросить о:</span>');
-      for (const s of others) {
-        const done = this.asked.has(`${p.id}:about:${s.id}`);
-        const b = el('span', `btn${done ? ' off' : ''}`, esc(s.name));
-        b.addEventListener('click', () => ask(`about:${s.id}`, `${s.name} — что можете сказать?`, () => this.aboutQ(p, s)));
-        ab.append(b);
-      }
-      qs.append(ab);
-    }
-    const bye = el('div', 'qi', '<span class="k">Esc</span> Закончить разговор');
-    bye.addEventListener('click', () => this.closeTalk());
-    qs.append(bye);
-    col.append(qs);
-    this.talkEl.append(col);
-    logEl.scrollTop = logEl.scrollHeight;
-  }
-  talkKeys: (() => void)[] = [];
-
-  /** Keys while talking: digits ask, Esc ends. True if the key was used. */
+  /** Keys: the dialogue box first (E/Space go on, digits pick, Esc leaves). True if the key was used. */
   key(code: string): boolean {
     if (!this.verdictEl.hidden || !this.shopEl.hidden) {
       if (code === 'Escape') { this.verdictEl.hidden = true; this.shopEl.hidden = true; }
       return true;
     }
-    if (code === 'Tab') { this.board.hidden = !this.board.hidden; return true; }
-    if (!this.talking) return false;
-    if (code === 'Escape') { this.closeTalk(); return true; }
-    if (code.startsWith('Digit')) { const i = Number(code.slice(5)) - 1; this.talkKeys[i]?.(); return true; }
-    return ['KeyE', 'KeyF'].includes(code);
+    if (code === 'Tab') { this.board.hidden = !this.board.hidden; this.dlg.wide = this.board.hidden === true; return true; }
+    return this.dlg.key(code);
   }
-  get busy() { return !!this.talking || !this.verdictEl.hidden || !this.shopEl.hidden; }
+  get busy() { return this.dlg.open || !this.verdictEl.hidden || !this.shopEl.hidden; }
   /** Screen px the board takes on the right. */
   get panel() { return this.board.hidden ? 0 : 330; }
 
@@ -609,12 +594,15 @@ export class CaseUI {
   }
   /** At the prosecutor's desk: what he has to say, and the charge laid out to hand over. */
   private toPros() {
-    if (this.closed) { this.h.say('Прокурор: «Дело уже в суде».'); return; }
-    if (!this.arrested) { this.h.say('Прокурор: «Кого обвиняем? Задержанного нет».'); return; }
-    this.h.say('Прокурор: «Показывайте, что у вас».');
-    this.tab = 'charge';
-    this.board.hidden = false;
-    this.renderBoard();
+    const say = (text: string, then: (() => void) | null = null) => this.dlg.show([{ who: this.prosecutor, text }], then);
+    if (this.closed) { say('Дело уже в суде.'); return; }
+    if (!this.arrested) { say('Кого обвиняем? Задержанного нет.'); return; }
+    say('Показывайте, что у вас.', () => {
+      this.tab = 'charge';
+      this.board.hidden = false;
+      this.dlg.wide = false;
+      this.renderBoard();
+    });
   }
   private routeToScene() {
     const k = this.k;
@@ -701,6 +689,7 @@ export class CaseUI {
   }
 
   renderBoard() {
+    this.dlg.wide = this.board.hidden === true;
     const tabs: [typeof this.tab, string][] = [['case', 'Дело'], ['people', 'Люди'], ['notes', 'Записи'], ['cams', 'Камеры'], ['charge', 'Суд']];
     this.fresh.delete(this.tab);
     this.board.innerHTML = '';
