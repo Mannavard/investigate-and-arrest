@@ -106,9 +106,10 @@ const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
 export function startCase(host: Host, n: number) {
   const { city } = host;
   const t0 = performance.now();
-  const kase = makeCase(city, n);
+  const kind = new URLSearchParams(location.search).get('kind');
+  const kase = makeCase(city, n, kind === 'stranger' || kind === 'known' ? kind : null);
   if (!kase) { console.warn('no case could be made in this city'); return null; }
-  console.info(`case ${n}: ${kase.victim.name} killed ${hhmm(kase.tk)} by ${kase.killer.name} (${kase.suspects.find((s) => s.killer)!.motive}); ${Math.round(performance.now() - t0)} ms`);
+  console.info(`case ${n}: ${kase.victim.name} killed ${hhmm(kase.tk)} by ${kase.killer.name} (${kase.suspects.find((s) => s.killer)?.motive ?? 'stranger'}); ${Math.round(performance.now() - t0)} ms`);
   if (kase.house) sceneCars(city, kase.b);
   return new CaseUI(host, kase);
 }
@@ -362,6 +363,9 @@ export class CaseUI {
       case 'cups':
         seen('Чашки', 'Две чашки на столе. Из обеих пили — был гость.', 'cups');
         break;
+      case 'print':
+        seen('След ботинка', `У порога — мокрый след ботинка, носком в ${k.house ? 'дом' : 'квартиру'}. Обуви такого размера в прихожей нет. Дальше прихожей гостя не звали.`, 'print');
+        break;
       case 'papers':
         for (const p of k.papers) seen(p.title, p.text, `paper:${p.title}`, { name: p.title, sub: 'бумаги на столе' }, p.tags);
         break;
@@ -449,7 +453,10 @@ export class CaseUI {
           heir: 'Мне нужны были деньги. Сейчас, а не когда-нибудь.',
           partner: `Мастерская тонула. ${he(this.k.victim, 'Он', 'Она')} хотел${he(this.k.victim, '', 'а')} выйти — и всё бы рухнуло.`,
         };
-        const text = `Да. Это я. ${why[sus?.motive ?? 'debt']} Я не хотел${he(p, '', 'а')}, чтобы так вышло.`;
+        // A stranger has no reason he can give; what he says is how he chose her.
+        const text = this.k.stranger
+          ? `Да. Я. Я ${he(this.k.victim, 'его', 'её')} не знал${he(p, '', 'а')}. Видел${he(p, '', 'а')} несколько раз на улице. ${he(this.k.victim, 'Он', 'Она')} сам${he(this.k.victim, '', 'а')} открыл${he(this.k.victim, '', 'а')} дверь.`
+          : `Да. Это я. ${why[sus?.motive ?? 'debt']} Я не хотел${he(p, '', 'а')}, чтобы так вышло.`;
         this.dlg.show([{ who, text }]);
         this.note('talk', p.name, `При задержании: «${text}»`, [{ cat: 'motive', about: p.id }], `confess:${p.id}`, [p]);
         this.takeIn(p, now);
@@ -755,14 +762,14 @@ export class CaseUI {
         return { text: parts.length ? parts.join(' ') : 'Нет. Ничего такого.', tags };
       },
     });
-    if (this.known.has(V.id) && p !== k.killer) out.push({
+    if (this.known.has(V.id) && (p !== k.killer || k.stranger)) out.push({
       key: 'enemies', text: `Кто мог желать ${he(V, 'ему', 'ей')} зла?`, ask: () => {
         const g = k.gossip.get(p.id);
         if (!g?.length) return { text: `Не знаю. Врагов у ${he(V, 'него', 'неё')} вроде не было.`, tags: [] };
         return { text: g.map((f) => f.text).join(' '), tags: g.flatMap((f) => f.tags) };
       },
     });
-    if (p === k.killer && this.known.has(V.id)) out.push({
+    if (p === k.killer && !k.stranger && this.known.has(V.id)) out.push({
       key: 'enemies', text: `Кто мог желать ${he(V, 'ему', 'ей')} зла?`, ask: () => ({ text: 'Понятия не имею. Мы не так близко общались.', tags: [] }),
     });
     return out;
@@ -1290,6 +1297,8 @@ function drawThing(S: Ctx, c: Clue, px: number, py: number, weapon: string) {
     case 'phone': r('#101018', -1, -2, 3, 5); r('#4a78c8', 0, -1, 1, 2); break;
     case 'papers': r('#d8d2c0', -3, -2, 5, 4); r('#ebe6d8', -1, -1, 5, 4); r('#8a8478', 0, 0, 3, 1); r('#8a8478', 0, 2, 2, 1); break;
     case 'cups': r('#e8e4dc', -3, -1, 2, 2); r('#e8e4dc', 1, 0, 2, 2); r('#5a3a1a', 2, 0, 1, 1); break;
+    // A wet sole on the floor: the tread in short bars, the heel apart.
+    case 'print': r('#3a3a44', -2, -4, 4, 5); r('#4a4a56', -1, -3, 2, 1); r('#4a4a56', -1, -1, 2, 1); r('#3a3a44', -2, 2, 4, 3); r('#4a4a56', -1, 3, 2, 1); break;
   }
 }
 
