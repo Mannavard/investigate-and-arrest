@@ -8,12 +8,25 @@ import type { Side } from '../core/types';
 type Ctx = CanvasRenderingContext2D;
 type Painter = (g: Ctx, w: number, h: number) => void;
 
-const C = {
+const BASE = {
   wood: '#7a4e2a', woodDark: '#4a2e18', woodLight: '#9a6a3c',
   white: '#e6e2d6', grey: '#7d7a72', steel: '#a8b0b8', dark: '#2a2830', black: '#111018',
-  red: '#a8283a', redDark: '#6e1424', blue: '#4f78a8', water: '#5f9fd0', glass: '#8fc4e8',
+  red: '#a8283a', redDark: '#6e1424', redLight: '#c8485a', blue: '#4f78a8', water: '#5f9fd0', glass: '#8fc4e8',
   green: '#4f8a3c', greenDark: '#2f5a26', yellow: '#e8b23a', pink: '#c88aa8', orange: '#c86a2a', card: '#b8864a',
+  // The bedding (blanket, its fold, its shade) and the armchair's cover: a household's own colours.
+  pinkLight: '#d9a2bd', pinkDark: '#9a6080', chair: '#4a5a7a', chairLight: '#6a7ea8', chairDark: '#2e3a52',
+  rug: '#6e1424', rugEdge: '#e8b23a',
 };
+/**
+ * The colours the painters use right now: BASE, or a household's taste laid over it for one call
+ * (paintFurniture's `tone`). Painters read C, never BASE.
+ */
+const C = { ...BASE };
+/** A household's taste: some of the colours above, and a number that picks small things (which plant). */
+export type Tone = Partial<typeof BASE> & { seed?: number };
+let seed = 0;
+/** Every colour a painter may use, with a household's taste laid over BASE (for painters outside this file). */
+export const toned = (tone?: Tone): typeof BASE & { seed: number } => ({ ...BASE, ...tone, seed: tone?.seed ?? 0 });
 
 const rect = (g: Ctx, c: string, x: number, y: number, w: number, h: number) => {
   g.fillStyle = c;
@@ -51,10 +64,25 @@ const pane = (g: Ctx, w: number, grille: boolean) => {
   if (grille) for (let x = 3; x < w - 1; x += 3) rect(g, C.grey, x, 1, 1, 3);
 };
 
+/** A sofa from above: the back along the wall, an arm at each end, seat cushions between with seams. */
 const sofaBody = (g: Ctx, w: number, h: number, off: number) => {
-  rect(g, C.redDark, 0, off, w, h - off);
-  rect(g, C.red, 3, off + 3, w - 6, h - off - 4);
-  for (let x = 3 + (w - 6) / 3; x < w - 4; x += (w - 6) / 3) rect(g, C.redDark, x, off + 4, 1, h - off - 6);
+  const d = h - off;
+  rect(g, C.redDark, 0, off, w, d);
+  rect(g, C.red, 1, off + 1, w - 2, 2); // the back
+  rect(g, C.redLight, 1, off + 1, w - 2, 1);
+  rect(g, C.red, 1, off + 1, 3, d - 2); // the arms, lit along the top
+  rect(g, C.red, w - 4, off + 1, 3, d - 2);
+  rect(g, C.redLight, 1, off + 1, 1, d - 2);
+  rect(g, C.redLight, w - 4, off + 1, 1, d - 2);
+  // Seat cushions, one per tile, a dark seam between, each lit along its back edge.
+  const n = Math.max(1, Math.round((w - 8) / 10));
+  const cw = (w - 8) / n;
+  for (let i = 0; i < n; i++) {
+    const x = 4 + Math.round(i * cw);
+    const x2 = 4 + Math.round((i + 1) * cw);
+    rect(g, C.red, x + (i ? 1 : 0), off + 4, x2 - x - (i ? 1 : 0), d - 5);
+    rect(g, C.redLight, x + (i ? 1 : 0), off + 4, x2 - x - (i ? 1 : 0), 1);
+  }
 };
 
 const P: Record<string, Painter> = {
@@ -95,10 +123,10 @@ const P: Record<string, Painter> = {
     rect(g, C.black, w - 1, 3, 1, h * 0.38 - 3);
     // The blanket hangs over the sides down to the floor: room underneath.
     rect(g, C.pink, 0, h * 0.38, w, h * 0.62);
-    rect(g, '#d9a2bd', 0, h * 0.38, w, 3); // fold
-    rect(g, '#9a6080', 0, h * 0.38 + 3, 1, h * 0.62 - 3);
-    rect(g, '#9a6080', w - 1, h * 0.38 + 3, 1, h * 0.62 - 3);
-    rect(g, '#9a6080', 0, h - 1, w, 1);
+    rect(g, C.pinkLight, 0, h * 0.38, w, 3); // fold
+    rect(g, C.pinkDark, 0, h * 0.38 + 3, 1, h * 0.62 - 3);
+    rect(g, C.pinkDark, w - 1, h * 0.38 + 3, 1, h * 0.62 - 3);
+    rect(g, C.pinkDark, 0, h - 1, w, 1);
   },
   nightstand: (g, w, h) => {
     frame(g, C.wood, C.woodDark, 2, 1, w - 4, h - 3);
@@ -124,12 +152,25 @@ const P: Record<string, Painter> = {
     sofaBody(g, w, h, 3);
   },
   armchair: (g, w, h) => {
-    rect(g, '#4a5a7a', 1, 0, w - 2, h - 1);
-    rect(g, '#6a7ea8', 3, 4, w - 6, h - 6);
+    // A U from above: the back along the wall, a fat arm each side, the seat cushion between.
+    rect(g, C.chairDark, 1, 0, w - 2, h - 1);
+    rect(g, C.chair, 2, 1, w - 4, 3);
+    rect(g, C.chair, 2, 1, 2, h - 3);
+    rect(g, C.chair, w - 4, 1, 2, h - 3);
+    rect(g, C.chairLight, 2, 1, w - 4, 1);
+    rect(g, C.chairLight, 2, 1, 1, h - 3);
+    rect(g, C.chairLight, w - 4, 1, 1, h - 3);
+    rect(g, C.chairLight, 5, 5, w - 10, h - 7);
   },
   coffee: (g, w, h) => {
+    // A low table: a cup on its saucer, a magazine left open.
     frame(g, C.woodLight, C.woodDark, 1, 2, w - 2, h - 4);
-    circle(g, C.white, w * 0.3, h / 2, 1.5);
+    rect(g, C.wood, 2, h - 4, w - 4, 1);
+    circle(g, C.white, w * 0.25, h / 2, 2);
+    rect(g, C.woodDark, Math.round(w * 0.25) - 1, Math.round(h / 2) - 1, 1, 1);
+    rect(g, C.white, w * 0.55, 4, 6, 4);
+    rect(g, C.red, w * 0.55, 4, 3, 4);
+    rect(g, C.grey, w * 0.55 + 4, 5, 1, 2);
   },
   tv: (g, w) => {
     // A low stand; the set at its back, by the wall; the lit screen faces the room.
@@ -154,8 +195,13 @@ const P: Record<string, Painter> = {
     circle(g, C.yellow, w / 2, h / 2, 2);
   },
   chair: (g, w, h) => {
-    rect(g, C.woodDark, 2, 1, w - 4, 3); // backrest at the back
-    rect(g, C.wood, 3, 4, w - 6, h - 6);
+    // The backrest along the back edge on its two posts, the seat square in front, a leg at each corner.
+    rect(g, C.woodDark, 2, 1, w - 4, 2);
+    rect(g, C.woodLight, 3, 1, w - 6, 1);
+    rect(g, C.woodDark, 2, 3, w - 4, h - 5);
+    rect(g, C.wood, 3, 4, w - 6, h - 7);
+    rect(g, C.woodLight, 3, 4, w - 6, 1);
+    for (const [x, y] of [[2, 3], [w - 3, 3], [2, h - 3], [w - 3, h - 3]]) rect(g, C.black, x, y, 1, 1);
   },
   desk: (g, w, h) => {
     frame(g, C.wood, C.woodDark, 0, 0, w, h - 1);
@@ -178,8 +224,14 @@ const P: Record<string, Painter> = {
     for (const [x, y] of [[3, 3], [w - 5, 3], [3, h - 5], [w - 5, h - 5]]) circle(g, C.black, x + 1, y + 1, 1.8);
   },
   fridge: (g, w, h) => {
+    // Tall and white: a long shadow off it, its top, the door's face below with the freezer line and the long handle.
+    rect(g, 'rgba(0,0,0,.4)', 2, 2, w - 2, h - 1);
     frame(g, '#f0eee8', C.grey, 1, 0, w - 2, h - 1);
-    rect(g, C.grey, w - 4, 3, 1, h - 6);
+    rect(g, '#ffffff', 2, 1, w - 4, 1);
+    rect(g, '#c8c4bc', 2, h - 5, w - 4, 3);
+    rect(g, C.grey, 2, h - 4, w - 4, 1);
+    rect(g, C.steel, 3, h - 5, 1, 3);
+    rect(g, C.steel, w - 4, h - 5, 1, 3);
   },
   bathtub: (g, w, h) => {
     frame(g, C.white, C.grey, 0, 0, w, h);
@@ -217,12 +269,18 @@ const P: Record<string, Painter> = {
     circle(g, C.glass, w / 2, h / 2, 2.5);
   },
   laundry: (g, w, h) => {
-    // A heap of towels and clothes taller than a crouching person.
-    circle(g, '#9a9488', w / 2, h / 2, w / 2);
-    circle(g, C.white, w * 0.35, h * 0.6, 3.5);
-    circle(g, C.pink, w * 0.68, h * 0.55, 3.5);
-    circle(g, C.blue, w * 0.4, h * 0.3, 3);
-    circle(g, '#d8c890', w * 0.7, h * 0.25, 2.5);
+    // A heap of towels and clothes taller than a crouching person: jeans, a shirt, a towel, a sleeve.
+    circle(g, '#3a3640', w / 2, h / 2, w / 2);
+    circle(g, '#9a9488', w / 2, h / 2, w / 2 - 1);
+    rect(g, C.white, 1, h / 2, 5, 4); // towel, folded once
+    rect(g, '#c8c4b8', 1, h / 2 + 2, 5, 1);
+    rect(g, C.pink, w / 2, h / 2 - 1, 5, 4); // shirt and its sleeve
+    rect(g, C.pink, w - 3, h / 2 + 3, 2, 3);
+    rect(g, C.pinkDark, w / 2, h / 2 + 2, 5, 1);
+    rect(g, C.blue, 3, 1, 2, 6); // jeans: two legs
+    rect(g, '#3a5a88', 5, 2, 2, 6);
+    rect(g, '#2a4068', 5, 2, 1, 6);
+    rect(g, C.yellow, w - 4, 2, 2, 2); // a sock
   },
   chest: (g, w, h) => {
     frame(g, C.wood, C.woodDark, 0, 1, w, h - 2);
@@ -237,8 +295,16 @@ const P: Record<string, Painter> = {
     rect(g, '#d8c090', (w * 3) / 4 - 1, 0, 2, h - 1);
   },
   jars: (g, w, h) => {
+    // A shelf of preserves: glass jars, each its colour (jam, peaches, pickles, honey), a golden lid on top.
     rect(g, C.woodDark, 0, 0, w, h - 3);
-    for (let x = 3; x < w - 2; x += 4) circle(g, x % 8 ? '#c86a5a' : '#d8b04a', x, h / 2 - 1, 1.8);
+    rect(g, C.wood, 0, h - 4, w, 1);
+    const fill = ['#a8283a', '#e08a3a', '#5a8a3c', '#e8b23a', '#7a2a5a'];
+    for (let x = 1, i = 0; x + 3 < w; x += 4, i++) {
+      rect(g, '#1a1820', x, 2, 4, 5);
+      rect(g, fill[(i + seed) % fill.length], x + 1, 3, 2, 4);
+      rect(g, '#f0e8d0', x + 1, 3, 1, 1);
+      rect(g, C.yellow, x, 1, 4, 1);
+    }
   },
   pipes: (g, w, h) => {
     rect(g, C.black, 0, 0, w, 3); // standing off the wall: a gap behind them
@@ -271,53 +337,108 @@ const P: Record<string, Painter> = {
     circle(g, C.grey, w / 2, h / 2, 1.5);
   },
   coats: (g, w, h) => {
+    // A rail of hooks on the wall, long winter coats down to the floor: shoulders, a collar, the hem.
     rect(g, C.woodDark, 0, 0, w, 2);
-    // Long winter coats down to the floor.
-    rect(g, '#6a4a3a', 1, 2, 4, h - 2);
-    rect(g, C.blue, 5, 2, 3, h - 2);
-    rect(g, '#5a6a4a', 8, 2, 3, h - 2);
-    rect(g, '#3a2a22', 0, h - 1, w, 1);
+    rect(g, C.yellow, 2, 0, 1, 1);
+    rect(g, C.yellow, w - 3, 0, 1, 1);
+    const coat = (x: number, cw: number, col: string, dark: string) => {
+      rect(g, dark, x, 2, cw, h - 2);
+      rect(g, col, x, 2, cw - 1, h - 3);
+      rect(g, dark, x + Math.floor(cw / 2) - 1, 2, 1, 3); // the collar's v
+    };
+    coat(0, 4, '#7a5a42', '#4a3424');
+    coat(4, 4, C.blue, '#2e4a6e');
+    coat(8, 4, '#5a6a4a', '#36422c');
   },
   shoes: (g, w, h) => {
-    rect(g, C.woodDark, 0, 0, w, h - 3);
-    for (let x = 2; x < w - 2; x += 4) rect(g, x % 8 ? C.black : '#6a3a2a', x, 2, 2, h - 7);
+    // A mat by the wall and pairs of shoes on it, toes to the room.
+    rect(g, '#3a3040', 0, 1, w, h - 3);
+    rect(g, '#4a4050', 1, 2, w - 2, h - 5);
+    const cols = [C.black, '#6a3a2a', C.white, '#2a3a5a', '#8a2a2a'];
+    for (let x = 2, i = 0; x + 4 < w; x += 6, i++) {
+      const c = cols[(i + seed) % cols.length];
+      for (const dx of [0, 3]) {
+        rect(g, c, x + dx, 3, 2, h - 7);
+        rect(g, C.black, x + dx, 3, 2, 1); // the heel's opening
+      }
+    }
   },
   umbrella: (g, w, h) => {
-    circle(g, C.grey, w / 2, h / 2, 3);
-    circle(g, C.red, w / 2 - 1, h / 2 - 1, 1.5);
-    circle(g, C.blue, w / 2 + 1, h / 2 + 1, 1.5);
+    // An open umbrella left to dry: eight panels from above, two colours, the tip in the middle.
+    const cx = w / 2, cy = h / 2, R = Math.min(w, h) / 2 - 1;
+    circle(g, C.black, cx, cy, R + 0.8);
+    for (let k = 0; k < 8; k++) {
+      g.fillStyle = k % 2 ? C.white : C.red;
+      g.beginPath();
+      g.moveTo(cx, cy);
+      g.arc(cx, cy, R, (k * Math.PI) / 4, ((k + 1) * Math.PI) / 4);
+      g.fill();
+    }
+    rect(g, C.black, Math.round(cx) - 1, Math.round(cy) - 1, 2, 2);
   },
   screen: (g, w) => {
     // A folding screen by the doorway, three linen panels on a wooden frame, zigzag from above;
     // a strip of dark floor between it and the wall: room for one to stand.
     rect(g, 'rgba(0,0,0,.45)', 1, 0, w - 2, 3);
+    // Each panel a slanted strip: lit where it faces the room's light, in shade where it turns away.
     const p = Math.floor(w / 3);
     for (let i = 0; i < 3; i++) {
       const x = i * p;
-      const y = i % 2 ? 6 : 3;
       const pw = i === 2 ? w - x : p + 1;
-      rect(g, C.woodDark, x, y, pw, 4);
-      rect(g, LINEN, x + 1, y + 1, pw - 2, 2);
+      for (let k = 0; k < pw; k++) {
+        const y = 3 + (i % 2 ? pw - 1 - k : k) * (3 / pw);
+        rect(g, C.woodDark, x + k, y, 1, 4);
+        rect(g, i % 2 ? '#8a7a62' : LINEN, x + k, y + 1, 1, 2);
+      }
     }
-    rect(g, C.woodDark, p, 3, 1, 7); // the hinges between the panels
-    rect(g, C.woodDark, 2 * p, 3, 1, 7);
   },
   plant: (g, w, h) => {
-    circle(g, C.orange, w / 2, h / 2 + 2, 3);
-    circle(g, C.greenDark, w / 2, h / 2 - 1, 4);
-    circle(g, C.green, w / 2 - 2, h / 2 - 2, 2.5);
-    circle(g, C.green, w / 2 + 2, h / 2, 2.5);
+    // A pot, the earth in it, the leaves over it; which plant it is goes by the household.
+    const cx = w / 2, cy = h / 2;
+    circle(g, '#3a1c10', cx, cy + 1, 4);
+    circle(g, C.orange, cx, cy + 1, 3.4);
+    circle(g, '#3a2418', cx, cy + 1, 2.2);
+    const kind = seed % 3;
+    if (kind === 0) {
+      // A fern: leaves fanning out from the middle.
+      for (const [dx, dy] of [[-4, -3], [3, -4], [-4, 2], [4, 1], [0, -5]]) {
+        rect(g, C.greenDark, cx + dx / 2 - 1, cy + dy / 2 - 1, 2, 2);
+        rect(g, C.green, cx + dx - 1, cy + dy, 2, 1);
+        rect(g, C.green, cx + dx * 0.7 - 1, cy + dy * 0.7, 2, 1);
+      }
+    } else if (kind === 1) {
+      // A rubber plant: a few big round leaves.
+      circle(g, C.greenDark, cx - 2, cy - 2, 2.6);
+      circle(g, C.greenDark, cx + 2, cy - 1, 2.6);
+      circle(g, C.greenDark, cx - 1, cy + 2, 2.4);
+      circle(g, C.green, cx - 2.5, cy - 2.5, 1.4);
+      circle(g, C.green, cx + 1.5, cy - 1.5, 1.4);
+    } else {
+      // A cactus: a fat green round with spines, a pink flower.
+      circle(g, C.greenDark, cx, cy, 3);
+      circle(g, C.green, cx - 0.5, cy - 0.5, 2);
+      rect(g, '#d8e8c0', cx - 3, cy, 1, 1);
+      rect(g, '#d8e8c0', cx + 2, cy - 2, 1, 1);
+      rect(g, C.pink, cx, cy - 3, 2, 1);
+    }
   },
   lamp: (g, w, h) => {
-    circle(g, C.dark, w / 2, h / 2, 2);
-    circle(g, C.yellow, w / 2, h / 2, 3.5);
-    circle(g, '#f8d880', w / 2, h / 2, 2);
+    // A floor lamp from above: the shade's rim, the shade, the bulb's light inside it.
+    circle(g, '#3a2c18', w / 2, h / 2, 4.4);
+    circle(g, '#e8c878', w / 2, h / 2, 3.6);
+    circle(g, '#c8a050', w / 2, h / 2, 2.4);
+    circle(g, '#fff4c8', w / 2, h / 2, 1.4);
   },
   rug: (g, w, h) => {
-    rect(g, 'rgba(110,20,36,.55)', 1, 1, w - 2, h - 2);
-    g.strokeStyle = 'rgba(232,178,58,.45)';
+    g.globalAlpha = 0.7;
+    rect(g, C.rug, 1, 1, w - 2, h - 2);
+    g.globalAlpha = 0.55;
+    g.strokeStyle = C.rugEdge;
     g.strokeRect(3.5, 3.5, w - 7, h - 7);
-    rect(g, 'rgba(200,138,168,.35)', w / 2 - 3, h / 2 - 2, 6, 4);
+    rect(g, C.rugEdge, w / 2 - 3, h / 2 - 2, 6, 4);
+    g.globalAlpha = 0.35;
+    for (let x = 2; x < w - 2; x += 2) { rect(g, C.white, x, 0, 1, 1); rect(g, C.white, x, h - 1, 1, 1); } // the fringe
+    g.globalAlpha = 1;
   },
   fireplace: (g, w, h) => {
     rect(g, '#6a3a2a', 0, 0, w, h);
@@ -338,18 +459,32 @@ const P: Record<string, Painter> = {
     rect(g, C.white, w - 6, 2, 3, 3);
   },
   mirror: (g, w, h) => {
+    // A tall oval mirror: a gilt frame, the glass with the room's light across it in two streaks.
     g.fillStyle = C.woodDark;
     g.beginPath();
     g.ellipse(w / 2, h / 2, w / 2 - 2, h / 2 - 1, 0, 0, Math.PI * 2);
     g.fill();
+    g.fillStyle = C.yellow;
+    g.beginPath();
+    g.ellipse(w / 2, h / 2, w / 2 - 2.6, h / 2 - 1.6, 0, 0, Math.PI * 2);
+    g.fill();
     g.fillStyle = C.glass;
     g.beginPath();
-    g.ellipse(w / 2, h / 2, w / 2 - 3, h / 2 - 2, 0, 0, Math.PI * 2);
+    g.ellipse(w / 2, h / 2, w / 2 - 3.4, h / 2 - 2.4, 0, 0, Math.PI * 2);
     g.fill();
+    rect(g, '#e8f4fc', w / 2 - 1, 3, 1, 2);
+    rect(g, '#e8f4fc', w / 2, 2, 1, 1);
+    rect(g, '#e8f4fc', w / 2 + 1, 5, 1, 3);
   },
   bin: (g, w, h) => {
-    circle(g, C.grey, w / 2, h / 2, 3);
-    circle(g, C.dark, w / 2, h / 2, 2);
+    // A pedal bin with its lid up against the wall: the rim, rubbish inside, the pedal in front.
+    rect(g, C.grey, w / 2 - 3, 1, 6, 2);
+    circle(g, C.black, w / 2, h / 2 + 1, 3.8);
+    circle(g, C.steel, w / 2, h / 2 + 1, 3.2);
+    circle(g, C.dark, w / 2, h / 2 + 1, 2.2);
+    rect(g, C.white, w / 2 - 2, h / 2, 2, 2);
+    rect(g, '#d8c890', w / 2, h / 2 + 1, 2, 1);
+    rect(g, C.black, w / 2 - 1, h / 2 + 5, 2, 1);
   },
   aquarium: (g, w, h) => {
     frame(g, C.water, C.black, 0, 1, w, h - 3);
@@ -357,28 +492,51 @@ const P: Record<string, Painter> = {
     circle(g, C.yellow, (w * 2) / 3, h / 2 - 1, 1);
     rect(g, C.green, 2, h - 4, 3, 1);
   },
-  toys: (g, w) => {
-    rect(g, C.red, 2, 3, 3, 3);
-    rect(g, C.blue, 5, 5, 3, 3);
-    rect(g, C.yellow, 3, 7, 3, 3);
-    circle(g, C.green, w - 3, 3, 2);
+  toys: (g, w, h) => {
+    // An open toy box against the wall, a teddy sat on the floor in front of it, a ball, a block.
+    rect(g, C.woodDark, 1, 0, w - 2, 5);
+    rect(g, C.wood, 2, 1, w - 4, 3);
+    rect(g, C.red, 3, 1, 2, 2); rect(g, C.blue, 6, 2, 2, 2); rect(g, C.yellow, 8, 1, 1, 1);
+    circle(g, '#b8864a', 5, h - 4, 2.2); // the teddy: head, ears, muzzle
+    rect(g, '#b8864a', 2, h - 7, 2, 2); rect(g, '#b8864a', 6, h - 7, 2, 2);
+    rect(g, '#e8d0a8', 4, h - 4, 2, 1); rect(g, C.black, 4, h - 5, 1, 1); rect(g, C.black, 6, h - 5, 1, 1);
+    circle(g, C.green, w - 3, h - 3, 1.6);
+    rect(g, C.yellow, w - 4, 6, 2, 2);
   },
   radiator: (g, w) => {
     for (let x = 0; x < w; x += 2) rect(g, x % 4 ? C.steel : C.white, x, 0, 2, 4);
   },
   bike: (g, w, h) => {
-    g.strokeStyle = C.dark;
-    g.lineWidth = 1;
+    // Leant on the wall, seen from the side: two wheels (black tyre, grey rim, hub), the frame's
+    // triangle in red, the saddle and the handlebar.
+    const wy = h / 2 + 1;
+    for (const wx of [5, w - 5]) {
+      circle(g, C.black, wx, wy, 4.5);
+      circle(g, '#9a9aa2', wx, wy, 3.6);
+      circle(g, '#3a3640', wx, wy, 2.6);
+      rect(g, '#9a9aa2', wx - 0.5, wy - 2.6, 1, 5.2);
+      rect(g, '#9a9aa2', wx - 2.6, wy - 0.5, 5.2, 1);
+      rect(g, C.steel, wx - 1, wy - 1, 2, 2);
+    }
+    const mx = w / 2;
+    g.strokeStyle = C.red;
+    g.lineWidth = 1.4;
     g.beginPath();
-    g.arc(5, h / 2, 3.5, 0, Math.PI * 2);
-    g.arc(w - 5, h / 2, 3.5, 0, Math.PI * 2);
+    g.moveTo(5, wy); g.lineTo(mx, wy); g.lineTo(mx - 2, wy - 4); g.lineTo(5, wy);
+    g.moveTo(mx, wy); g.lineTo(w - 7, wy - 4); g.lineTo(mx - 2, wy - 4);
+    g.moveTo(w - 7, wy - 4); g.lineTo(w - 5, wy);
     g.stroke();
-    rect(g, C.red, 5, h / 2 - 2, w - 10, 1);
+    rect(g, C.black, mx - 4, wy - 6, 4, 2); // the saddle
+    rect(g, C.black, w - 8, wy - 6, 3, 1); // the handlebar
   },
   bucket: (g, w, h) => {
-    circle(g, C.blue, w / 2 - 1, h / 2 + 1, 3);
-    circle(g, C.water, w / 2 - 1, h / 2 + 1, 2);
-    rect(g, C.woodLight, w / 2 + 1, 1, 1, h / 2);
+    // A yellow mop bucket, grey water in it, the mop stood in with its handle against the wall.
+    circle(g, C.black, w / 2 - 1, h / 2 + 1, 3.8);
+    circle(g, C.yellow, w / 2 - 1, h / 2 + 1, 3.2);
+    circle(g, '#6a8090', w / 2 - 1, h / 2 + 1, 2.2);
+    rect(g, C.white, w / 2 - 2, h / 2, 2, 2);
+    rect(g, C.white, w / 2 - 1, h / 2 + 1, 2, 1);
+    rect(g, C.woodLight, w / 2, 1, 1, h / 2);
   },
 };
 
@@ -421,7 +579,7 @@ const SOLID: Record<string, Painter> = {
     rect(g, '#fff', 4, 4, w / 2 - 5, 6);
     rect(g, '#fff', w / 2 + 1, 4, w / 2 - 5, 6);
     rect(g, C.pink, 3, h * 0.38, w - 6, h * 0.62 - 3);
-    rect(g, '#d9a2bd', 3, h * 0.38, w - 6, 3);
+    rect(g, C.pinkLight, 3, h * 0.38, w - 6, 3);
     for (const y of [h * 0.5, h * 0.8]) { rect(g, C.yellow, 1, y, 1, 2); rect(g, C.yellow, w - 2, y, 1, 2); }
   },
   wardrobe: (g, w, h) => {
@@ -519,18 +677,23 @@ function bathOpen(g: Ctx, w: number, h: number) {
 
 const generic: Painter = (g, w, h) => frame(g, C.wood, C.woodDark, 0, 0, w, h);
 
-/** Paint `kind` into the pixel rect (x, y, w, h), its back against `side`. `solid`: the twin nobody could hide in. */
-export function paintFurniture(g: Ctx, kind: string, x: number, y: number, w: number, h: number, side: Side, solid = false): void {
+/**
+ * Paint `kind` into the pixel rect (x, y, w, h), its back against `side`. `solid`: the twin nobody could hide in.
+ * `tone`: a household's colours for this one piece (its upholstery, bedding, wood), and its `seed` for small choices.
+ */
+export function paintFurniture(g: Ctx, kind: string, x: number, y: number, w: number, h: number, side: Side, solid = false, tone?: Tone): void {
   const vertical = side === 'W' || side === 'E';
   const cw = vertical ? h : w;
   const ch = vertical ? w : h;
   const angle = side === 'N' ? 0 : side === 'S' ? Math.PI : side === 'W' ? -Math.PI / 2 : Math.PI / 2;
+  if (tone) { const { seed: s, ...cols } = tone; Object.assign(C, cols); seed = s ?? 0; }
   g.save();
   g.translate(x + w / 2, y + h / 2);
   g.rotate(angle);
   g.translate(-cw / 2, -ch / 2);
   ((solid ? SOLID[kind] : undefined) ?? P[kind] ?? generic)(g, cw, ch);
   g.restore();
+  if (tone) { Object.assign(C, BASE); seed = 0; }
 }
 
 /** Kinds that give off light at night (for the renderer's glow pass). */

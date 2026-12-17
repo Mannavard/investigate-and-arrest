@@ -3,6 +3,7 @@
  * tree canopies — and the small moving sprites (people, dogs, cars). Everything drawn in code.
  */
 import { paintFurniture } from '../../src/render/furniture';
+import { toneFor } from './things';
 import { paintVenue } from './venue';
 import { FT, GD, MH, MW, O, ROAD, T, inHRoad, inVRoad, roadX, roadY, NX, NY, type Building, type City, type RoomType } from './gen';
 import { MODELS, type ModelId } from './core/models';
@@ -358,7 +359,13 @@ export function paintFloor(b: Building, fi: number): HTMLCanvasElement {
         }
       }
     }
-  for (const p of f.furn) if (!paintVenue(g, p.look ?? p.kind, p.x * T, p.y * T, p.w * T, p.h * T, p.side)) paintFurniture(g, p.kind, p.x * T, p.y * T, p.w * T, p.h * T, p.side);
+  // Each home furnished to its own taste (see toneFor); a piece's own seed picks its small things.
+  for (const p of f.furn) {
+    const ri = f.room[p.y * w + p.x];
+    const unit = ri >= 0 ? f.rooms[ri].unit : -1;
+    const tone = b.kind === 'flat' && unit >= 0 ? { ...toneFor(unit * 31 + b.id), seed: (unit * 7 + p.x * 13 + p.y * 17) % 97 } : undefined;
+    if (!paintVenue(g, p.look ?? p.kind, p.x * T, p.y * T, p.w * T, p.h * T, p.side, tone)) paintFurniture(g, p.kind, p.x * T, p.y * T, p.w * T, p.h * T, p.side, false, tone);
+  }
   return c;
 }
 
