@@ -2,10 +2,11 @@
  * Lab (dev only): a generated city district — streets, blocks, buildings with floors, flats and rooms,
  * residents with a night's schedule. Seeded: same seed, same city, same night.
  */
+import { MODELS, SALE_COLORS, SALE_IDS, modelFor, type ModelId } from './core/models';
 import { Rng } from '../../src/core/rng';
 import type { Side } from '../../src/core/types';
 import { FURNITURE } from '../../src/data/furniture';
-import { FACE_PALETTES, makeGenome, type Genome } from '../../src/render/faceGen';
+import { FACE_PALETTES, makeGenome, uniformColour, uniformFor, uniformNoun, type Genome, type Uniform } from '../../src/render/faceGen';
 
 export const T = 12;
 export const ROAD = 8;
@@ -192,8 +193,12 @@ export interface Person {
   hatColor: string;
   umbrella: string | null;
   umbrellaName: string;
+  /** A uniform's hat by name (фуражка, колпак), set by lookAt: `hat` alone would read as кепка / шляпа. */
+  capName?: string;
   status: Status;
   job: Job | null;
+  /** Work clothes the job puts on, worn only during the shift (see faceAt, lookAt). */
+  work: { uniform: Uniform; cap: boolean } | null;
   resident: boolean;
   home: number | null;
   links: Link[];
@@ -211,6 +216,8 @@ export interface Person {
   oy: number;
 }
 
+export interface Parked extends Pt { horiz: boolean; color: string; model?: ModelId; a?: number; live?: boolean }
+
 export interface City {
   seed: number;
   ground: Uint8Array;
@@ -221,7 +228,13 @@ export interface City {
   lamps: (Pt & { mode: 'ok' | 'flicker' | 'dead' })[];
   trees: (Pt & { r: number })[];
   benches: (Pt & { horiz: boolean })[];
-  parked: (Pt & { horiz: boolean; color: string })[];
+  /**
+   * Parked cars. `a`: the way its nose points (else square: horiz 0, upright π/2). `live`: drawn each
+   * frame, not painted into the ground (the lot's cars for sale, his own car, the patrol at a scene).
+   */
+  parked: Parked[];
+  /** The used-car lot: one of the open lots, its cars for sale (live entries of `parked`). */
+  dealer: (Rect & { front: 'N' | 'S'; cars: Parked[]; booth: Rect }) | null;
   puddles: (Pt & { rx: number; ry: number })[];
   decor: (Pt & { kind: 'hydrant' | 'bin' | 'dumpster' | 'manhole' | 'drain' | 'mailbox' | 'flag' | 'hoop' })[];
   /** Garden fences, world px: a line of boards between two points. */
@@ -255,8 +268,11 @@ const UMBRELLAS: [string, string][] = [
   ['#2e4026', 'зелёный зонт'], ['#7a6420', 'жёлтый зонт'], ['#7a2246', 'розовый зонт'], ['#c8c4b8', 'белый зонт'],
 ];
 /** A patrol car: drawn in its livery (paint.ts). */
-export const POLICE_CAR = '#1b1e28';
-export const AMBULANCE = '#e6e2d8';
+/** The service cars' own colours, as the car models have them: a colour stands for its model. */
+export const POLICE_CAR = MODELS.police.service!.color;
+export const AMBULANCE = MODELS.ambulance.service!.color;
+/** Which model a case's car is, by its colour. */
+export const carModel = (color: string): ModelId => (color === POLICE_CAR ? 'police' : color === AMBULANCE ? 'ambulance' : 'sedan');
 
 /**
  * A murder at a family house: the patrol car pulled up at the kerb across the path to the door, the
@@ -280,7 +296,7 @@ export function sceneCars(city: City, b: Building): void {
     return px < x0 + 4 && px + w > x0 && py < ly + 2 && py + h > ly;
   };
   city.parked = city.parked.filter((p) => !spots.some((x0) => hit(p, x0)));
-  spots.forEach((x0, i) => city.parked.push({ x: (x0 + 2) * T, y: (ly + 1) * T, horiz: true, color: i === 0 ? POLICE_CAR : AMBULANCE }));
+  spots.forEach((x0, i) => city.parked.push({ x: (x0 + 2) * T, y: (ly + 1) * T, horiz: true, color: i === 0 ? POLICE_CAR : AMBULANCE, model: i === 0 ? 'police' : 'ambulance' }));
 }
 const CAR_COLORS = ['#5a2a2a', '#26344e', '#38383e', '#6a6a62', '#2a4a3a', '#4a3a2a', '#7a7468', '#1e1e22', '#c8a030'];
 
@@ -1431,7 +1447,7 @@ export function generateCity(seed: number): City {
   layGround(ground);
   const city: City = {
     seed, ground, bidx: new Int16Array(MW * MH).fill(-1), buildings: [], units: [], outer: [], lamps: [], trees: [], benches: [],
-    parked: [], puddles: [], decor: [], fences: [], walls: [], cams: [], people: [], exits: [], streetsH: STREETS_H, streetsV: STREETS_V,
+    parked: [], dealer: null, puddles: [], decor: [], fences: [], walls: [], cams: [], people: [], exits: [], streetsH: STREETS_H, streetsV: STREETS_V,
   };
 
   // Neighbouring blocks: just roofs.
@@ -1506,12 +1522,20 @@ export function generateCity(seed: number): City {
   deepLots.forEach((lot, i) => { lots.push(lot); kinds.set(lots.length - 1, venues[i]); });
   for (const { lot, kind } of fixed) { lots.push(lot); kinds.set(lots.length - 1, kind); }
   const num = { n: 0 };
+  const dealerLi = [...kinds].filter(([, k]) => k === 'lot').map(([li]) => li).sort((a, b) => lots[b].w - lots[a].w || a - b)[0] ?? -1;
   lots.forEach((lot, li) => {
     const kind = kinds.get(li)!;
     if (kind === 'lot') {
       fill(ground, lot.x, lot.y, lot.w, lot.h, GD.LOT);
+      // The widest open lot sells used cars (its draws are still made, so the rest of the city stays as it was).
+      const sale = li === dealerLi;
+      if (sale) city.dealer = { x: lot.x, y: lot.y, w: lot.w, h: lot.h, front: lot.front, cars: [], booth: { x: 0, y: 0, w: 0, h: 0 } };
       for (let x = lot.x + 1; x + 2 <= lot.x + lot.w - 1; x += 3)
-        if (rng.chance(0.6)) city.parked.push({ x: (x + 1) * T, y: (lot.front === 'N' ? lot.y + 2.5 : lot.y + lot.h - 2.5) * T, horiz: false, color: rng.pick(CAR_COLORS) });
+        if (rng.chance(0.6)) {
+          const color = rng.pick(CAR_COLORS);
+          if (!sale) city.parked.push({ x: (x + 1) * T, y: (lot.front === 'N' ? lot.y + 2.5 : lot.y + lot.h - 2.5) * T, horiz: false, color, model: parkedModel(x, lot.y) });
+        }
+      if (sale) layDealer(city, city.dealer!);
       return;
     }
     const b = makeBuilding(rng.fork(`b${li}`), city, lot, kind, city.buildings.length, num);
@@ -1521,6 +1545,8 @@ export function generateCity(seed: number): City {
   });
 
   dressStreets(rng.fork('streets'), city);
+  // A dream car in the street wears its own loud colours, not the street's.
+  for (const p of city.parked) { const pal = p.model && !p.live ? MODELS[p.model].colors : undefined; if (pal) p.color = pal[Math.floor(p.x + p.y) % pal.length]; }
   placeCams(rng.fork('cams'), city);
   for (let x = 0; x < MW; x++) for (const y of [0, MH - 1]) if (ground[at(x, y)] === GD.WALK) city.exits.push({ x, y });
   for (let y = 0; y < MH; y++) for (const x of [0, MW - 1]) if (ground[at(x, y)] === GD.WALK) city.exits.push({ x, y });
@@ -1542,7 +1568,7 @@ function layPoliceBlock(rng: Rng, city: City, r: Rect, bx: number, by: number, o
   const x1 = left ? r.x + r.w - 1 : r.x + r.w - w - 1;
   for (const row of [r.y + 2.5, r.y + r.h / 2, r.y + r.h - 2.5])
     for (let x = Math.ceil(x0 / 3) * 3; x + 3 <= x1; x += 3)
-      if (rng.chance(0.75)) city.parked.push({ x: (x + 1.5) * T, y: row * T, horiz: false, color: rng.chance(0.7) ? POLICE_CAR : rng.pick(OWN_CARS) });
+      if (rng.chance(0.75)) { const cop = rng.chance(0.7); city.parked.push({ x: (x + 1.5) * T, y: row * T, horiz: false, color: cop ? POLICE_CAR : rng.pick(OWN_CARS), model: cop ? 'police' : parkedModel(x, row) }); }
 }
 
 /** The courthouse set back from the street behind its square: flags, benches, lamps; lawns and trees either side. */
@@ -1672,6 +1698,38 @@ function laySuburb(rng: Rng, city: City, r: Rect, bx: number, by: number, out: F
   for (let i = 0; i < r.h; i++) { kerb(r.x - SW, r.y + i, i); kerb(r.x + r.w + SW - 1, r.y + i, i); }
 }
 
+/** A parked car's model: by where it stands, not drawn from the city's dice. No patrol cars or ambulances left about. */
+function parkedModel(x: number, y: number): ModelId {
+  const m = modelFor(x * 7919 + y * 104729 + 17);
+  return m === 'police' || m === 'ambulance' ? 'sedan' : m;
+}
+
+/**
+ * The used-car lot. A drive-out lane at one end; the front row noses to the street beside it; the back
+ * row side-on along the back, noses to the lane, so every car can be driven off; the seller's booth in
+ * the far back corner. Cheap and dear ones mixed, as many as there is room for.
+ */
+function layDealer(city: City, d: NonNullable<City['dealer']>) {
+  // The two dream cars take the front row's best places; the rest rotate day by day (game/garage.ts).
+  const ids: ModelId[] = (['hyper', 'sedan', 'roadster', 'compact', 'suv', 'wagon'] as ModelId[]).filter((id) => SALE_IDS.includes(id));
+  // u: tiles in from the street edge.
+  const yOf = (u: number) => (d.front === 'N' ? d.y + u : d.y + d.h - u);
+  const toStreet = d.front === 'N' ? -Math.PI / 2 : Math.PI / 2;
+  let k = 0;
+  const put = (x: number, y: number, a: number) => {
+    const car: Parked = { x: x * T, y: y * T, horiz: Math.abs(Math.cos(a)) > 0.5, color: '', model: ids[k % ids.length], a, live: true };
+    const pal = MODELS[car.model!].colors ?? SALE_COLORS;
+    car.color = pal[(k * 5 + city.seed) % pal.length];
+    city.parked.push(car);
+    d.cars.push(car);
+    k++;
+  };
+  // Front row: a car every 2.6 tiles (room to squeeze between); back row side-on, up to the booth.
+  for (let cx = d.x + 5.2; cx + 0.85 <= d.x + d.w - 0.1; cx += 2.6) put(cx, yOf(2.5), toStreet);
+  for (let cx = d.x + 6; cx + 1.85 <= d.x + d.w - 2.1; cx += 3.95) put(cx, yOf(d.h - 1.6), Math.PI);
+  d.booth = { x: d.x + d.w - 2, y: d.front === 'N' ? d.y + d.h - 2 : d.y, w: 2, h: 2 };
+}
+
 function layPark(rng: Rng, city: City, r: Rect) {
   fill(city.ground, r.x, r.y, r.w, r.h, GD.GRASS);
   const cx = r.x + Math.floor(r.w / 2) - 1;
@@ -1732,7 +1790,8 @@ function dressStreets(rng: Rng, city: City) {
         let ok = true;
         for (let k = 0; k < 4; k++) if (g[at(x, y + k)] !== GD.PARK) ok = false;
         for (let k = -1; k <= 4; k++) if (drive(kx, y + k)) ok = false;
-        if (ok && rng.chance(0.55)) city.parked.push({ x: (x + 1) * T, y: (y + 2) * T, horiz: false, color: rng.pick(CAR_COLORS) });
+        // Right-hand traffic: the west strip is the southbound side, the east one northbound.
+        if (ok && rng.chance(0.55)) city.parked.push({ x: (x + 1) * T, y: (y + 2) * T, horiz: false, color: rng.pick(CAR_COLORS), model: parkedModel(x, y), a: dx === 0 ? Math.PI / 2 : -Math.PI / 2 });
       }
   for (let j = 0; j <= NY; j++)
     for (const dy of [0, ROAD - 2])
@@ -1742,7 +1801,7 @@ function dressStreets(rng: Rng, city: City) {
         let ok = true;
         for (let k = 0; k < 4; k++) if (g[at(x + k, y)] !== GD.PARK) ok = false;
         for (let k = -1; k <= 4; k++) if (drive(x + k, ky)) ok = false;
-        if (ok && rng.chance(0.55)) city.parked.push({ x: (x + 2) * T, y: (y + 1) * T, horiz: true, color: rng.pick(CAR_COLORS) });
+        if (ok && rng.chance(0.55)) city.parked.push({ x: (x + 2) * T, y: (y + 1) * T, horiz: true, color: rng.pick(CAR_COLORS), model: parkedModel(x, y), a: dy === 0 ? Math.PI : 0 });
       }
   for (let i = 0; i <= NX; i++) for (let j = 0; j <= NY; j++) city.decor.push({ x: (roadX(i) + ROAD / 2) * T, y: (roadY(j) + ROAD / 2) * T, kind: 'manhole' });
   for (let k = 0; k < 160; k++) {
@@ -2081,6 +2140,30 @@ const OUTSIDE: [string, string, string, [number, number][]][] = [
 
 interface Slot { he: string; she: string; where: string; b: number; from: number; to: number; taken: number | null }
 
+/** At work at `t` (window time): inside one of tonight's shifts. */
+export function onShift(p: Person, t: number): boolean {
+  return !!p.job && shiftsTonight(p.job).some(([a, b]) => t >= a && t < b);
+}
+
+/** The face as seen at `t`: in work clothes during the shift, else in his own. */
+export function faceAt(p: Person, t: number): Genome {
+  return p.work && onShift(p, t) ? { ...p.genome, ...p.work } : p.genome;
+}
+
+/**
+ * The figure as seen at `t`, matching faceAt: on shift the coat is the uniform's colour, a patrolman wears
+ * his cap and a cook the white toque (round from above); no hat or hood of his own over a uniform.
+ */
+export function lookAt(p: Person, t: number): Person {
+  if (!p.work || !onShift(p, t)) return p;
+  const { uniform, cap } = p.work;
+  const hat = !cap ? null : uniform === 'police' ? 'cap' as const : 'hat' as const;
+  return {
+    ...p, coat: uniformColour(uniform, p.genome.cloth), coatName: uniformNoun(uniform),
+    hat, hatColor: uniform === 'police' ? '#1c2640' : '#ece8de', capName: !cap ? undefined : uniform === 'police' ? 'фуражка' : 'поварской колпак',
+  };
+}
+
 /** Shift hours that fall into tonight's window, as [start, end] in window time. */
 function shiftsTonight(job: Job): [number, number][] {
   const out: [number, number][] = [];
@@ -2118,7 +2201,7 @@ function newPerson(rng: Rng, city: City, resident: boolean, want: { sex?: 'm' | 
     bald: genome.hair === 'bald',
     hat, hatColor: hat === 'hood' ? coat : rng.pick(['#2a2420', '#1c1c22', '#3a3026', '#4a2a2a']),
     umbrella: um?.[0] ?? null, umbrellaName: um?.[1] ?? '',
-    status: 'работает', job: null, resident, home: null, links: [], habits: [], dog: false,
+    status: 'работает', job: null, work: null, resident, home: null, links: [], habits: [], dog: false,
     sleepAt: hm(23), stays: [], segs: null, appears: T0,
     ox: (rng.next() - 0.5) * 0.5, oy: (rng.next() - 0.5) * 0.5,
   };
@@ -2542,4 +2625,7 @@ function populate(rng: Rng, city: City) {
     stays.push({ place: edge(), until: Infinity });
     p.stays = stays;
   }
+
+  // Work clothes, once every job is given (passers-by included). Worn on shift only: see faceAt, lookAt.
+  for (const p of people) p.work = p.job ? uniformFor(p.job.title) : null;
 }

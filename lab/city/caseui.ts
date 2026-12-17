@@ -2,9 +2,9 @@
  * Lab (dev only): the case on screen — the call at the top, the board on the right, talking to people,
  * the scene in the flat, the lab, camera recordings, the arrest and the court.
  */
-import { faceCanvas, makeGenome } from '../../src/render/faceGen';
+import { faceCanvas, makeGenome, type Genome } from '../../src/render/faceGen';
 import { Dialogue, type Choice, type Page, type Speaker } from './dialogue';
-import { MW, POLICE_CAR, T, T0, homeAddress, sceneCars, type Building, type Cam, type Car, type City, type Person, type Place, type Pt } from './gen';
+import { MW, POLICE_CAR, T, T0, faceAt, homeAddress, lookAt, onShift, sceneCars, type Building, type Cam, type Car, type City, type Person, type Place, type Pt } from './gen';
 import { Rng } from '../../src/core/rng';
 import { convoy, cutAt, driveLeg, drivePath, findPath, hold, indoorPath, kerbStop, letGo, locate, runTo, stayAt, type Spot, type Stop } from './move';
 import { shade } from './paint';
@@ -672,21 +672,24 @@ export class CaseUI {
 
   /** How a person shows in the box: face, name, what they do. */
   private speakerOf(p: Person): Speaker {
-    let s = this.faces.get(p.id);
-    if (!s) { s = { name: p.name, sub: p.job ? `${p.job.title}, ${p.job.where}` : p.status, face: faceCanvas(p.genome, '#2a2440', true) }; this.faces.set(p.id, s); }
+    // in uniform while on shift: the same person met off duty has his own clothes on (a second face, cached apart)
+    const now = this.h.now();
+    const key = onShift(p, now) && p.work ? p.id + 0.5 : p.id;
+    let s = this.faces.get(key);
+    if (!s) { s = { name: p.name, sub: p.job ? `${p.job.title}, ${p.job.where}` : p.status, face: faceCanvas(faceAt(p, now), '#2a2440', true) }; this.faces.set(key, s); }
     return s;
   }
   /** People of the job, not of the city: a face made from a name. */
-  private staff(key: string, name: string, sub: string, sex: 'm' | 'f', age: 0 | 1 | 2): Speaker {
+  private staff(key: string, name: string, sub: string, sex: 'm' | 'f', age: 0 | 1 | 2, dress: Partial<Genome> = { clothes: 'coat' }): Speaker {
     const id = -1 - [...key].reduce((h, c) => h * 31 + c.charCodeAt(0), 7) % 100000;
     let s = this.faces.get(id);
-    if (!s) { s = { name, sub, face: faceCanvas({ ...makeGenome(`${key}${this.h.city.seed}`, { sex, age }), clothes: 'coat' }, '#2a2440', true) }; this.faces.set(id, s); }
+    if (!s) { s = { name, sub, face: faceCanvas({ ...makeGenome(`${key}${this.h.city.seed}`, { sex, age }), ...dress }, '#2a2440', true) }; this.faces.set(id, s); }
     return s;
   }
-  private get cop() { return this.staff('cop', 'Патрульный', 'первым на месте', 'm', 1); }
-  private get medic() { return this.staff('medic', 'Судмедэксперт', 'на месте', 'f', 1); }
+  private get cop() { return this.staff('cop', 'Патрульный', 'первым на месте', 'm', 1, { uniform: 'police', cap: true }); }
+  private get medic() { return this.staff('medic', 'Судмедэксперт', 'на месте', 'f', 1, { uniform: 'doctor' }); }
   private get labMan() { return this.staff('lab', 'Лаборатория', 'по телефону', 'm', 0); }
-  private get prosecutor() { return this.staff('pros', 'Прокурор', 'дежурный', 'm', 2); }
+  private get prosecutor() { return this.staff('pros', 'Прокурор', 'дежурный', 'm', 2, { clothes: 'tie', cloth: 4 }); }
 
   /** The questions, under the person's last line. */
   private talkMenu(p: Person, line: string | null) {
@@ -1240,7 +1243,7 @@ export class CaseUI {
     // A shadow under him.
     g.fillStyle = 'rgba(0,0,0,0.35)';
     g.fillRect(X - 9, Y - 3, 18, 7);
-    const coat = p.coat;
+    const coat = lookAt(p, this.k.tk).coat; // what he wore when he was killed: a uniform if on shift
     const dark = shade(coat, -0.4);
     const trousers = '#23202a';
     // Legs, one bent.
