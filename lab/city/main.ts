@@ -11,7 +11,7 @@ import { pixelText } from './font';
 import {
   ACT_TEXT, FT, GD, MH, MW, NX, NY, ROAD, T, T0, blocksSight, generateCity, inMap, roadX, roadY,
   type Building, type Cam, type Person, type Place,
-  pedAt, signalAt,
+  faceAt, lookAt, pedAt, signalAt,
 } from './gen';
 import { locate, realize, stairStep, stairZone, stayAt } from './move';
 import { canvas, corners, drawBusy, headingOf, drawCar, drawDog, drawLying, drawPerson, paintFloor, paintGround, paintOverlay, paintRoofs, shade, signAt, type Look } from './paint';
@@ -789,9 +789,9 @@ function scanCams() {
   const all: { id: number; x: number; y: number; dx: number; dy: number; moving: boolean; desc: (cam: Cam) => string }[] = outside.map((d) => ({
     id: d.p!.id, x: d.x, y: d.y, dx: d.dx, dy: d.dy, moving: d.moving,
     desc: (cam) => {
-      const p = d.p!;
+      const p = lookAt(d.p!, gameT); // in uniform on shift
       const est = Math.round((p.height + (((p.id * 31 + cam.id * 17) % 9) - 4)) / 5) * 5;
-      const head = p.umbrella ? p.umbrellaName : p.hat === 'hood' ? 'капюшон' : p.hat === 'hat' ? 'шляпа' : p.hat === 'cap' ? 'кепка' : 'без головного убора';
+      const head = p.umbrella ? p.umbrellaName : p.capName ? p.capName : p.hat === 'hood' ? 'капюшон' : p.hat === 'hat' ? 'шляпа' : p.hat === 'cap' ? 'кепка' : 'без головного убора';
       return `фигура ~${est} см, ${p.coatName}, ${head}${p.dog ? ', с собакой' : ''}`;
     },
   }));
@@ -815,17 +815,18 @@ function scanCams() {
 // ---- card -----------------------------------------------------------------------------------------
 
 function openCard(p: Person) {
-  const face = faceCanvas(p.genome, '#2a2440', true);
+  const face = faceCanvas(faceAt(p, gameT), '#2a2440', true);
   face.className = 'face';
   if (kase && !q.get('debug')) {
     // In a case he sees a face and what a person wears; a name only once they've met.
     cardEl.innerHTML = '';
     cardEl.append(face);
     const known = kase.known.has(p.id);
+    const look = lookAt(p, gameT);
     const info = document.createElement('div');
     info.className = 'info';
     info.innerHTML = `<b>${known ? p.name : p.sex === 'm' ? 'Незнакомец' : 'Незнакомка'}</b>${known ? `, ${p.age}` : ''}<br>`
-      + `<span class="dim">на глаз:</span> ~${Math.round(p.height / 5) * 5} см, ${p.coatName}${p.umbrella ? `, ${p.umbrellaName}` : p.hat === 'hood' ? ', капюшон' : p.hat === 'hat' ? ', шляпа' : p.hat === 'cap' ? ', кепка' : ''}${p.dog ? ', с собакой' : ''}`;
+      + `<span class="dim">на глаз:</span> ~${Math.round(p.height / 5) * 5} см, ${look.coatName}${p.umbrella ? `, ${p.umbrellaName}` : look.capName ? `, ${look.capName}` : look.hat === 'hood' ? ', капюшон' : look.hat === 'hat' ? ', шляпа' : look.hat === 'cap' ? ', кепка' : ''}${p.dog ? ', с собакой' : ''}`;
     cardEl.append(info);
     cardEl.hidden = false;
     return;
@@ -1338,9 +1339,10 @@ function drawFolk(inside: boolean) {
     const pl = d.place;
     if (kase && p === kase.k.victim && pl?.what === 'мёртв') { kase.drawCorpse(S, px, py, p); continue; }
     const hd = turnTo(p.id, headingOf(d.dx, d.dy), dtTurn || 1 / 60);
-    if (pl && pl.pose === 'lie') drawLying(S, px, py, p, pl.k === 'in' ? pl.side ?? 'N' : 'N', realT, p.id, pl.k === 'in' ? pl.span ?? 3 : 1);
-    else if (!d.moving && pl && (pl.pose || pl.act)) drawBusy(S, px, py, p, d.dx, d.dy, pl.act, pl.pose === 'sit' ? 'sit' : 'stand', realT, p.id, hd);
-    else drawPerson(S, px, py, d.inside ? { ...p, umbrella: null } : p, d.dx, d.dy, ph, d.moving, hd);
+    const look = lookAt(p, gameT); // in uniform on shift, as on the card's portrait
+    if (pl && pl.pose === 'lie') drawLying(S, px, py, look, pl.k === 'in' ? pl.side ?? 'N' : 'N', realT, p.id, pl.k === 'in' ? pl.span ?? 3 : 1);
+    else if (!d.moving && pl && (pl.pose || pl.act)) drawBusy(S, px, py, look, d.dx, d.dy, pl.act, pl.pose === 'sit' ? 'sit' : 'stand', realT, p.id, hd);
+    else drawPerson(S, px, py, d.inside ? { ...look, umbrella: null } : look, d.dx, d.dy, ph, d.moving, hd);
   }
 }
 requestAnimationFrame(frame);

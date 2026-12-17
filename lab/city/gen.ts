@@ -5,7 +5,7 @@
 import { Rng } from '../../src/core/rng';
 import type { Side } from '../../src/core/types';
 import { FURNITURE } from '../../src/data/furniture';
-import { FACE_PALETTES, makeGenome, type Genome } from '../../src/render/faceGen';
+import { FACE_PALETTES, makeGenome, uniformColour, uniformFor, uniformNoun, type Genome, type Uniform } from '../../src/render/faceGen';
 
 export const T = 12;
 export const ROAD = 8;
@@ -145,8 +145,12 @@ export interface Person {
   hatColor: string;
   umbrella: string | null;
   umbrellaName: string;
+  /** A uniform's hat by name (фуражка, колпак), set by lookAt: `hat` alone would read as кепка / шляпа. */
+  capName?: string;
   status: Status;
   job: Job | null;
+  /** Work clothes the job puts on, worn only during the shift (see faceAt, lookAt). */
+  work: { uniform: Uniform; cap: boolean } | null;
   resident: boolean;
   home: number | null;
   links: Link[];
@@ -1585,6 +1589,30 @@ const OUTSIDE: [string, string, string, [number, number][]][] = [
 
 interface Slot { he: string; she: string; where: string; b: number; from: number; to: number; taken: number | null }
 
+/** At work at `t` (window time): inside one of tonight's shifts. */
+export function onShift(p: Person, t: number): boolean {
+  return !!p.job && shiftsTonight(p.job).some(([a, b]) => t >= a && t < b);
+}
+
+/** The face as seen at `t`: in work clothes during the shift, else in his own. */
+export function faceAt(p: Person, t: number): Genome {
+  return p.work && onShift(p, t) ? { ...p.genome, ...p.work } : p.genome;
+}
+
+/**
+ * The figure as seen at `t`, matching faceAt: on shift the coat is the uniform's colour, a patrolman wears
+ * his cap and a cook the white toque (round from above); no hat or hood of his own over a uniform.
+ */
+export function lookAt(p: Person, t: number): Person {
+  if (!p.work || !onShift(p, t)) return p;
+  const { uniform, cap } = p.work;
+  const hat = !cap ? null : uniform === 'police' ? 'cap' as const : 'hat' as const;
+  return {
+    ...p, coat: uniformColour(uniform, p.genome.cloth), coatName: uniformNoun(uniform),
+    hat, hatColor: uniform === 'police' ? '#1c2640' : '#ece8de', capName: !cap ? undefined : uniform === 'police' ? 'фуражка' : 'поварской колпак',
+  };
+}
+
 /** Shift hours that fall into tonight's window, as [start, end] in window time. */
 function shiftsTonight(job: Job): [number, number][] {
   const out: [number, number][] = [];
@@ -1622,7 +1650,7 @@ function newPerson(rng: Rng, city: City, resident: boolean, want: { sex?: 'm' | 
     bald: genome.hair === 'bald',
     hat, hatColor: hat === 'hood' ? coat : rng.pick(['#2a2420', '#1c1c22', '#3a3026', '#4a2a2a']),
     umbrella: um?.[0] ?? null, umbrellaName: um?.[1] ?? '',
-    status: 'работает', job: null, resident, home: null, links: [], habits: [], dog: false,
+    status: 'работает', job: null, work: null, resident, home: null, links: [], habits: [], dog: false,
     sleepAt: hm(23), stays: [], segs: null, appears: T0,
     ox: (rng.next() - 0.5) * 0.5, oy: (rng.next() - 0.5) * 0.5,
   };
@@ -2032,4 +2060,7 @@ function populate(rng: Rng, city: City) {
     stays.push({ place: edge(), until: Infinity });
     p.stays = stays;
   }
+
+  // Work clothes, once every job is given (passers-by included). Worn on shift only: see faceAt, lookAt.
+  for (const p of people) p.work = p.job ? uniformFor(p.job.title) : null;
 }

@@ -26,6 +26,8 @@ type Hair =
 type Facial = 'none' | 'stubble' | 'moustache' | 'beard' | 'goatee';
 type Glasses = 'none' | 'round' | 'square' | 'dark';
 type Clothes = 'shirt' | 'tie' | 'tee' | 'turtle' | 'coat' | 'blouse';
+/** Work clothes: given by the job, never rolled by the seed. */
+export type Uniform = 'police' | 'guard' | 'doctor' | 'nurse' | 'chef' | 'waiter' | 'worker' | 'hivis' | 'judge' | 'apron';
 
 export interface Genome {
   seed: string;
@@ -58,6 +60,10 @@ export interface Genome {
   cloth: number;
   earring: boolean;
   lipstick: boolean;
+  /** Work clothes over `clothes` (set from the job, see uniformFor). */
+  uniform?: Uniform;
+  /** The uniform's own hat: a patrolman's cap, a chef's toque. */
+  cap?: boolean;
 }
 
 // ---- palettes: [shadow, base, light] -------------------------------------------------------------
@@ -86,6 +92,27 @@ const INK = '#15121c';
 const WHITE = '#ece6dc';
 const SHIRT = '#e2ddd0';
 const GOLD = '#e8b23a';
+
+/**
+ * Work clothes. `body` — the colour of the chest and arms (none: the person's own shirt shows, as under
+ * an apron); `sleeve` — arms in another colour (a waiter's shirt under the vest). Each is told apart by
+ * one thing a witness would name: a badge and a tie, a stethoscope, a bow tie, reflective stripes.
+ */
+const UNIFORMS: Record<Uniform, { body?: string; sleeve?: string; word: string; noun: string }> = {
+  police: { body: '#2c3a58', word: 'в полицейской форме', noun: 'полицейская форма' },
+  guard: { body: '#28272e', word: 'в чёрной форме охранника', noun: 'чёрная форма охраны' },
+  doctor: { body: '#e4e0d6', word: 'в белом халате', noun: 'белый халат' },
+  nurse: { body: '#3f7f7a', word: 'в медицинской форме', noun: 'медицинская форма' },
+  chef: { body: '#e8e4da', word: 'в белом поварском кителе', noun: 'белый поварской китель' },
+  waiter: { body: '#211f27', sleeve: SHIRT, word: 'в жилете и бабочке', noun: 'чёрный жилет, бабочка' },
+  worker: { body: '#46597a', word: 'в рабочей куртке', noun: 'рабочая куртка' },
+  hivis: { body: '#e06a24', sleeve: '#3a3f4a', word: 'в оранжевом жилете', noun: 'оранжевый жилет' },
+  judge: { body: '#1c1a22', word: 'в судейской мантии', noun: 'судейская мантия' },
+  apron: { word: 'в фартуке', noun: 'фартук' },
+};
+const APRONS = ['#b89c72', '#2e4a3a', '#7a2e3a', '#3e5a7e', '#1e1c22', '#c8c2b4'];
+/** Rough lightness 0..1. */
+const lum = (c: string) => (0.3 * parseInt(c.slice(1, 3), 16) + 0.59 * parseInt(c.slice(3, 5), 16) + 0.11 * parseInt(c.slice(5, 7), 16)) / 255;
 
 // ---- genome ---------------------------------------------------------------------------------------
 
@@ -297,9 +324,11 @@ function paint(g: Genome, large: boolean): { p: Px; geo: Geo } {
   const [ks, kb, kl] = SKIN[g.skin];
   const kd = mix(ks, INK, 0.35);
   const [hs, hb, hl] = HAIR[g.hairColor].c;
-  const cloth = CLOTH[g.cloth];
+  const U = g.uniform ? UNIFORMS[g.uniform] : null;
+  const cloth = U?.body ?? CLOTH[g.cloth];
   const clothS = mix(cloth, INK, 0.4);
   const clothL = mix(cloth, '#ffffff', 0.18);
+  const sleeve = U?.sleeve;
   const m = g.sex === 'm';
 
   // 2. neck and shoulders
@@ -322,11 +351,14 @@ function paint(g: Genome, large: boolean): { p: Px; geo: Geo } {
     let left = -1;
     for (let d = tip; d >= 0; d--) {
       if (y < topAt(d)) continue;
-      p.sym(CX - 1 - d, y, cloth);
+      p.sym(CX - 1 - d, y, sleeve && d >= tip - 2 ? sleeve : cloth);
       if (left < 0) left = CX - 1 - d;
     }
     if (left < 0) continue;
-    if (y >= topAt(tip)) { p.set(left, y, clothL); p.set(N - 1 - left, y, clothS); } // the arm: lit left, shaded right
+    if (y >= topAt(tip)) { // the arm: lit left, shaded right
+      const arm = sleeve ?? cloth;
+      p.set(left, y, mix(arm, '#ffffff', 0.18)); p.set(N - 1 - left, y, mix(arm, INK, 0.4));
+    }
   }
   // Long hair behind the head and neck. It follows the skull on top (a box of hair reads as a wig), keeps
   // to the face width down the cheeks, then lies on the shoulders a little wider, with tips of uneven length.
@@ -355,7 +387,8 @@ function paint(g: Genome, large: boolean): { p: Px; geo: Geo } {
   }
 
   for (let y = chin - 1; y <= 27; y++) for (let x = CX - nw; x < CX; x++) p.sym(x, y, y <= chin + 1 ? ks : kb);
-  dressNeck(p, g, nw, chin, { cloth, clothS, clothL, kb, ks });
+  if (g.uniform) dressUniform(p, g, nw, topAt, { cloth, clothS, clothL, kb, ks });
+  else dressNeck(p, g, nw, chin, { cloth, clothS, clothL, kb, ks });
 
   // 3. ears
   const earT = EARS_32[g.ear][g.earOut ? 1 : 0];
@@ -512,6 +545,7 @@ function paint(g: Genome, large: boolean): { p: Px; geo: Geo } {
 
   // 11. hair in front
   frontHair(p, g, geo, [hs, hb, hl]);
+  if (g.cap && (g.uniform === 'police' || g.uniform === 'chef')) uniformHat(p, g, geo, cloth);
 
   // earrings hang under a visible ear lobe only — never on hair
   if (g.earring && !large) for (const x of [lobe.x, N - 1 - lobe.x]) {
@@ -764,6 +798,159 @@ function dressNeck(p: Px, g: Genome, nw: number, chin: number, c: { cloth: strin
   }
 }
 
+/**
+ * Work clothes at the neck and on the chest, over a body already painted in the uniform's colour. A badge
+ * or a patch sits on the wearer's left breast (the viewer's right). Drawn after long hair, so it shows.
+ */
+function dressUniform(p: Px, g: Genome, nw: number, top: (d: number) => number, c: { cloth: string; clothS: string; clothL: string; kb: string; ks: string }) {
+  const { cloth, clothS, clothL, kb } = c;
+  const R = (dx: number) => CX + dx;
+  // the points of a shirt collar either side of the neck, rows 26–28
+  const collar = (col: string) => {
+    for (let y = 26; y <= 28; y++) {
+      const a = CX - nw - 1 + (y - 26);
+      for (let x = a - (y > 26 ? 1 : 0); x <= a; x++) { p.set(x, y, col); p.set(N - 1 - x, y, mix(col, INK, 0.15)); }
+    }
+  };
+  // a V of `fill` from row `y0`, one pixel narrower every `step` rows; `edge` — a line along its sides
+  const vee = (y0: number, half0: number, step: number, fill: string, edge?: string) => {
+    for (let y = y0; y < N; y++) {
+      const half = half0 - Math.floor((y - y0) / step);
+      if (half <= 0) break;
+      for (let x = CX - half; x < CX; x++) p.sym(x, y, fill);
+      if (edge) { p.set(CX - half - 1, y, edge); p.set(CX + half, y, edge); }
+    }
+  };
+  const tie = (col: string, from: number) => {
+    for (let y = from; y < N; y++) { p.set(CX - 1, y, col); p.set(CX, y, y === from ? col : mix(col, INK, 0.3)); }
+  };
+  const closeThroat = (col: string, from: number) => { for (let y = from; y <= 28; y++) for (let x = CX - nw; x < CX; x++) p.sym(x, y, col); };
+
+  switch (g.uniform) {
+    case 'police': {
+      // a shirt buttoned to the throat, collar points, a dark tie; a metal badge; light straps on the shoulders
+      closeThroat(cloth, 26);
+      collar(mix(cloth, '#ffffff', 0.16));
+      tie('#15151d', 27);
+      const gs = mix(GOLD, INK, 0.35);
+      for (const [dx, y, col] of [[4, 28, GOLD], [5, 28, GOLD], [6, 28, GOLD], [4, 29, GOLD], [5, 29, gs], [6, 29, gs], [5, 30, gs]] as [number, number, string][]) p.set(R(dx), y, col);
+      const strap = mix(cloth, '#ffffff', 0.28);
+      for (let d = nw + 3; d <= (g.sex === 'm' ? 12 : 9); d++) p.sym(CX - 1 - d, top(d), d === nw + 3 ? '#c9ced8' : strap);
+      break;
+    }
+    case 'guard': {
+      // a black work shirt, the top button open; a light patch with lettering on the left breast
+      collar(mix(cloth, '#ffffff', 0.18));
+      vee(27, nw - 1, 1, kb);
+      for (let dx = 3; dx <= 6; dx++) { p.set(R(dx), 29, '#d6d0be'); p.set(R(dx), 30, dx % 2 ? '#9a9486' : '#d6d0be'); }
+      break;
+    }
+    case 'doctor': {
+      // an open white coat over a pale blue shirt and a tie; a stethoscope hangs round the neck
+      vee(26, nw + 1, 2, '#93aac4', clothS);
+      tie(CLOTH[(g.cloth + 4) % CLOTH.length], 27);
+      // the tube comes from behind the neck and hangs down the coat with white between it and the lapel,
+      // or it reads as the lapel's own edge; the chest piece ends the longer side
+      const tube = '#34343e';
+      for (let y = 26; y <= 30; y++) {
+        const x = y === 26 ? CX - nw - 3 : CX - nw - 4;
+        p.set(x, y, tube);
+        if (y <= 29) p.set(N - 1 - x, y, tube);
+      }
+      p.set(CX - nw - 5, 31, '#8a90a0'); p.set(CX - nw - 4, 31, '#d8dce4'); p.set(CX - nw - 3, 31, '#8a90a0');
+      break;
+    }
+    case 'nurse': {
+      // scrubs: a deep V-neck with a darker edge; a pen in the breast pocket
+      vee(26, nw, 1, kb, clothS);
+      for (let dx = 3; dx <= 6; dx++) p.set(R(dx), 29, clothS);
+      p.set(R(4), 28, '#e8ecf4');
+      break;
+    }
+    case 'chef': {
+      // a double-breasted white jacket: a band collar round the neck, two rows of buttons
+      for (let y = 26; y <= 27; y++) for (let x = CX - nw - 1; x < CX; x++) { p.set(x, y, cloth); p.set(N - 1 - x, y, x === CX - nw - 1 ? clothS : cloth); }
+      for (let x = CX - nw - 1; x < CX; x++) p.sym(x, 28, mix(cloth, INK, 0.18));
+      for (let y = 28; y < N; y++) p.set(R(1 + ((y - 28) >> 1)), y, mix(cloth, INK, 0.25)); // where the fronts cross
+      for (const y of [29, 31]) { p.set(CX - 4, y, '#7a7468'); p.set(R(4), y, '#7a7468'); }
+      break;
+    }
+    case 'waiter': {
+      // a black vest over a white shirt; a black bow tie at the collar
+      vee(26, nw + 1, 2, SHIRT);
+      collar(SHIRT);
+      const b = '#18161e';
+      p.set(CX - 3, 26, b); p.set(R(2), 26, b);
+      for (let x = CX - 3; x <= R(2); x++) p.set(x, 27, b);
+      p.set(CX - 3, 28, b); p.set(R(2), 28, b);
+      p.set(CX - 1, 27, '#2e2b36');
+      break;
+    }
+    case 'worker': {
+      // a work jacket: collar points, the throat open, a zip down the middle, a pocket flap
+      closeThroat(cloth, 27);
+      collar(clothL);
+      vee(27, 1, 1, kb);
+      for (let y = 28; y < N; y++) p.set(CX - 1, y, clothS);
+      for (let dx = 3; dx <= 5; dx++) p.set(R(dx), 29, clothS);
+      break;
+    }
+    case 'hivis': {
+      // an orange vest over a dark shirt; reflective stripes across the chest
+      vee(26, nw, 1, UNIFORMS.hivis.sleeve!);
+      for (const y of [29, 31]) for (let x = 0; x < N; x++) if (p.get(x, y) === cloth) p.set(x, y, x < CX ? '#e2e6e2' : '#b8bcb8');
+      break;
+    }
+    case 'judge': {
+      // a black robe closed at the neck; two white bands under the chin; soft folds
+      closeThroat(cloth, 26);
+      for (let y = 27; y <= 29; y++) { p.set(CX - 2, y, WHITE); p.set(CX - 1, y, WHITE); p.set(CX, y, mix(WHITE, INK, 0.15)); p.set(R(1), y, mix(WHITE, INK, 0.15)); }
+      for (let y = 28; y < N; y++) p.sym(CX - 5, y, '#34323e');
+      break;
+    }
+    case 'apron': {
+      // the person's own shirt with a round neck, a bib apron on straps over it
+      for (let x = CX - nw + 1; x < CX; x++) p.sym(x, 27, kb);
+      // an apron close to the shirt's tone vanishes: only colours clearly lighter or darker than the shirt
+      const far = APRONS.filter((a) => Math.abs(lum(a) - lum(cloth)) > 0.14);
+      const ap = (far.length ? far : APRONS)[g.cloth % (far.length || APRONS.length)];
+      for (let y = 26; y <= 27; y++) { p.set(CX - nw - 1, y, ap); p.set(CX + nw, y, mix(ap, INK, 0.2)); }
+      for (let y = 28; y < N; y++) for (let x = CX - 5; x <= R(4); x++) p.set(x, y, y === 28 ? mix(ap, '#ffffff', 0.15) : x >= R(3) ? mix(ap, INK, 0.2) : ap);
+      break;
+    }
+  }
+}
+
+/** A uniform's hat over the hair: the peaked police cap or a chef's toque. Hair that would stand above it is cut. */
+function uniformHat(p: Px, g: Genome, geo: Geo, cloth: string) {
+  const { y0 } = geo;
+  const hw = g.hw;
+  const row = (y: number, half: number, col: (x: number) => string) => { for (let x = CX - half; x < CX + half; x++) p.cover(x, y, col(x)); };
+  // A hat sits down on the head, not on top of it: the band lies across the upper forehead, so the crown
+  // starts low and the hair shows only below the band at the sides.
+  const clearAbove = (top: number) => { for (let y = 0; y < top; y++) for (let x = 0; x < N; x++) p.set(x, y, null); }; // a bun or curls can't stand over a hat
+  if (g.uniform === 'police') {
+    const t = y0 - 1;
+    clearAbove(t);
+    const crownS = mix(cloth, INK, 0.35);
+    const crownL = mix(cloth, '#ffffff', 0.15);
+    row(t, hw, (x) => (x >= CX + hw - 2 ? crownS : cloth));
+    row(t + 1, hw + 1, (x) => (x < CX - 2 ? crownL : x >= CX + hw - 1 ? crownS : cloth));
+    row(t + 2, hw + 1, (x) => (x >= CX + hw - 1 ? crownS : cloth));
+    row(t + 3, hw, (x) => (x === CX - 1 || x === CX ? GOLD : '#15151d'));
+    row(t + 4, hw - 1, (x) => (x > CX - hw + 1 && x < CX - 1 ? '#3a3a48' : '#101016')); // the peak, lit on the left
+  } else {
+    const t = y0 - 3;
+    clearAbove(t);
+    const white = '#ece8de';
+    const ws = '#bdb8ac';
+    row(t, hw - 1, (x) => (x >= CX + hw - 2 ? ws : white));
+    for (let y = t + 1; y <= t + 4; y++) row(y, hw + 1, (x) => (x >= CX + hw || (x - CX) % 3 === 0 ? ws : white)); // the puff, pleated
+    row(t + 5, hw, (x) => (x >= CX + hw - 1 ? ws : white));
+    row(t + 6, hw, (x) => (x >= CX + hw - 1 ? ws : mix(white, INK, 0.08))); // the band on the forehead
+  }
+}
+
 function frontHair(p: Px, g: Genome, geo: Geo, [hs, hb, hl]: [string, string, string]) {
   const { y0, ey, w } = geo;
   const h = g.hair;
@@ -898,7 +1085,41 @@ export function describe(g: Genome): string[] {
   if (g.scar) out.push('шрам у брови');
   if (g.mole) out.push('родинка на щеке');
   if (g.freckles) out.push('веснушки');
+  if (g.uniform) out.push(UNIFORMS[g.uniform].word + (g.cap ? (g.uniform === 'police' ? ', в фуражке' : ', в колпаке') : ''));
   return out;
+}
+
+// ---- work clothes by job ------------------------------------------------------------------------
+
+/** Job title (either gender) → the uniform worn at work; `cap` — with the uniform's hat. First match wins. */
+const JOB_UNIFORMS: [RegExp, Uniform, boolean?][] = [
+  [/полицейск|патрульн/, 'police', true],
+  [/^дежурн(ый|ая)$/, 'police'], // the desk officer, indoors: no cap
+  [/врач|судмед|хирург|фельдшер/, 'doctor'],
+  [/медбрат|медсестр|санитар/, 'nurse'],
+  [/охран/, 'guard'],
+  [/повар/, 'chef', true],
+  [/пекар/, 'chef'],
+  [/официант|бармен/, 'waiter'],
+  [/докер|дорожн/, 'hivis'],
+  [/механик|уборщи|прачечн|грузчик/, 'worker'],
+  [/судья/, 'judge'],
+  [/продав|бариста|торгов/, 'apron'],
+];
+
+/** The main colour of a uniform, for the same person drawn small elsewhere (under an apron: their own shirt). */
+export function uniformColour(u: Uniform, cloth: number): string {
+  return UNIFORMS[u].body ?? CLOTH[cloth];
+}
+
+/** What a witness calls it: «полицейская форма», «белый халат». */
+export function uniformNoun(u: Uniform): string {
+  return UNIFORMS[u].noun;
+}
+
+export function uniformFor(title: string): { uniform: Uniform; cap: boolean } | null {
+  for (const [re, uniform, cap] of JOB_UNIFORMS) if (re.test(title)) return { uniform, cap: !!cap };
+  return null;
 }
 
 // ---- people of a case ---------------------------------------------------------------------------
