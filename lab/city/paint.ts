@@ -5,6 +5,7 @@
 import { paintFurniture } from '../../src/render/furniture';
 import { paintVenue } from './venue';
 import { FT, GD, MH, MW, O, ROAD, T, inHRoad, inVRoad, roadX, roadY, NX, NY, type Building, type City, type RoomType } from './gen';
+import { MODELS, type ModelId } from './core/models';
 
 type Ctx = CanvasRenderingContext2D;
 
@@ -151,7 +152,7 @@ export function paintGround(city: City): HTMLCanvasElement {
     else { rect(g, '#2a1c12', b.x - 3, b.y - 10, 6, 20); rect(g, '#6a4a2a', b.x - 2, b.y - 9, 1, 18); rect(g, '#6a4a2a', b.x + 1, b.y - 9, 1, 18); }
   }
   for (const l of city.lamps) { disc(g, '#111116', l.x, l.y, 2); rect(g, '#3a3a42', l.x - 1, l.y - 1, 2, 2); }
-  for (const p of city.parked) drawCar(g, p.x, p.y, p.horiz, 1, p.color);
+  for (const p of city.parked) if (!p.live) drawCarAt(g, p.x, p.y, p.a ?? (p.horiz ? 0 : Math.PI / 2), p.color, p.model);
   // Traffic light poles on the corners.
   for (let i = 0; i <= NX; i++)
     for (let j = 0; j <= NY; j++)
@@ -839,26 +840,233 @@ export function drawDog(g: Ctx, px: number, py: number, dx: number, dy: number, 
 }
 
 /** A car from above, 44×20 px, centred on (cx, cy); `dir` +1 = east/south. */
-export function drawCar(g: Ctx, cx: number, cy: number, horiz: boolean, dir: number, color: string) {
+const carSprites = new Map<string, HTMLCanvasElement>();
+/**
+ * A car of this model and colour seen from above, nose to +x: a picture 56×28 with its middle at (28, 14).
+ * Painted once per model and colour, then only turned.
+ */
+function carSprite(model: ModelId, color: string): HTMLCanvasElement {
+  const key = `${model}:${color}`;
+  let c = carSprites.get(key);
+  if (c) return c;
+  const [cv, g] = canvas(56, 28);
+  const C = color;
+  const { hl, hw } = MODELS[model];
+  const r = (col: string, x: number, y: number, w: number, h: number) => rect(g, col, x + 28, y + 14, w, h);
+  const GLASS = '#141a24';
+  const glass = (x0: number, x1: number, col = GLASS) => r(col, x0, -hw + 2, x1 - x0, 2 * hw - 4);
+  const roof = (x0: number, x1: number, col = C) => {
+    r(shade(col, 0.06), x0, -hw + 2, x1 - x0, 2 * hw - 4);
+    r(shade(col, 0.16), x0 + 1, -hw + 3, x1 - x0 - 2, 1);
+    // The side windows along its edges.
+    r(GLASS, x0, -hw + 1, x1 - x0, 1);
+    r(GLASS, x0, hw - 2, x1 - x0, 1);
+  };
+  const seam = (x: number) => r(shade(C, -0.2), x, -hw + 1, 1, 2 * hw - 2);
+  const rails = (x0: number, x1: number) => { r('#2a2a30', x0, -hw + 3, x1 - x0, 1); r('#2a2a30', x0, hw - 4, x1 - x0, 1); };
+  const mirrors = (x: number) => { r(shade(C, -0.4), x, -hw - 1, 2, 1); r(shade(C, -0.4), x, hw, 2, 1); };
+  // Shadow, sill, body, the light along its top edge; lamps at both ends.
+  if (model === 'hyper' || model === 'roadster') {
+    paintDream(r, model, C, hl, hw);
+    carSprites.set(key, cv);
+    return cv;
+  }
+  r('rgba(0,0,0,0.4)', -hl + 1, -hw + 2, 2 * hl + 2, 2 * hw);
+  r(shade(C, -0.45), -hl, -hw, 2 * hl, 2 * hw);
+  r(C, -hl + 1, -hw + 1, 2 * hl - 2, 2 * hw - 2);
+  r(model === 'luxury' ? '#a8a49c' : shade(C, 0.12), -hl + 2, -hw + 1, 2 * hl - 4, 1);
+  switch (model) {
+    case 'compact':
+      seam(3); glass(6, 10); r('#3a4a60', 7, -hw + 3, 1, 4); roof(-13, 6); glass(-16, -13);
+      mirrors(5);
+      break;
+    case 'sedan':
+      seam(6); glass(9, 13); r('#3a4a60', 10, -7, 1, 5); roof(-11, 9); glass(-14, -11);
+      if (C === '#c8a030') { r('#141414', -4, -2, 5, 4); r('#e8d070', -3, -1, 3, 2); }
+      break;
+    case 'wagon':
+      seam(4); glass(10, 14); r('#3a4a60', 11, -7, 1, 5); roof(-20, 10); glass(-22, -20); rails(-19, 9);
+      mirrors(9);
+      break;
+    case 'van':
+      // A short nose, the glass right behind it, and the long box of the body under a ribbed roof.
+      r(shade(C, 0.1), -hl + 1, -hw + 1, 36, 2 * hw - 2);
+      for (let x = -18; x < 12; x += 6) r(shade(C, -0.1), x, -hw + 2, 1, 2 * hw - 4);
+      r(shade(C, -0.3), -hl, -1, 1, 2);
+      glass(14, 18); r('#3a4a60', 15, -7, 1, 5);
+      r(GLASS, 8, -hw + 1, 6, 1); r(GLASS, 8, hw - 2, 6, 1);
+      mirrors(16);
+      break;
+    case 'pickup':
+      seam(6); glass(10, 14); r('#3a4a60', 11, -7, 1, 5); roof(3, 10); glass(1, 3);
+      // The open bed: its floor, the ribs, the tailgate.
+      r(shade(C, -0.55), -hl + 2, -hw + 2, 21, 2 * hw - 4);
+      for (const x of [-17, -12, -7, -2]) r(shade(C, -0.4), x, -hw + 3, 1, 2 * hw - 6);
+      r(shade(C, -0.2), -hl + 1, -hw + 1, 1, 2 * hw - 2);
+      mirrors(9);
+      break;
+    case 'suv':
+      seam(2); glass(7, 11); r('#3a4a60', 8, -7, 1, 5); roof(-18, 7); glass(-20, -18); rails(-17, 6);
+      // The spare wheel on the back door.
+      r('#141418', -hl - 1, -3, 2, 6); r('#2a2a30', -hl - 1, -2, 1, 4);
+      mirrors(6);
+      break;
+    case 'coupe': {
+      // A long bonnet, the cabin set back, a fastback; two stripes nose to tail; a lip spoiler.
+      const stripe = (x0: number, x1: number) => { r(shade(C, 0.4), x0, -2, x1 - x0, 1); r(shade(C, 0.4), x0, 1, x1 - x0, 1); };
+      seam(-3); glass(1, 5); r('#3a4a60', 2, -6, 1, 4); roof(-8, 1); glass(-14, -8, '#1c2430');
+      stripe(5, hl - 1); stripe(-8, 1); stripe(-hl + 1, -14);
+      r(shade(C, -0.55), -hl + 1, -hw + 1, 1, 2 * hw - 2);
+      mirrors(0);
+      break;
+    }
+    case 'truck': {
+      // A small cab up front in the firm's colour, a cream box behind it with its ribs and rear doors.
+      const BOX = '#d8d4c8';
+      glass(15, 19); r('#3a4a60', 16, -7, 1, 5); roof(9, 15);
+      r(shade(BOX, -0.45), -hl, -hw, 33, 2 * hw);
+      r(BOX, -hl + 1, -hw + 1, 31, 2 * hw - 2);
+      r(shade(BOX, 0.3), -hl + 2, -hw + 1, 29, 1);
+      for (let x = -19; x < 6; x += 5) r(shade(BOX, -0.12), x, -hw + 2, 1, 2 * hw - 4);
+      r(shade(BOX, -0.35), -hl, -1, 1, 2);
+      r('#141418', 8, -hw, 1, 2 * hw);
+      mirrors(17);
+      break;
+    }
+    case 'ambulance': {
+      // A white box van: red bands along both sides, a red cross on the roof, the light bar up front.
+      const RED = '#b82828';
+      r(shade(C, 0.04), -hl + 1, -hw + 1, 38, 2 * hw - 2);
+      r(RED, -hl + 1, -hw + 1, 2 * hl - 2, 1);
+      r(RED, -hl + 1, hw - 2, 2 * hl - 2, 1);
+      r(RED, -8, -1, 8, 2);
+      r(RED, -5, -4, 2, 8);
+      glass(15, 19); r('#3a4a60', 16, -7, 1, 5);
+      r('#2a2a30', 11, -7, 3, 14); r('#6a1a1a', 12, -6, 1, 6); r('#1a2a6a', 12, 0, 1, 6);
+      mirrors(17);
+      break;
+    }
+    case 'police':
+      // Navy with a white roof and white doors' tops, the light bar across the roof.
+      seam(6); glass(9, 13); r('#3a4a60', 10, -7, 1, 5); roof(-11, 9, '#d8d8dc'); glass(-14, -11);
+      r('#2a2a30', -1, -8, 3, 16); r('#6a1a1a', 0, -7, 1, 7); r('#1a2a6a', 0, 0, 1, 7);
+      break;
+    case 'luxury':
+      seam(1); glass(8, 12); r('#3a4a60', 9, -7, 1, 5); roof(-14, 8); glass(-17, -14);
+      r(shade(C, -0.1), -3, -hw + 2, 1, 2 * hw - 4);
+      r('#b8b4a8', hl - 1, -4, 1, 8);
+      r('#d8d4c8', hl - 3, 0, 1, 1);
+      mirrors(7);
+      break;
+  }
+  r('#cfc8a8', hl - 2, -hw + 2, 2, 3);
+  r('#cfc8a8', hl - 2, hw - 5, 2, 3);
+  r('#6a1a1a', -hl, -hw + 2, 1, 3);
+  r('#6a1a1a', -hl, hw - 5, 1, 3);
+  carSprites.set(key, cv);
+  return cv;
+}
+
+type Px = (col: string, x: number, y: number, w: number, h: number) => void;
+/**
+ * The two dream cars, shaped rather than boxed: a body column by column, narrowing to the nose (and a
+ * little at the tail), wide tyres showing at its sides, then each one's own make-up.
+ */
+function paintDream(r: Px, model: 'hyper' | 'roadster', C: string, hl: number, hw: number) {
+  const nose = model === 'hyper' ? 6 : 3;
+  const half = (x: number, grow: number) => {
+    let cut = x > hl - nose - 1 ? Math.ceil((x - (hl - nose - 1)) * (model === 'hyper' ? 0.85 : 0.7)) : 0;
+    if (x < -hl + (model === 'roadster' ? 2 : 1)) cut = Math.max(cut, 1);
+    return hw + grow - cut;
+  };
+  const shape = (col: string, grow: number, dx = 0, dy = 0) => {
+    for (let x = -hl - grow; x < hl + grow; x++) { const h = half(Math.max(-hl, Math.min(hl - 1, x)), grow); r(col, x + dx, -h + dy, 1, 2 * h); }
+  };
+  const TYRE = '#0c0c10';
+  const RIM = '#9a9aa4';
+  // The shadow on the road, the tyres (only their outer edge shows), the body with its dark sill.
+  shape('rgba(0,0,0,0.45)', 0, 1, 2);
+  const wheels = model === 'hyper' ? [[9, 6], [-17, 7]] : [[10, 5], [-15, 5]];
+  for (const [x, w] of wheels) for (const sd of [-1, 1]) { r(TYRE, x, sd < 0 ? -hw - 1 : hw - 1, w, 2); r(RIM, x + 2, sd < 0 ? -hw - 1 : hw, 2, 1); }
+  shape(shade(C, -0.5), 0);
+  shape(C, -1);
+  // The gloss: a hard light along the near edge, a softer one on the far side, a glint across.
+  for (let x = -hl + 2; x < hl - nose; x++) r(shade(C, 0.3), x, -half(x, 0) + 1, 1, 1);
+  r(shade(C, -0.15), -hl + 3, hw - 2, 2 * hl - nose - 4, 1);
+  if (model === 'hyper') {
+    // Bonnet: two creases running back from the nose, a twin vent.
+    r(shade(C, 0.22), 9, -4, hl - 12, 1);
+    r(shade(C, 0.22), 9, 3, hl - 12, 1);
+    r(shade(C, -0.5), 13, -2, 4, 1);
+    r(shade(C, -0.5), 13, 1, 4, 1);
+    r(shade(C, 0.5), 15, -7, 3, 1);
+    // The cockpit: a dark tinted canopy, narrower at its front, a black roof, streaks of light on the glass.
+    r('#12161e', 3, -6, 6, 12);
+    r('#12161e', 9, -4, 1, 8);
+    r('#1a1c24', -4, -6, 7, 12);
+    r('#3e4e6a', 5, -5, 1, 3);
+    r('#3e4e6a', 7, -3, 1, 2);
+    r('#2c3446', -2, -5, 4, 1);
+    // Air intakes behind the doors.
+    r(TYRE, -8, -hw + 1, 4, 2);
+    r(TYRE, -8, hw - 3, 4, 2);
+    // Louvres over the engine behind his back.
+    for (let x = -16; x <= -6; x += 2) r(shade(C, -0.45), x, -5, 1, 10);
+    // A wing on struts at the back, wider than the body; a lit bar across the tail.
+    r('#16161a', -hl + 1, -hw - 1, 2, 2 * hw + 2);
+    r(shade(C, -0.3), -hl + 1, -hw, 1, 2 * hw);
+    r('#c01820', -hl, -hw + 3, 1, 2 * hw - 6);
+    // Slim slanted lamps at the nose.
+    for (const sd of [-1, 1]) { r('#e8f0ff', hl - 5, sd < 0 ? -hw + 2 : hw - 3, 3, 1); r('#e8f0ff', hl - 4, sd < 0 ? -hw + 3 : hw - 4, 2, 1); }
+  } else {
+    // A long bonnet with a raised middle and side louvres; round lamps.
+    r(shade(C, 0.16), 6, -1, hl - 8, 2);
+    for (const sd of [-1, 1]) { r(shade(C, -0.45), 12, sd < 0 ? -6 : 5, 4, 1); r('#ece6d0', hl - 3, sd < 0 ? -6 : 4, 2, 2); }
+    // The windscreen in its chrome frame, then the open cockpit: cognac leather seats, the wheel.
+    r('#d8d8d0', 3, -7, 1, 14);
+    r('#2a3a50', 4, -6, 2, 12);
+    r('#2a1a14', -8, -6, 11, 12);
+    for (const y of [-5, 1]) { r('#a8703e', -7, y, 5, 4); r('#d09a5a', -7, y, 1, 4); r('#c88a4c', -3, y + 1, 1, 2); }
+    r('#3a2a20', -6, -1, 6, 2);
+    r('#141414', 0, -5, 1, 4);
+    // Two humps behind the seats, a chrome strip on the boot, round tail lamps.
+    for (const y of [-5, 1]) { r(shade(C, 0.18), -13, y, 5, 4); r(shade(C, 0.4), -13, y, 5, 1); }
+    r('#d8d8d0', -hl + 2, -2, 2, 4);
+    r('#c01820', -hl, -6, 1, 2);
+    r('#c01820', -hl, 4, 1, 2);
+  }
+}
+
+/** A car at any angle (world px centre on screen, radians, 0 = nose east). */
+export function drawCarAt(g: Ctx, cx: number, cy: number, a: number, color: string, model: ModelId = 'sedan') {
   g.save();
+  g.imageSmoothingEnabled = false;
   g.translate(Math.round(cx), Math.round(cy));
-  g.rotate(horiz ? (dir > 0 ? 0 : Math.PI) : dir > 0 ? Math.PI / 2 : -Math.PI / 2);
-  rect(g, 'rgba(0,0,0,0.4)', -21, -8, 46, 20);
-  rect(g, shade(color, -0.45), -22, -10, 44, 20);
-  rect(g, color, -21, -9, 42, 18);
-  rect(g, shade(color, 0.12), -20, -9, 40, 1);
-  rect(g, shade(color, -0.2), 6, -9, 1, 18);
-  rect(g, '#141a24', 9, -8, 4, 16);
-  rect(g, '#3a4a60', 10, -7, 1, 5);
-  rect(g, '#141a24', -14, -8, 3, 16);
-  rect(g, shade(color, 0.06), -11, -8, 20, 16);
-  rect(g, shade(color, 0.16), -10, -7, 18, 1);
-  rect(g, '#141a24', -11, -9, 20, 1);
-  rect(g, '#141a24', -11, 8, 20, 1);
-  rect(g, '#cfc8a8', 20, -8, 2, 3);
-  rect(g, '#cfc8a8', 20, 5, 2, 3);
-  rect(g, '#6a1a1a', -22, -8, 1, 3);
-  rect(g, '#6a1a1a', -22, 5, 1, 3);
-  if (color === '#c8a030') { rect(g, '#141414', -4, -2, 5, 4); rect(g, '#e8d070', -3, -1, 3, 2); }
+  g.rotate(a);
+  g.drawImage(carSprite(model, color), -28, -14);
   g.restore();
+}
+
+/**
+ * The light bar of a police car or an ambulance, lit: red and blue taking turns in quick double flashes.
+ * Returns where the light is (for the glow) and its colour now, or null between flashes.
+ */
+export function drawFlash(g: Ctx, cx: number, cy: number, a: number, model: ModelId, t: number): { x: number; y: number; rgb: string } | null {
+  const bar = model === 'police' ? 0 : 12;
+  const ph = (t * 2.2) % 1;
+  // Each half flashes twice, then the other.
+  const red = ph < 0.5;
+  const k = (ph % 0.5) / 0.5;
+  if (!(k < 0.18 || (k > 0.3 && k < 0.48))) return null;
+  const ca = Math.cos(a), sa = Math.sin(a);
+  const ly = red ? -4 : 3;
+  const x = cx + ca * bar - sa * ly, y = cy + sa * bar + ca * ly;
+  g.fillStyle = red ? '#ff4a4a' : '#5a8aff';
+  g.fillRect(Math.round(x) - 1, Math.round(y) - 1, 3, 3);
+  return { x, y, rgb: red ? '255,60,60' : '80,120,255' };
+}
+
+/** A car square to the road (the traffic, the kerbs). */
+export function drawCar(g: Ctx, cx: number, cy: number, horiz: boolean, dir: number, color: string, model: ModelId = 'sedan') {
+  drawCarAt(g, cx, cy, horiz ? (dir > 0 ? 0 : Math.PI) : dir > 0 ? Math.PI / 2 : -Math.PI / 2, color, model);
 }

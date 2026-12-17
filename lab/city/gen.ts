@@ -2,6 +2,7 @@
  * Lab (dev only): a generated city district — streets, blocks, buildings with floors, flats and rooms,
  * residents with a night's schedule. Seeded: same seed, same city, same night.
  */
+import { MODELS, SALE_COLORS, SALE_IDS, modelFor, type ModelId } from './core/models';
 import { Rng } from '../../src/core/rng';
 import type { Side } from '../../src/core/types';
 import { FURNITURE } from '../../src/data/furniture';
@@ -168,6 +169,8 @@ export interface Person {
   oy: number;
 }
 
+export interface Parked extends Pt { horiz: boolean; color: string; model?: ModelId; a?: number; live?: boolean }
+
 export interface City {
   seed: number;
   ground: Uint8Array;
@@ -178,7 +181,13 @@ export interface City {
   lamps: (Pt & { mode: 'ok' | 'flicker' | 'dead' })[];
   trees: (Pt & { r: number })[];
   benches: (Pt & { horiz: boolean })[];
-  parked: (Pt & { horiz: boolean; color: string })[];
+  /**
+   * Parked cars. `a`: the way its nose points (else square: horiz 0, upright π/2). `live`: drawn each
+   * frame, not painted into the ground (the lot's cars for sale, his own car, the patrol at a scene).
+   */
+  parked: Parked[];
+  /** The used-car lot: one of the open lots, its cars for sale (live entries of `parked`). */
+  dealer: (Rect & { front: 'N' | 'S'; cars: Parked[]; booth: Rect }) | null;
   puddles: (Pt & { rx: number; ry: number })[];
   decor: (Pt & { kind: 'hydrant' | 'bin' | 'dumpster' | 'manhole' | 'drain' })[];
   cams: Cam[];
@@ -1119,7 +1128,7 @@ export function generateCity(seed: number): City {
   layGround(ground);
   const city: City = {
     seed, ground, bidx: new Int16Array(MW * MH).fill(-1), buildings: [], units: [], outer: [], lamps: [], trees: [], benches: [],
-    parked: [], puddles: [], decor: [], cams: [], people: [], exits: [], streetsH: STREETS_H, streetsV: STREETS_V,
+    parked: [], dealer: null, puddles: [], decor: [], cams: [], people: [], exits: [], streetsH: STREETS_H, streetsV: STREETS_V,
   };
 
   // Neighbouring blocks: just roofs.
@@ -1175,12 +1184,20 @@ export function generateCity(seed: number): City {
   order.forEach((li, k) => kinds.set(li, forced[k] ?? (rng.chance(0.85) ? 'flat' : 'office')));
   deepLots.forEach((lot, i) => { lots.push(lot); kinds.set(lots.length - 1, venues[i]); });
   const num = { n: 0 };
+  const dealerLi = [...kinds].filter(([, k]) => k === 'lot').map(([li]) => li).sort((a, b) => lots[b].w - lots[a].w || a - b)[0] ?? -1;
   lots.forEach((lot, li) => {
     const kind = kinds.get(li)!;
     if (kind === 'lot') {
       fill(ground, lot.x, lot.y, lot.w, lot.h, GD.LOT);
+      // The widest open lot sells used cars (its draws are still made, so the rest of the city stays as it was).
+      const sale = li === dealerLi;
+      if (sale) city.dealer = { x: lot.x, y: lot.y, w: lot.w, h: lot.h, front: lot.front, cars: [], booth: { x: 0, y: 0, w: 0, h: 0 } };
       for (let x = lot.x + 1; x + 2 <= lot.x + lot.w - 1; x += 3)
-        if (rng.chance(0.6)) city.parked.push({ x: (x + 1) * T, y: (lot.front === 'N' ? lot.y + 2.5 : lot.y + lot.h - 2.5) * T, horiz: false, color: rng.pick(CAR_COLORS) });
+        if (rng.chance(0.6)) {
+          const color = rng.pick(CAR_COLORS);
+          if (!sale) city.parked.push({ x: (x + 1) * T, y: (lot.front === 'N' ? lot.y + 2.5 : lot.y + lot.h - 2.5) * T, horiz: false, color, model: parkedModel(x, lot.y) });
+        }
+      if (sale) layDealer(city, city.dealer!);
       return;
     }
     const b = makeBuilding(rng.fork(`b${li}`), city, lot, kind, city.buildings.length, num);
@@ -1190,11 +1207,45 @@ export function generateCity(seed: number): City {
   });
 
   dressStreets(rng.fork('streets'), city);
+  // A dream car in the street wears its own loud colours, not the street's.
+  for (const p of city.parked) { const pal = p.model && !p.live ? MODELS[p.model].colors : undefined; if (pal) p.color = pal[Math.floor(p.x + p.y) % pal.length]; }
   placeCams(rng.fork('cams'), city);
   for (let x = 0; x < MW; x++) for (const y of [0, MH - 1]) if (ground[at(x, y)] === GD.WALK) city.exits.push({ x, y });
   for (let y = 0; y < MH; y++) for (const x of [0, MW - 1]) if (ground[at(x, y)] === GD.WALK) city.exits.push({ x, y });
   populate(rng.fork('people'), city);
   return city;
+}
+
+/** A parked car's model: by where it stands, not drawn from the city's dice. No patrol cars or ambulances left about. */
+function parkedModel(x: number, y: number): ModelId {
+  const m = modelFor(x * 7919 + y * 104729 + 17);
+  return m === 'police' || m === 'ambulance' ? 'sedan' : m;
+}
+
+/**
+ * The used-car lot. A drive-out lane at one end; the front row noses to the street beside it; the back
+ * row side-on along the back, noses to the lane, so every car can be driven off; the seller's booth in
+ * the far back corner. Cheap and dear ones mixed, as many as there is room for.
+ */
+function layDealer(city: City, d: NonNullable<City['dealer']>) {
+  // The two dream cars take the front row's best places; the rest rotate day by day (game/garage.ts).
+  const ids: ModelId[] = (['hyper', 'sedan', 'roadster', 'compact', 'suv', 'wagon'] as ModelId[]).filter((id) => SALE_IDS.includes(id));
+  // u: tiles in from the street edge.
+  const yOf = (u: number) => (d.front === 'N' ? d.y + u : d.y + d.h - u);
+  const toStreet = d.front === 'N' ? -Math.PI / 2 : Math.PI / 2;
+  let k = 0;
+  const put = (x: number, y: number, a: number) => {
+    const car: Parked = { x: x * T, y: y * T, horiz: Math.abs(Math.cos(a)) > 0.5, color: '', model: ids[k % ids.length], a, live: true };
+    const pal = MODELS[car.model!].colors ?? SALE_COLORS;
+    car.color = pal[(k * 5 + city.seed) % pal.length];
+    city.parked.push(car);
+    d.cars.push(car);
+    k++;
+  };
+  // Front row: a car every 2.6 tiles (room to squeeze between); back row side-on, up to the booth.
+  for (let cx = d.x + 5.2; cx + 0.85 <= d.x + d.w - 0.1; cx += 2.6) put(cx, yOf(2.5), toStreet);
+  for (let cx = d.x + 6; cx + 1.85 <= d.x + d.w - 2.1; cx += 3.95) put(cx, yOf(d.h - 1.6), Math.PI);
+  d.booth = { x: d.x + d.w - 2, y: d.front === 'N' ? d.y + d.h - 2 : d.y, w: 2, h: 2 };
 }
 
 function layPark(rng: Rng, city: City, r: Rect) {
@@ -1252,7 +1303,8 @@ function dressStreets(rng: Rng, city: City) {
         const x = roadX(i) + dx;
         let ok = true;
         for (let k = 0; k < 4; k++) if (g[at(x, y + k)] !== GD.PARK) ok = false;
-        if (ok && rng.chance(0.55)) city.parked.push({ x: (x + 1) * T, y: (y + 2) * T, horiz: false, color: rng.pick(CAR_COLORS) });
+        // Right-hand traffic: the west strip is the southbound side, the east one northbound.
+        if (ok && rng.chance(0.55)) city.parked.push({ x: (x + 1) * T, y: (y + 2) * T, horiz: false, color: rng.pick(CAR_COLORS), model: parkedModel(x, y), a: dx === 0 ? Math.PI / 2 : -Math.PI / 2 });
       }
   for (let j = 0; j <= NY; j++)
     for (const dy of [0, ROAD - 2])
@@ -1260,7 +1312,7 @@ function dressStreets(rng: Rng, city: City) {
         const y = roadY(j) + dy;
         let ok = true;
         for (let k = 0; k < 4; k++) if (g[at(x + k, y)] !== GD.PARK) ok = false;
-        if (ok && rng.chance(0.55)) city.parked.push({ x: (x + 2) * T, y: (y + 1) * T, horiz: true, color: rng.pick(CAR_COLORS) });
+        if (ok && rng.chance(0.55)) city.parked.push({ x: (x + 2) * T, y: (y + 1) * T, horiz: true, color: rng.pick(CAR_COLORS), model: parkedModel(x, y), a: dy === 0 ? Math.PI : 0 });
       }
   for (let i = 0; i <= NX; i++) for (let j = 0; j <= NY; j++) city.decor.push({ x: (roadX(i) + ROAD / 2) * T, y: (roadY(j) + ROAD / 2) * T, kind: 'manhole' });
   for (let k = 0; k < 90; k++) {

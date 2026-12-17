@@ -54,7 +54,11 @@ const pick = <X>(xs: X[]) => xs[Math.floor(rnd() * xs.length)];
 
 /** A car as a box in tile units: centre and half-sizes. */
 export interface CarBox { x: number; y: number; hw: number; hh: number }
-const boxOf = (c: { x: number; y: number; horiz: boolean }): CarBox => ({ x: c.x / T, y: c.y / T, hw: (c.horiz ? 22 : 10) / T, hh: (c.horiz ? 10 : 22) / T });
+const boxOf = (c: { x: number; y: number; horiz: boolean; a?: number }): CarBox => {
+  const a = c.a ?? (c.horiz ? 0 : Math.PI / 2);
+  const cx = Math.abs(Math.cos(a)), sy = Math.abs(Math.sin(a));
+  return { x: c.x / T, y: c.y / T, hw: (cx * 22 + sy * 10) / T, hh: (sy * 22 + cx * 10) / T };
+};
 const inBox = (b: CarBox, x: number, y: number, pad = 0.15) => Math.abs(x - b.x) < b.hw + pad && Math.abs(y - b.y) < b.hh + pad;
 
 function ground(city: City, x: number, y: number, kind: Kind, road = kind === 'cat'): boolean {
@@ -180,6 +184,18 @@ export function feed(a: Animal) {
   setMode(a, 'eat', a.kind === 'cat' ? 3 : 2.5);
   a.trust = Math.min(1, a.trust + (a.kind === 'dog' ? 0.5 : 0.1));
   pop(a, 'ням', '#b8f0a0');
+}
+
+/**
+ * That parked car is about to drive off: a cat on its roof or under it jumps clear now; one on its way
+ * to it changes its mind. `gone`: it has already left — whoever is still about it just sits where it is.
+ */
+export function leaveCar(animals: Animal[], ci: number, gone = false) {
+  for (const a of animals) {
+    if (a.car !== ci) continue;
+    if (a.mode === 'toCar' || gone) { if (a.hop) a.hop.then = 'sit'; else setMode(a, 'sit', 2); a.car = -1; a.under = false; }
+    else if (a.mode === 'onCar' || a.mode === 'underCar') a.t = 0;
+  }
 }
 
 function setMode(a: Animal, m: Mode, t: number, after?: Mode) {

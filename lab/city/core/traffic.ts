@@ -13,6 +13,13 @@ import type { Signal } from '../props';
 import type { Body, World } from '../engine/world';
 import { BRAKES_FOR, CAR, CAR_L, Layer } from './bodies';
 import { findLane, type H, type TCar, type TLane } from './roads';
+import { MODELS, flashes, modelFor, type ModelId } from './models';
+
+const TAXI = '#c8a030';
+/** How long a call lasts, and how far apart calls come (game s). */
+const CALL = 70;
+/** Lanes whose first car is sure to be one of these, so the street always has a few. */
+const SURE: Record<number, ModelId> = { 1: 'police', 4: 'truck', 6: 'ambulance', 9: 'police', 12: 'truck', 14: 'police' };
 
 export interface Lane extends TLane { stops: number[] }
 export type Car = TCar;
@@ -39,14 +46,18 @@ export class Traffic {
       this.lanes.push(lane);
       const count = 2 + (k % 2);
       for (let c = 0; c < count; c++) {
-        const vmax = 70 + ((k * 37 + c * 53) % 40);
-        this.put(lane, { p: ((c + 0.3 * (k % 3)) / count) * len, v: vmax, vmax, color: COLORS[(k * 3 + c * 7) % COLORS.length] });
+        const color = COLORS[(k * 3 + c * 7) % COLORS.length];
+        // A cab is a cab; the rest are whatever the street drives, a delivery truck and a patrol among them.
+        const model = color === TAXI ? 'sedan' : c === 0 && SURE[k] ? SURE[k] : modelFor(k * 31 + c * 7 + 3);
+        const m = MODELS[model];
+        const vmax = Math.min(m.vmax, 70 + ((k * 37 + c * 53) % 40));
+        this.put(lane, { p: ((c + 0.3 * (k % 3)) / count) * len, v: vmax, vmax, color: m.service?.color || (m.colors ? m.colors[(k + c) % m.colors.length] : color), model });
       }
       k++;
     };
     for (let i = 0; i <= NX; i++) { mk(false, 1, (roadX(i) + 3) * T); mk(false, -1, (roadX(i) + 5) * T); }
     for (let j = 0; j <= NY; j++) { mk(true, 1, (roadY(j) + 5) * T); mk(true, -1, (roadY(j) + 3) * T); }
-    for (const p of city.parked) world.add(Layer.PARKED, CAR, p.x, p.y, p.horiz ? 0 : Math.PI / 2, p);
+    for (const p of city.parked) world.add(Layer.PARKED, CAR, p.x, p.y, p.a ?? (p.horiz ? 0 : Math.PI / 2), p);
   }
 
   xy(lane: TLane, car: Car) { return lane.horiz ? { x: car.p, y: lane.pos } : { x: lane.pos, y: car.p }; }
@@ -68,8 +79,12 @@ export class Traffic {
   /** Into the lane of heading h on road `road`. */
   join(h: H, road: number, car: Car) { const L = findLane(this.lanes, h, road); if (L) this.put(L as Lane, car); }
 
+  /** Game seconds the traffic has run (calls come and go on it). */
+  private clock = 0;
+
   /** One step of `dt` game seconds. */
   step(dt: number, light: (horiz: boolean) => Signal) {
+    this.clock += dt;
     for (const lane of this.lanes) {
       const sig = light(lane.horiz);
       const a = this.angle(lane);
@@ -77,9 +92,15 @@ export class Traffic {
       ordered.forEach((car, i) => {
         const ahead = ordered[(i + 1) % ordered.length];
         const body = this.bodies.get(car)!;
-        let want = car.vmax;
+        if (car.model && flashes(car.model)) {
+          // Now and then a call: lights on for a minute or so, then back to the round.
+          const tick = Math.floor((this.clock + (car.vmax * 13) % CALL) / CALL);
+          const h = Math.imul(tick + car.vmax * 7, 2654435761) >>> 0;
+          car.siren = h % 100 < (car.model === 'police' ? 30 : 45);
+        }
+        let want = car.siren ? car.vmax + 35 : car.vmax;
         const front = car.p + (lane.dir * CAR_L) / 2;
-        if (sig !== 'g') {
+        if (sig !== 'g' && !car.siren) {
           for (const s of lane.stops) {
             const d = (s - front) * lane.dir;
             // On yellow only a car that can still stop comfortably does; one at the line goes through.

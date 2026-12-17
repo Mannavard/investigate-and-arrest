@@ -10,6 +10,7 @@ import { GD, MW, NX, NY, ROAD, T, roadX, roadY, type Building, type City } from 
 import { ease, type Pt } from '../engine/geom';
 import { overlap, type Pose } from '../engine/shapes';
 import { CAR, CAR_L, CAR_W, KEEP, WALKER, WHEELBASE } from './bodies';
+import type { ModelId } from './models';
 
 export { CAR_L, CAR_W };
 /** How long the slide between a lane and the kerb is. */
@@ -67,7 +68,12 @@ export const nodeBehind = (h: H, road: number, long: number) => nodeAhead(OPP[h]
 
 // ---- the traffic's lanes --------------------------------------------------------------------------------
 
-export interface TCar { p: number; v: number; vmax: number; color: string }
+export interface TCar {
+  p: number; v: number; vmax: number; color: string;
+  model?: ModelId;
+  /** A patrol car or an ambulance on a call: lights going, a little faster. */
+  siren?: boolean;
+}
 export interface TLane { horiz: boolean; dir: 1 | -1; pos: number; len: number; cars: TCar[] }
 
 export function laneH(l: TLane): H { return l.horiz ? (l.dir > 0 ? 'E' : 'W') : l.dir > 0 ? 'S' : 'N'; }
@@ -97,7 +103,7 @@ function slideClear(city: City, h: H, from: number, latA: number, latB: number):
   const near = city.parked.filter((p) => Math.abs(p.x - fx) < SHIFT + 2 * CAR_L && Math.abs(p.y - fy) < SHIFT + 2 * CAR_L);
   if (!near.length) return true;
   for (const q of slidePoses(h, from, latA, latB))
-    for (const p of near) if (overlap(CAR, q, CAR, { x: p.x, y: p.y, a: p.horiz ? 0 : Math.PI / 2 }, KEEP)) return false;
+    for (const p of near) if (overlap(CAR, q, CAR, { x: p.x, y: p.y, a: p.a ?? (p.horiz ? 0 : Math.PI / 2) }, KEEP)) return false;
   return true;
 }
 

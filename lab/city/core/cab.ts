@@ -147,7 +147,7 @@ export class Cab {
   private rejoin() {
     const r = this.car.onLane ?? (this.stop ? { h: this.stop.h, road: this.stop.road } : null);
     this.car.show(false);
-    if (r) this.h.traffic.join(r.h, r.road, { p: longOf(r.h, this.x, this.y), v: this.v, vmax: this.carVmax, color: TAXI });
+    if (r) this.h.traffic.join(r.h, r.road, { p: longOf(r.h, this.x, this.y), v: this.v, vmax: this.carVmax, color: TAXI, model: 'sedan' });
     this.state = 'off';
     this.car.path = null;
     this.stop = null;
