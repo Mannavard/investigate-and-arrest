@@ -9,10 +9,10 @@ import type { Signal } from '../props';
 import { toLocal, toWorld, type Pt } from '../engine/geom';
 import type { Body, World } from '../engine/world';
 import { BRAKES_FOR, CAR, CAR_L, CAR_W, KEEP, Layer } from './bodies';
-import { SHIFT, angleOf, block, findLane, kerbFree, laneAt, latOf, longOf, sgn, stripAt, type H, type Spot, type TLane } from './roads';
+import { SHIFT, Stops, angleOf, block, findLane, kerbFree, laneAt, laneOfLat, lanesAt, latOf, longOf, sgn, stripAt, type H, type Spot, type TLane } from './roads';
 import { slide, straight, type Path } from './route';
 
-export interface Roads { lanes: TLane[]; light(horiz: boolean): Signal }
+export interface Roads { lanes: TLane[]; light(horiz: boolean): Signal; stops: Stops }
 
 /** How far ahead along its path it looks for what's in the way (px). */
 const LOOK = 110;
@@ -33,16 +33,22 @@ export class Driver {
   body: Body | null = null;
   /** Starting from this kerb spot: waits for a gap in the lane before it noses out. */
   private from: Spot | null = null;
+  /** The stop-sign crossing it has its turn at: its key, and where along the path it has left it. */
+  private turn: { key: number; end: number } | null = null;
+  private stops: Stops | null = null;
+  /** Its turn at a stop sign given back (a new drive, or off the road). */
+  private letGo() { if (this.turn) { this.stops?.leave(this.turn.key, this); this.turn = null; } }
 
   constructor(private world: World) {}
 
   /** In the world as a body (a car the others see), or out of it. */
   show(on: boolean) {
     if (on && !this.body) this.body = this.world.add(Layer.CAR, CAR, this.x, this.y, this.a, this);
-    if (!on && this.body) { this.world.remove(this.body); this.body = null; }
+    if (!on && this.body) { this.world.remove(this.body); this.body = null; this.letGo(); }
   }
 
   follow(P: Path, o: { v?: number; from?: Spot | null; halts?: boolean } = {}) {
+    this.letGo();
     this.path = P;
     this.s = 0;
     this.k = 0;
@@ -83,10 +89,19 @@ export class Driver {
     if (this.halts) want = Math.min(want, Math.max(0, left) * 1.5 + (left > 0.5 ? 4 : 0));
     // Turns and the kerb ahead.
     for (let i = this.k; i < P.s.length && P.s[i] - this.s < 90; i += 2) want = Math.min(want, P.vlim[i] + (P.s[i] - this.s) * 1.3);
-    // Red lights; on yellow, a car that can still stop comfortably does.
+    // Red lights; on yellow, a car that can still stop comfortably does. A stop sign: stop at the line,
+    // in when the crossing is its turn.
+    this.stops = roads.stops;
+    if (this.turn && this.s > this.turn.end) this.letGo();
     for (const g of P.gates) {
       const d = g.s - this.s;
       if (d < -2 || d > 90) continue;
+      if (!g.lit) {
+        if (this.turn?.key === g.key) continue;
+        if (d < 7 && this.v < 6 && roads.stops.ask(g.key, g.horiz, this)) { this.letGo(); this.turn = { key: g.key, end: g.end }; continue; }
+        want = Math.min(want, Math.max(0, (d - 2) * 1.6));
+        continue;
+      }
       const sig = roads.light(g.horiz);
       if (sig === 'r' || (sig === 'y' && d > (this.v * this.v) / 280 + 4)) want = Math.min(want, Math.max(0, (d - 2) * 1.6));
     }
@@ -148,10 +163,9 @@ export class Driver {
     return (b.x - this.x) * Math.cos(this.a) + (b.y - this.y) * Math.sin(this.a) < 0;
   }
 
-  /** Something on the oncoming lane at the point a left turn crosses it, or coming up to it too fast to leave a gap. */
+  /** Something on the oncoming lanes (an avenue has two) at the point a left turn crosses them, or coming up too fast to leave a gap. */
   private oncoming(roads: Roads, y: Path['yields'][number]): boolean {
-    const L = findLane(roads.lanes, y.h, y.road);
-    return !!L?.cars.some((c) => { const t = (y.at - c.p) * sgn(y.h); return t > -(CAR_L / 2 + 26) && t < CAR_L / 2 + 26 + c.v * 2.4; });
+    return lanesAt(roads.lanes, y.h, y.road).some((L) => L.cars.some((c) => { const t = (y.at - c.p) * sgn(y.h); return t > -(CAR_L / 2 + 26) && t < CAR_L / 2 + 26 + c.v * 2.4; }));
   }
 
   /** Out from the kerb only into a gap: nothing alongside, and what's coming up behind far enough back for its speed. */
@@ -211,11 +225,13 @@ export class Driver {
   }
   private cutTo(i: number, r: { h: H; road: number }, lat: number, c: number): Spot {
     const P = this.path!;
+    // From the lane it is in at that point (an avenue's inner one, maybe).
+    const lane = latOf(r.h, P.x[i], P.y[i]);
+    const k = laneOfLat(r.h, r.road, lane);
     P.cut(i);
-    const lane = laneAt(r.h, r.road);
     const long0 = longOf(r.h, P.x[i], P.y[i]);
     if (Math.abs(lat - lane) > 0.5) slide(P, r.h, long0, lane, lat, 1);
-    else straight(P, r.h, r.road, long0, c);
+    else straight(P, r.h, r.road, long0, c, k);
     return { h: r.h, road: r.road, long: c, lat };
   }
 }

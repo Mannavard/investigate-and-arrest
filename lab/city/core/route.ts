@@ -3,15 +3,19 @@
  * slides to and from the kerb — with what each stretch asks of the driver: a speed limit, the
  * indicator, and the stop lines where the lights rule.
  */
-import { NX, NY, T } from '../gen';
+import { NX, NY, T, litAt } from '../gen';
 import { ease } from '../engine/geom';
 import { WHEELBASE } from './bodies';
 import {
-  BANDS_H, BANDS_V, CAR_L, HS, LEFT, OPP, RIGHT, SHIFT, UV, bands, isH, laneAt, longOf, nodeAhead, nodeBehind, pt, sgn,
+  BANDS_H, BANDS_V, CAR_L, HS, LEFT, OPP, RIGHT, SHIFT, UV, bands, crossKey, isAve, isH, laneAt, laneOfLat, lanesOf, longOf, nodeAhead, nodeBehind, pt, sgn,
   type H, type Spot,
 } from './roads';
 
 const STEP = 2;
+/** A street of houses is driven slower than an avenue (px / game s); an avenue asks only the car's own top speed. */
+const STREET_LIMIT = 85;
+/** A block on an avenue costs this much of one on a street: the way round by it is the quicker. */
+const AVE_COST = 0.65;
 
 /** A drive, every ~2 px. */
 export class Path {
@@ -26,8 +30,11 @@ export class Path {
   /** -1 left indicator, 1 right, 0 none. */
   blink: number[] = [];
   turn: boolean[] = [];
-  /** Stop lines: the car's centre must not pass `s` unless its axis (`horiz`) has green. */
-  gates: { s: number; horiz: boolean }[] = [];
+  /**
+   * Stop lines: the car's centre must not pass `s` unless its axis (`horiz`) has green — or, at a stop
+   * sign (`lit` false), till it has stopped and the crossing `key` is its turn; `end`: past it, it has left.
+   */
+  gates: { s: number; horiz: boolean; lit: boolean; key: number; end: number }[] = [];
   /**
    * Left turns: at `s` it waits until the oncoming lane (heading h on `road`) is clear around `at` (long
    * px), the point where the turn crosses it. Past `s` it is committed.
@@ -77,29 +84,57 @@ export class Path {
   }
 }
 
-/** Along the lane from `from` to `to` (long px); the stop lines of the crossings it enters. */
-export function straight(P: Path, h: H, road: number, from: number, to: number) {
+/** Along lane k from `from` to `to` (long px); the stop lines of the crossings it enters. */
+export function straight(P: Path, h: H, road: number, from: number, to: number, k = 0) {
   const d = sgn(h);
   const len = (to - from) * d;
   if (len <= 0) return;
-  const lat = laneAt(h, road);
+  const lat = laneAt(h, road, k);
+  const lim = isAve(h, road) ? Infinity : STREET_LIMIT;
   const s0 = P.end;
-  for (const [a, b] of bands(h)) {
+  bands(h).forEach(([a, b], n) => {
     const k = ((d > 0 ? a : b) - from) * d;
+    const [ci, cj] = isH(h) ? [n, road] : [road, n];
     // The stop line is three tiles (the crosswalk) short of the crossing; the gate is for the car's centre.
-    if (k > 0 && k <= len) P.gates.push({ s: s0 + k - 3 * T - 3 - CAR_L / 2, horiz: isH(h) });
-  }
+    if (k > 0 && k <= len) P.gates.push({ s: s0 + k - 3 * T - 3 - CAR_L / 2, horiz: isH(h), lit: litAt(ci, cj), key: crossKey(ci, cj), end: s0 + k + (b - a) + 3 * T + CAR_L });
+  });
   const n = Math.max(1, Math.ceil(len / STEP));
-  for (let i = 0; i <= n; i++) { const [x, y] = pt(h, from + (d * len * i) / n, lat); P.push(x, y, { h, road }, Infinity, 0); }
+  for (let i = 0; i <= n; i++) { const [x, y] = pt(h, from + (d * len * i) / n, lat); P.push(x, y, { h, road }, lim, 0); }
 }
-/** Across the road (to or from the kerb) over SHIFT px, eased so it starts and ends square to the road. */
-export function slide(P: Path, h: H, from: number, latA: number, latB: number, blink: number) {
+/** Across the road (to or from the kerb, or a lane over) over SHIFT px, eased so it starts and ends square to the road. */
+export function slide(P: Path, h: H, from: number, latA: number, latB: number, blink: number, vlim = 34) {
   const n = SHIFT / STEP;
   for (let i = 0; i <= n; i++) {
     const t = i / n;
     const [x, y] = pt(h, from + sgn(h) * SHIFT * t, latA + (latB - latA) * ease(t));
-    P.push(x, y, null, 34, blink);
+    P.push(x, y, null, vlim, blink);
   }
+}
+/** The indicator for moving across from latA to latB on heading h: right is toward the kerb. */
+const sideOf = (h: H, latA: number, latB: number) => (Math.sign(latB - latA) === (h === 'E' || h === 'N' ? 1 : -1) ? 1 : -1);
+/** A lane change takes this much road, at this speed. */
+const CHANGE = SHIFT * 1.5;
+
+/**
+ * Along road (h, road) from `from` to `to`, starting in lane k0 and ending in lane k1: a lane change
+ * where there is room for it — late enough that the lane it leaves is the one it entered by, early
+ * enough to be done before `to`. Without the room it keeps its lane.
+ */
+function run(P: Path, h: H, road: number, from: number, to: number, k0: number, k1: number): number {
+  const d = sgn(h);
+  const len = (to - from) * d;
+  if (k0 === k1 || len < CHANGE + 40) { straight(P, h, road, from, to, k0); return k0; }
+  const at = to - d * (CHANGE + 30);
+  straight(P, h, road, from, at, k0);
+  const a = laneAt(h, road, k0), b = laneAt(h, road, k1);
+  const n = Math.ceil(CHANGE / STEP);
+  for (let i = 0; i <= n; i++) {
+    const t = i / n;
+    const [x, y] = pt(h, at + d * CHANGE * t, a + (b - a) * ease(t));
+    P.push(x, y, null, Infinity, sideOf(h, a, b));
+  }
+  straight(P, h, road, at + d * CHANGE, to, k1);
+  return k1;
 }
 /** A turn at a crossing: a curve round the corner (cx, cy) where the two lane lines meet. */
 function curve(P: Path, cx: number, cy: number, hin: H, hout: H, r: number) {
@@ -155,7 +190,7 @@ function plan(h0: H, r0: number, l0: number, hd: H, rd: number, ld: number, lead
       const nj = j + (hout === 'S' ? 1 : hout === 'N' ? -1 : 0);
       if (ni < 0 || nj < 0 || ni > NX || nj > NY) continue;
       const v = key(ni, nj, hout);
-      const c = cost + (isH(hout) ? BANDS_H[1][0] - BANDS_H[0][0] : BANDS_V[1][0] - BANDS_V[0][0]);
+      const c = cost + (isH(hout) ? BANDS_H[1][0] - BANDS_H[0][0] : BANDS_V[1][0] - BANDS_V[0][0]) * (isAve(hout, isH(hout) ? j : i) ? AVE_COST : 1);
       if (c < dist[v]) { dist[v] = c; prev[v] = u; via[v] = hout; }
     }
   }
@@ -175,34 +210,44 @@ export function route(a: Spot, out: boolean, b: Spot): Path | null {
   const steps = plan(a.h, a.road, l0, b.h, b.road, b.long, SHIFT + (out ? 10 : 60));
   if (!steps) return null;
   const P = new Path();
+  // Out from the kerb into the kerb lane; from a lane, the lane it is in.
   if (out) slide(P, a.h, a.long, a.lat, laneAt(a.h, a.road), -1);
   let h = a.h;
   let road = a.road;
   let long = l0;
+  let k = out ? 0 : laneOfLat(a.h, a.road, a.lat);
   for (const st of steps) {
     if (st.hout === st.hin) continue;
+    const left = st.hout === LEFT[st.hin];
+    const roadOut = isH(st.hout) ? st.j : st.i;
+    // Right from the kerb lane into the kerb lane; left from the inner lane into the inner lane.
+    const kIn = left ? lanesOf(st.hin, road) - 1 : 0;
+    const kOut = left ? lanesOf(st.hout, roadOut) - 1 : 0;
     const vert = isH(st.hin) ? st.hout : st.hin;
     const hor = isH(st.hin) ? st.hin : st.hout;
-    const cx = laneAt(vert, st.i);
-    const cy = laneAt(hor, st.j);
+    const cx = laneAt(vert, st.i, isH(st.hin) ? kOut : kIn);
+    const cy = laneAt(hor, st.j, isH(st.hin) ? kIn : kOut);
     const entry = isH(st.hin) ? BANDS_H[st.i][sgn(st.hin) > 0 ? 0 : 1] : BANDS_V[st.j][sgn(st.hin) > 0 ? 0 : 1];
     const exit = isH(st.hout) ? BANDS_H[st.i][sgn(st.hout) > 0 ? 1 : 0] : BANDS_V[st.j][sgn(st.hout) > 0 ? 1 : 0];
     const cin = longOf(st.hin, cx, cy);
     const cout = longOf(st.hout, cx, cy);
     // As wide as the crossing allows: in from its near edge, out by its far edge.
     const r = Math.min(Math.abs(cin - entry), Math.abs(exit - cout)) - 2;
-    straight(P, h, road, long, cin - sgn(st.hin) * r);
-    // A left turn crosses the oncoming lane: it waits for a gap at the start of the turn.
-    if (st.hout === LEFT[st.hin]) P.yields.push({ s: P.end, h: OPP[st.hin], road, at: cin });
+    k = run(P, h, road, long, cin - sgn(st.hin) * r, k, kIn);
+    // A left turn crosses the oncoming lanes: it waits for a gap at the start of the turn.
+    if (left) P.yields.push({ s: P.end, h: OPP[st.hin], road, at: cin });
     curve(P, cx, cy, st.hin, st.hout, r);
     h = st.hout;
-    road = isH(h) ? st.j : st.i;
+    road = roadOut;
     long = cout + sgn(h) * r;
+    k = kOut;
   }
-  const lane = laneAt(h, road);
-  straight(P, h, road, long, b.long - sgn(h) * SHIFT);
+  // To the kerb from the kerb lane.
+  const want = laneOfLat(h, road, b.lat);
+  k = run(P, h, road, long, b.long - sgn(h) * SHIFT, k, want);
+  const lane = laneAt(h, road, k);
   if (Math.abs(b.lat - lane) > 0.5) slide(P, h, b.long - sgn(h) * SHIFT, lane, b.lat, 1);
-  else straight(P, h, road, b.long - sgn(h) * SHIFT, b.long);
+  else straight(P, h, road, b.long - sgn(h) * SHIFT, b.long, k);
   return P;
 }
 

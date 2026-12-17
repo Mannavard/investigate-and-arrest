@@ -11,12 +11,12 @@
  */
 import { Rng } from '../../src/core/rng';
 import {
-  FT, MW, NX, NY, ROAD, SPEED, blocksSight, homeAddress, isHome, roadX, roadY,
+  FT, MW, SPEED, blocksSight, homeAddress, isHome, streetLabel, streetNear,
   type Building, type Cam, type City, type Person, type Place, type Seg, type Stay, type Unit,
 } from './gen';
 import { findPath, locate, realize, stayAt } from './move';
 
-export type Motive = 'debt' | 'work' | 'ex' | 'heir' | 'partner';
+export type Motive = 'debt' | 'work' | 'ex' | 'heir' | 'partner' | 'grudge' | 'jealous' | 'gang';
 export type Cat = 'motive' | 'opp' | 'phys';
 export interface Tag { cat: Cat; about: number }
 export interface Note { id: number; t: number; src: string; text: string; tags: Tag[]; kind: 'scene' | 'paper' | 'talk' | 'lab' | 'cam'; key: string }
@@ -69,7 +69,6 @@ export const hhmm = (t: number) => { const m = Math.floor(t / 60); return `${Str
 export const about = (t: number) => hhmm(Math.round(t / 900) * 900);
 const r5 = (t: number) => hhmm(Math.round(t / 300) * 300);
 const first = (p: Person) => p.name.split(' ')[0];
-const last = (p: Person) => p.name.split(' ').slice(1).join(' ');
 
 /** «бордовое пальто» → «в бордовом пальто». */
 export const inCoat = (p: Person) => 'в ' + p.coatName.replace(/ое(?= |$)/g, 'ом').replace(/ее(?= |$)/g, 'ем');
@@ -80,13 +79,7 @@ const lightCoat = (p: Person) => { const n = parseInt(p.coat.slice(1), 16); retu
 const tallWord = (h: number, f: boolean) => (h >= 183 ? (f ? 'высокая' : 'высокий') : h <= 168 ? (f ? 'невысокая' : 'невысокий') : 'среднего роста');
 const way = (dx: number, dy: number) => (Math.abs(dy) >= Math.abs(dx) ? (dy < 0 ? 'на север' : 'на юг') : dx < 0 ? 'на запад' : 'на восток');
 
-export function streetAt(city: City, x: number, y: number): string {
-  let best = '';
-  let bd = Infinity;
-  for (let j = 0; j <= NY; j++) { const d = Math.abs(y - (roadY(j) + ROAD / 2)); if (d < bd) { bd = d; best = city.streetsH[j]; } }
-  for (let i = 0; i <= NX; i++) { const d = Math.abs(x - (roadX(i) + ROAD / 2)); if (d < bd) { bd = d; best = city.streetsV[i]; } }
-  return best;
-}
+export const streetAt = (city: City, x: number, y: number) => streetNear(city, x, y);
 
 // ---- the flat ------------------------------------------------------------------------------------------
 
@@ -159,6 +152,65 @@ interface MotiveText {
 const FLAT_WORDS = { gen: 'квартиры', pre: 'квартире', nom: 'Квартира', loud: 'на весь подъезд' };
 const HOUSE_WORDS = { gen: 'дома', pre: 'доме', nom: 'Дом', loud: 'на всю улицу' };
 let HOME = FLAT_WORDS;
+/** The gang someone is in, by name, for the motive texts: set from the city by makeCase. */
+let GANGS_OF = new Map<number, string>();
+const gangOf = (p: Person) => GANGS_OF.get(p.id) ?? 'банды';
+
+const DEBTOR = /^(дала? в долг|одолжила? денег)$/;
+const EX = /^бывш(ий муж|ая жена)$/;
+const NEPHEW_OF = /^(дядя|тётя)$/;
+/**
+ * Why K might want V dead, from what K is to V now (and their gangs): a debt he can't pay, a divorce, an
+ * inheritance, a share in a business, an old quarrel, a wronged marriage, a gang feud. null: no reason.
+ */
+export function motiveOf(city: City, K: Person, V: Person): Motive | null {
+  const kind = K.links.find((l) => l.to === V.id)?.kind ?? '';
+  if (DEBTOR.test(kind)) return 'debt';
+  if (EX.test(kind)) return 'ex';
+  if (NEPHEW_OF.test(kind)) return 'heir';
+  if (/компаньон|совладел/.test(kind)) return 'partner';
+  const rivals = K.gang !== undefined && V.gang !== undefined && K.gang !== V.gang;
+  if (kind === 'в ссоре') {
+    const spouse = K.links.find((l) => l.kind === 'муж' || l.kind === 'жена');
+    if (spouse && city.people[spouse.to]?.links.some((l) => l.to === V.id && /любовни/.test(l.kind))) return 'jealous';
+    if (rivals) return 'gang';
+    if (K.job && V.job && K.job.where === V.job.where) return 'work';
+    return 'grudge';
+  }
+  if (rivals) return 'gang';
+  return null;
+}
+
+/** How likely K is to act on it: the weight of the reason times the man (his nerve, and what drives this one). */
+function urge(city: City, K: Person, V: Person, m: Motive): number {
+  const t = K.traits;
+  const by: Record<Motive, number> = {
+    debt: 0.9 * (0.4 + t.greed), ex: 0.8 * (0.4 + t.temper), heir: 0.7 * (0.3 + t.greed), partner: 0.8 * (0.3 + t.greed),
+    grudge: 0.6 * (0.3 + t.temper), work: 0.6 * (0.3 + t.temper), jealous: 1.2 * (0.4 + t.temper),
+    gang: 0.55 * (city.feud[[K.gang, V.gang].sort().join('-')] ?? 0.3),
+  };
+  return by[m] * (0.2 + t.nerve) * (t.vice === 'drugs' || t.vice === 'drink' ? 1.2 : 1);
+}
+
+/** Everyone in the district who has a reason, strongest first (with a little chance in it). */
+export function tensions(city: City, rng: Rng): { V: Person; K: Person; m: Motive; w: number }[] {
+  const P = city.people;
+  const out: { V: Person; K: Person; m: Motive; w: number }[] = [];
+  const R = P.slice(0, city.base).filter((p) => p.resident && !p.gone && p.home !== null && p.age >= 18);
+  for (const K of R) {
+    const seen = new Set<number>();
+    const consider = (V: Person) => {
+      if (seen.has(V.id) || V === K || !V.resident || V.gone || V.home === null) return;
+      seen.add(V.id);
+      const m = motiveOf(city, K, V);
+      if (m) out.push({ V, K, m, w: urge(city, K, V, m) * (0.6 + rng.next() * 0.8) });
+    };
+    for (const l of K.links) if (P[l.to]) consider(P[l.to]);
+    if (K.gang !== undefined && K.rank !== 'боец' || (K.gang !== undefined && K.traits.nerve > 0.4))
+      for (const g of city.gangs) if (g.id !== K.gang) for (const id of g.members) consider(P[id]);
+  }
+  return out.sort((a, b) => b.w - a.w);
+}
 const WORKSHOP = ['«Ковач и партнёры»', '«Северный бокс»', '«Мастерская на Портовой»'];
 const MOTIVES: Record<Motive, MotiveText> = {
   debt: {
@@ -189,6 +241,27 @@ const MOTIVES: Record<Motive, MotiveText> = {
     gossip: (s, v) => `${s.name} — ${he(s, 'племянник', 'племянница')}, единственная родня. Всё достанется ${he(s, 'ему', 'ей')}. Говорят, по уши в долгах, ${he(s, 'приходил', 'приходила')} к ${he(v, 'нему', 'ней')} просить денег.`,
     says: (_s, v) => `${he(v, 'Мой дядя', 'Моя тётя')}.`,
   },
+  grudge: {
+    is: () => 'в ссоре', of: () => 'в ссоре',
+    paper: (s, v) => ({ title: 'Заявление участковому', text: `${v.name}: ${s.name} угрожает, на прошлой неделе ${he(s, 'кричал', 'кричала')} ${HOME.loud}, ${he(s, 'обещал', 'обещала')} «устроить». Прошу принять меры. Ответа нет.` }),
+    phone: (s) => `Вчера, ${s.name}: «Ты ещё пожалеешь. Я не шучу».`,
+    gossip: (s, v) => `${s.name} с ${he(v, 'ним', 'ней')} в ссоре, и давно. На днях опять сцепились — чуть до драки не дошло.`,
+    says: () => 'Знаем друг друга. Не ладили, да. Это не преступление.',
+  },
+  jealous: {
+    is: () => 'в ссоре', of: () => 'в ссоре',
+    paper: () => ({ title: 'Записка', text: 'Без подписи, от руки: «Я всё знаю. Держись от моей семьи подальше. Это последний раз, когда я прошу».' }),
+    phone: (s, v) => `Вчера, ${s.name}: «Я знаю, где ты ${he(v, 'был', 'была')}. И с кем».`,
+    gossip: (s, v) => `У ${he(v, 'него', 'неё')} был роман — с ${he(s, 'женой', 'мужем')} ${s.name}. ${first(s)} узнал${he(s, '', 'а')}. Скандал был на весь дом.`,
+    says: () => 'Знаю, кто это. Говорить о ней — о нём — не хочу.',
+  },
+  gang: {
+    is: (s) => `из ${gangOf(s)}`, of: (_s, v) => `из ${gangOf(v)}`,
+    paper: () => ({ title: 'Записка', text: 'Печатными буквами, на обрывке: «Последнее предупреждение. Это наш район».' }),
+    phone: () => 'Вчера, номер скрыт: «Скажи своим: ещё раз сунетесь — и всё».',
+    gossip: (s, v) => `${s.name} — из ${gangOf(s)}. С ${he(v, 'его', 'её')} компанией у них вражда: драки, больница. Говорят, ${first(s)} ${he(s, 'обещал', 'обещала')} «разобраться».`,
+    says: (s) => `Слышал${he(s, '', 'а')}, кто это. Мы не дружили — и всё.`,
+  },
   partner: {
     is: (s) => he(s, 'компаньон', 'компаньонка'), of: (_s, v) => he(v, 'компаньон', 'компаньонка'),
     paper: (s, v) => ({ title: 'Договор товарищества', text: `Совладельцы автомастерской ${WORKSHOP[(s.id + v.id) % WORKSHOP.length]}: ${v.name} и ${s.name}, доли поровну. Если один умрёт, его доля переходит другому. Рядом — письмо банка: кредит мастерской просрочен.` }),
@@ -207,7 +280,8 @@ const WEAPONS: { name: string; cause: string; kind: 'knife' | 'blunt' }[] = [
 // ---- making the case -----------------------------------------------------------------------------------
 
 /** `kind` overrides which sort of case it is (the lab's ?kind=); else every fourth, from the second, is a stranger's. */
-export function makeCase(city: City, n: number, kind: 'stranger' | 'known' | null = null): Case | null {
+/** `recent`: the motives of the last cases, put back in the queue so the next one is a different story. */
+export function makeCase(city: City, n: number, kind: 'stranger' | 'known' | null = null, recent: Motive[] = []): Case | null {
   const stranger = kind ? kind === 'stranger' : n % 4 === 2;
   const rng = new Rng(city.seed * 7919 + n * 104729);
   const P = city.people;
@@ -221,6 +295,33 @@ export function makeCase(city: City, n: number, kind: 'stranger' | 'known' | nul
   const inHouse = (p: Person) => city.units[p.home!].kind === 'house';
   const victims = n % 3 === 0 ? [...turn.filter(inHouse), ...turn.filter((p) => !inHouse(p))] : turn.filter((p) => !inHouse(p));
   const visitsUnit = (uid: number, except: Person[]) => P.some((q) => !except.includes(q) && q.stays.some((s) => s.place.k === 'in' && s.place.unit === uid));
+  GANGS_OF = new Map(city.gangs.flatMap((g) => g.members.map((id) => [id, g.name] as [number, string])));
+
+  // The city's own: whoever has the strongest reason tonight, and the chance to — the victim alone at home.
+  if (!stranger) {
+    const alone = new Set(adults.filter((p) => p.age >= 20 && city.units[p.home!].residents.length === 1).map((p) => p.id));
+    const adultIds = new Set(adults.map((p) => p.id));
+    const ranked = tensions(city, rng).filter((x) => alone.has(x.V.id) && adultIds.has(x.K.id))
+      .map((x) => ({ ...x, w: x.w * (recent.includes(x.m) ? 0.35 : 1) })).sort((a, b) => b.w - a.w);
+    for (const { V, K, m } of ranked.slice(0, 40)) {
+      const u = city.units[V.home!];
+      const b = city.buildings[u.b];
+      if (city.units[K.home!].b === u.b || visitsUnit(u.id, [V, K])) continue;
+      const door = u.kind === 'house' ? houseDoor(b) : unitDoor(b, u.floor, u.id);
+      if (!door) continue;
+      const tiles = freeTiles(b, u.floor, u.id, u.kind === 'house');
+      if (tiles.length < 6) continue;
+      const kb = city.buildings[city.units[K.home!].b];
+      const W = findPath(city, kb.door, b.door).length / SPEED + 90;
+      for (const dep of rng.shuffle(Array.from({ length: 14 }, (_, i) => 21 * 3600 + 10 * 60 + i * 600))) {
+        const dur = rng.int(12, 22) * 60;
+        if (!during(dep - 300, dep + 2 * W + dur + 600, (t) => homeAt(city, K, t, t <= dep))) continue;
+        if (!during(dep + W - 300, dep + W + dur + 300, (t) => homeAt(city, V, t))) continue;
+        const made = build(city, rng, V, K, u, b, door, tiles, dep, dur, W, n, false, m);
+        if (made) return made;
+      }
+    }
+  }
 
   for (const V of victims.slice(0, 80)) {
     const u = city.units[V.home!];
@@ -251,7 +352,7 @@ export function makeCase(city: City, n: number, kind: 'stranger' | 'known' | nul
 }
 
 function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building, door: NonNullable<ReturnType<typeof unitDoor>>,
-  tiles: { x: number; y: number; type: string }[], dep: number, dur: number, W: number, n: number, stranger = false): Case | null {
+  tiles: { x: number; y: number; type: string }[], dep: number, dur: number, W: number, n: number, stranger = false, forced: Motive | null = null): Case | null {
   const P = city.people;
   const saved = { k: K.stays, v: V.stays };
   const undo = () => { K.stays = saved.k; K.segs = null; V.stays = saved.v; V.segs = null; return null; };
@@ -351,7 +452,7 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
         const subj = close ? (f ? 'женщина' : 'мужчина') : 'человек';
         // Under the lamps a colour reads only close by; further off, just dark or light.
         const coat = close ? inCoat(K) : lightCoat(K) ? 'в светлом пальто' : 'в тёмном пальто';
-        const text = `Около ${r5(t)}, ул. ${streetAt(city, x, y)}: мимо ${f ? 'прошла' : 'прошёл'} ${subj} — ${tallWord(K.height, f)}, ${coat}, ${headWear(K)}. ${f ? 'Шла' : 'Шёл'} ${way((nx % MW) + 0.5 - x, Math.floor(nx / MW) + 0.5 - y)}, быстро.`;
+        const text = `Около ${r5(t)}, ${streetLabel(streetAt(city, x, y))}: мимо ${f ? 'прошла' : 'прошёл'} ${subj} — ${tallWord(K.height, f)}, ${coat}, ${headWear(K)}. ${f ? 'Шла' : 'Шёл'} ${way((nx % MW) + 0.5 - x, Math.floor(nx / MW) + 0.5 - y)}, быстро.`;
         saw.set(q.id, { about: K.id, text, tags: [{ cat: 'opp', about: K.id }] });
       }
     }
@@ -364,27 +465,32 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
   // The motives: his, and two more people's.
   const used = new Set<number>([V.id, K.id, ...house.map((q) => q.id), ...(city.units[V.home!].residents)]);
   const can = (m: Motive, s: Person) => {
-    if (m === 'ex') return s.sex !== V.sex && Math.abs(s.age - V.age) <= 12;
-    if (m === 'heir') return s.age <= V.age - 15;
-    if (m === 'work') return !!V.job && !!s.job && V.job.b === null && s.job.b === null && V.status === 'работает' && s.status === 'работает';
-    if (m === 'partner') return s.age <= 66 && V.age <= 70;
-    return true;
+    // Made up for the night only where it costs the city nothing: a loan, a divorce, a quarrel.
+    if (m === 'ex') return s.sex !== V.sex && Math.abs(s.age - V.age) <= 12 && !s.links.some((l) => l.kind === 'муж' || l.kind === 'жена');
+    return m === 'debt' || m === 'grudge';
   };
-  const kinds = rng.shuffle<Motive>(['debt', 'work', 'ex', 'heir', 'partner']);
-  const km = kinds.find((m) => can(m, K)) ?? 'debt';
+  const km: Motive = forced ?? motiveOf(city, K, V) ?? (['debt', 'grudge', 'ex'] as Motive[]).find((m) => can(m, K)) ?? 'debt';
   // A stranger's case: three people with a grudge, every one of them innocent; he is not among them.
   const suspects: Suspect[] = stranger ? [] : [{ p: K, motive: km, killer: true }];
-  const pool = rng.shuffle(P.filter((q) => q.resident && q.home !== null && q.age >= 20 && !used.has(q.id) && q.job?.b !== city.buildings.find((x) => x.kind === 'police')?.id));
+  // First those with a real reason: what they are to her now.
+  for (const l of rng.shuffle(V.links.slice())) {
+    if (suspects.length >= 3) break;
+    const q = P[l.to];
+    if (!q || used.has(q.id) || !q.resident || q.gone || q.home === null || q.age < 20 || suspects.some((x) => x.p === q)) continue;
+    const m = motiveOf(city, q, V);
+    if (m && !suspects.some((x) => x.motive === m)) suspects.push({ p: q, motive: m, killer: false });
+  }
+  // Then, if too few, a loan or an old quarrel nobody knew of till tonight (the world keeps it after).
+  const kinds = rng.shuffle<Motive>(['debt', 'grudge', 'ex']);
+  const pool = rng.shuffle(P.filter((q) => q.resident && q.home !== null && q.age >= 20 && !q.gone && !used.has(q.id) && q.job?.b !== city.buildings.find((x) => x.kind === 'police')?.id));
   for (const m of kinds) {
     if (suspects.length >= 3) break;
     if (suspects.some((s) => s.motive === m)) continue;
-    const s = pool.find((q) => can(m, q) && !suspects.some((x) => x.p === q));
+    const s = pool.find((q) => can(m, q) && !suspects.some((x) => x.p === q) && !V.links.some((l) => l.to === q.id));
     if (s) suspects.push({ p: s, motive: m, killer: false });
   }
   for (const s of rng.shuffle(suspects)) {
     const p = s.p;
-    if (s.motive === 'heir') rename(city, p, last(V));
-    if (s.motive === 'work' && V.job && p.job) moveJob(p, V.job.where);
     const mt = MOTIVES[s.motive];
     V.links = V.links.filter((l) => l.to !== p.id);
     p.links = p.links.filter((l) => l.to !== V.id);
@@ -471,18 +577,6 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
 
 export const motiveSays = (m: Motive, s: Person, v: Person) => MOTIVES[m].says(s, v);
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
-
-function rename(city: City, p: Person, lastName: string) {
-  const old = p.name;
-  p.name = `${first(p)} ${lastName}`;
-  for (const q of city.people) for (const s of q.stays) if (s.place.what.includes(old)) s.place = { ...s.place, what: s.place.what.replace(old, p.name) } as Place;
-}
-function moveJob(p: Person, where: string) {
-  const old = p.job!.where;
-  p.job = { ...p.job!, where };
-  for (const s of p.stays) if (s.place.what.includes(old)) s.place = { ...s.place, what: s.place.what.replace(old, where) } as Place;
-  p.segs = null;
-}
 
 // ---- cameras ------------------------------------------------------------------------------------------
 

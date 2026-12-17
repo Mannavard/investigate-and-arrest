@@ -1,12 +1,13 @@
 /**
- * Core: the road grid as a driver sees it. Right-hand traffic, as main.ts runs it: a road is 8 tiles —
- * parking strip (2), two lanes, parking strip (2). Lanes run on the tile lines 3 and 5 of the road, the
- * parking strips on 1 and 7. World px; «long» is along the road, «lat» across it.
+ * Core: the road grid as a driver sees it. Right-hand traffic, as main.ts runs it: a street is 8 tiles —
+ * parking strip (2), two lanes, parking strip (2): lanes on the tile lines 3 and 5, the strips on 1 and
+ * 7. An avenue is 14: pavement strip (2, pockets cut into it), two lanes each way on 3, 5 and 9, 11, the
+ * median between. World px; «long» is along the road, «lat» across it.
  *
  * Also: the traffic's lanes (main.ts keeps the cars), and kerb spots — where a car can stop by the
  * pavement without touching the parked ones, getting in or getting out.
  */
-import { GD, MW, NX, NY, ROAD, T, roadX, roadY, type Building, type City } from '../gen';
+import { GD, MW, NX, NY, T, aveX, aveY, litAt, roadWX, roadWY, roadX, roadY, type Building, type City } from '../gen';
 import { ease, type Pt } from '../engine/geom';
 import { overlap, type Pose } from '../engine/shapes';
 import { CAR, CAR_L, CAR_W, KEEP, WALKER, WHEELBASE } from './bodies';
@@ -34,19 +35,34 @@ export const kerbSide = (h: H) => (h === 'E' || h === 'N' ? 1 : -1);
 
 // ---- where things are ----------------------------------------------------------------------------------
 
-/** The lane line a car of heading h drives on, on road `road` (a column for N/S, a row for E/W). */
-export const laneAt = (h: H, road: number) => (h === 'S' ? (roadX(road) + 3) * T : h === 'N' ? (roadX(road) + 5) * T : h === 'E' ? (roadY(road) + 5) * T : (roadY(road) + 3) * T);
+/** Road `road` of heading h: where it starts across, how wide it is (tiles), whether it is an avenue. */
+export const roadAt = (h: H, road: number) => (isH(h) ? roadY(road) : roadX(road));
+export const widthOf = (h: H, road: number) => (isH(h) ? roadWY(road) : roadWX(road));
+export const isAve = (h: H, road: number) => (isH(h) ? aveY(road) : aveX(road));
+/** Lanes each way: two on an avenue, one on a street. */
+export const lanesOf = (h: H, road: number) => (isAve(h, road) ? 2 : 1);
+/**
+ * The lane line a car of heading h drives on, on road `road` (a column for N/S, a row for E/W): lane 0
+ * by the kerb, lane 1 (an avenue's) by the middle. The kerb is on the driver's right.
+ */
+export const laneAt = (h: H, road: number, k = 0) => (roadAt(h, road) + (h === 'S' || h === 'W' ? 3 + 2 * k : widthOf(h, road) - 3 - 2 * k)) * T;
+/** Which of its road's lanes a lat (px across) is nearest to. */
+export const laneOfLat = (h: H, road: number, lat: number) => {
+  let best = 0;
+  for (let k = 1; k < lanesOf(h, road); k++) if (Math.abs(laneAt(h, road, k) - lat) < Math.abs(laneAt(h, road, best) - lat)) best = k;
+  return best;
+};
 /** The parking strip beside that lane. */
 export const stripAt = (h: H, road: number) => laneAt(h, road) + kerbSide(h) * 2 * T;
 /** The kerb's edge on that side (where the pavement starts). */
-export const edgeAt = (h: H, road: number) => (isH(h) ? roadY(road) : roadX(road)) * T + (kerbSide(h) > 0 ? ROAD * T : 0);
+export const edgeAt = (h: H, road: number) => roadAt(h, road) * T + (kerbSide(h) > 0 ? widthOf(h, road) * T : 0);
 export const pt = (h: H, long: number, lat: number): [number, number] => (isH(h) ? [long, lat] : [lat, long]);
 export const longOf = (h: H, x: number, y: number) => (isH(h) ? x : y);
 export const latOf = (h: H, x: number, y: number) => (isH(h) ? y : x);
 
 /** The crossings a road of this heading meets: [near, far] px along it. */
-export const BANDS_H = Array.from({ length: NX + 1 }, (_, i) => [roadX(i) * T, (roadX(i) + ROAD) * T] as const);
-export const BANDS_V = Array.from({ length: NY + 1 }, (_, j) => [roadY(j) * T, (roadY(j) + ROAD) * T] as const);
+export const BANDS_H = Array.from({ length: NX + 1 }, (_, i) => [roadX(i) * T, (roadX(i) + roadWX(i)) * T] as const);
+export const BANDS_V = Array.from({ length: NY + 1 }, (_, j) => [roadY(j) * T, (roadY(j) + roadWY(j)) * T] as const);
 export const bands = (h: H) => (isH(h) ? BANDS_H : BANDS_V);
 
 /** The stretch of kerb between two crossings that holds `long`, less the margins; null in a crossing. */
@@ -66,6 +82,52 @@ export function nodeAhead(h: H, road: number, long: number): [number, number] | 
 }
 export const nodeBehind = (h: H, road: number, long: number) => nodeAhead(OPP[h], road, long);
 
+// ---- stop signs ----------------------------------------------------------------------------------------
+
+/** A crossing's key. */
+export const crossKey = (i: number, j: number) => i * 32 + j;
+export { litAt };
+
+/**
+ * Where two streets meet there are no lights: a stop sign each way. Every car comes to a stop at the line,
+ * then goes when the crossing is its: nothing in it crossing its way, and no car across its way that
+ * stopped at its line before this one did. Cars along the same road (either way) share it. A car keeps
+ * its turn from the moment it goes till it has left the crossing behind; the traffic's lane cars and the
+ * drivers (cabs, patrols) ask the same keeper.
+ */
+export class Stops {
+  /** Game seconds (the traffic's clock). */
+  clock = 0;
+  /** How long a car stands at the line before it may go. */
+  static DWELL = 0.7;
+  private held = new Map<number, Map<object, { horiz: boolean; t: number }>>();
+  private waiting = new Map<number, Map<object, { horiz: boolean; t: number; seen: number }>>();
+
+  /** Stopped at the line of crossing `key`, going along (`horiz`): may it go now? If so the crossing is its. */
+  ask(key: number, horiz: boolean, who: object): boolean {
+    const W = this.waiting.get(key) ?? new Map();
+    this.waiting.set(key, W);
+    const H = this.held.get(key) ?? new Map();
+    this.held.set(key, H);
+    const me = W.get(who) ?? { horiz, t: this.clock, seen: this.clock };
+    me.seen = this.clock;
+    W.set(who, me);
+    // The gone and the forgotten: a waiter not seen for a second, a turn held for two minutes.
+    for (const [o, w] of W) if (this.clock - w.seen > 1) W.delete(o);
+    for (const [o, h] of H) if (this.clock - h.t > 120) H.delete(o);
+    if (this.clock - me.t < Stops.DWELL) return false;
+    for (const h of H.values()) if (h.horiz !== horiz) return false;
+    // Across its way: one that has waited longer goes first; and while the crossing is this way's, one
+    // waiting across stops any more from going in after the first.
+    for (const [o, w] of W) if (o !== who && w.horiz !== horiz && (w.t < me.t || H.size)) return false;
+    W.delete(who);
+    H.set(who, { horiz, t: this.clock });
+    return true;
+  }
+  /** Out of the crossing (or off the road): its turn is over. */
+  leave(key: number, who: object) { this.held.get(key)?.delete(who); this.waiting.get(key)?.delete(who); }
+}
+
 // ---- the traffic's lanes --------------------------------------------------------------------------------
 
 export interface TCar {
@@ -73,19 +135,32 @@ export interface TCar {
   model?: ModelId;
   /** A patrol car or an ambulance on a call: lights going, a little faster. */
   siren?: boolean;
+  /** The stop-sign crossing it has its turn at, and where along the lane it will have left it. */
+  pass?: number;
+  passEnd?: number;
+  /** Going round something stopped in its lane: off its lane line by dl px, heading for dlTo, back once p is past `back`. */
+  dl?: number;
+  dlTo?: number;
+  back?: number;
+  /** How long it has stood behind something that does not move; how long it has stood out there going round. */
+  held?: number;
+  stall?: number;
 }
 export interface TLane { horiz: boolean; dir: 1 | -1; pos: number; len: number; cars: TCar[] }
 
 export function laneH(l: TLane): H { return l.horiz ? (l.dir > 0 ? 'E' : 'W') : l.dir > 0 ? 'S' : 'N'; }
 export function laneRoad(l: TLane): number {
   const h = laneH(l);
-  for (let r = 0; r <= (isH(h) ? NY : NX); r++) if (Math.abs(laneAt(h, r) - l.pos) < 1) return r;
+  for (let r = 0; r <= (isH(h) ? NY : NX); r++) for (let k = 0; k < lanesOf(h, r); k++) if (Math.abs(laneAt(h, r, k) - l.pos) < 1) return r;
   return -1;
 }
-export const findLane = (lanes: TLane[], h: H, road: number) => lanes.find((l) => laneH(l) === h && Math.abs(l.pos - laneAt(h, road)) < 1);
+export const findLane = (lanes: TLane[], h: H, road: number, k = 0) => lanes.find((l) => laneH(l) === h && Math.abs(l.pos - laneAt(h, road, k)) < 1);
+/** All the lanes of heading h on a road. */
+export const lanesAt = (lanes: TLane[], h: H, road: number) => lanes.filter((l) => laneH(l) === h && Math.abs(l.pos - roadAt(h, road) * T - widthOf(h, road) * T / 2) < widthOf(h, road) * T / 2);
 /** A lane car's centre and angle. */
 export function carPose(l: TLane, c: TCar): { x: number; y: number; a: number } {
-  return { x: l.horiz ? c.p : l.pos, y: l.horiz ? l.pos : c.p, a: angleOf(laneH(l)) };
+  const d = c.dl ?? 0;
+  return { x: l.horiz ? c.p : l.pos + d, y: l.horiz ? l.pos + d : c.p, a: angleOf(laneH(l)) };
 }
 
 // ---- kerb spots --------------------------------------------------------------------------------------
@@ -130,6 +205,11 @@ export function kerbFree(city: City, h: H, road: number, c: number): boolean {
     if (city.ground[Math.floor(y / T) * MW + Math.floor(x / T)] !== GD.PARK) return false;
   }
   const lane = laneAt(h, road);
+  // The way in over road, not the pavement: an avenue's pocket has to be long enough for the slide.
+  for (const f of [0.35, 0.7]) {
+    const [x, y] = pt(h, c - sgn(h) * SHIFT * (1 - f), lane + (lat - lane) * f);
+    if (city.ground[Math.floor(y / T) * MW + Math.floor(x / T)] === GD.WALK) return false;
+  }
   return slideClear(city, h, c - sgn(h) * SHIFT, lane, lat) && slideClear(city, h, c, lat, lane);
 }
 
@@ -188,7 +268,7 @@ export function doorKerb(city: City, b: Building): Spot | null {
   let road = -1;
   for (let j = 0; j <= NY; j++) {
     if (b.front === 'S' && roadY(j) > b.door.y) { road = j; break; }
-    if (b.front === 'N' && roadY(j) + ROAD <= b.door.y) road = j;
+    if (b.front === 'N' && roadY(j) + roadWY(j) <= b.door.y) road = j;
   }
   if (road < 0) return null;
   return stopNear(city, h, road, (b.door.x + 0.5) * T, 30 * T);

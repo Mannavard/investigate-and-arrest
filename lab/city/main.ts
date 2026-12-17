@@ -4,12 +4,13 @@
  * R — floor plans of every building, 1/2/3 — clock speed, wheel — zoom, click a person — his card,
  * E — action (pet the stray beside you, else open/shut the door), F — context menu of whatever is beside you
  * (an animal: pet, feed, send away; a door: key, lockpick, kick, knock). Every kind of thing gets one. 4 — a whole day in minutes. Public doors open by themselves.
+ * Tab — the whole map (the town stands still; click to set a mark), B — the board.
  */
 import '@fontsource/ibm-plex-mono/400.css';
 import { faceCanvas } from '../../src/render/faceGen';
 import { pixelText } from './font';
 import {
-  ACT_TEXT, FT, GD, MH, MW, NX, NY, ROAD, T, T0, blocksSight, generateCity, homeAddress, inMap, roadX, roadY,
+  ACT_TEXT, FT, GD, weekday, MH, MW, NX, NY, T, T0, blocksSight, homeAddress, inMap, litAt, aveX, aveY, roadWX, roadWY, roadX, roadY, streetLabel, streetNear,
   type Building, type Cam, type Person, type Place,
   faceAt, lookAt, pedAt, signalAt,
 } from './gen';
@@ -27,11 +28,21 @@ import { Traffic, type Car, type Lane } from './core/traffic';
 import { Taxi } from './game/taxi';
 import { Garage } from './game/garage';
 import { MODELS } from './core/models';
+import { CityMap } from './map';
+import { buildCity, openGame, openWorld, saveWorld, setWorld } from './world';
 
 const q = new URLSearchParams(location.search);
-const seed = Number(q.get('seed') ?? 7);
+const WD_SHORT = ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'];
+// The world: ?seed=N opens that city's own save (the lab), else the game in play, else a new city.
+const W0 = q.has('seed') ? openWorld(Number(q.get('seed'))) : openGame();
+setWorld(W0);
+saveWorld(W0);
+const seed = W0.seed;
+// Tonight's case: the one left open, else the next. ?case=N and ?day=D pick them by hand.
+const caseN = q.get('case') && q.get('case') !== '0' ? Number(q.get('case')) : W0.cases.find((c) => c.verdict === null)?.n ?? W0.cases.length + 1;
+const night = q.get('day') ? Number(q.get('day')) : W0.cases.find((c) => c.n === caseN)?.day ?? W0.day;
 const t0 = performance.now();
-const city = generateCity(seed);
+const city = buildCity(W0, night);
 let ground = paintGround(city);
 const roofs = paintRoofs(city);
 const overlay = paintOverlay(city);
@@ -102,6 +113,9 @@ let scene: HTMLCanvasElement;
 let S: CanvasRenderingContext2D;
 let light: HTMLCanvasElement;
 let L: CanvasRenderingContext2D;
+/** The roofs seen this frame, in plain night, laid over the light map: street light stays below them. */
+let roofMask: HTMLCanvasElement;
+let RM: CanvasRenderingContext2D;
 const LS = 0.5;
 
 function resize() {
@@ -114,6 +128,7 @@ function resize() {
   sh = Math.ceil(H / zoom) + 1;
   [scene, S] = canvas(sw, sh);
   [light, L] = canvas(Math.ceil(sw * LS) + 2, Math.ceil(sh * LS) + 2);
+  [roofMask, RM] = canvas(light.width, light.height);
 }
 addEventListener('resize', resize);
 resize();
@@ -121,6 +136,8 @@ resize();
 addEventListener('keydown', (e) => {
   // Typing in the board's fields is not walking.
   if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+  if (e.code === 'Tab') { e.preventDefault(); if (!e.repeat) { closeMenu(); cityMap.toggle(); } return; }
+  if (cityMap.open) { if (e.code === 'Escape') cityMap.close(); return; }
   keys.add(e.code);
   if (!menuEl.hidden) {
     const n = Number(e.code.replace('Digit', ''));
@@ -319,7 +336,8 @@ function say(text: string) { toastEl.textContent = text; toastEl.hidden = false;
 
 /** Game seconds still to play out fast: what an action (a question, a search) took. */
 let skip = 0;
-const kase: CaseUI | null = caseOn ? startCase({ city, now: () => gameT + skip, advance: (s) => { skip += s; }, det, say }, Number(q.get('case') ?? 1)) : null;
+const kase: CaseUI | null = caseOn ? startCase({ city, now: () => gameT + skip, advance: (s) => { skip += s; }, det, say }, caseN) : null;
+const cityMap = new CityMap({ city, det, kase: () => kase });
 // A murder at a house brings the patrol car and the ambulance to its kerb: paint them in.
 if (kase?.k.house) ground = paintGround(city);
 let caseTarget: Target | null = null;
@@ -628,15 +646,18 @@ function signalCorners() {
   const out: { px: number; py: number; ax: number; ay: number; fx: number; fy: number; sig: Signal; ped: { dx: number; dy: number; s: Ped }[] }[] = [];
   for (let i = 0; i <= NX; i++)
     for (let j = 0; j <= NY; j++) {
+      if (!litAt(i, j)) continue;
       const [nw, ne, sw_, se] = corners(i, j);
       const x0 = roadX(i) * T;
       const y0 = roadY(j) * T;
+      // To the middle of its way's lanes: on an avenue the arm reaches over both.
+      const w = roadWX(i), h = roadWY(j), nx = aveX(i) ? 2 : 1, ny = aveY(j) ? 2 : 1;
       const ped = (sx: number, sy: number) => [{ dx: 3 * sx, dy: 0, s: pe }, { dx: 0, dy: 3 * sy, s: pn }];
       out.push(
-        { px: sw_[0], py: sw_[1], ax: x0 + 3 * T, ay: sw_[1], fx: 0, fy: -1, sig: ns, ped: ped(1, -1) },
-        { px: ne[0], py: ne[1], ax: x0 + 5 * T, ay: ne[1], fx: 0, fy: 1, sig: ns, ped: ped(-1, 1) },
-        { px: se[0], py: se[1], ax: se[0], ay: y0 + 5 * T, fx: -1, fy: 0, sig: ew, ped: ped(-1, -1) },
-        { px: nw[0], py: nw[1], ax: nw[0], ay: y0 + 3 * T, fx: 1, fy: 0, sig: ew, ped: ped(1, 1) },
+        { px: sw_[0], py: sw_[1], ax: x0 + (2 + nx) * T, ay: sw_[1], fx: 0, fy: -1, sig: ns, ped: ped(1, -1) },
+        { px: ne[0], py: ne[1], ax: x0 + (w - 2 - nx) * T, ay: ne[1], fx: 0, fy: 1, sig: ns, ped: ped(-1, 1) },
+        { px: se[0], py: se[1], ax: se[0], ay: y0 + (h - 2 - ny) * T, fx: -1, fy: 0, sig: ew, ped: ped(-1, -1) },
+        { px: nw[0], py: nw[1], ax: nw[0], ay: y0 + (2 + ny) * T, fx: 1, fy: 0, sig: ew, ped: ped(1, 1) },
       );
     }
   return out;
@@ -1060,6 +1081,29 @@ function lighting(interiors: { b: Building; f: number }[]) {
     L.closePath();
     L.fill();
   }
+  // Lamps, signs and headlights light the street and the walls, never the roofs over them: put the
+  // plain night back over every roof still in sight (a nearer wall cuts a farther roof).
+  RM.setTransform(1, 0, 0, 1, 0, 0);
+  RM.globalCompositeOperation = 'source-over';
+  RM.clearRect(0, 0, roofMask.width, roofMask.height);
+  RM.setTransform(LS, 0, 0, LS, -vx * LS, -vy * LS);
+  RM.fillStyle = sky.color;
+  if (rv) {
+    for (const s of shapes) {
+      if (s.k === 'roof') { RM.globalCompositeOperation = 'source-over'; RM.fillRect(s.x + vx, s.y + vy, s.w, s.h); continue; }
+      RM.globalCompositeOperation = 'destination-out';
+      RM.beginPath();
+      for (let i = 0; i < 8; i += 2) (i ? RM.lineTo(s.p[i] + vx, s.p[i + 1] + vy) : RM.moveTo(s.p[i] + vx, s.p[i + 1] + vy));
+      RM.closePath();
+      RM.fill();
+    }
+  } else if (!xray) {
+    for (const b of city.buildings)
+      if (det.b !== b.id && inView(b.x * T, b.y * T, b.w * T, b.h * T)) RM.fillRect(b.x * T, b.y * T, b.w * T, b.h * T);
+  }
+  L.setTransform(1, 0, 0, 1, 0, 0);
+  L.globalCompositeOperation = 'source-over';
+  L.drawImage(roofMask, 0, 0);
   S.globalCompositeOperation = 'multiply';
   S.imageSmoothingEnabled = true;
   S.drawImage(light, 0, 0, light.width, light.height, 0, 0, light.width / LS, light.height / LS);
@@ -1212,15 +1256,12 @@ function rain(dt: number) {
 // ---- frame ----------------------------------------------------------------------------------------
 
 function streetName(): string {
-  let best = '';
-  let bd = Infinity;
-  for (let j = 0; j <= NY; j++) { const d = Math.abs(det.y - (roadY(j) + ROAD / 2)); if (d < bd) { bd = d; best = city.streetsH[j]; } }
-  for (let i = 0; i <= NX; i++) { const d = Math.abs(det.x - (roadX(i) + ROAD / 2)); if (d < bd) { bd = d; best = city.streetsV[i]; } }
-  return `ул. ${best}`;
+  return streetLabel(streetNear(city, det.x, det.y));
 }
 
 function hud() {
-  clockEl.textContent = `${hhmm(gameT)}  ×${speed / 2}`;
+  // After midnight it is already the next day of the week.
+  clockEl.textContent = `${WD_SHORT[weekday(city.day + (gameT >= 24 * 3600 ? 1 : 0))]} ${hhmm(gameT)}  ×${speed / 2}`;
   if (det.b < 0) { whereEl.textContent = streetName(); return; }
   const b = city.buildings[det.b];
   const fl = b.floors[det.f];
@@ -1234,7 +1275,9 @@ let last = performance.now();
 function frame(now: number) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
-  step(dt);
+  // The whole map open: the town stands still behind it.
+  if (cityMap.open) cityMap.drawBig(now / 1000);
+  else step(dt);
   requestAnimationFrame(frame);
 }
 
@@ -1372,6 +1415,7 @@ function step(dt: number) {
   sg.imageSmoothingEnabled = false;
   sg.drawImage(scene, 0, 0, sw, sh, 0, 0, sw * zoom, sh * zoom);
   hud();
+  cityMap.drawMini(realT);
   placeMenu();
 }
 

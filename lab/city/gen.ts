@@ -13,17 +13,33 @@ export const ROAD = 8;
 export const SW = 3;
 export const BW = 30;
 export const BH = 36;
-/** Blocks across and down: the old town in the north-west 3 × 3, the civic blocks east of it, the suburb round them. */
+/** Blocks across and down; what each one is, the district plan below (PLAN). */
 export const NX = 6;
 export const NY = 4;
 /** The strip of neighbouring blocks shown around the district (not enterable). */
 export const O = 7;
 export const PX = ROAD + 2 * SW + BW;
 export const PY = ROAD + 2 * SW + BH;
-export const MW = 2 * O + NX * PX + ROAD;
-export const MH = 2 * O + NY * PY + ROAD;
-export const roadX = (i: number) => O + i * PX;
-export const roadY = (j: number) => O + j * PY;
+/**
+ * The avenues (AVE tiles wide against a street's ROAD): from the kerb in, a wide pavement strip (2),
+ * two lanes, a planted median (2), two lanes, the strip (2). No parking on them: a car stops only in a
+ * pocket cut into the strip — at a bus stop, or before the door of what faces the avenue. As a town is
+ * planned, they run along the edges of its districts, not through them: the north–south one between
+ * the old town and the civic blocks, the east–west one between the town and the houses south of it.
+ * The streets inside the districts are local: a lane each way, parking at both kerbs.
+ */
+export const AVE = 14;
+export const AVE_X = [3];
+export const AVE_Y = [3];
+export const aveX = (i: number) => AVE_X.includes(i);
+export const aveY = (j: number) => AVE_Y.includes(j);
+/** How wide road i (north–south) and road j (east–west) are, in tiles. */
+export const roadWX = (i: number) => (aveX(i) ? AVE : ROAD);
+export const roadWY = (j: number) => (aveY(j) ? AVE : ROAD);
+export const roadX = (i: number) => O + i * PX + (AVE - ROAD) * AVE_X.filter((a) => a < i).length;
+export const roadY = (j: number) => O + j * PY + (AVE - ROAD) * AVE_Y.filter((a) => a < j).length;
+export const MW = roadX(NX) + ROAD + O;
+export const MH = roadY(NY) + ROAD + O;
 
 /**
  * Ground. LAWN: a kept lawn (front and back yards; people keep to the paths, the detective may cross it);
@@ -31,24 +47,42 @@ export const roadY = (j: number) => O + j * PY;
  */
 export const GD = { ROAD: 0, PARK: 1, WALK: 2, CROSS: 3, YARD: 4, GRASS: 5, LOT: 6, BLD: 7, INTER: 8, OUTER: 9, LAWN: 10, DRIVE: 11, WALL: 12 } as const;
 
-/** What a block of the district is. */
-export type Role = 'town' | 'police' | 'court' | 'prison' | 'suburb' | 'green';
-export function blockRole(bx: number, by: number): Role {
-  if (bx < 3 && by < 3) return 'town';
-  if (bx === 3 && by === 0) return 'police';
-  if (bx === 3 && by === 1) return 'court';
-  if (bx === 5 && by === 0) return 'prison';
-  if (bx === 2 && by === 3) return 'green';
-  return 'suburb';
+/**
+ * What a block is. core: the old town's heart — the bars, the restaurant, the diner, the market, shops
+ * and cafés under flats; flats: blocks of flats; office: the offices; mall: the shopping centre on the
+ * avenues' corner, its car park, flats behind; civic: the hospital and the bus station on the avenue;
+ * police, court; park; suburb: houses on their own lots; woods: a belt of trees; prison.
+ */
+export type Role = 'core' | 'flats' | 'office' | 'mall' | 'civic' | 'police' | 'court' | 'park' | 'suburb' | 'woods' | 'prison';
+/**
+ * The district plan, north row first. West of the north–south avenue the old town: its heart round two
+ * streets, the flats on its western edge, the park, the mall at the avenues' corner. East of it the
+ * civic spine on the avenue — police, court, hospital and bus station — the offices and more flats
+ * behind, a corner of houses. South of the east–west avenue the houses; the prison far out in the
+ * south-east corner behind a belt of woods.
+ */
+const PLAN: Role[][] = [
+  ['flats', 'core', 'core', 'police', 'office', 'suburb'],
+  ['flats', 'core', 'core', 'court', 'office', 'suburb'],
+  ['flats', 'park', 'mall', 'civic', 'flats', 'woods'],
+  ['suburb', 'suburb', 'suburb', 'suburb', 'woods', 'prison'],
+];
+export function blockRole(bx: number, by: number): Role { return PLAN[by][bx]; }
+/** A crossing with lights: wherever an avenue is one of its roads. Two streets meet at a stop sign each way. */
+export const litAt = (i: number, j: number) => aveX(i) || aveY(j);
+/** The crossing (i, j) whose box or crosswalks hold tile (x, y), or null. */
+export function crossingOf(x: number, y: number): [number, number] | null {
+  let ci = -1, cj = -1;
+  for (let i = 0; i <= NX; i++) if (x >= roadX(i) - 3 && x < roadX(i) + roadWX(i) + 3) ci = i;
+  for (let j = 0; j <= NY; j++) if (y >= roadY(j) - 3 && y < roadY(j) + roadWY(j) + 3) cj = j;
+  return ci < 0 || cj < 0 ? null : [ci, cj];
 }
 /** The block (bx, by) a tile lies in or beside (its pavement ring included), or null on a road. */
 export function blockAt(x: number, y: number): { bx: number; by: number } | null {
-  const bx = Math.floor((x - O - ROAD) / PX);
-  const by = Math.floor((y - O - ROAD) / PY);
-  if (bx < 0 || by < 0 || bx >= NX || by >= NY) return null;
-  const lx = x - (O + ROAD + bx * PX);
-  const ly = y - (O + ROAD + by * PY);
-  return lx < 2 * SW + BW && ly < 2 * SW + BH ? { bx, by } : null;
+  let bx = -1, by = -1;
+  for (let i = 0; i < NX; i++) if (x >= roadX(i) + roadWX(i) && x < roadX(i + 1)) bx = i;
+  for (let j = 0; j < NY; j++) if (y >= roadY(j) + roadWY(j) && y < roadY(j + 1)) by = j;
+  return bx < 0 || by < 0 ? null : { bx, by };
 }
 export const FT = { VOID: 0, WALL: 1, FLOOR: 2, DOOR: 3, WIN: 4, STAIRS: 5 } as const;
 
@@ -92,7 +126,7 @@ export function nextWalk(horiz: boolean, t: number): number {
 }
 
 export type Kind = 'flat' | 'office' | 'bar' | 'shop' | 'laundry' | 'cafe' | 'restaurant' | 'diner'
-  | 'mall' | 'market' | 'bus' | 'hospital' | 'police' | 'court' | 'house' | 'prison';
+  | 'mall' | 'market' | 'bus' | 'hospital' | 'police' | 'court' | 'house' | 'prison' | 'bank';
 export type RoomType =
   | 'living' | 'bedroom' | 'kitchen' | 'bathroom' | 'studio' | 'office' | 'hall' | 'storage'
   | 'bar' | 'shop' | 'laundry' | 'cafe' | 'restaurant' | 'diner'
@@ -100,7 +134,9 @@ export type RoomType =
   // The jail: one cell, the tier (the walkway in front of the cells), the visiting room.
   | 'cell' | 'tier' | 'visit'
   // A house's garage, built in at the front beside the hall.
-  | 'garage';
+  | 'garage'
+  // A bank: the banking hall (tellers' line, waiting), the vault behind it.
+  | 'bank' | 'vault';
 /** Places that serve food or drink: a hall laid out as a set, customers seated, staff at their posts. */
 export const EATERY: readonly Kind[] = ['bar', 'cafe', 'restaurant', 'diner'];
 export const isEatery = (k: Kind) => EATERY.includes(k);
@@ -176,6 +212,18 @@ export interface Job { title: string; where: string; b: number | null; from: num
 export interface Link { to: number; kind: string }
 export type Status = 'работает' | 'пенсионер' | 'студент' | 'безработный';
 
+/**
+ * A street gang: its colour (every member's jacket), the place it hangs out in front of (`turf`, a
+ * building), its boss and the rest.
+ */
+export interface Gang { id: number; name: string; cloth: number; jacket: string; turf: number; boss: number; members: number[] }
+
+/**
+ * Character, 0..1 each. temper: flares up, holds a grudge; greed: wants what others have, lives beyond his
+ * means; nerve: would cross a line (and keeps calm after); loyal: keeps his word and his marriage.
+ */
+export interface Traits { temper: number; greed: number; nerve: number; loyal: number; vice: 'drink' | 'gamble' | 'drugs' | null }
+
 export interface Person {
   id: number;
   name: string;
@@ -198,6 +246,27 @@ export interface Person {
   job: Job | null;
   /** Work clothes the job puts on, worn only during the shift (see faceAt, lookAt). */
   work: { uniform: Uniform; cap: boolean } | null;
+  /** Who he is inside, never shown as numbers: how quick to anger, to want, to dare, and what he can't leave alone. */
+  traits: Traits;
+  /** In a gang (its id), and his place in it. */
+  gang?: number;
+  rank?: 'главарь' | 'правая рука' | 'боец';
+  /** In jail until this night (a short term); none: for years. */
+  term?: number;
+  /** Hurt (a fight, an accident): in a hospital bed until this night. */
+  hurt?: number;
+  /** His bar, if he has one: where he goes of an evening, more on a Friday or a Saturday. */
+  haunt?: number;
+  /** From the rest of the town: passes through the district on some nights (see liveNight). */
+  town?: boolean;
+  /** His bunk in the county jail, for as long as he is in. */
+  cell?: Place & { k: 'in' };
+  /** Tonight is his night off: the job is his, the evening his own (see liveNight, onShift). */
+  off?: boolean;
+  /** Out of the district's life after an earlier case: killed, or serving his sentence. See history.ts. */
+  gone?: 'dead' | 'jail' | 'away';
+  /** In the jail's orange from this time on, round the clock (an inmate; a convict once booked in). */
+  inmate?: number;
   resident: boolean;
   home: number | null;
   links: Link[];
@@ -219,6 +288,10 @@ export interface Parked extends Pt { horiz: boolean; color: string; model?: Mode
 
 export interface City {
   seed: number;
+  /** The night lived now, counted from the night the city was built (see liveNight). */
+  day: number;
+  /** People[0..base) are the city's own, kept from night to night; those after are tonight's passers-through. */
+  base: number;
   ground: Uint8Array;
   bidx: Int16Array;
   buildings: Building[];
@@ -232,10 +305,16 @@ export interface City {
    * frame, not painted into the ground (the lot's cars for sale, his own car, the patrol at a scene).
    */
   parked: Parked[];
+  /** Painted lines on the ground (bay lines in the car parks), world px. */
+  stripes: { x: number; y: number; w: number; h: number }[];
   /** The used-car lot: one of the open lots, its cars for sale (live entries of `parked`). */
   dealer: (Rect & { front: 'N' | 'S'; cars: Parked[]; booth: Rect }) | null;
+  /** The district's gangs (see makeGangs): who, where they hang out, in what colour. */
+  gangs: Gang[];
+  /** Bad blood between two gangs, 0..1, by `${a}-${b}` (a < b): rises with every fight (life.ts). */
+  feud: Record<string, number>;
   puddles: (Pt & { rx: number; ry: number })[];
-  decor: (Pt & { kind: 'hydrant' | 'bin' | 'dumpster' | 'manhole' | 'drain' | 'mailbox' | 'flag' | 'hoop' })[];
+  decor: (Pt & { kind: 'hydrant' | 'bin' | 'dumpster' | 'manhole' | 'drain' | 'mailbox' | 'flag' | 'hoop' | 'shelter'; horiz?: boolean })[];
   /** Garden fences, world px: a line of boards between two points. */
   fences: { x0: number; y0: number; x1: number; y1: number; kind: 'wood' | 'picket' | 'wire' }[];
   /** The jail's wall and its towers, tiles: drawn as low boxes. */
@@ -255,13 +334,23 @@ export const inMap = (x: number, y: number) => x >= 0 && y >= 0 && x < MW && y <
 const MALE = ['Даниэль', 'Эрик', 'Лукас', 'Виктор', 'Томас', 'Феликс', 'Оскар', 'Марко', 'Адам', 'Йонас', 'Артур', 'Леон', 'Самуэль', 'Генри', 'Матиас', 'Пол', 'Рафаэль', 'Иван', 'Кристиан', 'Нико', 'Бруно', 'Эмиль', 'Габриэль', 'Отто'];
 const FEMALE = ['Нора', 'Мира', 'Клара', 'Ева', 'Лина', 'Ирен', 'Софи', 'Хелена', 'Анна', 'Вера', 'Юлия', 'Марта', 'Ида', 'Элиза', 'Роза', 'Агата', 'Лея', 'Дана', 'Ингрид', 'Камила', 'Ольга', 'Тесса', 'Зоя', 'Петра'];
 const LAST = ['Вос', 'Ланге', 'Беллами', 'Кольт', 'Харт', 'Мельер', 'Брандт', 'Остин', 'Ферро', 'Рейес', 'Новак', 'Дюпре', 'Келлер', 'Сторм', 'Вейл', 'Морено', 'Шайн', 'Бергман', 'Лоран', 'Хольм', 'Фишер', 'Ковач', 'Делакруа', 'Росси', 'Линд', 'Эванс', 'Мартен', 'Краус', 'Сальва', 'Блейк', 'Вендт', 'Галло'];
-const STREETS_H = ['Портовая', 'Кленовая', 'Мельничная', 'Северная', 'Тополиная'];
-const STREETS_V = ['Каштановая', 'Литейная', 'Часовая', 'Озёрная', 'Садовая', 'Вязовая', 'Дубовая'];
+const STREETS_H = ['Портовая', 'Кленовый бульвар', 'Мельничная', 'Северная', 'Тополиная'];
+const STREETS_V = ['Каштановая', 'Литейная', 'Часовая', 'Озёрный бульвар', 'Садовая', 'Вязовая', 'Дубовая'];
 const BARS = ['«Якорь»', '«Синяя сова»', '«Полночь»'];
 
 /** Names for the face generator's clothes colours (same order): the coat in the street is the one in the portrait. */
 const COAT_NAMES = ['синее пальто', 'бордовое пальто', 'зелёное пальто', 'серо-бежевое пальто', 'чёрное пальто', 'лиловое пальто', 'коричневое пальто', 'серое пальто', 'винное пальто'];
-const COMPANIES = ['«Норд Логистик»', '«Харт и Вос»', '«Атлас Страхование»', '«Меридиан Консалт»', '«Сигма Принт»'];
+/** Who rents an office building, and the people who work there (he, she). */
+export const TENANTS: { name: string; titles: [string, string][] }[] = [
+  { name: 'юридическая фирма «Харт и Вос»', titles: [['юрист', 'юрист'], ['помощник юриста', 'помощница юриста'], ['секретарь', 'секретарь']] },
+  { name: 'страховая компания «Атлас»', titles: [['страховой агент', 'страховой агент'], ['оценщик', 'оценщица'], ['менеджер', 'менеджер']] },
+  { name: 'нотариальная контора', titles: [['нотариус', 'нотариус'], ['помощник нотариуса', 'помощница нотариуса'], ['секретарь', 'секретарь']] },
+  { name: 'агентство недвижимости «Ключ»', titles: [['риелтор', 'риелтор'], ['менеджер', 'менеджер']] },
+  { name: 'микрофинансовая контора «Быстрые деньги»', titles: [['кредитный менеджер', 'кредитный менеджер'], ['коллектор', 'коллектор']] },
+  { name: 'бухгалтерская фирма «Сигма»', titles: [['бухгалтер', 'бухгалтер'], ['аудитор', 'аудитор']] },
+  { name: 'логистическая компания «Норд»', titles: [['логист', 'логист'], ['диспетчер', 'диспетчер'], ['менеджер', 'менеджер']] },
+  { name: 'архитектурное бюро «Меридиан»', titles: [['архитектор', 'архитектор'], ['чертёжник', 'чертёжница']] },
+];
 const UMBRELLAS: [string, string][] = [
   ['#18181c', 'чёрный зонт'], ['#1e2e4a', 'синий зонт'], ['#5a1a22', 'бордовый зонт'], ['#34343a', 'серый зонт'],
   ['#2e4026', 'зелёный зонт'], ['#7a6420', 'жёлтый зонт'], ['#7a2246', 'розовый зонт'], ['#c8c4b8', 'белый зонт'],
@@ -303,7 +392,7 @@ function fill(ground: Uint8Array, x: number, y: number, w: number, h: number, v:
     for (let xx = Math.max(0, x); xx < Math.min(MW, x + w); xx++) ground[at(xx, yy)] = v;
 }
 
-const blockRect = (bx: number, by: number): Rect => ({ x: roadX(bx) + ROAD + SW, y: roadY(by) + ROAD + SW, w: BW, h: BH });
+const blockRect = (bx: number, by: number): Rect => ({ x: roadX(bx) + roadWX(bx) + SW, y: roadY(by) + roadWY(by) + SW, w: BW, h: BH });
 
 function layGround(ground: Uint8Array) {
   ground.fill(GD.OUTER);
@@ -312,26 +401,36 @@ function layGround(ground: Uint8Array) {
       const r = blockRect(bx, by);
       fill(ground, r.x - SW, r.y - SW, r.w + 2 * SW, r.h + 2 * SW, GD.WALK);
       const role = bx < 0 || by < 0 || bx >= NX || by >= NY ? null : blockRole(bx, by);
-      fill(ground, r.x, r.y, r.w, r.h, role === null ? GD.OUTER : role === 'suburb' || role === 'court' ? GD.LAWN : role === 'police' ? GD.LOT : GD.YARD);
+      fill(ground, r.x, r.y, r.w, r.h, role === null ? GD.OUTER : role === 'suburb' || role === 'court' ? GD.LAWN : role === 'woods' ? GD.GRASS : GD.YARD);
     }
-  for (let i = 0; i <= NX; i++) fill(ground, roadX(i), 0, ROAD, MH, GD.ROAD);
-  for (let j = 0; j <= NY; j++) fill(ground, 0, roadY(j), MW, ROAD, GD.ROAD);
-  // Parking along both kerbs.
+  for (let i = 0; i <= NX; i++) fill(ground, roadX(i), 0, roadWX(i), MH, GD.ROAD);
+  for (let j = 0; j <= NY; j++) fill(ground, 0, roadY(j), MW, roadWY(j), GD.ROAD);
+  // A street: parking along both kerbs. An avenue: the pavement out over its strips, the median planted.
   for (let i = 0; i <= NX; i++)
-    for (let y = 0; y < MH; y++)
-      for (const dx of [0, 1, ROAD - 2, ROAD - 1]) if (ground[at(roadX(i) + dx, y)] === GD.ROAD && !inHRoad(y)) ground[at(roadX(i) + dx, y)] = GD.PARK;
+    for (let y = 0; y < MH; y++) {
+      if (inHRoad(y)) continue;
+      const x0 = roadX(i), w = roadWX(i);
+      if (aveX(i)) { for (const dx of [0, 1, w - 2, w - 1]) ground[at(x0 + dx, y)] = GD.WALK; for (const dx of [6, 7]) ground[at(x0 + dx, y)] = GD.LAWN; }
+      else for (const dx of [0, 1, w - 2, w - 1]) if (ground[at(x0 + dx, y)] === GD.ROAD) ground[at(x0 + dx, y)] = GD.PARK;
+    }
   for (let j = 0; j <= NY; j++)
-    for (let x = 0; x < MW; x++)
-      for (const dy of [0, 1, ROAD - 2, ROAD - 1]) if (ground[at(x, roadY(j) + dy)] === GD.ROAD && !inVRoad(x)) ground[at(x, roadY(j) + dy)] = GD.PARK;
+    for (let x = 0; x < MW; x++) {
+      if (inVRoad(x)) continue;
+      const y0 = roadY(j), h = roadWY(j);
+      if (aveY(j)) { for (const dy of [0, 1, h - 2, h - 1]) ground[at(x, y0 + dy)] = GD.WALK; for (const dy of [6, 7]) ground[at(x, y0 + dy)] = GD.LAWN; }
+      else for (const dy of [0, 1, h - 2, h - 1]) if (ground[at(x, y0 + dy)] === GD.ROAD) ground[at(x, y0 + dy)] = GD.PARK;
+    }
+  // The crossings: the box, and a crosswalk over each road into it (on an avenue, kerb to kerb over the
+  // lanes and the median, the strips being pavement).
   for (let i = 0; i <= NX; i++)
     for (let j = 0; j <= NY; j++) {
-      const x0 = roadX(i);
-      const y0 = roadY(j);
-      fill(ground, x0, y0, ROAD, ROAD, GD.INTER);
-      fill(ground, x0, y0 - 3, ROAD, 3, GD.CROSS);
-      fill(ground, x0, y0 + ROAD, ROAD, 3, GD.CROSS);
-      fill(ground, x0 - 3, y0, 3, ROAD, GD.CROSS);
-      fill(ground, x0 + ROAD, y0, 3, ROAD, GD.CROSS);
+      const x0 = roadX(i), w = roadWX(i), sx = aveX(i) ? 2 : 0;
+      const y0 = roadY(j), h = roadWY(j), sy = aveY(j) ? 2 : 0;
+      fill(ground, x0, y0, w, h, GD.INTER);
+      fill(ground, x0 + sx, y0 - 3, w - 2 * sx, 3, GD.CROSS);
+      fill(ground, x0 + sx, y0 + h, w - 2 * sx, 3, GD.CROSS);
+      fill(ground, x0 - 3, y0 + sy, 3, h - 2 * sy, GD.CROSS);
+      fill(ground, x0 + w, y0 + sy, 3, h - 2 * sy, GD.CROSS);
     }
   // In the suburb a strip of lawn runs between the kerb and the pavement (the corners stay paved).
   for (let by = 0; by < NY; by++)
@@ -345,8 +444,18 @@ function layGround(ground: Uint8Array) {
     }
 }
 
-export const inVRoad = (x: number) => { for (let i = 0; i <= NX; i++) if (x >= roadX(i) && x < roadX(i) + ROAD) return true; return false; };
-export const inHRoad = (y: number) => { for (let j = 0; j <= NY; j++) if (y >= roadY(j) && y < roadY(j) + ROAD) return true; return false; };
+export const inVRoad = (x: number) => { for (let i = 0; i <= NX; i++) if (x >= roadX(i) && x < roadX(i) + roadWX(i)) return true; return false; };
+export const inHRoad = (y: number) => { for (let j = 0; j <= NY; j++) if (y >= roadY(j) && y < roadY(j) + roadWY(j)) return true; return false; };
+/** How a street is named in a line of text: «ул. Кленовая», but «Озёрный бульвар». */
+export const streetLabel = (name: string) => (name.includes('бульвар') ? name : `ул. ${name}`);
+/** The street nearest a point (tiles), by the middle of each road. */
+export function streetNear(city: City, x: number, y: number): string {
+  let best = city.streetsH[0];
+  let bd = Infinity;
+  for (let j = 0; j <= NY; j++) { const d = Math.abs(y - (roadY(j) + roadWY(j) / 2)); if (d < bd) { bd = d; best = city.streetsH[j]; } }
+  for (let i = 0; i <= NX; i++) { const d = Math.abs(x - (roadX(i) + roadWX(i) / 2)); if (d < bd) { bd = d; best = city.streetsV[i]; } }
+  return best;
+}
 
 // ---- floors ---------------------------------------------------------------------------------------
 
@@ -738,6 +847,8 @@ const LISTS: Record<RoomType, string[]> = {
   garage: [], // laid by furnishGarage
   tier: [],
   visit: ['plant'], // the booths come from furnishJailCells
+  bank: ['plant', 'plant'], // the tellers' line and the waiting benches come from furnishHall
+  vault: [], // laid by furnishVault
 };
 /** Lab pieces the game's furniture set doesn't have, for the plain wall-placement in `furnish`. */
 const LOCAL_DEFS: Record<string, { len: number; depth: number }> = { hbed: { len: 1, depth: 2 }, cot: { len: 2, depth: 1 }, medcab: { len: 1, depth: 1 } };
@@ -843,7 +954,7 @@ function furnish(rng: Rng, f: Floor, w: number, h: number) {
  * across the floor with aisles between. Built canonically (back wall on top) and mirrored for a
  * north-facing house. Each group goes in only if the room stays walkable.
  */
-const HALL_SETS: RoomType[] = ['bar', 'cafe', 'restaurant', 'diner', 'mall', 'market', 'station', 'reception', 'precinct', 'lobby', 'courtroom'];
+const HALL_SETS: RoomType[] = ['bar', 'cafe', 'restaurant', 'diner', 'mall', 'market', 'station', 'reception', 'precinct', 'lobby', 'courtroom', 'bank'];
 function furnishHall(_rng: Rng, f: Floor, w: number, h: number, front: 'N' | 'S', kind: RoomType, _upper = false) {
   const ri = f.rooms.findIndex((r) => r.type === kind);
   if (ri < 0) return;
@@ -916,6 +1027,17 @@ function furnishHall(_rng: Rng, f: Floor, w: number, h: number, front: 'N' | 'S'
       group([one('kiosk', mid - 1, k, 'N', 2, 2)]);
       group([one('mbench', mid - 1, k + 3, 'S', 2, 1)]);
     }
+    return;
+  }
+  if (kind === 'bank') {
+    // The tellers' line across the back, behind glass; the staff gate at its far end, the aisle behind it
+    // to the vault. Waiting benches facing the windows, a plant either side, the ATM by the street door.
+    for (let d = 0; d < r.w - 1; d++) group([one('teller', d, 2, 'N')]);
+    deco('gate', r.w - 1, 2, 'E');
+    for (let k = 5; k + 1 <= r.h - 3; k += 3)
+      for (let d = 1; d + 3 <= r.w - 2; d += 4) group([one('sbench', d, k, 'N', 3, 1)]);
+    // The ATM against a side wall near the street door: the first spot along either wall that is free.
+    for (let k = r.h - 2; k >= 3; k--) if (group([one('atm', r.w - 1, k, 'E')]) || group([one('atm', 0, k, 'W')])) break;
     return;
   }
   if (kind === 'station') {
@@ -1120,6 +1242,27 @@ function furnishCells(f: Floor, w: number, h: number) {
  * front on the row by the tier with its door shut. Laid last: a cell is closed, and `furnish` wants every
  * room reachable.
  */
+/**
+ * The vault: deposit boxes along the walls, floor to ceiling, the wall the door is in left clear; a cash
+ * cart in the middle.
+ */
+function furnishVault(f: Floor, w: number) {
+  f.rooms.forEach((r, ri) => {
+    if (r.type !== 'vault') return;
+    const doorAt = (x: number, y: number) => [[-1, 0], [1, 0], [0, -1], [0, 1]].some(([dx, dy]) => f.t[(y + dy) * w + x + dx] === FT.DOOR);
+    const put = (kind: string, x: number, y: number, side: Side) => {
+      if (f.room[y * w + x] !== ri || f.solid[y * w + x] || f.t[y * w + x] !== FT.FLOOR || doorAt(x, y)) return;
+      f.solid[y * w + x] = 1;
+      if (!reachable(f, w, f.room.length / w)) { f.solid[y * w + x] = 0; return; }
+      f.furn.push({ kind, x, y, w: 1, h: 1, side, blocks: true });
+    };
+    const doorRow = [r.y - 1, r.y + r.h].find((y) => Array.from({ length: r.w }, (_, i) => f.t[y * w + r.x + i]).includes(FT.DOOR));
+    const far = doorRow === r.y - 1 ? r.y + r.h - 1 : r.y;
+    for (let x = r.x; x < r.x + r.w; x++) put('safebox', x, far, far === r.y ? 'N' : 'S');
+    for (let y = r.y; y < r.y + r.h; y++) { put('safebox', r.x, y, 'W'); put('safebox', r.x + r.w - 1, y, 'E'); }
+  });
+}
+
 function furnishJailCells(f: Floor, w: number) {
   f.rooms.forEach((r) => {
     if (r.type !== 'cell') return;
@@ -1327,6 +1470,7 @@ const SIGNS: Partial<Record<Kind, { text: string; color: string }>> = {
   police: { text: 'POLICE', color: '#6a9aff' },
   court: { text: 'COURT', color: '#e8d8a8' },
   prison: { text: 'COUNTY JAIL', color: '#d8d0b0' },
+  bank: { text: 'BANK', color: '#e8c86a' },
 };
 const ROOFS = ['#3a3842', '#403f48', '#36383f', '#433a38', '#3c3d38', '#3a3c46'];
 /** Shingles: a house's pitched roof. */
@@ -1351,7 +1495,7 @@ function makeBuilding(rng: Rng, city: City, lot: Lot, kind: Kind, id: number, nu
   };
   // A house is one household on every floor; the jail one institution.
   const whole = kind === 'house' ? mk(0, 'house')() : kind === 'prison' ? mk(0, 'biz')() : -1;
-  const biz = kind === 'shop' || kind === 'laundry' || isEatery(kind) || !!spec;
+  const biz = kind === 'shop' || kind === 'laundry' || kind === 'bank' || isEatery(kind) || !!spec;
   const list: Floor[] = [];
   for (let level = 0; level < floors; level++) {
     let f = newFloor(w, h);
@@ -1362,7 +1506,15 @@ function makeBuilding(rng: Rng, city: City, lot: Lot, kind: Kind, id: number, nu
     else if (kind === 'prison') layJail(f, w, h, c, level, multi, top, whole);
     else if (lv && lv !== 'wards') layDeep(f, w, h, c, lv, multi, level, top, mk(level, 'biz'));
     else if (lot.deep && level === 0) layEatery(f, w, h, c, kind as RoomType, multi, mk(level, 'biz'));
-    else if (biz && level === 0) layBiz(f, w, h, c, kind as RoomType, multi, mk(level, 'biz'));
+    else if (biz && level === 0) {
+      layBiz(f, w, h, c, kind as RoomType, multi, mk(level, 'biz'));
+      // A bank's storeroom is its vault.
+      // A bank's storeroom is its vault (no storeroom beside the stairs: the back room it has).
+      if (kind === 'bank') {
+        const back = f.rooms.find((r) => r.type === 'storage') ?? f.rooms.find((r) => r.type === 'bathroom');
+        if (back) back.type = 'vault';
+      }
+    }
     else layFlats(rng, f, w, h, c, level, multi, top, offices ? 'office' : 'flat', mk(level, offices ? 'office' : 'flat'));
     // A hospital's upper floors: the same rooms, as wards.
     // A hospital's upper floors: each section's smallest room its washroom, one room on the floor the
@@ -1386,6 +1538,7 @@ function makeBuilding(rng: Rng, city: City, lot: Lot, kind: Kind, id: number, nu
     if (level === 0 && (kind === 'restaurant' || kind === 'diner')) furnishCommercialKitchen(f, w, h);
     furnish(rng, f, w, h);
     if (kind === 'prison') furnishJailCells(f, w);
+    if (kind === 'bank' && level === 0) furnishVault(f, w);
     if (kind === 'house' && level === 0 && lot.garage) furnishGarage(rng, f, w, lot.front);
     restyle(f, w, kind);
     list.push(f);
@@ -1402,7 +1555,8 @@ function makeBuilding(rng: Rng, city: City, lot: Lot, kind: Kind, id: number, nu
     : kind === 'restaurant' ? 'ресторан «Гавань»' : kind === 'diner' ? 'закусочная «Ночная смена»'
     : kind === 'mall' ? 'торговый центр «Пассаж»' : kind === 'market' ? 'крытый рынок' : kind === 'bus' ? 'автостанция'
     : kind === 'hospital' ? 'городская больница' : kind === 'police' ? 'полицейский участок' : kind === 'court' ? 'здание суда'
-    : kind === 'prison' ? 'окружная тюрьма' : kind === 'office' ? `офисы ${COMPANIES[city.buildings.filter((x) => x.kind === 'office').length % COMPANIES.length]}` : address;
+    : kind === 'prison' ? 'окружная тюрьма' : kind === 'bank' ? 'банк «Северный кредит»'
+    : kind === 'office' ? TENANTS[city.buildings.filter((x) => x.kind === 'office').length % TENANTS.length].name : address;
   return {
     id, x: lot.x, y: lot.y, w, h, front: lot.front, kind, floors: list,
     door: { x: lot.x + doorLocal.x, y: lot.y + doorLocal.y }, stairs, name, address,
@@ -1413,7 +1567,7 @@ function makeBuilding(rng: Rng, city: City, lot: Lot, kind: Kind, id: number, nu
     roof: rng.pick(kind === 'house' ? HOUSE_ROOFS : ROOFS),
     open: kind === 'bar' ? [18 * 3600, 26.5 * 3600] : kind === 'shop' ? [0, 48 * 3600] : kind === 'laundry' ? [7 * 3600, 23 * 3600] : kind === 'cafe' ? [7 * 3600, 21 * 3600]
       : kind === 'restaurant' ? [18 * 3600, 24 * 3600] : kind === 'diner' ? [0, 48 * 3600]
-      : kind === 'mall' ? [10 * 3600, 22 * 3600] : kind === 'market' ? [29 * 3600, 43 * 3600] : kind === 'court' ? [9 * 3600, 18 * 3600]
+      : kind === 'mall' ? [10 * 3600, 22 * 3600] : kind === 'market' ? [29 * 3600, 43 * 3600] : kind === 'court' || kind === 'bank' ? [9 * 3600, 18 * 3600]
       : kind === 'bus' || kind === 'hospital' || kind === 'police' || kind === 'prison' ? [0, 48 * 3600] : null,
     units,
     garage: kind === 'house' ? lot.garage ?? null : null,
@@ -1436,14 +1590,18 @@ function lotsOfRow(rng: Rng, x0: number, x1: number, y: number, h: number, front
 
 // ---- the city -------------------------------------------------------------------------------------
 
-export function generateCity(seed: number): City {
+/**
+ * The city of `seed`: streets, buildings, the people and their ties, built the same every time; then
+ * `world` (what has happened in it since, see world.ts) and the night of `day` lived on top.
+ */
+export function generateCity(seed: number, day = 0, world?: (city: City) => void): City {
   deskTaken.clear(); seatCache.clear(); spotCache.clear(); postTaken.clear();
   const rng = new Rng(seed);
   const ground = new Uint8Array(MW * MH);
   layGround(ground);
   const city: City = {
     seed, ground, bidx: new Int16Array(MW * MH).fill(-1), buildings: [], units: [], outer: [], lamps: [], trees: [], benches: [],
-    parked: [], dealer: null, puddles: [], decor: [], fences: [], walls: [], cams: [], people: [], exits: [], streetsH: STREETS_H, streetsV: STREETS_V,
+    parked: [], stripes: [], dealer: null, puddles: [], decor: [], fences: [], walls: [], cams: [], people: [], base: 0, day: 0, gangs: [], feud: {}, exits: [], streetsH: STREETS_H, streetsV: STREETS_V,
   };
 
   // Neighbouring blocks: just roofs.
@@ -1462,43 +1620,48 @@ export function generateCity(seed: number): City {
       }
     }
 
-  // The old town: a park, and on every other block a public building on a deep lot at one end (one
-  // block gets one at each end), houses of flats and offices along both streets.
-  const town: number[] = [];
-  for (let by = 0; by < NY; by++) for (let bx = 0; bx < NX; bx++) if (blockRole(bx, by) === 'town') town.push(by * NX + bx);
-  const parkBlock = rng.pick(town);
+  // The blocks of buildings on lots. A deep lot at one end of a block holds a public building: each of the
+  // heart's blocks one of its venues, the mall on its corner by the avenues, the hospital and the bus
+  // station side by side on the avenue. The rest of a block: lots along both streets.
   const lots: Lot[] = [];
-  const deepLots: Lot[] = [];
-  const venues: Kind[] = rng.shuffle<Kind>(['bar', 'restaurant', 'diner', 'mall', 'market', 'bus', 'hospital']);
-  const blocks = rng.shuffle(town.filter((i) => i !== parkBlock));
-  const ends = new Map<number, ('L' | 'R')[]>();
-  blocks.forEach((bi, k) => ends.set(bi, k === 0 ? ['L', 'R'] : [rng.chance(0.5) ? 'L' : 'R']));
-  for (const bi of town) {
-    const bx = bi % NX;
-    const by = (bi - bx) / NX;
-    const r = blockRect(bx, by);
-    if (bi === parkBlock) { layPark(rng.fork('park'), city, r); continue; }
-    const dN = rng.int(11, 13);
-    const dS = rng.int(11, 13);
-    let x0 = r.x;
-    let x1 = r.x + r.w;
-    const mine = ends.get(bi) ?? [];
-    for (const end of mine) {
-      if (deepLots.length >= venues.length) break;
-      const dw = mine.length > 1 ? 15 : 16;
-      const left = end === 'L';
-      const lx = left ? r.x : r.x + r.w - dw;
-      // As deep as the venues were planned for; the yard behind.
-      const front: 'N' | 'S' = rng.chance(0.5) ? 'S' : 'N';
-      const dh = Math.min(r.h, 24);
-      deepLots.push({ x: lx, y: front === 'S' ? r.y + r.h - dh : r.y, w: dw, h: dh, front, touchL: !left, touchR: left || mine.length > 1, bx, by, deep: true });
-      if (left) x0 += dw; else x1 -= dw;
+  const lotRole: Role[] = [];
+  const deepLots: { lot: Lot; kind: Kind }[] = [];
+  const venues = rng.shuffle<Kind>(['bar', 'restaurant', 'diner', 'market']);
+  const ROWS: Role[] = ['core', 'flats', 'office', 'mall', 'civic'];
+  for (let by = 0; by < NY; by++)
+    for (let bx = 0; bx < NX; bx++) {
+      const role = blockRole(bx, by);
+      if (!ROWS.includes(role)) continue;
+      const r = blockRect(bx, by);
+      // The end by the north–south avenue, if the block has one.
+      const aveEnd: 'L' | 'R' | null = aveX(bx) ? 'L' : aveX(bx + 1) ? 'R' : null;
+      const want: { end: 'L' | 'R'; kind: Kind; front: 'N' | 'S' }[] = [];
+      if (role === 'core') want.push({ end: rng.chance(0.5) ? 'L' : 'R', kind: venues.pop()!, front: rng.chance(0.5) ? 'S' : 'N' });
+      if (role === 'mall') want.push({ end: aveEnd ?? 'R', kind: 'mall', front: onAve(by, 'S') });
+      if (role === 'civic') {
+        const e = aveEnd ?? 'L';
+        want.push({ end: e, kind: 'hospital', front: onAve(by, 'S') }, { end: e === 'L' ? 'R' : 'L', kind: 'bus', front: onAve(by, 'S') });
+      }
+      let x0 = r.x;
+      let x1 = r.x + r.w;
+      for (const w of want) {
+        const dw = want.length > 1 ? 15 : 16;
+        const left = w.end === 'L';
+        const dh = Math.min(r.h, 24);
+        deepLots.push({ lot: { x: left ? r.x : r.x + r.w - dw, y: w.front === 'S' ? r.y + r.h - dh : r.y, w: dw, h: dh, front: w.front, touchL: !left, touchR: left || want.length > 1, bx, by, deep: true }, kind: w.kind });
+        if (left) x0 += dw; else x1 -= dw;
+      }
+      if (x1 - x0 < 9 && x1 > x0) fill(ground, x0, r.y, x1 - x0, r.h, GD.YARD);
+      const dN = rng.int(11, 13);
+      const dS = rng.int(11, 13);
+      const n0 = lots.length;
+      lotsOfRow(rng, x0, x1, r.y, dN, 'N', bx, by, lots, ground);
+      // The mall's car park along the avenue beside it, in place of the row there.
+      if (role === 'mall') layParking(rng.fork('mallpark'), city, { x: x0, y: r.y + dN + 2, w: x1 - x0, h: r.h - dN - 2 }, onAve(by, 'S'), (q) => ({ color: q.pick(OWN_CARS) }), 0.7);
+      else lotsOfRow(rng, x0, x1, r.y + r.h - dS, dS, 'S', bx, by, lots, ground);
+      for (let k = n0; k < lots.length; k++) lotRole.push(role === 'mall' || role === 'civic' ? 'flats' : role);
     }
-    if (x1 - x0 < 9 && x1 > x0) fill(ground, x0, r.y, x1 - x0, r.h, GD.YARD);
-    lotsOfRow(rng, x0, x1, r.y, dN, 'N', bx, by, lots, ground);
-    lotsOfRow(rng, x0, x1, r.y + r.h - dS, dS, 'S', bx, by, lots, ground);
-  }
-  // The civic blocks and the suburb: their buildings are what they are.
+  // The civic blocks, the houses, the parks and the woods: their buildings are what they are.
   const fixed: { lot: Lot; kind: Kind }[] = [];
   for (let by = 0; by < NY; by++)
     for (let bx = 0; bx < NX; bx++) {
@@ -1509,29 +1672,47 @@ export function generateCity(seed: number): City {
       else if (role === 'court') layCourtBlock(brng, city, r, bx, by, fixed);
       else if (role === 'prison') layJailBlock(brng, city, r, bx, by, fixed);
       else if (role === 'suburb') laySuburb(brng, city, r, bx, by, fixed);
-      else if (role === 'green') layPark(brng, city, r);
+      else if (role === 'park') layPark(brng, city, r);
+      else if (role === 'woods') layWoods(brng, city, r);
     }
-  const order = rng.shuffle(lots.map((_, i) => i));
+  // What stands on each lot. A few of each district's own kind are sure to be there; on an avenue a row
+  // has shops and offices, not homes (they look onto the side streets).
+  const SURE_KINDS: Partial<Record<Role, (Kind | 'lot')[]>> = {
+    core: ['shop', 'cafe', 'laundry', 'cafe', 'shop'],
+    flats: ['lot', 'laundry', 'shop', 'lot'],
+    office: ['lot', 'cafe', 'office', 'office'],
+  };
+  const sure = new Map<Role, (Kind | 'lot')[]>(Object.entries(SURE_KINDS).map(([k, v]) => [k as Role, [...v!]]));
+  const onAvenue = (lot: Lot) => aveY(lot.front === 'N' ? lot.by : lot.by + 1);
   const kinds = new Map<number, Kind | 'lot'>();
-  const forced: (Kind | 'lot')[] = ['shop', 'laundry', 'cafe', 'lot', 'office', 'office', 'office', 'lot'];
-  order.forEach((li, k) => kinds.set(li, forced[k] ?? (rng.chance(0.85) ? 'flat' : 'office')));
-  deepLots.forEach((lot, i) => { lots.push(lot); kinds.set(lots.length - 1, venues[i]); });
+  for (const li of rng.shuffle(lots.map((_, i) => i))) {
+    const role = lotRole[li];
+    const first = sure.get(role)?.shift();
+    const kind: Kind | 'lot' = first ?? (onAvenue(lots[li]) ? rng.pick<Kind>(['shop', 'cafe', 'office', 'office'])
+      : role === 'office' ? (rng.chance(0.8) ? 'office' : 'flat')
+      : role === 'core' ? (rng.chance(0.75) ? 'flat' : 'office')
+      : rng.chance(0.92) ? 'flat' : 'office');
+    kinds.set(li, kind);
+  }
+  // The bank: on an avenue in the old town or the business blocks, where the money is; else any office.
+  {
+    const cand = [...kinds].filter(([li, k]) => (k === 'office' || k === 'shop' || k === 'cafe') && (lotRole[li] === 'office' || lotRole[li] === 'core'));
+    const best = cand.find(([li]) => onAvenue(lots[li])) ?? cand.find(([, k]) => k === 'office');
+    if (best) kinds.set(best[0], 'bank');
+  }
+  for (const d of deepLots) { lots.push(d.lot); kinds.set(lots.length - 1, d.kind); }
   for (const { lot, kind } of fixed) { lots.push(lot); kinds.set(lots.length - 1, kind); }
   const num = { n: 0 };
   const dealerLi = [...kinds].filter(([, k]) => k === 'lot').map(([li]) => li).sort((a, b) => lots[b].w - lots[a].w || a - b)[0] ?? -1;
   lots.forEach((lot, li) => {
     const kind = kinds.get(li)!;
     if (kind === 'lot') {
-      fill(ground, lot.x, lot.y, lot.w, lot.h, GD.LOT);
-      // The widest open lot sells used cars (its draws are still made, so the rest of the city stays as it was).
-      const sale = li === dealerLi;
-      if (sale) city.dealer = { x: lot.x, y: lot.y, w: lot.w, h: lot.h, front: lot.front, cars: [], booth: { x: 0, y: 0, w: 0, h: 0 } };
-      for (let x = lot.x + 1; x + 2 <= lot.x + lot.w - 1; x += 3)
-        if (rng.chance(0.6)) {
-          const color = rng.pick(CAR_COLORS);
-          if (!sale) city.parked.push({ x: (x + 1) * T, y: (lot.front === 'N' ? lot.y + 2.5 : lot.y + lot.h - 2.5) * T, horiz: false, color, model: parkedModel(x, lot.y) });
-        }
-      if (sale) layDealer(city, city.dealer!);
+      // The widest open lot sells used cars; the rest are car parks.
+      if (li === dealerLi) {
+        fill(ground, lot.x, lot.y, lot.w, lot.h, GD.LOT);
+        city.dealer = { x: lot.x, y: lot.y, w: lot.w, h: lot.h, front: lot.front, cars: [], booth: { x: 0, y: 0, w: 0, h: 0 } };
+        layDealer(city, city.dealer);
+      } else layParking(rng.fork(`park${li}`), city, lot, lot.front, (q) => ({ color: q.pick(OWN_CARS) }), 0.6, awayFromCorner(lot));
       return;
     }
     const b = makeBuilding(rng.fork(`b${li}`), city, lot, kind, city.buildings.length, num);
@@ -1547,29 +1728,33 @@ export function generateCity(seed: number): City {
   for (let x = 0; x < MW; x++) for (const y of [0, MH - 1]) if (ground[at(x, y)] === GD.WALK) city.exits.push({ x, y });
   for (let y = 0; y < MH; y++) for (const x of [0, MW - 1]) if (ground[at(x, y)] === GD.WALK) city.exits.push({ x, y });
   populate(rng.fork('people'), city);
+  world?.(city);
+  liveNight(city, day);
   return city;
 }
 
 type Fixed = { lot: Lot; kind: Kind }[];
+/** What faces the avenue where its block has one: the mall, the hospital, the bus station, the prison's gate, the shops by the houses. */
+const onAve = (by: number, dflt: 'N' | 'S'): 'N' | 'S' => (aveY(by + 1) ? 'S' : aveY(by) ? 'N' : dflt);
 /** People's own cars: not a cab. */
 const OWN_CARS = CAR_COLORS.filter((c) => c !== '#c8a030');
 
 /** The police station at one end of its block, its car park beside it: patrol cars in the bays, some officers' own. */
 function layPoliceBlock(rng: Rng, city: City, r: Rect, bx: number, by: number, out: Fixed) {
-  const front: 'N' | 'S' = rng.chance(0.5) ? 'S' : 'N';
-  const left = rng.chance(0.5);
+  const front = onAve(by, rng.chance(0.5) ? 'S' : 'N');
+  // The station's end on the avenue, if the block is on one.
+  const left = aveX(bx) ? true : aveX(bx + 1) ? false : rng.chance(0.5);
   const w = 16, h = 24;
   out.push({ lot: { x: left ? r.x : r.x + r.w - w, y: front === 'S' ? r.y + r.h - h : r.y, w, h, front, touchL: false, touchR: false, bx, by, deep: true }, kind: 'police' });
-  const x0 = left ? r.x + w + 1 : r.x + 1;
-  const x1 = left ? r.x + r.w - 1 : r.x + r.w - w - 1;
-  for (const row of [r.y + 2.5, r.y + r.h / 2, r.y + r.h - 2.5])
-    for (let x = Math.ceil(x0 / 3) * 3; x + 3 <= x1; x += 3)
-      if (rng.chance(0.75)) { const cop = rng.chance(0.7); city.parked.push({ x: (x + 1.5) * T, y: row * T, horiz: false, color: cop ? POLICE_CAR : rng.pick(OWN_CARS), model: cop ? 'police' : parkedModel(x, row) }); }
+  // Beside it the station's car park, in off the same street: the patrol cars, the staff's own.
+  const x0 = left ? r.x + w : r.x;
+  const x1 = left ? r.x + r.w : r.x + r.w - w;
+  layParking(rng, city, { x: x0, y: r.y, w: x1 - x0, h: r.h }, front, (q) => (q.chance(0.65) ? { color: POLICE_CAR, model: 'police' } : { color: q.pick(OWN_CARS) }), 0.75);
 }
 
 /** The courthouse set back from the street behind its square: flags, benches, lamps; lawns and trees either side. */
 function layCourtBlock(rng: Rng, city: City, r: Rect, bx: number, by: number, out: Fixed) {
-  const front: 'N' | 'S' = rng.chance(0.5) ? 'S' : 'N';
+  const front = onAve(by, rng.chance(0.5) ? 'S' : 'N');
   const w = 18, h = 24;
   const x = r.x + ((r.w - w) >> 1);
   const y = front === 'S' ? r.y + 1 : r.y + r.h - 1 - h;
@@ -1595,7 +1780,7 @@ function layCourtBlock(rng: Rng, city: City, r: Rect, bx: number, by: number, ou
  */
 function layJailBlock(rng: Rng, city: City, r: Rect, bx: number, by: number, out: Fixed) {
   const g = city.ground;
-  const front: 'N' | 'S' = rng.chance(0.5) ? 'S' : 'N';
+  const front: 'N' | 'S' = onAve(by, rng.chance(0.5) ? 'S' : 'N');
   const w = 24, h = 16;
   const jx = r.x + 3;
   const jy = front === 'S' ? r.y + r.h - 5 - h : r.y + 5;
@@ -1638,6 +1823,13 @@ function laySuburb(rng: Rng, city: City, r: Rect, bx: number, by: number, out: F
   fence(r.x, r.y + LD, r.x + r.w, r.y + LD);
   for (const front of ['N', 'S'] as const) {
     const y0 = front === 'N' ? r.y : r.y + LD;
+    // No driveways onto an avenue. On that side by the avenues' crossing, two shops set back behind their
+    // car park; elsewhere the gardens end at a fence and a belt of trees along it.
+    if (aveY(front === 'N' ? by : by + 1)) {
+      if (aveX(bx) || aveX(bx + 1)) layStrip(rng, city, r, y0, LD, front, bx, by, out);
+      else layBelt(rng, city, r, y0, LD);
+      continue;
+    }
     const lawn = 3;
     const hy = front === 'N' ? y0 + lawn : y0 + LD - lawn - HH;
     const strip = front === 'N' ? r.y - SW : r.y + r.h + SW - 1;
@@ -1694,6 +1886,118 @@ function laySuburb(rng: Rng, city: City, r: Rect, bx: number, by: number, out: F
   for (let i = 0; i < r.h; i++) { kerb(r.x - SW, r.y + i, i); kerb(r.x + r.w + SW - 1, r.y + i, i); }
 }
 
+/**
+ * The suburb's side on an avenue by the crossing: a strip of two shops at the back of the half-block, a
+ * walk along their fronts, and before it the car park, as such strips are built: one row of bays nosed
+ * to the shops, a one-way aisle in from the street at one end and out at the other, a planted edge
+ * against the pavement. The block's fence behind, against the gardens.
+ */
+function layStrip(rng: Rng, city: City, r: Rect, y0: number, LD: number, front: 'N' | 'S', bx: number, by: number, out: Fixed) {
+  const g = city.ground;
+  const HH = 8;
+  // u: tiles in from the street edge of the half-block.
+  const yAt = (u: number) => (front === 'N' ? y0 + u : y0 + LD - u - 1);
+  const hy = front === 'N' ? y0 + LD - HH : y0;
+  fill(g, r.x, front === 'N' ? y0 : y0 + HH, r.w, LD - HH, GD.LOT);
+  fill(g, r.x, yAt(0), r.w, 1, GD.LAWN);
+  fill(g, r.x, yAt(9), r.w, 1, GD.WALK);
+  const kinds = rng.shuffle<Kind>(['shop', 'laundry', 'cafe']);
+  const w = Math.floor((r.w - 2) / 2);
+  for (let k = 0; k < 2; k++) out.push({ lot: { x: r.x + 1 + k * w, y: hy, w: w - (k === 0 ? 1 : 0), h: HH, front, touchL: false, touchR: false, bx, by }, kind: kinds[k] });
+  // In and out: right-hand traffic keeps to the kerb, so in at the end the street's near lane comes from.
+  for (const ex of [r.x + 1, r.x + r.w - 5]) driveway(city, ex, 4, yAt(0), front);
+  // The bays: u 5..9, square to the shops.
+  const BW_ = 2.2;
+  const by0 = front === 'N' ? y0 + 5 : y0 + LD - 9;
+  for (let x = r.x + 5; x + BW_ <= r.x + r.w - 5 + 0.01; x += BW_) {
+    city.stripes.push({ x: Math.round(x * T), y: by0 * T, w: 1, h: 4 * T });
+    if (rng.chance(0.55)) city.parked.push({ x: (x + BW_ / 2) * T, y: (by0 + 2) * T, horiz: false, color: rng.pick(OWN_CARS), model: parkedModel(Math.floor(x), by0), a: front === 'N' ? Math.PI / 2 : -Math.PI / 2 });
+  }
+  for (const tx of [r.x + 2, r.x + r.w / 2, r.x + r.w - 3]) if (tx > r.x + 5 && tx < r.x + r.w - 6) city.trees.push({ x: tx * T, y: (yAt(0) + 0.5) * T, r: rng.int(8, 10) });
+}
+
+/**
+ * A driveway: the kerb dropped and the pavement crossed in concrete, `w` tiles wide from x, out from the
+ * lot's street edge (row y) to the road.
+ */
+function driveway(city: City, x: number, w: number, y: number, front: 'N' | 'S') {
+  const g = city.ground;
+  const d = front === 'N' ? -1 : 1;
+  for (let k = 0; k <= 8; k++) {
+    const yy = y + d * k;
+    const v = g[at(x, yy)];
+    if (k > 0 && v !== GD.WALK && v !== GD.LAWN) break;
+    fill(g, x, yy, w, 1, GD.DRIVE);
+  }
+}
+
+/** The side of a lot away from its block's nearer corner: where its driveway goes, clear of the crossing. */
+function awayFromCorner(lot: Lot): 'L' | 'R' {
+  const r = blockRect(lot.bx, lot.by);
+  return lot.x + lot.w / 2 < r.x + r.w / 2 ? 'R' : 'L';
+}
+
+/** A bay is 2.5 × 5 m (a car 4.4 m long is 44 px: a tile is 1.2 m), the aisle between the rows 6 m. */
+const BAY_W = 2.2, BAY_D = 4, AISLE = 5;
+/**
+ * A surface car park laid out as real ones are. One aisle in from the street square to it — the
+ * driveway at its mouth, dropped kerb and all — and bays square to the aisle on both sides where the lot
+ * is wide enough, on one where it is not (the aisle then down the side `side`, clear of the corner).
+ * A planted edge along the street with a tree at the end of each row of bays; what is left over planted.
+ * `full`: the share of bays taken; `pick`: what stands in one.
+ */
+function layParking(rng: Rng, city: City, r: Rect, front: 'N' | 'S', pick: (q: Rng) => { color: string; model?: ModelId }, full: number, side: 'L' | 'R' = 'L') {
+  const g = city.ground;
+  fill(g, r.x, r.y, r.w, r.h, GD.LOT);
+  const both = r.w >= 2 * BAY_D + AISLE + 1;
+  const ax = both ? r.x + Math.floor((r.w - AISLE) / 2) : side === 'L' ? r.x : r.x + r.w - AISLE;
+  const rows: { x0: number; nose: number }[] = [];
+  if (both || side === 'R') rows.push({ x0: ax - BAY_D, nose: Math.PI });
+  if (both || side === 'L') rows.push({ x0: ax + AISLE, nose: 0 });
+  // Planted: the strip along the street, and the margins beside the rows.
+  const yEdge = front === 'N' ? r.y : r.y + r.h - 1;
+  fill(g, r.x, yEdge, r.w, 1, GD.LAWN);
+  const used = rows.map((q) => [q.x0, q.x0 + BAY_D]).concat([[ax, ax + AISLE]]);
+  for (let x = r.x; x < r.x + r.w; x++) if (!used.some(([a, b]) => x >= a && x < b)) fill(g, x, r.y, 1, r.h, GD.LAWN);
+  driveway(city, ax, AISLE, yEdge, front);
+  for (const q of rows) {
+    city.trees.push({ x: (q.x0 + BAY_D / 2) * T, y: (yEdge + 0.5) * T, r: rng.int(8, 11) });
+    // u: tiles in from the street, the bays one after another to the back.
+    for (let u = 1; u + BAY_W <= r.h + 0.01; u += BAY_W) {
+      const yTop = front === 'N' ? r.y + u : r.y + r.h - u - BAY_W;
+      city.stripes.push({ x: q.x0 * T + (q.nose ? 0 : 4), y: Math.round(yTop * T), w: BAY_D * T - 4, h: 1 });
+      if (!rng.chance(full)) continue;
+      const c = pick(rng);
+      // Most nose in; now and then one has backed in.
+      const a = rng.chance(0.15) ? q.nose + Math.PI : q.nose;
+      city.parked.push({ x: (q.x0 + BAY_D / 2) * T, y: (yTop + BAY_W / 2) * T, horiz: true, color: c.color, model: c.model ?? parkedModel(q.x0, Math.floor(yTop)), a });
+    }
+  }
+  // Lawn margins wide enough for one: a tree now and then.
+  for (let x = r.x; x < r.x + r.w; x++) if (g[at(x, r.y + 2)] === GD.LAWN && (x === r.x || g[at(x - 1, r.y + 2)] !== GD.LAWN))
+    for (let y = r.y + 3; y < r.y + r.h - 2; y += 5) city.trees.push({ x: (x + 0.5) * T, y: y * T, r: rng.int(7, 10) });
+}
+
+/** A belt of trees on rough grass between the avenue and the gardens behind it. */
+function layBelt(rng: Rng, city: City, r: Rect, y0: number, LD: number) {
+  fill(city.ground, r.x, y0, r.w, LD, GD.GRASS);
+  for (let k = 0; k < r.w * 0.9; k++) {
+    const x = r.x + 1 + rng.next() * (r.w - 2), y = y0 + 1 + rng.next() * (LD - 2);
+    if (city.trees.some((t) => Math.hypot(t.x - x * T, t.y - y * T) < 20)) continue;
+    city.trees.push({ x: x * T, y: y * T, r: rng.int(10, 15) });
+  }
+}
+
+/** Woods: a block of trees left standing, no paths through. */
+function layWoods(rng: Rng, city: City, r: Rect) {
+  fill(city.ground, r.x, r.y, r.w, r.h, GD.GRASS);
+  for (let k = 0; k < r.w * r.h * 0.12; k++) {
+    const x = r.x + 0.5 + rng.next() * (r.w - 1), y = r.y + 0.5 + rng.next() * (r.h - 1);
+    if (city.trees.some((t) => Math.hypot(t.x - x * T, t.y - y * T) < 17)) continue;
+    city.trees.push({ x: x * T, y: y * T, r: rng.int(11, 16) });
+  }
+}
+
 /** A parked car's model: by where it stands, not drawn from the city's dice. No patrol cars or ambulances left about. */
 function parkedModel(x: number, y: number): ModelId {
   const m = modelFor(x * 7919 + y * 104729 + 17);
@@ -1724,6 +2028,8 @@ function layDealer(city: City, d: NonNullable<City['dealer']>) {
   for (let cx = d.x + 5.2; cx + 0.85 <= d.x + d.w - 0.1; cx += 2.6) put(cx, yOf(2.5), toStreet);
   for (let cx = d.x + 6; cx + 1.85 <= d.x + d.w - 2.1; cx += 3.95) put(cx, yOf(d.h - 1.6), Math.PI);
   d.booth = { x: d.x + d.w - 2, y: d.front === 'N' ? d.y + d.h - 2 : d.y, w: 2, h: 2 };
+  // The drive-out lane's dropped kerb.
+  driveway(city, d.x, 4, d.front === 'N' ? d.y : d.y + d.h - 1, d.front);
 }
 
 function layPark(rng: Rng, city: City, r: Rect) {
@@ -1776,30 +2082,37 @@ function dressStreets(rng: Rng, city: City) {
     const by = b.front === 'S' ? b.y - 1 : b.y + b.h;
     if (g[at(b.x + 2, by)] === GD.YARD && rng.chance(0.35)) city.decor.push({ x: (b.x + 2) * T + T, y: by * T + T / 2, kind: 'dumpster' });
   }
+  layPockets(city);
+  // The avenues' medians: a tree every few tiles, none by the crossings.
+  for (let i = 0; i <= NX; i++) if (aveX(i)) for (let y = 0; y < MH; y++) if (g[at(roadX(i) + 6, y)] === GD.LAWN && g[at(roadX(i) + 6, y - 2)] === GD.LAWN && g[at(roadX(i) + 6, y + 2)] === GD.LAWN && y % 4 === 1) city.trees.push({ x: (roadX(i) + 7) * T, y: y * T + T / 2, r: rng.int(9, 12) });
+  for (let j = 0; j <= NY; j++) if (aveY(j)) for (let x = 0; x < MW; x++) if (g[at(x, roadY(j) + 6)] === GD.LAWN && g[at(x - 2, roadY(j) + 6)] === GD.LAWN && g[at(x + 2, roadY(j) + 6)] === GD.LAWN && x % 4 === 1) city.trees.push({ x: x * T + T / 2, y: (roadY(j) + 7) * T, r: rng.int(9, 12) });
   // Parked cars along the kerbs — never across a driveway: the kerb beside the bay, a tile either side, has no drive on it.
   const drive = (x: number, y: number) => x >= 0 && y >= 0 && x < MW && y < MH && g[at(x, y)] === GD.DRIVE;
   for (let i = 0; i <= NX; i++)
-    for (const dx of [0, ROAD - 2])
+    if (!aveX(i)) for (const dx of [0, roadWX(i) - 2])
       for (let y = 0; y < MH - 4; y += 5) {
         const x = roadX(i) + dx;
         const kx = dx === 0 ? x - 1 : x + 2;
         let ok = true;
         for (let k = 0; k < 4; k++) if (g[at(x, y + k)] !== GD.PARK) ok = false;
+        // Not across a driveway, and a car's length clear of a crosswalk.
         for (let k = -1; k <= 4; k++) if (drive(kx, y + k)) ok = false;
+        for (let k = -3; k <= 6; k++) if (g[at(x, y + k)] === GD.CROSS) ok = false;
         // Right-hand traffic: the west strip is the southbound side, the east one northbound.
         if (ok && rng.chance(0.55)) city.parked.push({ x: (x + 1) * T, y: (y + 2) * T, horiz: false, color: rng.pick(CAR_COLORS), model: parkedModel(x, y), a: dx === 0 ? Math.PI / 2 : -Math.PI / 2 });
       }
   for (let j = 0; j <= NY; j++)
-    for (const dy of [0, ROAD - 2])
+    if (!aveY(j)) for (const dy of [0, roadWY(j) - 2])
       for (let x = 0; x < MW - 4; x += 5) {
         const y = roadY(j) + dy;
         const ky = dy === 0 ? y - 1 : y + 2;
         let ok = true;
         for (let k = 0; k < 4; k++) if (g[at(x + k, y)] !== GD.PARK) ok = false;
         for (let k = -1; k <= 4; k++) if (drive(x + k, ky)) ok = false;
+        for (let k = -3; k <= 6; k++) if (g[at(x + k, y)] === GD.CROSS) ok = false;
         if (ok && rng.chance(0.55)) city.parked.push({ x: (x + 2) * T, y: (y + 1) * T, horiz: true, color: rng.pick(CAR_COLORS), model: parkedModel(x, y), a: dy === 0 ? Math.PI : 0 });
       }
-  for (let i = 0; i <= NX; i++) for (let j = 0; j <= NY; j++) city.decor.push({ x: (roadX(i) + ROAD / 2) * T, y: (roadY(j) + ROAD / 2) * T, kind: 'manhole' });
+  for (let i = 0; i <= NX; i++) for (let j = 0; j <= NY; j++) city.decor.push({ x: (roadX(i) + roadWX(i) / 2) * T, y: (roadY(j) + roadWY(j) / 2) * T, kind: 'manhole' });
   for (let k = 0; k < 160; k++) {
     const x = rng.int(0, MW - 1);
     const y = rng.int(0, MH - 1);
@@ -1807,6 +2120,45 @@ function dressStreets(rng: Rng, city: City) {
     if (v !== GD.ROAD && v !== GD.WALK && v !== GD.YARD && v !== GD.PARK && v !== GD.INTER && v !== GD.DRIVE) continue;
     city.puddles.push({ x: x * T + rng.int(0, T), y: y * T + rng.int(0, T), rx: rng.int(5, 16), ry: rng.int(3, 7) });
   }
+}
+
+/**
+ * The pockets off the avenues: a bay cut into the pavement strip where a car may stop — before the door
+ * of whatever faces the avenue (not a home), and on each stretch with none a bus stop, its shelter on
+ * the pavement behind. Kept clear of the crossings, so a car can pull in and out of it.
+ */
+function layPockets(city: City) {
+  const g = city.ground;
+  const LEN = 13;
+  // Along an avenue: its stretches between crossings, each side; long = tiles along it.
+  const doIt = (horiz: boolean, road: number) => {
+    const a0 = horiz ? roadY(road) : roadX(road), W = AVE;
+    const bands = horiz ? Array.from({ length: NX + 1 }, (_, i) => [roadX(i), roadX(i) + roadWX(i)]) : Array.from({ length: NY + 1 }, (_, j) => [roadY(j), roadY(j) + roadWY(j)]);
+    for (let k = 0; k + 1 < bands.length; k++) {
+      const lo = bands[k][1] + 10, hi = bands[k + 1][0] - 10;
+      for (const side of [0, 1]) {
+        // side 0: the strip on the low side (north / west); 1: the high side.
+        const s0 = side ? a0 + W - 2 : a0;
+        const doors = city.buildings.filter((b) => horiz && b.kind !== 'flat' && b.kind !== 'house' && b.kind !== 'office'
+          && (side === 0 ? b.front === 'S' && b.y + b.h <= a0 && b.y + b.h >= a0 - 12 : b.front === 'N' && b.y >= a0 + W && b.y <= a0 + W + 12)
+          && b.door.x >= bands[k][1] && b.door.x < bands[k + 1][0]);
+        const at0 = doors.length ? doors.map((b) => b.door.x) : [];
+        let stop = false;
+        if (!at0.length && (k + side + road) % 2 === 0) { at0.push(Math.round((lo + hi) / 2)); stop = true; }
+        for (const c0 of at0) {
+          const c = Math.max(lo, Math.min(hi, c0));
+          for (let t = c - (LEN >> 1); t <= c + (LEN >> 1); t++)
+            for (const q of [s0, s0 + 1]) { const [x, y] = horiz ? [t, q] : [q, t]; g[at(x, y)] = GD.PARK; }
+          if (stop) {
+            const q = side ? a0 + W + 1.5 : a0 - 1.5;
+            city.decor.push(horiz ? { x: c * T + T / 2, y: q * T, kind: 'shelter', horiz: true } : { x: q * T, y: c * T + T / 2, kind: 'shelter', horiz: false });
+          }
+        }
+      }
+    }
+  };
+  for (const i of AVE_X) doIt(false, i);
+  for (const j of AVE_Y) doIt(true, j);
 }
 
 // ---- cameras --------------------------------------------------------------------------------------
@@ -2138,12 +2490,20 @@ interface Slot { he: string; she: string; where: string; b: number; from: number
 
 /** At work at `t` (window time): inside one of tonight's shifts. */
 export function onShift(p: Person, t: number): boolean {
-  return !!p.job && shiftsTonight(p.job).some(([a, b]) => t >= a && t < b);
+  return !!p.job && !p.off && shiftsTonight(p.job).some(([a, b]) => t >= a && t < b);
 }
 
-/** The face as seen at `t`: in work clothes during the shift, else in his own. */
+const ORANGE = { uniform: 'inmate' as const, cap: false };
+/** What he has on at t, over his own clothes: the jail's orange, the uniform on shift, or nothing. */
+function wornAt(p: Person, t: number): { uniform: Uniform; cap: boolean } | null {
+  if (p.inmate !== undefined && t >= p.inmate) return ORANGE;
+  return p.work && onShift(p, t) ? p.work : null;
+}
+
+/** The face as seen at `t`: in work clothes during the shift, in orange in jail, else in his own. */
 export function faceAt(p: Person, t: number): Genome {
-  return p.work && onShift(p, t) ? { ...p.genome, ...p.work } : p.genome;
+  const w = wornAt(p, t);
+  return w ? { ...p.genome, ...w } : p.genome;
 }
 
 /**
@@ -2151,8 +2511,9 @@ export function faceAt(p: Person, t: number): Genome {
  * his cap and a cook the white toque (round from above); no hat or hood of his own over a uniform.
  */
 export function lookAt(p: Person, t: number): Person {
-  if (!p.work || !onShift(p, t)) return p;
-  const { uniform, cap } = p.work;
+  const w = wornAt(p, t);
+  if (!w) return p;
+  const { uniform, cap } = w;
   const hat = !cap ? null : uniform === 'police' ? 'cap' as const : 'hat' as const;
   return {
     ...p, coat: uniformColour(uniform, p.genome.cloth), coatName: uniformNoun(uniform),
@@ -2198,6 +2559,7 @@ function newPerson(rng: Rng, city: City, resident: boolean, want: { sex?: 'm' | 
     hat, hatColor: hat === 'hood' ? coat : rng.pick(['#2a2420', '#1c1c22', '#3a3026', '#4a2a2a']),
     umbrella: um?.[0] ?? null, umbrellaName: um?.[1] ?? '',
     status: 'работает', job: null, work: null, resident, home: null, links: [], habits: [], dog: false,
+    traits: { temper: 0.5, greed: 0.5, nerve: 0.3, loyal: 0.7, vice: null },
     sleepAt: hm(23), stays: [], segs: null, appears: T0,
     ox: (rng.next() - 0.5) * 0.5, oy: (rng.next() - 0.5) * 0.5,
   };
@@ -2236,14 +2598,6 @@ function populate(rng: Rng, city: City) {
   const shop = B.find((b) => b.kind === 'shop')!;
   const laundry = B.find((b) => b.kind === 'laundry')!;
   const offices = B.filter((b) => b.kind === 'office');
-  const parkPts: Pt[] = [];
-  for (let i = 0; i < MW * MH; i++) if (city.ground[i] === GD.YARD) {
-    const x = i % MW, y = (i - x) / MW;
-    if ([[-1, 0], [1, 0], [0, -1], [0, 1]].some(([dx, dy]) => city.ground[at(x + dx, y + dy)] === GD.GRASS)) parkPts.push({ x, y });
-  }
-  const edge = (what = 'вне района'): Place => { const e = rng.pick(city.exits); return { k: 'edge', x: e.x, y: e.y, what }; };
-  const inBiz = (b: Building, what: string, ok: (r: Room) => boolean = (r) => r.type === b.kind) => ({ ...spotIn(rng, city, b, 0, ok), what });
-  const smokeSpot = (b: Building): Place => ({ k: 'out', x: b.door.x + 0.5 + (rng.chance(0.5) ? -1.2 : 1.6), y: b.front === 'S' ? b.door.y + 1.4 : b.door.y - 0.4, what: `курит у входа: ${b.name}`, act: 'smoke' });
   const people = city.people;
 
   // 1. Households.
@@ -2318,8 +2672,17 @@ function populate(rng: Rng, city: City) {
     slot('дежурный', 'дежурная', jail.name, jail.id, hm(19), hm(31));
     for (let k = 0; k < 3; k++) slot('надзиратель', 'надзирательница', jail.name, jail.id, hm(19), hm(31));
   }
+  const bank = one('bank');
+  if (bank) {
+    for (let k = 0; k < 3; k++) slot('кассир', 'кассирша', bank.name, bank.id, hm(9), hm(18));
+    slot('управляющий', 'управляющая', bank.name, bank.id, hm(9), hm(19));
+    slot('консультант', 'консультант', bank.name, bank.id, hm(9), hm(18));
+    slot('охранник', 'охранница', bank.name, bank.id, hm(8), hm(19));
+    slot('ночной охранник', 'ночная охранница', bank.name, bank.id, hm(19), hm(31));
+    slot('ночной охранник', 'ночная охранница', bank.name, bank.id, hm(19), hm(31));
+  }
   for (const o of offices) {
-    const titles: [string, string][] = [['менеджер', 'менеджер'], ['юрист', 'юрист'], ['аналитик', 'аналитик'], ['секретарь', 'секретарь'], ['бухгалтер', 'бухгалтер']];
+    const titles = (TENANTS.find((t) => t.name === o.name) ?? TENANTS[0]).titles;
     for (let k = 0, n = rng.int(4, 7); k < n; k++) { const [m, f] = rng.pick(titles); slot(m, f, o.name, o.id, hm(9), hm(18)); }
     slot('охранник', 'охранница', o.name, o.id, hm(20), hm(32));
     slot('уборщик', 'уборщица', o.name, o.id, hm(18, 30), hm(23, 30));
@@ -2369,8 +2732,209 @@ function populate(rng: Rng, city: City) {
     else if (r < 0.09 && q.sex !== p.sex) link(p, q, he(q, 'бывший', 'бывшая'), he(p, 'бывший', 'бывшая'));
   }
 
+  // 3b. The county jail's inmates, men on the ground-floor tiers, the women's wing upstairs (a jail of one
+  // floor is all men); one to a cell, each with his own bunk for as long as he is in.
+  if (jail) {
+    const cotsOn = (f: number) => jail.floors[f]?.furn.filter((q) => q.kind === 'cot').length ?? 0;
+    const lock = (n: number, sex: 'm' | 'f', floor: number, age: [number, number]) => {
+      for (let k = 0; k < n; k++) {
+        const p = newPerson(rng, city, false, { age: rng.int(...age), sex });
+        p.habits = habitsOf(rng, p);
+        p.inmate = 0;
+        p.cell = postAt(rng, city, jail, ['cot'], `заключённ${sex === 'm' ? 'ый' : 'ая'}: ${jail.name}`, { pose: 'lie', floors: [floor] });
+        people.push(p);
+      }
+    };
+    lock(Math.floor(cotsOn(0) * (0.6 + rng.next() * 0.25)), 'm', 0, [19, 62]);
+    if (jail.floors.length > 1) lock(Math.floor(cotsOn(1) * (0.3 + rng.next() * 0.2)), 'f', 1, [19, 58]);
+  }
+  // 3b'. Who they are: character; the old ties that a life in one district makes.
+  giveTraits(rng.fork('traits'), city, residents);
+  makeGangs(rng.fork('gangs'), city, residents);
+
+  // 3c. The rest of the town: people from the other districts, each with a name, a face, a job of his own.
+  // Some of them come through here of a night (see liveNight); the same ones, night after night.
+  for (let k = 0; k < TOWN; k++) {
+    const p = newPerson(rng, city, false);
+    p.town = true;
+    if (p.age >= 67) p.status = 'пенсионер'; else giveOutside(p);
+    people.push(p);
+  }
+  city.base = people.length;
+}
+/** A job out of the district for him: a hospital, the docks, a warehouse… with its own shift. */
+export function outsideJob(rng: Rng, p: Person): Job {
+  const [m, f, where, shifts] = rng.pick(OUTSIDE);
+  const [a, b] = rng.pick(shifts);
+  return { title: he(p, m, f), where, b: null, from: hm(a), to: hm(b) };
+}
+
+/** A spread that leans to the middle: most people are ordinary, a few are not. */
+const mid = (rng: Rng) => (rng.next() + rng.next() + rng.next()) / 3;
+
+function giveTraits(rng: Rng, city: City, residents: Person[]) {
+  const people = city.people;
+  for (const p of people) {
+    const vr = rng.next();
+    p.traits = {
+      temper: mid(rng), greed: mid(rng), nerve: Math.pow(rng.next(), 1.8), loyal: 1 - Math.pow(rng.next(), 2.2),
+      vice: p.age < 18 ? null : vr < 0.1 ? 'drink' : vr < 0.15 ? 'gamble' : vr < 0.18 && p.age < 45 ? 'drugs' : null,
+    };
+  }
+  const bars = city.buildings.filter((b) => b.kind === 'bar');
+  const adults = residents.filter((p) => p.age >= 20);
+  for (const p of adults) {
+    // A bar of his own: a drinker always, others now and then; the bartenders know their regulars.
+    if (bars.length && p.age >= 21 && p.age < 70 && (p.traits.vice === 'drink' || rng.chance(0.18))) {
+      const bar = rng.pick(bars);
+      p.haunt = bar.id;
+      const staff = people.filter((q) => q.job?.b === bar.id);
+      if (staff.length) { const q = rng.pick(staff); link(p, q, he(q, 'бармен', 'барменша') + `, ${bar.name}`, he(p, 'постоянный клиент', 'постоянная клиентка')); }
+    }
+  }
+  // Old lone people with a nephew or a niece in the district: the only family left, and what they leave behind.
+  const young = adults.filter((q) => q.age >= 20 && q.age <= 45);
+  for (const p of adults) {
+    if (p.age < 58 || p.home === null || city.units[p.home].residents.length !== 1 || !rng.chance(0.45)) continue;
+    const q = rng.pick(young);
+    if (q.home === p.home) continue;
+    link(p, q, he(q, 'племянник', 'племянница'), he(p, 'дядя', 'тётя'));
+  }
+  // Partners in a small business out of the district: a garage, a workshop. Shares split down the middle.
+  const SHOPS = ['автомастерская «Ковач и партнёры»', 'мастерская «Северный бокс»', 'автосервис на Портовой', 'шиномонтаж «Колесо»'];
+  const free = rng.shuffle(adults.filter((q) => q.age >= 28 && q.age <= 62 && q.job && q.job.b === null && q.status === 'работает'));
+  for (let k = 0; k + 1 < free.length && k < SHOPS.length * 2; k += 2) {
+    const [a, b] = [free[k], free[k + 1]];
+    const where = SHOPS[k / 2];
+    for (const q of [a, b]) q.job = { title: he(q, 'совладелец', 'совладелица'), where, b: null, from: hm(8), to: hm(18) };
+    link(a, b, he(b, 'компаньон', 'компаньонка'), he(a, 'компаньон', 'компаньонка'));
+  }
+  // An ex-wife's or an ex-husband's divorce, in the past: «бывший» now says whose.
+  for (const p of adults) for (const l of p.links) if (/^бывш(ий|ая)$/.test(l.kind)) l.kind = he(people[l.to], 'бывший муж', 'бывшая жена');
+}
+
+const GANGS: { name: string; cloth: number; jacket: string }[] = [
+  { name: '«Портовые»', cloth: 2, jacket: 'тёмно-зелёная куртка' },
+  { name: '«Ястребы»', cloth: 8, jacket: 'винно-красная куртка' },
+  { name: '«Северяне»', cloth: 0, jacket: 'синяя куртка' },
+];
+
+/**
+ * Two or three gangs, each with a place of its own in front of a bar, a diner, a shop — as far from the
+ * others' as can be. Their people: the young and the reckless living nearest, a boss (the oldest with the
+ * most nerve) and his right hand. A member wears the gang's colour, in the portrait and in the street.
+ */
+function makeGangs(rng: Rng, city: City, residents: Person[]) {
+  const B = city.buildings;
+  const venues = B.filter((b) => ['bar', 'diner', 'shop', 'laundry', 'cafe'].includes(b.kind));
+  if (venues.length < 2) return;
+  const n = rng.chance(0.5) ? 3 : 2;
+  const turfs: Building[] = [rng.pick(venues)];
+  while (turfs.length < n) {
+    const far = venues.filter((v) => !turfs.includes(v)).sort((a, b) => Math.min(...turfs.map((t) => Math.hypot(t.door.x - b.door.x, t.door.y - b.door.y))) - Math.min(...turfs.map((t) => Math.hypot(t.door.x - a.door.x, t.door.y - a.door.y))))[0];
+    if (!far) break;
+    turfs.push(far);
+  }
+  const homeOf = (p: Person) => B[city.units[p.home!].b].door;
+  const pool = rng.shuffle(residents.filter((p) => p.age >= 17 && p.age <= 38 && p.home !== null && !(p.job?.b !== undefined && p.job?.b !== null && ['police', 'prison', 'court'].includes(B[p.job.b].kind))))
+    .map((p) => ({ p, score: (p.traits.nerve + p.traits.temper) / 2 + (p.status === 'безработный' ? 0.2 : 0) + (p.sex === 'm' ? 0.15 : 0) + rng.next() * 0.2 }))
+    .sort((a, b) => b.score - a.score);
+  city.gangs = turfs.map((t, id) => ({ id, ...GANGS[id], turf: t.id, boss: -1, members: [] }));
+  for (const { p } of pool) {
+    const h = homeOf(p);
+    const g = [...city.gangs].sort((a, b) => Math.hypot(B[a.turf].door.x - h.x, B[a.turf].door.y - h.y) - Math.hypot(B[b.turf].door.x - h.x, B[b.turf].door.y - h.y))
+      .find((x) => x.members.length < 8);
+    if (!g) break;
+    g.members.push(p.id);
+  }
+  for (const g of city.gangs) {
+    const ms = g.members.map((id) => city.people[id]).sort((a, b) => (b.age / 40 + b.traits.nerve) - (a.age / 40 + a.traits.nerve));
+    ms.forEach((p, i) => {
+      p.gang = g.id;
+      p.rank = i === 0 ? 'главарь' : i === 1 ? 'правая рука' : 'боец';
+      // The colours: a jacket in the gang's colour, the same in the portrait.
+      p.genome = { ...p.genome, cloth: g.cloth };
+      p.coat = FACE_PALETTES.CLOTH[g.cloth];
+      p.coatName = g.jacket;
+      if (p.hat === 'hood') p.hatColor = p.coat;
+      if (i > 0) link(p, ms[0], he(ms[0], 'главарь', 'главарь'), he(p, 'из его людей', 'из его людей'));
+    });
+    g.boss = ms[0]?.id ?? -1;
+  }
+  for (const a of city.gangs) for (const b of city.gangs) if (a.id < b.id) city.feud[`${a.id}-${b.id}`] = 0.2 + rng.next() * 0.3;
+}
+
+/** The town beyond the district, as many as pass through it in the busiest night and more. */
+const TOWN = 7000;
+
+/** Monday is 0. Day 0 of a city is a Friday: the first night out is a busy one. */
+export const weekday = (day: number) => (day + 4) % 7;
+export const WEEKDAYS = ['понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота', 'воскресенье'];
+
+/**
+ * Whether his job has him in tonight. Offices, students and most jobs out of the district: Monday to Friday
+ * (a Sunday night shift starts the week). Shops, bars, the hospital, the police, the jail: five nights in
+ * seven, each on his own rota. The market: every day but Monday.
+ */
+function worksTonight(p: Person, day: number): boolean {
+  const j = p.job!;
+  const wd = weekday(day);
+  const B = j.b;
+  // Day jobs (over by seven in the evening) are Monday to Friday; the night ones go by rota.
+  const weekdayJob = p.status === 'студент' || (j.to <= hm(19) && !/торгов/.test(j.title)) || (B === null && j.from < hm(17));
+  if (weekdayJob) return j.from >= hm(20) ? wd !== 4 && wd !== 5 : wd < 5;
+  if (/торгов/.test(j.title)) return wd !== 0;
+  // Two nights off a week, his own two: a rota by who he is.
+  const off = (p.id * 2654435761) >>> 0;
+  const a = off % 7, b = (a + 1 + ((off >>> 8) % 6)) % 7;
+  return wd !== a && wd !== b;
+}
+
+/**
+ * Tonight in the city (night `day` since it was built): who works, who goes out, who stays in, who passes
+ * through. The people built once by generateCity keep who they are; only the evening is new. Anyone the
+ * world has taken out (gone, see world.ts) keeps the place it gave him.
+ */
+export function liveNight(city: City, day: number) {
+  postTaken.clear(); deskTaken.clear(); seatCache.clear();
+  const rng = new Rng(city.seed * 1_000_003 + day * 7919).fork('night');
+  city.day = day;
+  const B = city.buildings;
+  const people = city.people;
+  people.length = city.base;
+  const bars = B.filter((b) => b.kind === 'bar');
+  const shop = B.find((b) => b.kind === 'shop')!;
+  const laundry = B.find((b) => b.kind === 'laundry')!;
+  const parkPts: Pt[] = [];
+  for (let i = 0; i < MW * MH; i++) if (city.ground[i] === GD.YARD) {
+    const x = i % MW, y = (i - x) / MW;
+    if ([[-1, 0], [1, 0], [0, -1], [0, 1]].some(([dx, dy]) => city.ground[at(x + dx, y + dy)] === GD.GRASS)) parkPts.push({ x, y });
+  }
+  const edge = (what = 'вне района'): Place => { const e = rng.pick(city.exits); return { k: 'edge', x: e.x, y: e.y, what }; };
+  const inBiz = (b: Building, what: string, ok: (r: Room) => boolean = (r) => r.type === b.kind) => ({ ...spotIn(rng, city, b, 0, ok), what });
+  const smokeSpot = (b: Building): Place => ({ k: 'out', x: b.door.x + 0.5 + (rng.chance(0.5) ? -1.2 : 1.6), y: b.front === 'S' ? b.door.y + 1.4 : b.door.y - 0.4, what: `курит у входа: ${b.name}`, act: 'smoke' });
+  const one = (k: Kind) => B.find((b) => b.kind === k);
+  const mall = one('mall'), bus = one('bus'), hospital = one('hospital'), police = one('police'), jail = one('prison');
+  const giveOutside = (p: Person) => {
+    const [m, f, where, shifts] = rng.pick(OUTSIDE);
+    const [a, b] = rng.pick(shifts);
+    p.job = { title: he(p, m, f), where, b: null, from: hm(a), to: hm(b) };
+  };
+  // Who has the night off: the job is put by till the morning, so the evening is built as a free one.
+  const kept = new Map<Person, Job>();
+  for (let i = 0; i < people.length; i++) {
+    const p = people[i];
+    p.segs = null; p.held = undefined; p.off = false;
+    if (p.gone) continue;
+    p.appears = T0;
+    if (p.job && !worksTonight(p, day)) {
+      kept.set(p, p.job); p.job = null; p.off = true;
+      // From out of town and not working tonight: not here at all.
+      if (!p.resident) { p.stays = [{ place: edge(), until: Infinity }]; p.appears = Infinity; }
+    }
+  }
+
   // 4. Tonight, person by person.
-  const bartenders = (bar: Building) => people.filter((q) => q.job?.b === bar.id);
   const workPlace = (p: Person): Place => {
     const j = p.job!;
     if (j.b === null) return edge(`на работе: ${j.where}`);
@@ -2419,13 +2983,19 @@ function populate(rng: Rng, city: City) {
         if (/дежурн/.test(title)) return postAt(rng, city, b, ['desk'], what, { floors: [0], ok: room('office'), act: 'work' });
         return { ...spotIn(rng, city, b, rng.int(0, b.floors.length - 1), room('tier')), what, act: 'work' };
     }
+    if (b.kind === 'bank') {
+      // At night only the guards: one in the hall by the gate, one on his rounds of the floors above.
+      if (/охран/.test(title)) return { ...spotIn(rng, city, b, rng.chance(0.5) || b.floors.length === 1 ? 0 : 1, (r) => r.type === 'bank' || r.type === 'hall' || r.type === 'office'), what, act: 'work' };
+      if (/касс/.test(title)) return postAt(rng, city, b, ['teller'], what, { back: true, floors: [0], act: 'serve' });
+      return { ...spotIn(rng, city, b, 0, (r) => r.type === 'bank'), what, act: 'work' };
+    }
     if (b.kind === 'laundry') return postAt(rng, city, b, ['table', 'laundry'], what, { floors: [0], ok: room('laundry'), act: 'work' });
     if (b.kind === 'shop') return postAt(rng, city, b, ['counter'], what, { floors: [0], ok: room('shop'), act: 'serve' });
     return inBiz(b, `на работе: ${b.name}`);
   };
 
   for (const p of people) {
-    if (!p.resident && !p.job) continue;
+    if ((!p.resident && !p.job) || p.town || p.gone || (p.hurt ?? -1) > day) continue;
     const homeUnit = p.home !== null ? city.units[p.home] : null;
     const homeB = homeUnit ? B[homeUnit.b] : null;
     const atHome = (act: Act, k = 0): Place => {
@@ -2473,10 +3043,10 @@ function populate(rng: Rng, city: City) {
       const lo = Math.max(a + 600, hm(20, 15));
       if (b - lo > 1800) {
         if (rng.chance(0.3)) errands.push({ dep: span(lo, Math.min(b, hm(25)) - 900), go: (dep) => { const dur = rng.int(3, 8) * 60; const spot = visit(rng, city, shop, 'магазин «24/7»', dep, dep + dur + 900); return spot ? [{ place: spot, until: dur }] : []; } });
-        if (p.age < 62 && p.age >= 21 && rng.chance(0.22) && bars.length) {
-          const bar = rng.pick(bars);
-          const staff = bartenders(bar);
-          if (staff.length) link(p, rng.pick(staff), he(staff[0], 'бармен', 'барменша') + `, ${bar.name}`, he(p, 'постоянный клиент', 'постоянная клиентка'));
+        const wd = weekday(day);
+        const barNight = (p.haunt !== undefined ? (wd === 4 || wd === 5 ? 0.6 : 0.3) * (p.traits.vice === 'drink' ? 1.5 : 1) : p.age < 62 && p.age >= 21 ? 0.04 : 0);
+        if (bars.length && rng.chance(barNight)) {
+          const bar = p.haunt !== undefined ? B[p.haunt] : rng.pick(bars);
           errands.push({
             dep: span(lo, Math.min(b, hm(23, 30)) - 1800),
             go: (dep) => {
@@ -2501,6 +3071,23 @@ function populate(rng: Rng, city: City) {
           errands.push({
             dep: span(lo, Math.min(b, hm(22, 30)) - 3600),
             go: () => { const s = unitSpots(city, fu.id).tv; const q: Spot = s[(s.length > 1 ? 1 : 0)] ?? { x: 1, y: 1 }; return [{ place: { k: 'in', b: fu.b, f: q.f ?? fu.floor, x: q.x, y: q.y, unit: fu.id, what: `в гостях у ${friend.name}`, pose: 'sit' } as Place, until: rng.int(60, 150) * 60 }]; },
+          });
+        }
+        // The gang: out in front of its place with the others, more of a weekend.
+        const gang = p.gang !== undefined ? city.gangs[p.gang] : undefined;
+        if (gang && rng.chance(weekday(day) >= 4 ? 0.7 : 0.35)) {
+          const tb = B[gang.turf];
+          const k = gang.members.indexOf(p.id);
+          const spot: Place = { k: 'out', x: tb.door.x + 0.5 + ((k % 4) - 1.5) * 0.9, y: tb.front === 'S' ? tb.door.y + 1.6 + (k >> 2) * 0.8 : tb.door.y - 0.6 - (k >> 2) * 0.8, what: `с компанией у входа: ${tb.name}`, act: rng.chance(0.5) ? 'smoke' : undefined };
+          errands.push({ dep: span(Math.max(lo, hm(21)), Math.min(b, hm(23)) - 1800), go: () => [{ place: spot, until: rng.int(80, 220) * 60 }] });
+        }
+        // An affair: now and then an evening at the other's, when it can be managed.
+        const lover = p.links.map((l) => (/любовни/.test(l.kind) ? people[l.to] : undefined)).find((q) => q && q.resident && !q.gone && q.home !== null && q.home !== p.home);
+        if (lover && rng.chance(0.2)) {
+          const lu = city.units[lover.home!];
+          errands.push({
+            dep: span(lo, Math.min(b, hm(22, 30)) - 3600),
+            go: () => { const s = unitSpots(city, lu.id).tv; const q: Spot = s[0] ?? { x: 1, y: 1 }; return [{ place: { k: 'in', b: lu.b, f: q.f ?? lu.floor, x: q.x, y: q.y, unit: lu.id, what: `в гостях у ${lover.name}`, pose: 'sit' } as Place, until: rng.int(50, 130) * 60 }]; },
           });
         }
         if (p.age > 66 && rng.chance(0.08) && city.benches.length) errands.push({
@@ -2552,33 +3139,57 @@ function populate(rng: Rng, city: City) {
     p.stays = stays.length ? stays : [{ place: edge(), until: Infinity }];
   }
 
-  // 4b. Those who spend the whole night in one place: patients in the wards, detainees in the cells.
-  const lodged = (b: Building | undefined, n: number, kinds: string[], what: string, age: [number, number], pose: 'lie' | 'sit', sex?: 'm' | 'f') => {
+  // Those who spend the whole night in one place: patients in the wards, detainees in the station's cells.
+  const lodged = (b: Building | undefined, n: number, kinds: string[], what: string, age: [number, number]) => {
     if (!b) return;
     for (let k = 0; k < n; k++) {
-      const p = newPerson(rng, city, false, { age: rng.int(...age), sex });
+      const p = newPerson(rng, city, false, { age: rng.int(...age) });
       p.habits = habitsOf(rng, p);
-      const place = postAt(rng, city, b, kinds, what, { pose: 'lie' });
-      if (pose === 'sit') place.pose = 'sit';
-      p.stays = [{ place, until: Infinity }];
+      p.stays = [{ place: postAt(rng, city, b, kinds, what, { pose: 'lie' }), until: Infinity }];
       people.push(p);
     }
   };
-  lodged(hospital, rng.int(5, 9), ['hbed'], `пациент: ${hospital?.name ?? ''}`, [24, 88], 'lie');
-  lodged(police, rng.int(1, 3), ['cot'], `задержан: ${police?.name ?? ''}`, [19, 50], 'lie');
-  // The jail is a men's jail; most cells taken, one to a cell.
-  const cots = jail ? jail.floors.reduce((n, f) => n + f.furn.filter((q) => q.kind === 'cot').length, 0) : 0;
-  lodged(jail, Math.floor(cots * (0.6 + rng.next() * 0.25)), ['cot'], `заключённый: ${jail?.name ?? ''}`, [19, 62], 'lie', 'm');
+  lodged(hospital, rng.int(4, 8), ['hbed'], `пациент: ${hospital?.name ?? ''}`, [24, 88]);
+  // The district's own in the wards: hurt in a fight, not out yet.
+  if (hospital) for (let i = 0; i < city.base; i++) {
+    const p = people[i];
+    if ((p.hurt ?? -1) <= day || p.gone) continue;
+    p.stays = [{ place: postAt(rng, city, hospital, ['hbed'], `в больнице: ${hospital.name}`, { pose: 'lie' }), until: Infinity }];
+  }
+  lodged(police, rng.int(1, 3), ['cot'], `задержан: ${police?.name ?? ''}`, [19, 50]);
+  // The jail: locked in. One stands at the bars of his cell watching the tier, another sits on his cot; asleep by midnight.
+  if (jail) for (let i = 0; i < city.base; i++) {
+    const p = people[i];
+    const cell = p.cell;
+    if (!cell || p.gone === 'dead') continue;
+    postTaken.add(`${jail.id}:${cell.f}:${cell.x},${cell.y}`);
+    const fl = jail.floors[cell.f];
+    const r = fl.rooms[fl.room[cell.y * jail.w + cell.x]];
+    const tierAbove = r.y > 0 && fl.room[(r.y - 1) * jail.w + r.x] >= 0 && fl.rooms[fl.room[(r.y - 1) * jail.w + r.x]].type === 'tier';
+    const sleep = hm(22, 30) + rng.int(0, 90) * 60;
+    const stays: Stay[] = [];
+    if (rng.chance(0.4)) {
+      const barsAt: InPlace = { k: 'in', b: jail.id, f: cell.f, x: r.x + 1, y: tierAbove ? r.y + 1 : r.y + r.h - 2, unit: cell.unit, what: `у решётки: ${jail.name}`, side: tierAbove ? 'N' : 'S' };
+      stays.push({ place: barsAt, until: hm(21) + rng.int(0, 90) * 60 });
+    }
+    stays.push({ place: { ...cell, pose: 'sit', what: `в камере: ${jail.name}` }, until: sleep });
+    stays.push({ place: { ...cell, pose: 'lie', what: `спит в камере: ${jail.name}` }, until: Infinity });
+    p.stays = stays;
+    p.appears = T0;
+  }
 
   // 5. Passers-by: people from elsewhere crossing the district, some stop at the shop or a bar.
+  const town = rng.shuffle(people.slice(0, city.base).filter((p) => p.town && !p.gone));
+  for (const p of town) { p.stays = [{ place: edge(), until: Infinity }]; p.appears = Infinity; }
+  let nextTown = 0;
   let t = T0;
   while (t < TEND) {
     const hour = (t / 3600) % 24;
     const mean = hour >= 20 && hour < 23 ? 3 : hour >= 23 || hour < 1 ? 6 : hour < 5 ? 25 : 10;
     t += -Math.log(1 - rng.next()) * mean;
-    const p = newPerson(rng, city, false);
-    people.push(p);
-    if (p.age >= 67) p.status = 'пенсионер'; else giveOutside(p);
+    // Someone from the rest of the town; when all of them have been by, a stranger to it.
+    let p = town[nextTown++];
+    if (!p) { p = newPerson(rng, city, false); people.push(p); if (p.age >= 67) p.status = 'пенсионер'; else giveOutside(p); }
     p.appears = t;
     const stays: Stay[] = [{ place: edge(), until: t }];
     const r = rng.next();
@@ -2622,6 +3233,7 @@ function populate(rng: Rng, city: City) {
     p.stays = stays;
   }
 
+  for (const [p, j] of kept) p.job = j;
   // Work clothes, once every job is given (passers-by included). Worn on shift only: see faceAt, lookAt.
   for (const p of people) p.work = p.job ? uniformFor(p.job.title) : null;
 }

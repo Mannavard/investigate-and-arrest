@@ -4,7 +4,7 @@
  */
 import { paintFurniture } from '../../src/render/furniture';
 import { paintVenue } from './venue';
-import { FT, GD, MH, MW, O, ROAD, T, inHRoad, inVRoad, roadX, roadY, NX, NY, type Building, type City, type RoomType } from './gen';
+import { FT, GD, MH, MW, O, T, aveX, aveY, inHRoad, inVRoad, litAt, roadWX, roadWY, roadX, roadY, NX, NY, type Building, type City, type RoomType } from './gen';
 import { MODELS, type ModelId } from './core/models';
 
 type Ctx = CanvasRenderingContext2D;
@@ -91,6 +91,12 @@ export function paintGround(city: City): HTMLCanvasElement {
         // A mown lawn: even, the mower's stripes across it, a darker blade here and there.
         rect(g, Math.floor(y / 2) % 2 ? '#1f3a26' : '#223f29', px, py, T, T);
         for (let k = 0; k < 4; k++) rect(g, k % 2 ? '#284a30' : '#1a3220', px + ((h >>> (k * 3)) % 12), py + ((h >>> (k * 3 + 1)) % 11), 1, 1);
+        // A median's kerb stone against the road.
+        const road = (n: number) => n === GD.ROAD || n === GD.CROSS || n === GD.INTER;
+        if (road(at(x, y - 1))) rect(g, '#64646c', px, py, T, 2);
+        if (road(at(x, y + 1))) rect(g, '#64646c', px, py + T - 2, T, 2);
+        if (road(at(x - 1, y))) rect(g, '#64646c', px, py, 2, T);
+        if (road(at(x + 1, y))) rect(g, '#64646c', px + T - 2, py, 2, T);
       } else if (v === GD.DRIVE) {
         // Poured concrete in slabs, a joint every two tiles; tyre stains down the drive.
         rect(g, '#55555a', px, py, T, T);
@@ -106,38 +112,44 @@ export function paintGround(city: City): HTMLCanvasElement {
         rect(g, '#16161c', px, py, T, T);
       }
     }
-  // Lane lines: a worn dashed centre line, thin edge lines by the parking.
+  // The car parks' bay lines.
+  for (const st of city.stripes) rect(g, '#8e8e8a', st.x, st.y, st.w, st.h);
+  // Lane lines. A street: a worn dashed centre line, thin edge lines by the parking. An avenue: a dashed
+  // white line between its two lanes each way (the median and the kerbs need none).
+  const marks = (w: number, ave: boolean, along: (o: number, k: number, len: number, wide: number, col: string) => void, k: number) => {
+    if (ave) {
+      if (k % 3 === 0) { along(4 * T - 1, k, 8, 2, '#8a8a88'); along((w - 4) * T - 1, k, 8, 2, '#8a8a88'); }
+      return;
+    }
+    if (k % 2 === 0) along((w / 2) * T - 1, k, 7, 2, '#7a6a34');
+    along(2 * T, k, T, 1, '#34353d');
+    along((w - 2) * T - 1, k, T, 1, '#34353d');
+  };
   for (let i = 0; i <= NX; i++) {
-    const x0 = roadX(i);
+    const x0 = roadX(i), w = roadWX(i);
     for (let y = 0; y < MH; y++) {
       if (inHRoad(y) || at(x0 + 4, y) === GD.CROSS) continue;
-      if (y % 2 === 0) rect(g, '#7a6a34', (x0 + 4) * T - 1, y * T + 2, 2, 7);
-      rect(g, '#34353d', (x0 + 2) * T, y * T, 1, T);
-      rect(g, '#34353d', (x0 + 6) * T - 1, y * T, 1, T);
+      marks(w, aveX(i), (o, k, len, wide, col) => rect(g, col, x0 * T + o, k * T + (len < T ? 2 : 0), wide, len), y);
     }
   }
   for (let j = 0; j <= NY; j++) {
-    const y0 = roadY(j);
+    const y0 = roadY(j), h = roadWY(j);
     for (let x = 0; x < MW; x++) {
       if (inVRoad(x) || at(x, y0 + 4) === GD.CROSS) continue;
-      if (x % 2 === 0) rect(g, '#7a6a34', x * T + 2, (y0 + 4) * T - 1, 7, 2);
-      rect(g, '#34353d', x * T, (y0 + 2) * T, T, 1);
-      rect(g, '#34353d', x * T, (y0 + 6) * T - 1, T, 1);
+      marks(h, aveY(j), (o, k, len, wide, col) => rect(g, col, k * T + (len < T ? 2 : 0), y0 * T + o, len, wide), x);
     }
   }
-  // Stop bars: a white line across each lane where the cars wait for the light, short of the crosswalk.
+  // Stop bars: a white line across each way's lanes where the cars wait for the light, short of the crosswalk.
   for (let i = 0; i <= NX; i++)
     for (let j = 0; j <= NY; j++) {
-      const ax = roadX(i), ay = roadY(j);
-      rect(g, '#b8b8b4', (ax + 2) * T, (ay - 3) * T - 3, 2 * T, 2);           // southbound
-      rect(g, '#b8b8b4', (ax + 4) * T, (ay + ROAD + 3) * T + 1, 2 * T, 2);    // northbound
-      rect(g, '#b8b8b4', (ax - 3) * T - 3, (ay + 4) * T, 2, 2 * T);           // eastbound
-      rect(g, '#b8b8b4', (ax + ROAD + 3) * T + 1, (ay + 2) * T, 2, 2 * T);    // westbound
+      const ax = roadX(i), ay = roadY(j), w = roadWX(i), h = roadWY(j);
+      // Over the lanes of its way: two tiles a lane (an avenue's two, a street's one).
+      const nx = aveX(i) ? 4 : 2, ny = aveY(j) ? 4 : 2;
+      rect(g, '#b8b8b4', (ax + 2) * T, (ay - 3) * T - 3, nx * T, 2);                 // southbound
+      rect(g, '#b8b8b4', (ax + w - 2 - nx) * T, (ay + h + 3) * T + 1, nx * T, 2);   // northbound
+      rect(g, '#b8b8b4', (ax - 3) * T - 3, (ay + h - 2 - ny) * T, 2, ny * T);       // eastbound
+      rect(g, '#b8b8b4', (ax + w + 3) * T + 1, (ay + 2) * T, 2, ny * T);            // westbound
     }
-  // Parking lots: stall lines.
-  for (let y = 0; y < MH; y++)
-    for (let x = 0; x < MW; x++)
-      if (G[y * MW + x] === GD.LOT && x % 3 === 0) rect(g, '#5a5a60', x * T, y * T, 1, T);
 
   // Shadows of the buildings (moonlight from the north-west): taller, longer.
   g.fillStyle = 'rgba(0,0,0,0.38)';
@@ -162,6 +174,15 @@ export function paintGround(city: City): HTMLCanvasElement {
     else if (d.kind === 'hydrant') { disc(g, '#5a1418', d.x, d.y, 3); disc(g, '#a8283a', d.x, d.y, 2); rect(g, '#d8d0c0', d.x, d.y - 1, 1, 1); }
     else if (d.kind === 'bin') { disc(g, '#1a1c1e', d.x, d.y, 4); disc(g, '#3a4a3e', d.x, d.y, 3); rect(g, '#22282a', d.x - 2, d.y, 5, 1); }
     else if (d.kind === 'mailbox') { rect(g, '#2a2420', d.x, d.y - 1, 1, 5); rect(g, '#1a1a1e', d.x - 3, d.y - 3, 7, 4); rect(g, '#3a4a6a', d.x - 2, d.y - 2, 5, 2); rect(g, '#c03030', d.x + 3, d.y - 4, 1, 2); }
+    else if (d.kind === 'shelter') {
+      // A bus shelter: a glass box open to the kerb, its roof, the stop's pole beside it.
+      const [w, h] = d.horiz ? [26, 8] : [8, 26];
+      rect(g, '#1a1c22', d.x - w / 2 - 1, d.y - h / 2 - 1, w + 2, h + 2);
+      rect(g, '#3a4a5a', d.x - w / 2, d.y - h / 2, w, h);
+      rect(g, '#5a7088', d.x - w / 2 + 1, d.y - h / 2 + 1, w - 2, 1);
+      const [px, py] = d.horiz ? [d.x + w / 2 + 4, d.y] : [d.x, d.y + h / 2 + 4];
+      disc(g, '#2a2a30', px, py, 2); rect(g, '#d8c040', px - 1, py - 1, 3, 2);
+    }
     else if (d.kind === 'flag') { disc(g, '#2a2a30', d.x, d.y, 2); rect(g, '#9a9aa0', d.x, d.y - 1, 1, 1); }
     else if (d.kind === 'hoop') {
       // The half court: a painted key and the free-throw circle, the post and board at the end.
@@ -188,19 +209,28 @@ export function paintGround(city: City): HTMLCanvasElement {
   }
   for (const l of city.lamps) { disc(g, '#111116', l.x, l.y, 2); rect(g, '#3a3a42', l.x - 1, l.y - 1, 2, 2); }
   for (const p of city.parked) if (!p.live) drawCarAt(g, p.x, p.y, p.a ?? (p.horiz ? 0 : Math.PI / 2), p.color, p.model);
-  // Traffic light poles on the corners.
+  // Traffic light poles on the corners; where two streets meet, a stop sign on each, for the cars
+  // coming up on its side (right-hand traffic: the sign stands at the near right corner).
   for (let i = 0; i <= NX; i++)
     for (let j = 0; j <= NY; j++)
-      for (const [cx, cy] of corners(i, j)) { disc(g, '#111116', cx, cy, 2); }
+      for (const [cx, cy] of corners(i, j)) {
+        if (litAt(i, j)) { disc(g, '#111116', cx, cy, 2); continue; }
+        rect(g, '#2a2a30', cx - 1, cy - 1, 2, 2);
+        disc(g, '#e8e4dc', cx, cy - 5, 4);
+        disc(g, '#a82230', cx, cy - 5, 3);
+        rect(g, '#e8e4dc', cx - 2, cy - 5, 4, 1);
+      }
   return c;
 }
 
 /** Pixel positions of the four traffic-light poles around intersection (i, j). */
 export function corners(i: number, j: number): [number, number][] {
-  const x0 = roadX(i) * T;
-  const y0 = roadY(j) * T;
-  const L = ROAD * T;
-  return [[x0 - 5, y0 - 5], [x0 + L + 5, y0 - 5], [x0 - 5, y0 + L + 5], [x0 + L + 5, y0 + L + 5]];
+  // An avenue's pavement reaches out over its strips: the poles stand at its corners.
+  const sx = aveX(i) ? 2 : 0, sy = aveY(j) ? 2 : 0;
+  const x0 = (roadX(i) + sx) * T;
+  const y0 = (roadY(j) + sy) * T;
+  const W = (roadWX(i) - 2 * sx) * T, H = (roadWY(j) - 2 * sy) * T;
+  return [[x0 - 5, y0 - 5], [x0 + W + 5, y0 - 5], [x0 - 5, y0 + H + 5], [x0 + W + 5, y0 + H + 5]];
 }
 
 // ---- roofs ----------------------------------------------------------------------------------------
@@ -375,6 +405,9 @@ const FLOORS: Record<RoomType, [string, string, Pattern]> = {
   tier: ['#3c3e44', '#33353a', 'vinyl'],
   visit: ['#30343c', '#282c34', 'vinyl'],
   garage: ['#46464a', '#3c3c40', 'plain'],
+  // The bank: polished marble squares in the hall, bare steel-grey in the vault.
+  bank: ['#4a4650', '#3c3842', 'check'],
+  vault: ['#3a3c42', '#32343a', 'plain'],
 };
 const WALL = { base: '#4a4566', top: '#6d6794', shade: '#2a2640' };
 

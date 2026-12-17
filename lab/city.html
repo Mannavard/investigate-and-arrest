@@ -16,7 +16,7 @@
     .entry { padding: 5px 0; border-bottom: 1px solid #1e1c30; color: #cfcae0; }
     .entry .t { color: #ffe2a8; }
     .entry .c { color: #8fb8ff; }
-    #card { position: fixed; left: 14px; bottom: 40px; width: 500px; max-height: calc(100vh - 120px); overflow: auto; background: rgba(10,9,22,0.92); border: 1px solid #2f2b48; padding: 12px; display: flex; gap: 12px; }
+    #card { position: fixed; left: 14px; bottom: 40px; width: 500px; max-height: calc(100vh - 310px); overflow: auto; background: rgba(10,9,22,0.92); border: 1px solid #2f2b48; padding: 12px; display: flex; gap: 12px; }
     #card[hidden] { display: none; }
     #card .face { width: 128px; height: 128px; image-rendering: pixelated; flex: none; }
     #card .info { flex: 1; min-width: 0; }
@@ -37,17 +37,23 @@
     #menu .k { color: #ffe2a8; }
     #menu .n { color: #8a86a0; }
     #toast { position: fixed; left: 50%; bottom: 70px; transform: translateX(calc(-50% - 125px)); color: #ebe6f6; background: rgba(10,9,22,0.85); padding: 4px 12px; border: 1px solid #2f2b48; pointer-events: none; }
+    #mini { position: fixed; left: 14px; top: 66px; width: 176px; height: 176px; image-rendering: pixelated; border: 1px solid #4a4260; box-shadow: 0 0 0 1px #14122a, 0 4px 14px rgba(0,0,0,0.5); pointer-events: none; }
+    #mini[hidden], #map[hidden] { display: none; }
+    #map { position: fixed; inset: 0; z-index: 20; cursor: crosshair; }
+    #map canvas { display: block; }
     #keys { position: fixed; left: 14px; bottom: 10px; right: 264px; color: #6a6684; font-size: 11px; pointer-events: none; }
   </style>
 </head>
 <body>
   <canvas id="screen"></canvas>
+  <canvas id="mini"></canvas>
   <div id="hud"><div id="clock"></div><div id="where"></div></div>
   <div id="log"><b>КАМЕРЫ</b><div id="entries"></div></div>
   <div id="card" hidden></div>
   <div id="menu" hidden></div>
   <div id="toast" hidden></div>
-  <div id="keys">WASD — идти · Shift — быстрее · T — фонарь · C — конусы камер · R — планы домов · V — плоско / объём · 1 2 3 4 — скорость времени · колесо — масштаб · клик по человеку — карточка · E — действие · F — что можно сделать · Tab — доска · за рулём: W/S — газ/тормоз, A/D — руль, пробел — ручник</div>
+  <div id="map" hidden></div>
+  <div id="keys">WASD — идти · Shift — быстрее · T — фонарь · C — конусы камер · R — планы домов · V — плоско / объём · 1 2 3 4 — скорость времени · колесо — масштаб · клик по человеку — карточка · E — действие · F — что можно сделать · Tab — карта · B — доска · за рулём: W/S — газ/тормоз, A/D — руль, пробел — ручник</div>
   <script type="module" src="./city/main.ts"></script>
 </body>
 </html>

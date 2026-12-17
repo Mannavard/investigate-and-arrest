@@ -147,7 +147,7 @@ export class Cab {
   private rejoin() {
     const r = this.car.onLane ?? (this.stop ? { h: this.stop.h, road: this.stop.road } : null);
     this.car.show(false);
-    if (r) this.h.traffic.join(r.h, r.road, { p: longOf(r.h, this.x, this.y), v: this.v, vmax: this.carVmax, color: TAXI, model: 'sedan' });
+    if (r) this.h.traffic.join(r.h, r.road, { p: longOf(r.h, this.x, this.y), v: this.v, vmax: this.carVmax, color: TAXI, model: 'sedan' }, latOf(r.h, this.x, this.y));
     this.state = 'off';
     this.car.path = null;
     this.stop = null;
@@ -253,7 +253,7 @@ export class Cab {
     else {
       const r = this.car.onLane;
       if (!r) return 'turn';
-      P = route({ h: r.h, road: r.road, long: longOf(r.h, this.x, this.y), lat: laneAt(r.h, r.road) }, false, to);
+      P = route({ h: r.h, road: r.road, long: longOf(r.h, this.x, this.y), lat: latOf(r.h, this.x, this.y) }, false, to);
     }
     if (!P) return 'none';
     this.car.vmax = VMAX;
@@ -292,7 +292,7 @@ export class Cab {
   /** Game time (the traffic's small steps): the drive. */
   drive(dt: number) {
     if (this.state !== 'coming' && this.state !== 'riding' && this.state !== 'leaving') return;
-    this.car.step(dt, { lanes: this.h.traffic.lanes, light: this.h.light });
+    this.car.step(dt, { lanes: this.h.traffic.lanes, light: this.h.light, stops: this.h.traffic.stops });
     if (this.cancel && this.state === 'coming' && this.car.onLane) { this.rejoin(); return; }
     if (this.car.arrived) this.arrive();
   }

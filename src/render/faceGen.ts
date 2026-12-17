@@ -27,7 +27,7 @@ type Facial = 'none' | 'stubble' | 'moustache' | 'beard' | 'goatee';
 type Glasses = 'none' | 'round' | 'square' | 'dark';
 type Clothes = 'shirt' | 'tie' | 'tee' | 'turtle' | 'coat' | 'blouse';
 /** Work clothes: given by the job, never rolled by the seed. */
-export type Uniform = 'police' | 'guard' | 'doctor' | 'nurse' | 'chef' | 'waiter' | 'worker' | 'hivis' | 'judge' | 'apron';
+export type Uniform = 'police' | 'guard' | 'doctor' | 'nurse' | 'chef' | 'waiter' | 'worker' | 'hivis' | 'judge' | 'apron' | 'inmate';
 
 export interface Genome {
   seed: string;
@@ -109,6 +109,7 @@ const UNIFORMS: Record<Uniform, { body?: string; sleeve?: string; word: string; 
   hivis: { body: '#e06a24', sleeve: '#3a3f4a', word: 'в оранжевом жилете', noun: 'оранжевый жилет' },
   judge: { body: '#1c1a22', word: 'в судейской мантии', noun: 'судейская мантия' },
   apron: { word: 'в фартуке', noun: 'фартук' },
+  inmate: { body: '#d2601c', word: 'в оранжевой тюремной робе', noun: 'оранжевая тюремная роба' },
 };
 const APRONS = ['#b89c72', '#2e4a3a', '#7a2e3a', '#3e5a7e', '#1e1c22', '#c8c2b4'];
 /** Rough lightness 0..1. */
@@ -899,6 +900,14 @@ function dressUniform(p: Px, g: Genome, nw: number, top: (d: number) => number, 
       // an orange vest over a dark shirt; reflective stripes across the chest
       vee(26, nw, 1, UNIFORMS.hivis.sleeve!);
       for (const y of [29, 31]) for (let x = 0; x < N; x++) if (p.get(x, y) === cloth) p.set(x, y, x < CX ? '#e2e6e2' : '#b8bcb8');
+      break;
+    }
+    case 'inmate': {
+      // a jail jumpsuit: a shallow vee with the white undershirt in it, a breast pocket, a darker seam down the front
+      vee(26, nw, 1, '#dcd8cc');
+      for (let y = 30; y < N; y++) p.set(CX - 1, y, clothS);
+      for (let x = R(3); x <= R(5); x++) p.set(x, 30, clothS);
+      for (const y of [31, 32]) { p.set(R(3), y, clothS); p.set(R(5), y, clothS); }
       break;
     }
     case 'judge': {

@@ -4,14 +4,15 @@
  */
 import { faceCanvas, makeGenome, type Genome } from '../../src/render/faceGen';
 import { Dialogue, type Choice, type Page, type Speaker } from './dialogue';
-import { MW, T, T0, faceAt, homeAddress, lookAt, onShift, sceneCars, type Building, type Cam, type City, type Person, type Place, type Pt } from './gen';
+import { FT, MW, T, T0, weekday, faceAt, homeAddress, lookAt, onShift, sceneCars, type Building, type Cam, type City, type Person, type Place, type Pt, type Seg } from './gen';
 import { Rng } from '../../src/core/rng';
-import { cutAt, findPath, hold, indoorPath, letGo, locate, runTo, stayAt, walkInto, walkOut, type Spot } from './move';
+import { cutAt, findPath, hold, indoorPath, iwalk, letGo, locate, runTo, stayAt, walkInto, walkOut, type Spot } from './move';
 import type { Squad, Unit } from './game/squad';
+import { cotOf, gapAfter, newGame, saveWorld, world } from './world';
 import { shade } from './paint';
 import {
   footage, he, hhmm, makeCase, motiveSays, nowOf, sawOf, tellEvening, unitDoor, witnessesFor,
-  type Case, type Cat, type Clue, type CamRow, type Note, type Tag,
+  type Case, type Cat, type Clue, type CamRow, type Motive, type Note, type Tag,
 } from './case';
 
 type Ctx = CanvasRenderingContext2D;
@@ -100,18 +101,34 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', html = ''):
   if (html) e.innerHTML = html;
   return e;
 }
+const WD_SHORT = ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'];
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
 
 // ---- the case -----------------------------------------------------------------------------------------
+
+/** `toB`: the building the car is driving to now; `dest` may have changed on the way. */
+interface Convoy { unit: Unit; dest: Place & { k: 'in' }; phase: 'coming' | 'riding' | 'done'; toB: number; arrive: (t: number) => void }
 
 export function startCase(host: Host, n: number) {
   const { city } = host;
   const t0 = performance.now();
   const kind = new URLSearchParams(location.search).get('kind');
-  const kase = makeCase(city, n, kind === 'stranger' || kind === 'known' ? kind : null);
+  const recent = world().cases.filter((e) => e.n < n).slice(-2).map((e) => e.motive).filter((m): m is Motive => !!m && m !== 'stranger');
+  const kase = makeCase(city, n, kind === 'stranger' || kind === 'known' ? kind : null, recent);
   if (!kase) { console.warn('no case could be made in this city'); return null; }
   console.info(`case ${n}: ${kase.victim.name} killed ${hhmm(kase.tk)} by ${kase.killer.name} (${kase.suspects.find((s) => s.killer)?.motive ?? 'stranger'}); ${Math.round(performance.now() - t0)} ms`);
   if (kase.house) sceneCars(city, kase.b);
+  // The case goes into the city's record now: whatever comes of it, she is dead in the cases after.
+  const w = world();
+  const had = w.cases.find((e) => e.n === n);
+  if (!had || had.victim !== kase.victim.id) {
+    w.cases = w.cases.filter((e) => e.n !== n);
+    w.events = w.events.filter((e) => !(e.k === 'dead' && e.p === had?.victim && e.day === had.day));
+    w.cases.push({ n, day: city.day, victim: kase.victim.id, killer: kase.killer.id, verdict: null, motive: kase.stranger ? 'stranger' : kase.suspects.find((s) => s.killer)?.motive });
+    w.cases.sort((a, b) => a.n - b.n);
+    w.events.push({ day: city.day, k: 'dead', p: kase.victim.id, why: 'murder' });
+    saveWorld(w);
+  }
   return new CaseUI(host, kase);
 }
 
@@ -129,6 +146,8 @@ export class CaseUI {
   private tapes: Tape[] = [];
   private pinned = new Map<string, number>();
   arrested: Person | null = null;
+  /** The car taking each detainee somewhere: on its way to him, with him in it, or done. */
+  private convoys = new Map<Person, Convoy>();
   private savedSegs: Person['segs'] = null;
   /** The case's cars on the street — the patrol taking someone in, the backup (main makes it, with the traffic). */
   squad!: Squad;
@@ -245,6 +264,8 @@ export class CaseUI {
       const B = this.h.city.buildings[r.spot.b];
       if (Math.hypot(d.x - (B.x + r.spot.x + 0.5), d.y - (B.y + r.spot.y + 0.5)) < 1.6) { this.route = null; this.renderBanner(); this.renderBoard(); }
     } else if (r && !r.spot && d.b >= 0 && this.h.city.bidx[Math.floor(r.y) * MW + Math.floor(r.x)] === d.b) this.route = null;
+    // A mark on the street: standing on it.
+    else if (r && !r.spot && d.b < 0 && Math.hypot(d.x - r.x - 0.5, d.y - r.y - 0.5) < 1.6) { this.route = null; this.renderBanner(); this.renderBoard(); }
   }
 
   // ---- what is in reach ----
@@ -534,27 +555,97 @@ export class CaseUI {
   private transport(p: Person, t: number, dest: Place & { k: 'in' }, ready: Unit | null = null) {
     const city = this.h.city;
     const sq = this.squad;
+    // A car already on its way for him, or with him in it: the same car, only the address changes.
+    const cur = this.convoys.get(p);
+    if (cur && cur.phase !== 'done') {
+      // (A car under way finishes its leg first, then drives on if the address is new.)
+      cur.dest = dest;
+      return;
+    }
     const w = locate(city, p, t);
     p.segs = [...cutAt(p.segs ?? [], t), { k: 'stay', place: this.hereOf(p, t, 'задержан'), t0: t, t1: Infinity }];
     const base = sq.doorSpot(this.police);
     const pick = ready ? ready.stop : w.b >= 0 ? sq.doorSpot(city.buildings[w.b]) : sq.spotNear(w.x, w.y);
-    const drop = sq.doorSpot(city.buildings[dest.b]);
     const unit = ready ?? (base && pick ? sq.send(base, pick, t) : null);
-    if (!unit || !drop) { p.segs = [...cutAt(p.segs, t), { k: 'stay', place: dest, t0: t, t1: Infinity }]; return; }
+    if (!unit || !sq.doorSpot(city.buildings[dest.b])) { p.segs = [...cutAt(p.segs, t), { k: 'stay', place: dest, t0: t, t1: Infinity }]; return; }
+    const conv: Convoy = { unit, dest, phase: 'coming', toB: dest.b, arrive: () => {} };
+    this.convoys.set(p, conv);
+    conv.arrive = (tC) => {
+      const on = conv.dest.b !== conv.toB ? sq.doorSpot(city.buildings[conv.dest.b]) : null;
+      if (on) { conv.toB = conv.dest.b; sq.go(unit, on, tC + 2, conv.arrive); return; }
+      conv.phase = 'done';
+      const inn = this.bookIn(p, unit.walk(), tC + 1, conv.dest);
+      p.segs = [...cutAt(p.segs ?? [], tC + 1), ...inn.segs];
+      sq.retire(unit, inn.t + 10);
+      this.renderBoard();
+    };
     const board = (tA: number) => {
       tA = Math.max(tA, t);
       const out = walkOut(city, p, tA, unit.walk());
       p.segs = [...cutAt(p.segs ?? [], tA), ...out.segs, { k: 'ride', car: unit, t0: out.t, t1: Infinity }];
-      sq.go(unit, drop, out.t + 2, (tC) => {
-        const inn = walkInto(city, unit.walk(), tC + 1, dest);
-        p.segs = [...cutAt(p.segs ?? [], tC + 1), ...inn.segs];
-        sq.retire(unit, inn.t + 10);
-        this.renderBoard();
-      });
+      conv.phase = 'riding';
+      conv.toB = conv.dest.b;
+      sq.go(unit, sq.doorSpot(city.buildings[conv.dest.b])!, out.t + 2, conv.arrive);
       this.renderBoard();
     };
     if (ready && ready.state === 'there') board(t);
     else unit.onThere = board;
+  }
+
+  /**
+   * In through the door to `dest`. At the county jail he is booked in first: a few minutes in the office by
+   * the entrance, where he leaves in the jail's orange, then on to his cell.
+   */
+  private bookIn(p: Person, from: Pt, t0: number, dest: Place & { k: 'in' }): { segs: Seg[]; t: number } {
+    const city = this.h.city;
+    const b = city.buildings[dest.b];
+    if (b.kind !== 'prison') return walkInto(city, from, t0, dest);
+    const fl = b.floors[0];
+    const office = fl.rooms.findIndex((r) => r.type === 'office');
+    let desk: (Place & { k: 'in' }) | null = null;
+    if (office >= 0) {
+      const r = fl.rooms[office];
+      for (let y = r.y; y < r.y + r.h && !desk; y++) for (let x = r.x; x < r.x + r.w && !desk; x++)
+        if (fl.room[y * b.w + x] === office && !fl.solid[y * b.w + x] && fl.t[y * b.w + x] === FT.FLOOR) desk = { k: 'in', b: b.id, f: 0, x, y, unit: dest.unit, what: `оформление: ${b.name}` };
+    }
+    if (!desk) { p.inmate = t0; return walkInto(city, from, t0, dest); }
+    const inn = walkInto(city, from, t0, desk);
+    const last = inn.segs[inn.segs.length - 1];
+    const tOut = inn.t + 300;
+    last.t1 = tOut;
+    p.inmate = inn.t + 240;
+    const segs: Seg[] = [...inn.segs];
+    let t = tOut;
+    const ip = indoorPath(b, desk, dest);
+    if (ip && ip.length > 1) { const s = iwalk(b, ip, t); segs.push(s); t = s.t1; }
+    // A while at the bars, watching the tier; then on the cot, like the rest of them.
+    const cot = cotOf(city, dest);
+    const fl1 = b.floors[dest.f];
+    const cf = cot && fl1.furn.find((q) => q.kind === 'cot' && q.x === cot.x && q.y === cot.y);
+    if (cot) {
+      const bed: Place = { k: 'in', b: b.id, f: cot.f, x: cot.x, y: cot.y, unit: dest.unit, what: `спит в камере: ${b.name}`, pose: 'lie', side: cf?.side };
+      segs.push({ k: 'stay', place: dest, t0: t, t1: t + 1800 });
+      let tb = t + 1800;
+      const ib = indoorPath(b, dest, bed as Place & { k: 'in' });
+      if (ib && ib.length > 1) { const s = iwalk(b, ib, tb); segs.push(s); tb = s.t1; }
+      segs.push({ k: 'stay', place: bed, t0: tb, t1: Infinity });
+    } else segs.push({ k: 'stay', place: dest, t0: t, t1: Infinity });
+    return { segs, t };
+  }
+
+  /** Let go: from wherever he is now, home on foot, and there for the night. A stranger to the district: his own evening. */
+  private sendHome(p: Person) {
+    const city = this.h.city;
+    const now = this.h.now();
+    const home = [...p.stays].reverse().find((s) => s.place.k === 'in' && p.home !== null && s.place.unit === p.home)?.place;
+    // The car sent for him turns back; if he is already in it, it drops him at his door.
+    const cv = this.convoys.get(p);
+    if (cv?.phase === 'riding' && home?.k === 'in') { this.transport(p, now, home); return; }
+    if (cv?.phase === 'coming') { cv.unit.onThere = null; this.squad.retire(cv.unit, now); cv.phase = 'done'; }
+    if (!home || home.k !== 'in') { p.segs = this.savedSegs; return; }
+    const out = walkOut(city, p, now, city.buildings[home.b].door);
+    const inn = walkInto(city, city.buildings[home.b].door, out.t, home);
+    p.segs = [...cutAt(p.segs ?? [], now), ...out.segs, ...inn.segs];
   }
 
   /** He runs: for some building well away; if the detective doesn't catch him on the way, he hides there. */
@@ -628,7 +719,7 @@ export class CaseUI {
   private release() {
     const p = this.arrested;
     if (!p) return;
-    p.segs = this.savedSegs;
+    this.sendHome(p);
     this.arrested = null;
     this.charge = { motive: 0, opp: 0, phys: 0 };
     this.h.say(`${p.name}: отпущен${he(p, '', 'а')}.`);
@@ -656,13 +747,18 @@ export class CaseUI {
     if (!b) return null;
     const now = this.h.now();
     const taken = new Set<string>();
+    // A cell is taken by whoever sleeps in it tonight, out on the tier or not just now.
     for (const q of city.people) {
-      const pl = q !== p ? stayAt(city, q, now) : null;
-      if (pl?.k === 'in' && pl.b === b.id) taken.add(`${pl.f}:${b.floors[pl.f].room[Math.floor(pl.y) * b.w + Math.floor(pl.x)]}`);
+      if (q === p) continue;
+      const pls = [stayAt(city, q, now), ...q.stays.map((s) => s.place)];
+      for (const pl of pls) if (pl?.k === 'in' && pl.b === b.id) taken.add(`${pl.f}:${b.floors[pl.f].room[Math.floor(pl.y) * b.w + Math.floor(pl.x)]}`);
     }
     const cells: { f: number; ri: number }[] = [];
     b.floors.forEach((fl, f) => fl.rooms.forEach((r, ri) => { if (r.type === 'cell') cells.push({ f, ri }); }));
-    const c = cells.find((x) => !taken.has(`${x.f}:${x.ri}`)) ?? cells[0];
+    // Men on the ground floor, women in the wing upstairs.
+    const wing = b.floors.length > 1 ? (p.sex === 'f' ? 1 : 0) : 0;
+    const mine = cells.filter((x) => x.f === wing);
+    const c = mine.find((x) => !taken.has(`${x.f}:${x.ri}`)) ?? cells.find((x) => !taken.has(`${x.f}:${x.ri}`)) ?? mine[0] ?? cells[0];
     if (!c) return null;
     const fl = b.floors[c.f];
     const r = fl.rooms[c.ri];
@@ -671,9 +767,19 @@ export class CaseUI {
     const place: Place & { k: 'in' } = { k: 'in', b: b.id, f: c.f, x: r.x + 1, y, unit: r.unit, what: `отбывает срок: ${b.name}`, side: tierAbove ? 'S' : 'N' };
     return { p, b, place, tier: { f: c.f, x: r.x + 1, y: tierAbove ? r.y - 1 : r.y + r.h } };
   }
+  /** The verdict into the city's log: the case closed or put by; a convict's cot in the county jail from tomorrow. */
+  private closeRec(verdict: 'guilty' | 'lost', jail: { tier: { f: number; x: number; y: number }; cot: { f: number; x: number; y: number } } | null) {
+    const w = world();
+    const rec = w.cases.find((e) => e.n === this.k.n);
+    if (rec) { rec.verdict = verdict; if (jail) rec.tier = jail.tier; }
+    if (jail) w.events.push({ day: this.h.city.day, k: 'jail', p: this.k.killer.id, cell: jail.cot });
+    // The city goes on: a few nights pass, and then the next call (whenever the game is opened next).
+    w.day = Math.max(w.day, this.h.city.day + gapAfter(w, this.k.n));
+    saveWorld(w);
+  }
   /** Back to his own evening: let go, or acquitted. */
   private free(p: Person) {
-    p.segs = this.savedSegs;
+    this.sendHome(p);
     if (this.arrested === p) this.arrested = null;
   }
 
@@ -828,7 +934,7 @@ export class CaseUI {
       if (code === 'Escape') { this.verdictEl.hidden = true; this.shopEl.hidden = true; }
       return true;
     }
-    if (code === 'Tab') { this.board.hidden = !this.board.hidden; this.dlg.wide = this.board.hidden === true; return true; }
+    if (code === 'KeyB') { this.board.hidden = !this.board.hidden; this.dlg.wide = this.board.hidden === true; return true; }
     return this.dlg.key(code);
   }
   get busy() { return this.dlg.open || !this.verdictEl.hidden || !this.shopEl.hidden; }
@@ -888,11 +994,14 @@ export class CaseUI {
     if (guilty) {
       this.jailed = this.jailCell(acc);
       const now = this.h.now();
+      const j = this.jailed;
+      const cot = j ? cotOf(this.h.city, j.place) : null;
+      this.closeRec('guilty', j && cot ? { tier: { f: j.tier.f ?? 0, x: j.tier.x, y: j.tier.y }, cot } : null);
       if (this.jailed) {
         // The prison van — a patrol car here — takes him from the station's cells to the county jail.
         this.transport(acc, now, this.jailed.place);
       }
-    } else this.free(acc);
+    } else { this.free(acc); this.closeRec('lost', null); }
     const paper = el('div', 'paper');
     paper.append(el('h2', '', 'Приговор'));
     paper.append(el('div', guilty ? 'stamp ok' : 'stamp', guilty ? 'ЗАКРЫТО' : 'ОТЛОЖЕНО'));
@@ -903,10 +1012,22 @@ export class CaseUI {
       : acc === k.killer ? `Суд отпустил за недостатком доказательств. Дело отложено.` : `Суд оправдал. Дело отложено.`));
     const acts = el('div', 'acts');
     const next = el('span', 'btn', 'Следующее дело');
-    next.addEventListener('click', () => { const q = new URLSearchParams(location.search); q.set('case', String(k.n + 1)); location.search = q.toString(); });
+    next.addEventListener('click', () => {
+      const q = new URLSearchParams(location.search);
+      if (q.has('case')) q.set('case', String(k.n + 1));
+      q.delete('day');
+      location.search = q.toString();
+    });
+    const fresh = el('span', 'btn', 'Новая игра');
+    fresh.addEventListener('click', () => {
+      newGame();
+      const q = new URLSearchParams(location.search);
+      for (const x of ['seed', 'case', 'day']) q.delete(x);
+      location.search = q.toString();
+    });
     const stay = el('span', 'btn', 'Остаться в городе');
     stay.addEventListener('click', () => { this.verdictEl.hidden = true; });
-    acts.append(stay, next);
+    acts.append(stay, next, fresh);
     paper.append(acts);
     this.verdictEl.innerHTML = '';
     this.verdictEl.append(paper);
@@ -1033,6 +1154,38 @@ export class CaseUI {
     this.placeRow(body, 'Прокурор', this.courthouse, 'pros', this.courthouse.name);
     if (this.home) this.placeRow(body, 'Дом', this.home.b, 'home', homeAddress(this.h.city, this.h.city.units[this.home.unit]));
     if (this.jailed) this.placeRow(body, 'Осуждённый', this.jailed.b, 'jail', `${this.jailed.p.name}, ${this.jailed.b.name}`);
+    // The district's earlier cases: whom it lost, and where the ones put away sit now. A lost case names no one.
+    const city = this.h.city;
+    const past = world().cases.filter((e) => e.n < k.n && e.verdict);
+    if (past.length) {
+      body.append(el('h3', '', 'Прошлые дела'));
+      const jail = city.buildings.find((b) => b.kind === 'prison');
+      for (const e of past) {
+        const V0 = city.people[e.victim];
+        const K0 = city.people[e.killer];
+        if (!V0) continue;
+        if (e.verdict === 'guilty' && K0 && jail && e.tier) {
+          const row = el('div', 'row', `${esc(V0.name)} <span class="dim">— закрыто: ${esc(K0.name)}, ${esc(jail.name)}</span> `);
+          const label = `past${e.n}`;
+          const r = el('span', `btn${this.route?.label === label ? ' on' : ''}`, 'маршрут');
+          const tier = e.tier;
+          r.addEventListener('click', () => {
+            if (this.route?.label === label) this.route = null;
+            else this.routeTo(jail.door.x, jail.door.y, label, { b: jail.id, ...tier });
+            this.renderBoard(); this.renderBanner();
+          });
+          row.append(r);
+          body.append(row);
+        } else body.append(el('div', 'row', `${esc(V0.name)} <span class="dim">— отложено</span>`));
+      }
+    }
+    // The bulletin: what the city did since the last case (the week before, on the first).
+    const since = past.length ? Math.max(...past.map((e) => e.day + 1)) : Math.max(0, city.day - 7);
+    const news = world().events.filter((e): e is Extract<typeof e, { k: 'news' }> => e.k === 'news' && e.day >= since && e.day < city.day);
+    if (news.length) {
+      body.append(el('h3', '', 'Сводка'));
+      for (const e of news.slice(-12)) body.append(el('div', 'row', `<span class="dim">${WD_SHORT[weekday(e.day)]}</span> ${esc(e.text)}`));
+    }
     const bag = k.clues.filter((c) => c.taken);
     if (bag.length || this.lab.length) {
       body.append(el('h3', '', 'Улики'));

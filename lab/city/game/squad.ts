@@ -128,7 +128,7 @@ export class Squad {
   /** The street's small steps (game seconds). */
   drive(dt: number) {
     const now = this.h.clock();
-    const roads = { lanes: this.h.traffic.lanes, light: this.h.light };
+    const roads = { lanes: this.h.traffic.lanes, light: this.h.light, stops: this.h.traffic.stops };
     for (const u of this.units) {
       if (u.state === 'waiting' && u.standing && !u.shown) u.car.show(true);
       if ((u.state === 'waiting' || u.state === 'there') && u.departAt !== null && now >= u.departAt) {
@@ -183,7 +183,7 @@ export class Squad {
   private rejoin(u: Unit) {
     const r = u.car.onLane ?? { h: u.stop.h, road: u.stop.road };
     u.car.show(false);
-    this.h.traffic.join(r.h, r.road, { p: longOf(r.h, u.x, u.y), v: u.car.v, vmax: u.car.vmax, color: u.color, model: u.model });
+    this.h.traffic.join(r.h, r.road, { p: longOf(r.h, u.x, u.y), v: u.car.v, vmax: u.car.vmax, color: u.color, model: u.model }, latOf(r.h, u.x, u.y));
     u.state = 'off';
   }
 }

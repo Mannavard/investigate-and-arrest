@@ -524,11 +524,39 @@ const shelving = (g: Ctx, W: number, D: number) => {
   R(g, STEEL, 0, 0, W, 1);
 };
 
+/**
+ * A bank teller's window, back (the teller's side) on top: a wooden counter, the worktop with papers and a
+ * stamp, a pane of glass along the customer's edge with the pass-through slot under it.
+ */
+const teller = (g: Ctx, W: number, D: number) => {
+  R(g, 'rgba(0,0,0,0.35)', 1, 3, W - 1, D - 3);
+  R(g, '#3e2c1e', 0, 1, W, D - 2);
+  R(g, '#6a4e34', 0, 1, W, 4); R(g, '#7e6040', 0, 1, W, 1);
+  R(g, '#e8e0cc', 2, 2, 3, 2); R(g, '#2a2a30', 7, 2, 2, 2); R(g, '#a8262e', 7, 2, 2, 1);
+  R(g, '#2a3e4a', 0, D - 5, W, 1); R(g, '#9ed0e6', 0, D - 4, W, 1); R(g, '#d8f0fa', 1, D - 4, 3, 1);
+  R(g, '#1a1410', 4, D - 3, 4, 1);
+  R(g, '#2a1c12', W - 1, 1, 1, D - 2);
+};
+/** A cash machine against the wall: steel body, the green screen, the keypad, the card slot in brass. */
+const atm = (g: Ctx, W: number, D: number) => {
+  R(g, 'rgba(0,0,0,0.35)', 2, 2, W - 2, D - 2);
+  R(g, STEEL_LO, 1, 0, W - 2, D - 2); R(g, STEEL, 1, 0, W - 2, 1);
+  R(g, '#1a2a24', 3, 1, W - 6, 4); R(g, '#3ac890', 4, 2, W - 8, 2);
+  for (let k = 0; k < 3; k++) R(g, '#d8dce4', 3 + k * 2, 6, 1, 1);
+  R(g, '#c9a24a', W - 4, 6, 2, 1);
+};
+/** Safe-deposit boxes, a wall of them: small steel doors in rows, each with its brass keyhole. */
+const safebox = (g: Ctx, W: number, D: number) => {
+  R(g, 'rgba(0,0,0,0.35)', 1, 2, W - 1, D - 2);
+  R(g, '#5a5e66', 0, 0, W, D - 3); R(g, STEEL_HI, 0, 0, W, 1);
+  for (let x = 1; x + 3 <= W; x += 4) for (let y = 2; y + 2 <= D - 3; y += 3) { R(g, '#7a7e88', x, y, 3, 2); R(g, '#c9a24a', x + 1, y + 1, 1, 1); }
+};
+
 /** Draws a venue piece; false if `kind` isn't one of them (the game's painter takes it). */
 export function paintVenue(g: Ctx, kind: string, x: number, y: number, w: number, h: number, side: Side): boolean {
   const F: Record<string, (g: Ctx, W: number, D: number) => void> = {
     range, ssink, cfridge, prep, odesk, filing, ochair, rchair, cooler, gondola, checkout, barcounter, dcounter, scounter, crates2, shelving,
-    wcstall, urinal, vanity, backbar, till, espresso, piecase, taps, stall, crates, rack, kiosk, board, timetable, vending, gurney, hbed, cot, medcab, pdesk, pdeskL, pdeskR, fdesk, gate, mat, printer, coffee, water, steelwc, bars, bardoor, itable, camera, wctoilet, wcbasin, xray, judge, witness, ctable, pew,
+    wcstall, urinal, vanity, backbar, till, espresso, piecase, taps, stall, crates, rack, kiosk, board, timetable, vending, gurney, hbed, cot, medcab, pdesk, pdeskL, pdeskR, fdesk, gate, mat, printer, coffee, water, steelwc, bars, bardoor, itable, camera, wctoilet, wcbasin, xray, judge, witness, ctable, pew, teller, atm, safebox,
     mbench: bench('#6a5a7a', '#4a3e58'), sbench: bench('#8a8e98', '#5a5e68'), wbench: bench('#4a6a7a', '#34505e'),
   };
   if (F[kind]) { framed(g, x, y, w, h, side, (W, D) => F[kind](g, W, D)); return true; }

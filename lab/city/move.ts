@@ -12,7 +12,7 @@
  * of his night runs that much later. What happened before stays as it was.
  */
 import {
-  FT, GD, MW, SPEED, T, T0, nextWalk,
+  FT, GD, MW, SPEED, T, T0, crossingOf, litAt, nextWalk,
   type Building, type City, type Person, type Place, type Pt, type Seg,
 } from './gen';
 
@@ -82,7 +82,7 @@ export function findPath(city: City, from: Pt, to: Pt): Int32Array {
   return out;
 }
 
-/** Walking pace, but at the kerb of a crossing he waits for his walk light. */
+/** Walking pace, but at the kerb of a crossing with lights he waits for his walk light. */
 function walkTimes(city: City, path: Int32Array, t0: number) {
   const at = new Float64Array(path.length);
   const go = new Float64Array(path.length);
@@ -93,7 +93,9 @@ function walkTimes(city: City, path: Int32Array, t0: number) {
     if (b !== undefined && city.ground[b] === GD.CROSS && city.ground[path[i]] !== GD.CROSS) {
       const dx = Math.abs((b % MW) - (path[i] % MW));
       const dy = Math.abs(Math.floor(b / MW) - Math.floor(path[i] / MW));
-      t = nextWalk(dx >= dy, t);
+      // At lights he waits for the walk; over a street at a stop sign he just crosses (the cars stop).
+      const c = crossingOf(b % MW, Math.floor(b / MW));
+      if (!c || litAt(c[0], c[1])) t = nextWalk(dx >= dy, t);
     }
     go[i] = t;
     t += 1 / SPEED;
@@ -265,7 +267,7 @@ export function indoorPath(b: Building, from: Spot | 'door', to: Spot | 'door'):
 
 const entryOf = (city: City, p: Place): Pt => (p.k === 'in' ? city.buildings[p.b].door : { x: Math.floor(p.x), y: Math.floor(p.y) });
 
-function iwalk(b: Building, path: Int32Array, t0: number): Seg & { k: 'iwalk' } {
+export function iwalk(b: Building, path: Int32Array, t0: number): Seg & { k: 'iwalk' } {
   const at = new Float64Array(path.length);
   for (let i = 0; i < path.length; i++) at[i] = t0 + i / SPEED;
   return { k: 'iwalk', b: b.id, path, t0, t1: at[at.length - 1], at };
