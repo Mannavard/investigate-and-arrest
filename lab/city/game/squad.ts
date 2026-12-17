@@ -1,0 +1,189 @@
+/**
+ * Game: the case's own cars — the patrol car sent for someone, the backup, the car to the county jail.
+ * Each drives as the street's traffic does (core/driver.ts): out from the kerb by the station into a gap,
+ * by the roads, stopping on red, braking for what is in its way, and in to a kerb by where it is wanted.
+ * There it stands, lights going a while; given somewhere else to go, it goes; done, it pulls away and is
+ * one of the street's patrol cars again.
+ *
+ * Nothing here knows of the case: when it gets there, it says so (`onThere`), with the game time.
+ */
+import { T, type City } from '../gen';
+import type { Signal } from '../props';
+import type { World } from '../engine/world';
+import { Driver } from '../core/driver';
+import { MODELS, type ModelId } from '../core/models';
+import type { Traffic } from '../core/traffic';
+import { CAR_L, OPP, angleOf, doorKerb, edgeAt, kerbAt, kerbSide, laneAt, latOf, longOf, pt, stopNear, type Spot } from '../core/roads';
+import { pullAway, route } from '../core/route';
+
+export interface SquadHost {
+  city: City;
+  world: World;
+  traffic: Traffic;
+  light(horiz: boolean): Signal;
+  /** Game seconds, as the street runs. */
+  clock(): number;
+}
+
+/** How long the lights go once it has pulled up (game s). */
+const LIT = 90;
+/** Stood still this long on its way (not at a light: a light is shorter), it gets past. */
+const STUCK = 150;
+
+export class Unit {
+  readonly car: Driver;
+  state: 'waiting' | 'driving' | 'there' | 'leaving' | 'off' = 'waiting';
+  /** It leaves where it stands at this game time, for `to`; null — it stays. */
+  departAt: number | null = null;
+  to: Spot | null = null;
+  /** When it last pulled up. */
+  since = 0;
+  onThere: ((t: number) => void) | null = null;
+  /** Shown before it moves: it stands at its kerb (sent from where it already is). */
+  standing = false;
+  /** Game seconds it has stood still on its way. */
+  still = 0;
+
+  constructor(world: World, public stop: Spot, readonly model: ModelId, readonly color: string) {
+    this.car = new Driver(world);
+    const [x, y] = pt(stop.h, stop.long, stop.lat);
+    Object.assign(this.car, { x, y, a: angleOf(stop.h), vmax: Math.min(120, MODELS[model].vmax) });
+  }
+
+  get x() { return this.car.x; }
+  get y() { return this.car.y; }
+  get a() { return this.car.a; }
+  get shown() { return !!this.car.body; }
+  /** Lights going: on its way, and a while after it pulls up. */
+  lit(t: number) { return this.state === 'driving' || (this.state === 'there' && t - this.since < LIT); }
+  /** The pavement tile by its kerb-side doors: where someone walks to, to get in. */
+  walk(): { x: number; y: number } {
+    const s = this.stop;
+    const lat = edgeAt(s.h, s.road) + kerbSide(s.h) * 0.5 * T;
+    const [x, y] = pt(s.h, s.long, lat);
+    return { x: Math.floor(x / T), y: Math.floor(y / T) };
+  }
+}
+
+export class Squad {
+  readonly units: Unit[] = [];
+
+  constructor(private h: SquadHost) {}
+
+  /** A car leaves `from` (a kerb) at game time `at`, for `to`. */
+  send(from: Spot, to: Spot, at: number, model: ModelId = 'police'): Unit {
+    const u = new Unit(this.h.world, from, model, MODELS[model].service?.color ?? '#1e2a4a');
+    u.departAt = at;
+    u.to = to;
+    this.units.push(u);
+    return u;
+  }
+
+  /** On from where it stands, at `at`. */
+  go(u: Unit, to: Spot, at: number, onThere: ((t: number) => void) | null) {
+    u.to = to;
+    u.departAt = at;
+    u.onThere = onThere;
+    u.state = 'waiting';
+    u.standing = true;
+  }
+
+  /** Done here: back to the round at `at`. */
+  retire(u: Unit, at: number) {
+    u.to = null;
+    u.departAt = at;
+  }
+
+  /** The kerb by building b's street door. */
+  doorSpot(b: Parameters<typeof doorKerb>[1]): Spot | null { return this.free(doorKerb(this.h.city, b)); }
+
+  /** The kerb nearest a point (tiles) out in the street; by the nearest street door if it's off the roads. */
+  spotNear(x: number, y: number): Spot | null {
+    const city = this.h.city;
+    const sp = kerbAt(city, x * T, y * T, 14 * T);
+    if (sp) return this.free(sp);
+    const b = [...city.buildings].sort((p, q) => Math.hypot(p.door.x - x, p.door.y - y) - Math.hypot(q.door.x - x, q.door.y - y))[0];
+    return b ? this.doorSpot(b) : null;
+  }
+
+  /** `sp`, or the nearest kerb along the same side that no car of ours stands at or is going to. */
+  private free(sp: Spot | null): Spot | null {
+    if (!sp) return null;
+    const city = this.h.city;
+    const taken = (c: Spot) => this.units.some((u) => u.state !== 'off' && [u.stop, u.to].some((s) => s && s.h === c.h && s.road === c.road && Math.abs(s.long - c.long) < CAR_L + 10));
+    if (!taken(sp)) return sp;
+    // Along this side of the street, then across it; at the kerb if it can, else double-parked.
+    const tries: Spot[] = [];
+    for (const h of [sp.h, OPP[sp.h]])
+      for (const d of [60, -60, 120, -120, 180, -180, 240, -240, 300, -300]) {
+        const c = stopNear(city, h, sp.road, sp.long + d, 3 * T);
+        if (c && !taken(c)) tries.push(c);
+      }
+    // The nearest: across the road counts a little further than this side.
+    const far = (c: Spot) => Math.abs(c.long - sp.long) + (c.h === sp.h ? 0 : 50);
+    const kerb = tries.filter((c) => Math.abs(c.lat - laneAt(c.h, c.road)) > 1).sort((a, b) => far(a) - far(b));
+    return kerb[0] ?? tries.sort((a, b) => far(a) - far(b))[0] ?? sp;
+  }
+
+  /** The street's small steps (game seconds). */
+  drive(dt: number) {
+    const now = this.h.clock();
+    const roads = { lanes: this.h.traffic.lanes, light: this.h.light };
+    for (const u of this.units) {
+      if (u.state === 'waiting' && u.standing && !u.shown) u.car.show(true);
+      if ((u.state === 'waiting' || u.state === 'there') && u.departAt !== null && now >= u.departAt) {
+        u.departAt = null;
+        if (!u.to) { this.leave(u); continue; }
+        const to = u.to;
+        const same = to.h === u.stop.h && to.road === u.stop.road && Math.abs(to.long - u.stop.long) < 2;
+        const P = same ? null : route(u.stop, true, to);
+        const from = { ...u.stop, ...this.standAt(u) };
+        u.stop = to;
+        u.to = null;
+        // No way by the roads (or it is there already): it is simply there.
+        if (!P) { u.car.show(true); this.arrive(u, now); continue; }
+        u.car.show(true);
+        u.car.follow(P, { v: 0, from });
+        u.state = 'driving';
+        continue;
+      }
+      if (u.state === 'driving' || u.state === 'leaving') {
+        u.car.step(dt, roads);
+        // Stuck behind something that won't move for a long while: the driver works his way round it.
+        u.still = u.car.v < 1 ? u.still + dt : 0;
+        if (u.still > STUCK && u.car.path) { u.car.s = u.car.path.end; u.car.v = 0; u.still = 0; u.car.step(0, roads); }
+        if (!u.car.arrived) continue;
+        if (u.state === 'leaving') { this.rejoin(u); continue; }
+        this.arrive(u, now);
+      }
+    }
+    for (let i = this.units.length - 1; i >= 0; i--) if (this.units[i].state === 'off') this.units.splice(i, 1);
+  }
+
+  /** Where it stands now as along/across the road it is leaving. */
+  private standAt(u: Unit) { const s = u.stop; return { long: longOf(s.h, u.x, u.y), lat: latOf(s.h, u.x, u.y) }; }
+
+  private arrive(u: Unit, now: number) {
+    u.car.squareTo(u.stop.h);
+    u.state = 'there';
+    u.since = now;
+    const f = u.onThere;
+    u.onThere = null;
+    f?.(now);
+  }
+
+  private leave(u: Unit) {
+    const s = u.stop;
+    const long = longOf(s.h, u.x, u.y), lat = latOf(s.h, u.x, u.y);
+    u.car.follow(pullAway(s.h, s.road, long, lat), { v: 0, from: { ...s, long, lat }, halts: false });
+    u.state = 'leaving';
+  }
+
+  /** One of the street's patrol cars again. */
+  private rejoin(u: Unit) {
+    const r = u.car.onLane ?? { h: u.stop.h, road: u.stop.road };
+    u.car.show(false);
+    this.h.traffic.join(r.h, r.road, { p: longOf(r.h, u.x, u.y), v: u.car.v, vmax: u.car.vmax, color: u.color, model: u.model });
+    u.state = 'off';
+  }
+}

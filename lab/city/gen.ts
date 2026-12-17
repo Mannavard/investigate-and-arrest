@@ -159,16 +159,15 @@ export type Seg =
   | { k: 'walk'; path: Int32Array; t0: number; t1: number; /** Arrival at each tile, and when he leaves it (later at a red light). */ at: Float64Array; go: Float64Array }
   /** Inside building `b`: each step packs (level, y, x), level = floor × 2 + (on the half-landing below it). */
   | { k: 'iwalk'; b: number; path: Int32Array; t0: number; t1: number; at: Float64Array }
-  /** In the back of a car (`car`): the car's own timeline says where. */
+  /** In the back of a car (`car`): wherever it is driving him. */
   | { k: 'ride'; car: Car; t0: number; t1: number };
 
-/**
- * A car with a job of its own (the patrol taking someone in): legs in order, driving a road path or
- * pulled up at the kerb. Before its first leg and after its last it is not in the street.
- */
+/** A car with a job of its own (the patrol taking someone in, game/squad.ts): where it is now, world px. */
 export interface Car {
-  color: string;
-  legs: ({ k: 'drive'; pts: Int32Array; at: Float64Array; t0: number; t1: number } | { k: 'park'; x: number; y: number; horiz: boolean; t0: number; t1: number })[];
+  readonly color: string;
+  readonly x: number;
+  readonly y: number;
+  readonly a: number;
 }
 
 /** A job: where, and the hours (seconds from midnight; `to` past 24 h runs into the next day). */
@@ -271,12 +270,10 @@ const UMBRELLAS: [string, string][] = [
 /** The service cars' own colours, as the car models have them: a colour stands for its model. */
 export const POLICE_CAR = MODELS.police.service!.color;
 export const AMBULANCE = MODELS.ambulance.service!.color;
-/** Which model a case's car is, by its colour. */
-export const carModel = (color: string): ModelId => (color === POLICE_CAR ? 'police' : color === AMBULANCE ? 'ambulance' : 'sedan');
 
 /**
- * A murder at a family house: the patrol car pulled up at the kerb across the path to the door, the
- * ambulance beside it, whoever was parked there moved off. Only here may a car stand across a drive.
+ * A murder at a family house: the ambulance pulled up at the kerb across the path to the door, whoever
+ * was parked there moved off. Only here may a car stand across a drive.
  */
 export function sceneCars(city: City, b: Building): void {
   const g = city.ground;
@@ -287,16 +284,15 @@ export function sceneCars(city: City, b: Building): void {
   const ly = dir < 0 ? y - 1 : y;
   const lane = (x0: number) => { for (let k = 0; k < 4; k++) for (let j = 0; j < 2; j++) if (g[at(x0 + k, ly + j)] !== GD.PARK) return false; return true; };
   const spots: number[] = [];
-  const cop = b.door.x - 2;
-  if (lane(cop)) spots.push(cop);
-  for (const x0 of [cop + 5, cop - 5]) if (spots.length < 2 && lane(x0)) spots.push(x0);
+  // The ambulance, across the drive by the door if it must; the patrol cars are game/garage.ts's (scene).
+  for (const x0 of [b.door.x - 2, b.door.x + 3, b.door.x - 7]) if (!spots.length && lane(x0)) spots.push(x0);
   const hit = (p: { x: number; y: number; horiz: boolean }, x0: number) => {
     const w = p.horiz ? 4 : 2, h = p.horiz ? 2 : 4;
     const px = p.x / T - w / 2, py = p.y / T - h / 2;
     return px < x0 + 4 && px + w > x0 && py < ly + 2 && py + h > ly;
   };
   city.parked = city.parked.filter((p) => !spots.some((x0) => hit(p, x0)));
-  spots.forEach((x0, i) => city.parked.push({ x: (x0 + 2) * T, y: (ly + 1) * T, horiz: true, color: i === 0 ? POLICE_CAR : AMBULANCE, model: i === 0 ? 'police' : 'ambulance' }));
+  for (const x0 of spots) city.parked.push({ x: (x0 + 2) * T, y: (ly + 1) * T, horiz: true, color: AMBULANCE, model: 'ambulance' });
 }
 const CAR_COLORS = ['#5a2a2a', '#26344e', '#38383e', '#6a6a62', '#2a4a3a', '#4a3a2a', '#7a7468', '#1e1e22', '#c8a030'];
 

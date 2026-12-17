@@ -11,10 +11,11 @@ import { pixelText } from './font';
 import {
   ACT_TEXT, FT, GD, MH, MW, NX, NY, ROAD, T, T0, blocksSight, generateCity, homeAddress, inMap, roadX, roadY,
   type Building, type Cam, type Person, type Place,
-  carModel, faceAt, lookAt, pedAt, signalAt,
+  faceAt, lookAt, pedAt, signalAt,
 } from './gen';
-import { carAt as jobCarAt, locate, realize, stairStep, stairZone, stayAt } from './move';
-import { canvas, corners, drawBusy, drawFlash, headingOf, drawCar, drawDog, drawLying, drawPerson, paintFloor, paintGround, paintOverlay, paintRoofs, shade, signAt, type Look } from './paint';
+import { locate, realize, stairStep, stairZone, stayAt } from './move';
+import { Squad } from './game/squad';
+import { canvas, corners, drawBusy, drawCarAt, drawFlash, headingOf, drawCar, drawDog, drawLying, drawPerson, paintFloor, paintGround, paintOverlay, paintRoofs, shade, signAt, type Look } from './paint';
 import { actionsFor, drawAnimals, nearest, pet, spawnAnimals, stepAnimals, type Animal } from './animals';
 import { LAMP_ARM, drawCorner, drawLamp, drawParkLamp, drawTree, lift, type Glint, type Ped, type Signal } from './props';
 import { drawSlab, facadeSig, paintFacade, specFor, type Env, type Face, type Facade, type Lit, type Shape, type Slab, type Spot } from './relief';
@@ -607,6 +608,8 @@ const garage = new Garage({
 }, startB ? { x: (startB.door.x + 0.5) * T, y: (startB.front === 'S' ? startB.door.y + 1.5 : startB.door.y - 0.5) * T } : { x: det.x * T, y: det.y * T }, q.get('cash') ? Number(q.get('cash')) : undefined);
 // The patrol is still at the scene, lights going.
 if (kase) garage.scene(kase.k.b);
+/** The case's own cars: they drive in the traffic. */
+if (kase) kase.squad = new Squad({ city, world, traffic, light: lightFor, clock: () => gameT });
 /** Police and ambulance lights this frame (world px), for their glow on the next. */
 let flashes: { x: number; y: number; rgb: string }[] = [];
 
@@ -1252,7 +1255,7 @@ function step(dt: number) {
   // Traffic keeps pace with the clock (small steps so the cars still brake in time).
   let left = Math.min((dt * speed + ff) / 2, 3);
   syncBodies();
-  while (left > 1e-6) { const h = Math.min(0.05, left); traffic.step(h, lightFor); taxi.drive(h); garage.drive(h); left -= h; }
+  while (left > 1e-6) { const h = Math.min(0.05, left); traffic.step(h, lightFor); taxi.drive(h); garage.drive(h); kase?.squad.drive(h); left -= h; }
 
   const ahead = garage.lookAhead();
   camX += (det.x * T + ahead.x - camX) * Math.min(1, dt * 6);
@@ -1275,15 +1278,12 @@ function step(dt: number) {
       if (inView(x - 30, y - 30, 60, 60)) drawCar(S, x - vx, y - vy, lane.horiz, lane.dir, car.color, car.model);
     }
   // The case's own cars: the patrol taking someone in, the backup.
-  if (kase) for (const c of kase.cars) {
-    const q = jobCarAt(c, gameT);
-    if (!q || !inView(q.x - 30, q.y - 30, 60, 60)) continue;
-    const model = carModel(c.color);
-    drawCar(S, q.x - vx, q.y - vy, q.horiz, q.dir || 1, c.color, model);
-    // On its way to a call the light bar goes; parked at it, it goes on a while, then stops.
-    const leg = c.legs.find((l) => gameT >= l.t0 && gameT <= l.t1);
-    if (model !== 'sedan' && leg && (leg.k === 'drive' || gameT - leg.t0 < 90)) {
-      const f = drawFlash(S, q.x - vx, q.y - vy, q.horiz ? (q.dir > 0 ? 0 : Math.PI) : q.dir > 0 ? Math.PI / 2 : -Math.PI / 2, model, realT);
+  if (kase) for (const u of kase.squad.units) {
+    if (!u.shown || !inView(u.x - 30, u.y - 30, 60, 60)) continue;
+    drawCarAt(S, u.x - vx, u.y - vy, u.a, u.color, u.model);
+    // On its way the light bar goes; pulled up, it goes on a while, then stops.
+    if (u.lit(gameT)) {
+      const f = drawFlash(S, u.x - vx, u.y - vy, u.a, u.model, realT);
       if (f) flashes.push({ x: f.x + vx, y: f.y + vy, rgb: f.rgb });
     }
   }

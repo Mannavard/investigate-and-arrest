@@ -4,9 +4,10 @@
  */
 import { faceCanvas, makeGenome, type Genome } from '../../src/render/faceGen';
 import { Dialogue, type Choice, type Page, type Speaker } from './dialogue';
-import { MW, POLICE_CAR, T, T0, faceAt, homeAddress, lookAt, onShift, sceneCars, type Building, type Cam, type Car, type City, type Person, type Place, type Pt } from './gen';
+import { MW, T, T0, faceAt, homeAddress, lookAt, onShift, sceneCars, type Building, type Cam, type City, type Person, type Place, type Pt } from './gen';
 import { Rng } from '../../src/core/rng';
-import { convoy, cutAt, driveLeg, drivePath, findPath, hold, indoorPath, kerbStop, letGo, locate, runTo, stayAt, type Spot, type Stop } from './move';
+import { cutAt, findPath, hold, indoorPath, letGo, locate, runTo, stayAt, walkInto, walkOut, type Spot } from './move';
+import type { Squad, Unit } from './game/squad';
 import { shade } from './paint';
 import {
   footage, he, hhmm, makeCase, motiveSays, nowOf, sawOf, tellEvening, unitDoor, witnessesFor,
@@ -129,8 +130,8 @@ export class CaseUI {
   private pinned = new Map<string, number>();
   arrested: Person | null = null;
   private savedSegs: Person['segs'] = null;
-  /** Cars on a job — the patrol taking someone in, the backup: main draws them. */
-  cars: Car[] = [];
+  /** The case's cars on the street — the patrol taking someone in, the backup (main makes it, with the traffic). */
+  squad!: Squad;
   /** A gun going off (global tile coords, when): main draws the flash. */
   shots: { x: number; y: number; t: number }[] = [];
   /** Until when the view shakes (a struggle). */
@@ -139,7 +140,7 @@ export class CaseUI {
   private chase: { p: Person; t1: number; hide: Building } | null = null;
   private pickup: { p: Person; t: number; hide: Building } | null = null;
   /** He shoots from where he stands until the backup is there. */
-  private standoff: { p: Person; t1: number; next: number; backup: { car: Car; stop: Stop }[] } | null = null;
+  private standoff: { p: Person; t1: number; next: number; backup: Unit[] } | null = null;
   /** A struggle: held till then, then taken (or he breaks loose). */
   private struggle: { p: Person; t1: number; loose: boolean } | null = null;
   /** After a guilty verdict: his cell in the county jail, and where to stand on the tier to talk to him. */
@@ -477,23 +478,16 @@ export class CaseUI {
         const city = this.h.city;
         const w = locate(city, p, now);
         p.segs = [...cutAt(p.segs ?? [], now), { k: 'stay', place: this.hereOf(p, now, 'отстреливается'), t0: now, t1: Infinity }];
-        // Two cars of backup to the kerb nearest him; he gives up once both are there.
-        const near: Pt = w.b >= 0 ? city.buildings[w.b].door : { x: Math.floor(w.x), y: Math.floor(w.y) };
-        const home = kerbStop(city, this.police.door);
-        const backup: { car: Car; stop: Stop }[] = [];
-        let t1 = now + 60;
-        for (let i = 0; i < 2 && home; i++) {
-          const stop = kerbStop(city, near, [home, ...backup.map((b) => b.stop)]);
-          if (!stop) break;
-          const path = drivePath(city, home.road, stop.road);
-          if (path.length < 2) break;
-          const leg = driveLeg(path, now + i * 8);
-          const car: Car = { color: POLICE_CAR, legs: [leg, { k: 'park', x: stop.x, y: stop.y, horiz: stop.horiz, t0: leg.t1, t1: Infinity }] };
-          this.cars.push(car);
-          backup.push({ car, stop });
-          t1 = Math.max(t1, leg.t1 + 25);
+        // Two cars of backup from the station to the kerb nearest him; he gives up once both are there.
+        const backup: Unit[] = [];
+        for (let i = 0; i < 2; i++) {
+          // Each from its own place at the station's kerb, each to its own by him.
+          const base = this.squad.doorSpot(this.police);
+          const stop = w.b >= 0 ? this.squad.doorSpot(city.buildings[w.b]) : this.squad.spotNear(w.x, w.y);
+          if (base && stop) backup.push(this.squad.send(base, stop, now + i * 6));
         }
-        this.standoff = { p, t1, next: now + 1, backup };
+        // With no car able to come, he holds out a minute and gives up.
+        this.standoff = { p, t1: backup.length ? Infinity : now + 60, next: now + 1, backup };
         break;
       }
     }
@@ -512,7 +506,8 @@ export class CaseUI {
     if (w.car) return 'в патрульной машине';
     if (w.place?.what === 'задержан') return 'ждёт патруль';
     if (this.jailed?.p === p) return this.jailed.b.name;
-    return w.b === this.police.id ? 'в участке' : 'ведут к машине';
+    if (w.b === this.police.id) return 'в участке';
+    return 'под конвоем';
   }
 
   /** Where he stands at t, as a place to stay at. */
@@ -526,15 +521,40 @@ export class CaseUI {
   }
 
   /** The patrol comes for him and takes him to the station's cells. */
-  private takeIn(p: Person, t: number, ready: { car: Car; stop: Stop } | null = null) {
-    const c = convoy(this.h.city, p, t, this.police, this.cellPlace() as Place & { k: 'in' }, POLICE_CAR, ready?.stop ?? null);
-    if (c) {
-      // The backup car that was standing there is the one that takes him.
-      if (ready) { const last = ready.car.legs[ready.car.legs.length - 1]; last.t1 = t; }
-      p.segs = [...cutAt(p.segs ?? [], t), ...c.segs];
-      this.cars.push(c.car);
-    }
-    else p.segs = [...cutAt(p.segs ?? [], t), { k: 'stay', place: this.cellPlace(), t0: t, t1: Infinity }];
+  private takeIn(p: Person, t: number, ready: Unit | null = null) {
+    this.transport(p, t, this.cellPlace() as Place & { k: 'in' }, ready);
+  }
+
+  /**
+   * A patrol car from the station to the kerb nearest him (or `ready`, one already standing there); he
+   * waits where he is till it pulls up, is walked out to it and in; it drives to the kerb by `dest` the
+   * way the traffic does; he is walked in, and the car goes back to its round. His timeline is written
+   * as each of those happens, not ahead: the drive takes what the street makes it take.
+   */
+  private transport(p: Person, t: number, dest: Place & { k: 'in' }, ready: Unit | null = null) {
+    const city = this.h.city;
+    const sq = this.squad;
+    const w = locate(city, p, t);
+    p.segs = [...cutAt(p.segs ?? [], t), { k: 'stay', place: this.hereOf(p, t, 'задержан'), t0: t, t1: Infinity }];
+    const base = sq.doorSpot(this.police);
+    const pick = ready ? ready.stop : w.b >= 0 ? sq.doorSpot(city.buildings[w.b]) : sq.spotNear(w.x, w.y);
+    const drop = sq.doorSpot(city.buildings[dest.b]);
+    const unit = ready ?? (base && pick ? sq.send(base, pick, t) : null);
+    if (!unit || !drop) { p.segs = [...cutAt(p.segs, t), { k: 'stay', place: dest, t0: t, t1: Infinity }]; return; }
+    const board = (tA: number) => {
+      tA = Math.max(tA, t);
+      const out = walkOut(city, p, tA, unit.walk());
+      p.segs = [...cutAt(p.segs ?? [], tA), ...out.segs, { k: 'ride', car: unit, t0: out.t, t1: Infinity }];
+      sq.go(unit, drop, out.t + 2, (tC) => {
+        const inn = walkInto(city, unit.walk(), tC + 1, dest);
+        p.segs = [...cutAt(p.segs ?? [], tC + 1), ...inn.segs];
+        sq.retire(unit, inn.t + 10);
+        this.renderBoard();
+      });
+      this.renderBoard();
+    };
+    if (ready && ready.state === 'there') board(t);
+    else unit.onThere = board;
   }
 
   /** He runs: for some building well away; if the detective doesn't catch him on the way, he hides there. */
@@ -585,6 +605,8 @@ export class CaseUI {
       this.renderBoard();
     }
     const so = this.standoff;
+    // Both backup cars there: half a minute more, and he gives up.
+    if (so && so.t1 === Infinity && so.backup.every((u) => u.state === 'there')) so.t1 = Math.max(...so.backup.map((u) => u.since)) + 25;
     if (so) {
       const w = locate(city, so.p, now);
       if (now >= so.next) {
@@ -597,6 +619,7 @@ export class CaseUI {
         this.standoff = null;
         this.dlg.show([{ who: this.speakerOf(so.p), text: 'Ладно! Не стреляйте! Бросаю!' }, { who: this.cop, text: 'Лицом в землю! Руки!' }]);
         this.takeIn(so.p, now, so.backup[0] ?? null);
+        for (const u of so.backup.slice(1)) this.squad.retire(u, now + 20);
         this.renderBoard();
       }
     }
@@ -867,9 +890,7 @@ export class CaseUI {
       const now = this.h.now();
       if (this.jailed) {
         // The prison van — a patrol car here — takes him from the station's cells to the county jail.
-        const c = convoy(this.h.city, acc, now, this.police, this.jailed.place, POLICE_CAR);
-        if (c) { acc.segs = [...cutAt(acc.segs ?? [], now), ...c.segs]; this.cars.push(c.car); }
-        else acc.segs = [...cutAt(acc.segs ?? [], now), { k: 'stay', place: this.jailed.place, t0: now, t1: Infinity }];
+        this.transport(acc, now, this.jailed.place);
       }
     } else this.free(acc);
     const paper = el('div', 'paper');

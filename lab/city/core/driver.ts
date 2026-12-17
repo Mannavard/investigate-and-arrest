@@ -105,18 +105,20 @@ export class Driver {
 
   /**
    * Its body set down a little further along the path, point by point: the first place it would touch
-   * something, and the speed that stops short of it. Cars it already overlaps it drives out of.
+   * something, and the speed that stops short of it. Cars it already overlaps, or is already closer to
+   * than it keeps, it drives out of: else a car swinging in to the kerb with its tail a pixel from the
+   * one stopped beside it would wait for that car, and that car for it, for good.
    */
   private clearAhead(P: Path): number {
     const me = this.body;
     const here = { x: this.x, y: this.y, a: this.a };
-    const pass = new Set(this.world.touching(CAR, here, Layer.CAR, me));
+    const pass = new Set(this.world.touching(CAR, here, Layer.CAR, me, KEEP));
     for (let i = this.k; i < P.s.length; i += 2) {
       const d = P.s[i] - this.s;
       if (d < 1) continue;
       if (d > LOOK) break;
       const hit = this.world.touching(CAR, P.poseAt(P.s[i], i), BRAKES_FOR, me, KEEP);
-      if (hit.some((b) => !pass.has(b) && !this.yieldsToMe(b))) return Math.max(0, (d - 3) * 1.8);
+      if (hit.some((b) => !pass.has(b) && !this.yieldsToMe(b) && !this.waitsBehind(b))) return Math.max(0, (d - 3) * 1.8);
     }
     return Infinity;
   }
@@ -134,6 +136,16 @@ export class Driver {
     const along = rx * ux + ry * uy;
     const across = Math.abs(-rx * uy + ry * ux);
     return along > 0 && across < CAR_W + 4 && along - CAR_L - 4 > (v * v) / (2 * 200);
+  }
+
+  /**
+   * A car standing still behind it (or beside, a little back): one its tail swings near as it turns in
+   * to the kerb. That car is waiting for this one; were this one to wait for it, neither would move.
+   */
+  private waitsBehind(b: Body): boolean {
+    if (!(b.layer & Layer.CAR)) return false;
+    if (((b.owner as { v?: number } | null)?.v ?? 0) > 1) return false;
+    return (b.x - this.x) * Math.cos(this.a) + (b.y - this.y) * Math.sin(this.a) < 0;
   }
 
   /** Something on the oncoming lane at the point a left turn crosses it, or coming up to it too fast to leave a gap. */
