@@ -11,7 +11,7 @@
  */
 import { Rng } from '../../src/core/rng';
 import {
-  FT, MW, NX, NY, ROAD, SPEED, blocksSight, roadX, roadY,
+  FT, MW, NX, NY, ROAD, SPEED, blocksSight, homeAddress, isHome, roadX, roadY,
   type Building, type Cam, type City, type Person, type Place, type Seg, type Stay, type Unit,
 } from './gen';
 import { findPath, locate, realize, stayAt } from './move';
@@ -34,6 +34,8 @@ export interface Case {
   n: number;
   victim: Person; killer: Person; suspects: Suspect[];
   unit: Unit; b: Building; address: string;
+  /** A family house, not a flat: the neighbours are next door and across the road, not through the wall. */
+  house: boolean;
   /** Death; the killer leaving home, arriving, leaving the flat, home again. */
   tk: number; dep: number; arr: number; leave: number; back: number;
   /** The examiner's window round the death. */
@@ -100,14 +102,22 @@ export function unitDoor(b: Building, f: number, uid: number) {
   return null;
 }
 
-function freeTiles(b: Building, f: number, uid: number) {
+/** The front door of a house, in the same shape: inside is the hall, outside the path to the street. */
+function houseDoor(b: Building) {
+  const x = b.door.x - b.x, y = b.door.y - b.y;
+  const dy = b.front === 'S' ? 1 : -1;
+  return { x, y, ix: x, iy: y - dy, ox: x, oy: y + dy };
+}
+
+/** Open floor of a home; in a house not the hall either (he is let in, and it happens in a room). */
+function freeTiles(b: Building, f: number, uid: number, noHall = false) {
   const fl = b.floors[f];
   const out: { x: number; y: number; type: string }[] = [];
   for (let y = 0; y < b.h; y++)
     for (let x = 0; x < b.w; x++) {
       const i = y * b.w + x;
       const ri = fl.room[i];
-      if (fl.t[i] !== FT.FLOOR || fl.solid[i] || ri < 0 || fl.rooms[ri].unit !== uid || fl.rooms[ri].type === 'bathroom') continue;
+      if (fl.t[i] !== FT.FLOOR || fl.solid[i] || ri < 0 || fl.rooms[ri].unit !== uid || fl.rooms[ri].type === 'bathroom' || (noHall && fl.rooms[ri].type === 'hall')) continue;
       out.push({ x, y, type: fl.rooms[ri].type });
     }
   return out;
@@ -140,6 +150,10 @@ interface MotiveText {
   /** How the suspect names the victim when asked. */
   says: (s: Person, v: Person) => string;
 }
+/** The victim's home in the words of the papers and the gossip: a flat, or a house. */
+const FLAT_WORDS = { gen: 'квартиры', pre: 'квартире', nom: 'Квартира', loud: 'на весь подъезд' };
+const HOUSE_WORDS = { gen: 'дома', pre: 'доме', nom: 'Дом', loud: 'на всю улицу' };
+let HOME = FLAT_WORDS;
 const WORKSHOP = ['«Ковач и партнёры»', '«Северный бокс»', '«Мастерская на Портовой»'];
 const MOTIVES: Record<Motive, MotiveText> = {
   debt: {
@@ -158,14 +172,14 @@ const MOTIVES: Record<Motive, MotiveText> = {
   },
   ex: {
     is: (s) => he(s, 'бывший муж', 'бывшая жена'), of: (_s, v) => he(v, 'бывший муж', 'бывшая жена'),
-    paper: (s) => ({ title: 'Письмо адвоката', text: `${s.name} оспаривает раздел квартиры после развода. Заседание — через две недели.` }),
-    phone: (s) => `Сегодня, ${s.name}: «Мы ещё поговорим о квартире. Лично».`,
-    gossip: (s) => `${s.name} — ${he(s, 'бывший муж', 'бывшая жена')}. На прошлой неделе ${he(s, 'приходил', 'приходила')}, кричали на весь подъезд — из-за квартиры.`,
+    paper: (s) => ({ title: 'Письмо адвоката', text: `${s.name} оспаривает раздел ${HOME.gen} после развода. Заседание — через две недели.` }),
+    phone: (s) => `Сегодня, ${s.name}: «Мы ещё поговорим о ${HOME.pre}. Лично».`,
+    gossip: (s) => `${s.name} — ${he(s, 'бывший муж', 'бывшая жена')}. На прошлой неделе ${he(s, 'приходил', 'приходила')}, кричали ${HOME.loud} — из-за ${HOME.gen}.`,
     says: (_s, v) => `${he(v, 'Мой бывший муж', 'Моя бывшая жена')}. Развелись три года назад.`,
   },
   heir: {
     is: (s) => he(s, 'племянник', 'племянница'), of: (_s, v) => he(v, 'дядя', 'тётя'),
-    paper: (s) => ({ title: 'Копия завещания', text: `Квартира и сбережения — ${s.name}. Заверено нотариусом.` }),
+    paper: (s) => ({ title: 'Копия завещания', text: `${HOME.nom} и сбережения — ${s.name}. Заверено нотариусом.` }),
     phone: (s, v) => `Сегодня, ${s.name}: «${he(v, 'Дядя', 'Тётя')}, можно я зайду? Очень нужно».`,
     gossip: (s, v) => `${s.name} — ${he(s, 'племянник', 'племянница')}, единственная родня. Всё достанется ${he(s, 'ему', 'ей')}. Говорят, по уши в долгах, ${he(s, 'приходил', 'приходила')} к ${he(v, 'нему', 'ней')} просить денег.`,
     says: (_s, v) => `${he(v, 'Мой дядя', 'Моя тётя')}.`,
@@ -191,20 +205,23 @@ export function makeCase(city: City, n: number): Case | null {
   const rng = new Rng(city.seed * 7919 + n * 104729);
   const P = city.people;
   const police = city.buildings.find((b) => b.kind === 'police');
-  const adults = P.filter((p) => p.resident && p.home !== null && city.units[p.home].kind === 'flat' && p.age >= 20 && p.job?.b !== police?.id);
+  const adults = P.filter((p) => p.resident && p.home !== null && isHome(city.units[p.home]) && p.age >= 20 && p.job?.b !== police?.id);
   // Each next case in the same city starts further down the list, so it is somebody else's turn.
   const all = new Rng(city.seed).shuffle(adults.filter((p) => p.age >= 26 && p.age <= 78 && city.units[p.home!].residents.length === 1));
   const shift = ((n - 1) * 7) % Math.max(1, all.length);
-  const victims = [...all.slice(shift), ...rng.shuffle(all.slice(0, shift))];
+  const turn = [...all.slice(shift), ...rng.shuffle(all.slice(0, shift))];
+  // Every third case is in a family house out in the suburb, if anyone there lives alone.
+  const inHouse = (p: Person) => city.units[p.home!].kind === 'house';
+  const victims = n % 3 === 0 ? [...turn.filter(inHouse), ...turn.filter((p) => !inHouse(p))] : turn.filter((p) => !inHouse(p));
   const visitsUnit = (uid: number, except: Person[]) => P.some((q) => !except.includes(q) && q.stays.some((s) => s.place.k === 'in' && s.place.unit === uid));
 
   for (const V of victims.slice(0, 80)) {
     const u = city.units[V.home!];
     const b = city.buildings[u.b];
     if (visitsUnit(u.id, [V])) continue;
-    const door = unitDoor(b, u.floor, u.id);
+    const door = u.kind === 'house' ? houseDoor(b) : unitDoor(b, u.floor, u.id);
     if (!door) continue;
-    const tiles = freeTiles(b, u.floor, u.id);
+    const tiles = freeTiles(b, u.floor, u.id, u.kind === 'house');
     if (tiles.length < 6) continue;
     const killers = rng.shuffle(adults.filter((K) => K !== V && city.units[K.home!].b !== u.b && K.age <= 72));
     for (const K of killers.slice(0, 30)) {
@@ -265,20 +282,32 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
   V.stays = [...V.stays.slice(0, vj), { place: V.stays[vj].place, until: tk }, { place: dead, until: Infinity }];
   V.segs = null;
 
-  // Who heard it: neighbours awake in the house.
+  // Who heard it: neighbours awake at home — through the wall in a block of flats; in the suburb, the
+  // houses next door and across the road (a scream carries that far on a quiet evening).
   const heard = new Map<number, string>();
-  const house = b.units.filter((id) => id !== u.id).flatMap((id) => city.units[id].residents).map((id) => P[id]);
+  const isHouse = u.kind === 'house';
+  const gap = (q: Person) => { const hb = city.buildings[city.units[q.home!].b]; return Math.hypot(hb.door.x - b.door.x, hb.door.y - b.door.y); };
+  const house = isHouse
+    ? city.buildings.filter((x) => x.kind === 'house' && x.id !== b.id).flatMap((x) => x.units).flatMap((id) => city.units[id].residents).map((id) => P[id]).filter((q) => gap(q) <= 34)
+    : b.units.filter((id) => id !== u.id).flatMap((id) => city.units[id].residents).map((id) => P[id]);
   for (const q of house) {
     const pl = stayAt(city, q, tk);
-    if (!pl || pl.k !== 'in' || pl.b !== b.id || pl.act === 'sleep') continue;
+    if (!pl || pl.k !== 'in' || pl.b !== city.units[q.home!].b || pl.act === 'sleep') continue;
+    const heardAt = r5(tk + (rng.chance(0.5) ? 0 : rng.pick([-300, 300])));
+    if (isHouse) {
+      const qb = city.buildings[city.units[q.home!].b];
+      const from = qb.front !== b.front && Math.abs(qb.x - b.x) < 6 ? 'из-за забора, от соседей' : 'с улицы, со стороны дома напротив';
+      const steps = homeAt(city, q, leave + 60) ? ` Минут через пять хлопнула входная дверь, кто-то быстро ${he(K, 'ушёл', 'ушла')} по дорожке к улице.` : '';
+      heard.set(q.id, `Около ${heardAt} ${from} — крик, потом что-то тяжело упало.${steps}`);
+      continue;
+    }
     const df = city.units[q.home!].floor - u.floor;
     const from = df === 0 ? 'за стеной' : df === 1 ? 'снизу, прямо под нами' : df > 1 ? 'откуда-то снизу' : df === -1 ? 'сверху' : 'откуда-то сверху';
-    const heardAt = r5(tk + (rng.chance(0.5) ? 0 : rng.pick([-300, 300])));
     const steps = homeAt(city, q, leave + 60) ? ` Минут через пять хлопнула дверь, кто-то быстро ${he(K, 'спустился', 'спустилась')} по лестнице.` : '';
     heard.set(q.id, `Около ${heardAt} ${from} — крик, потом что-то тяжело упало.${steps}`);
   }
   if (!heard.size) return undo();
-  const callers = [...heard.keys()].map((id) => P[id]).sort((a, c) => Math.abs(city.units[a.home!].floor - u.floor) - Math.abs(city.units[c.home!].floor - u.floor));
+  const callers = [...heard.keys()].map((id) => P[id]).sort((a, c) => isHouse ? gap(a) - gap(c) : Math.abs(city.units[a.home!].floor - u.floor) - Math.abs(city.units[c.home!].floor - u.floor));
   const caller = callers[0];
   const call = tk + rng.int(7, 15) * 60;
 
@@ -311,6 +340,7 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
   const camHit = city.cams.some((cam) => footage(city, cam, dep, back, [K]).length > 0);
   if (!camHit && !saw.size) return undo();
 
+  HOME = isHouse ? HOUSE_WORDS : FLAT_WORDS;
   // The motives: his, and two more people's.
   const used = new Set<number>([V.id, K.id, ...house.map((q) => q.id), ...(city.units[V.home!].residents)]);
   const can = (m: Motive, s: Person) => {
@@ -353,7 +383,7 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
     list.push({ about: s.p.id, text: MOTIVES[s.motive].gossip(s.p, V), tags: [{ cat: 'motive', about: s.p.id }] });
     gossip.set(q.id, list);
     if (!V.links.some((l) => l.to === q.id)) {
-      const ns = city.units[q.home!].b === b.id;
+      const ns = isHouse ? house.includes(q) : city.units[q.home!].b === b.id;
       V.links.push({ to: q.id, kind: ns ? he(q, 'сосед', 'соседка') : he(q, 'знакомый', 'знакомая') });
       q.links.push({ to: V.id, kind: ns ? he(V, 'сосед', 'соседка') : he(V, 'знакомый', 'знакомая') });
     }
@@ -384,9 +414,10 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
   const weapon = rng.pick(WEAPONS);
   const clue = (kind: ClueKind, pos: { x: number; y: number }, name: string, takeable = false): Clue => ({ kind, b: b.id, f: u.floor, x: pos.x, y: pos.y, name, seen: false, taken: false, takeable, sent: false });
   const clues: Clue[] = [
-    clue('patrol', g({ x: door.ox, y: door.oy }), 'Патрульный'),
+    // In a house the patrolman waits in the hall, beside the door; at a flat, on the landing outside it.
+    clue('patrol', g(isHouse ? { x: door.ix + (fl.room[door.iy * b.w + door.ix - 1] >= 0 && !fl.solid[door.iy * b.w + door.ix - 1] ? -1 : 1), y: door.iy } : { x: door.ox, y: door.oy }), 'Патрульный'),
     clue('body', g(bodyT), V.name),
-    clue('door', g({ x: door.x, y: door.y }), 'Дверь квартиры'),
+    clue('door', g({ x: door.x, y: door.y }), isHouse ? 'Входная дверь' : 'Дверь квартиры'),
     clue('weapon', g(spare()), weapon.name, true),
     clue('phone', g(spare()), 'Телефон'),
     clue('papers', at(furn(['desk', 'shelf', 'bookshelf']), tiles[0]), 'Бумаги'),
@@ -402,7 +433,7 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
   const win: [number, number] = [Math.floor((tk - spanA) / 300) * 300, Math.ceil((tk - spanA + 3600) / 300) * 300];
   const claimStays = saved.k;
   return {
-    n, victim: V, killer: K, suspects, unit: u, b, address: `${b.address}, ${u.label}`,
+    n, victim: V, killer: K, suspects, unit: u, b, address: homeAddress(city, u), house: isHouse,
     tk, dep, arr, leave, back, win, call, caller, heard, saw, gossip, claim: claimStays, clues,
     weapon: weapon.name, cause: weapon.cause, body: { x: bodyT.x, y: bodyT.y, side }, papers, phone,
   };
@@ -460,7 +491,7 @@ export function footage(city: City, cam: Cam, t0: number, t1: number, who: Perso
         continue;
       }
       // Cameras look at the street only.
-      if (s.k === 'iwalk') continue;
+      if (s.k === 'iwalk' || s.k === 'ride') continue;
       let was = false;
       for (let i = 0; i < s.path.length; i++) {
         const t = s.at[i];
@@ -555,13 +586,13 @@ export function witnessesFor(city: City, p: Person, a: number, b: number, now: n
       const seg = segs.find((s) => s.k === 'stay' && s.t0 <= t && t < s.t1);
       if (!seg || seg.k !== 'stay' || seg.place.k !== 'in') continue;
       const pl = seg.place;
-      const homeish = pl.unit >= 0 && city.units[pl.unit].kind === 'flat';
+      const homeish = pl.unit >= 0 && isHome(city.units[pl.unit]);
       const cands = homeish ? city.units[pl.unit].residents.map((id) => city.people[id]) : city.people;
       for (const q of cands) {
         if (q === p || out.has(q) || q.appears > t) continue;
         const qp = stayAt(city, q, t);
         if (!qp || qp.k !== 'in' || qp.b !== pl.b || qp.act === 'sleep') continue;
-        if (homeish ? qp.unit !== pl.unit : qp.unit >= 0 && city.units[qp.unit]?.kind === 'flat') continue;
+        if (homeish ? qp.unit !== pl.unit : qp.unit >= 0 && isHome(city.units[qp.unit])) continue;
         // Staff and people at the next table; not the whole hospital.
         if (!homeish && Math.hypot(qp.x - pl.x, qp.y - pl.y) > 7) continue;
         out.add(q);
@@ -580,7 +611,7 @@ export function sawOf(city: City, A: Person, S: Person, a: number, b: number, no
     if (!ap || ap.k !== 'in') { marks.push({ t, s: '?' }); continue; }
     if (ap.act === 'sleep') { marks.push({ t, s: 'asleep' }); continue; }
     const sp = stayAt(city, S, t);
-    const together = !!sp && sp.k === 'in' && sp.b === ap.b && (ap.unit === sp.unit || (ap.unit >= 0 && city.units[ap.unit].kind !== 'flat'));
+    const together = !!sp && sp.k === 'in' && sp.b === ap.b && (ap.unit === sp.unit || (ap.unit >= 0 && !isHome(city.units[ap.unit])));
     if (together) marks.push({ t, s: 'with', where: ap.unit === A.home ? 'дома' : told(city, A, ap)?.text });
     else if (A.home !== null && A.home === S.home && ap.unit === A.home) marks.push({ t, s: 'away' });
     else marks.push({ t, s: '?' });

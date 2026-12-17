@@ -19,7 +19,8 @@ export const heightOf = (floors: number) => FH0 + (floors - 1) * FH + PARAPET;
 const floorZ = (f: number) => (f === 0 ? 0 : FH0 + (f - 1) * FH);
 
 /** A box on the map, world px. `b` is null for the plain blocks around the district. */
-export interface Slab { id: number; x: number; y: number; w: number; h: number; floors: number; roof: string; b: Building | null }
+/** `style`: a plain box that is not a building — the jail's wall (one storey, blank) or a watchtower (a lit cab on top). */
+export interface Slab { id: number; x: number; y: number; w: number; h: number; floors: number; roof: string; b: Building | null; style?: 'wall' | 'tower' }
 export interface LitCell { f: number; i: number; kind: 'win' | 'sign'; rgb: string; z: number }
 export interface Facade { img: HTMLCanvasElement; lit: LitCell[]; sig: string }
 /** A light to add to the light map, in scene px. */
@@ -44,11 +45,13 @@ export interface FacadeSpec {
   seed: number;
   base: string;
   face: Face;
-  cell: (f: number, i: number) => 'wall' | 'win' | 'door';
+  cell: (f: number, i: number) => 'wall' | 'win' | 'door' | 'gdoor';
   lit: (f: number, i: number) => Lit;
   open: boolean;
   cool: boolean;
   sign: { text: string; color: string; i: number } | null;
+  /** brick (the town), siding (a house: clapboards, a home's windows downstairs too), concrete (the jail and its wall). */
+  look?: 'brick' | 'siding' | 'concrete';
 }
 
 export interface Env {
@@ -57,12 +60,22 @@ export interface Env {
 }
 
 const WALLS = ['#5b5580', '#6b5169', '#4d5d7a', '#615a4c', '#6e4b55', '#4a6068'];
+/** Painted clapboard: pale blue, cream, sage, white, dove grey, butter — dimmed for the night. */
+const SIDING = ['#7c8ca0', '#a09a84', '#7e907c', '#a4a4a4', '#8a8a92', '#a89a70', '#94807a'];
 const SIDE_SHADE: Record<Face, number> = { N: -0.04, E: 0.12, S: -0.16, W: 0.03 };
 
 export function specFor(sl: Slab, face: Face, env: Env): FacadeSpec {
   const horiz = face === 'N' || face === 'S';
   const b = sl.b;
   const base = WALLS[hash(sl.id, 1, 2) % WALLS.length];
+  if (!b && sl.style) {
+    // The wall is blank; the tower's cab has a window all round, lit.
+    const tower = sl.style === 'tower';
+    return {
+      n: (horiz ? sl.w : sl.h) / T, floors: sl.floors, seed: sl.id, base: '#6a686c', face, look: 'concrete',
+      cell: (f) => (tower && f === sl.floors - 1 ? 'win' : 'wall'), lit: () => (tower ? 'warm' : false), open: false, cool: false, sign: null,
+    };
+  }
   if (!b) {
     const fs = face.charCodeAt(0);
     return {
@@ -73,9 +86,14 @@ export function specFor(sl: Slab, face: Face, env: Env): FacadeSpec {
     };
   }
   const at = (i: number) => (face === 'N' ? i : face === 'S' ? (b.h - 1) * b.w + i : face === 'W' ? i * b.w : i * b.w + b.w - 1);
+  const look = b.kind === 'house' ? 'siding' as const : b.kind === 'prison' ? 'concrete' as const : 'brick' as const;
   return {
-    n: horiz ? b.w : b.h, floors: b.floors.length, seed: b.id, base, face,
-    cell: (f, i) => { const v = b.floors[f].t[at(i)]; return v === FT.WIN ? 'win' : v === FT.DOOR && f === 0 ? 'door' : 'wall'; },
+    n: horiz ? b.w : b.h, floors: b.floors.length, seed: b.id, face, look,
+    base: look === 'siding' ? SIDING[hash(sl.id, 5, 1) % SIDING.length] : look === 'concrete' ? '#6e6a66' : base,
+    cell: (f, i) => {
+      if (f === 0 && b.garage && face === b.front && i >= b.garage.x0 && i <= b.garage.x1) return 'gdoor';
+      const v = b.floors[f].t[at(i)]; return v === FT.WIN ? 'win' : v === FT.DOOR && f === 0 ? 'door' : 'wall';
+    },
     lit: env.lit(b, face),
     open: env.open(b),
     cool: b.kind === 'shop',
@@ -99,11 +117,22 @@ export function paintFacade(o: FacadeSpec): Facade {
   const R = (col: string, x: number, z: number, w: number, hz: number) => { g.fillStyle = col; g.fillRect(x, H - z - hz, w, hz); };
   const wall = shade(o.base, SIDE_SHADE[o.face]);
   R(wall, 0, 0, L, H);
-  // Brick courses and joints.
-  for (let z = 0; z < H - PARAPET; z += 3) {
-    R(shade(wall, -0.1), 0, z, L, 1);
-    const off = (z / 3) % 2 ? 3 : 0;
-    for (let x = off; x < L; x += 6) R(shade(wall, -0.06), x, z + 1, 1, 2);
+  const look = o.look ?? 'brick';
+  if (look === 'siding') {
+    // Clapboards: a shadow line under each board, the corner boards white.
+    for (let z = 1; z < H - PARAPET; z += 2) R(shade(wall, -0.14), 0, z, L, 1);
+    R(shade(wall, 0.35), 0, 0, 2, H - PARAPET); R(shade(wall, 0.35), L - 2, 0, 2, H - PARAPET);
+  } else if (look === 'concrete') {
+    // Poured panels: a joint every two tiles and between the floors, tie holes in rows.
+    for (let x = 0; x < L; x += 2 * T) R(shade(wall, -0.16), x, 0, 1, H);
+    for (let z = 6; z < H - PARAPET; z += 8) for (let x = 6; x < L; x += 12) R(shade(wall, -0.22), x, z, 1, 1);
+  } else {
+    // Brick courses and joints.
+    for (let z = 0; z < H - PARAPET; z += 3) {
+      R(shade(wall, -0.1), 0, z, L, 1);
+      const off = (z / 3) % 2 ? 3 : 0;
+      for (let x = off; x < L; x += 6) R(shade(wall, -0.06), x, z + 1, 1, 2);
+    }
   }
   for (let k = 0; k < (L * H) / 26; k++) {
     const hh = hash(k, o.seed, o.face.charCodeAt(0));
@@ -123,7 +152,8 @@ export function paintFacade(o: FacadeSpec): Facade {
     for (let i = 0; i < o.n; i++) {
       const kind = o.cell(f, i);
       if (kind === 'win') {
-        const shop = f === 0;
+        // The ground floor is shop glass in town; a house or the jail has the same windows all the way up.
+        const shop = f === 0 && look === 'brick';
         const x = shop ? i * T + 1 : i * T + 2;
         const w = shop ? T - 2 : T - 4;
         const z = shop ? 4 : floorZ(f) + 3;
@@ -135,10 +165,18 @@ export function paintFacade(o: FacadeSpec): Facade {
         if (l) R(shade(rgbHex, -0.25), x + (w >> 1), z, 1, hz);
         else { R('#2c4056', x, z + hz - 1, w, 1); R(frame, x + (w >> 1), z, 1, hz); }
         if (l) lit.push({ f, i, kind: 'win', rgb: hexRgb(rgbHex), z: z + hz / 2 });
+      } else if (kind === 'gdoor') {
+        // The overhead door: white panels in rows, the trim over it, a little row of windows near the top.
+        R(shade(wall, -0.4), i * T, 0, T, 15);
+        R('#b8b4a8', i * T, 0, T, 14);
+        for (let z = 3; z < 14; z += 3) R('#948f84', i * T, z, T, 1);
+        R('#6a7a8a', i * T + 2, 10, T - 4, 2);
+        R(shade(wall, 0.3), i * T, 14, T, 1);
       } else if (kind === 'door') {
         R(shade(wall, -0.45), i * T, 0, T, 11);
-        R('#6a3e22', i * T + 1, 0, T - 2, 10);
-        R('#7e5130', i * T + 2, 1, T - 4, 8);
+        const leaf = look === 'siding' ? '#d8d2c0' : look === 'concrete' ? '#4a5058' : '#6a3e22';
+        R(leaf, i * T + 1, 0, T - 2, 10);
+        R(shade(leaf, 0.12), i * T + 2, 1, T - 4, 8);
         R('#5a3219', i * T + 2, 5, T - 4, 1);
         R('#d9b24a', i * T + T - 4, 4, 1, 1);
       }

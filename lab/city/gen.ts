@@ -11,9 +11,10 @@ export const T = 12;
 export const ROAD = 8;
 export const SW = 3;
 export const BW = 30;
-export const BH = 24;
-export const NX = 3;
-export const NY = 3;
+export const BH = 36;
+/** Blocks across and down: the old town in the north-west 3 × 3, the civic blocks east of it, the suburb round them. */
+export const NX = 6;
+export const NY = 4;
 /** The strip of neighbouring blocks shown around the district (not enterable). */
 export const O = 7;
 export const PX = ROAD + 2 * SW + BW;
@@ -23,7 +24,31 @@ export const MH = 2 * O + NY * PY + ROAD;
 export const roadX = (i: number) => O + i * PX;
 export const roadY = (j: number) => O + j * PY;
 
-export const GD = { ROAD: 0, PARK: 1, WALK: 2, CROSS: 3, YARD: 4, GRASS: 5, LOT: 6, BLD: 7, INTER: 8, OUTER: 9 } as const;
+/**
+ * Ground. LAWN: a kept lawn (front and back yards; people keep to the paths, the detective may cross it);
+ * DRIVE: a concrete driveway or garden path; WALL: the jail's perimeter wall (no one goes through).
+ */
+export const GD = { ROAD: 0, PARK: 1, WALK: 2, CROSS: 3, YARD: 4, GRASS: 5, LOT: 6, BLD: 7, INTER: 8, OUTER: 9, LAWN: 10, DRIVE: 11, WALL: 12 } as const;
+
+/** What a block of the district is. */
+export type Role = 'town' | 'police' | 'court' | 'prison' | 'suburb' | 'green';
+export function blockRole(bx: number, by: number): Role {
+  if (bx < 3 && by < 3) return 'town';
+  if (bx === 3 && by === 0) return 'police';
+  if (bx === 3 && by === 1) return 'court';
+  if (bx === 5 && by === 0) return 'prison';
+  if (bx === 2 && by === 3) return 'green';
+  return 'suburb';
+}
+/** The block (bx, by) a tile lies in or beside (its pavement ring included), or null on a road. */
+export function blockAt(x: number, y: number): { bx: number; by: number } | null {
+  const bx = Math.floor((x - O - ROAD) / PX);
+  const by = Math.floor((y - O - ROAD) / PY);
+  if (bx < 0 || by < 0 || bx >= NX || by >= NY) return null;
+  const lx = x - (O + ROAD + bx * PX);
+  const ly = y - (O + ROAD + by * PY);
+  return lx < 2 * SW + BW && ly < 2 * SW + BH ? { bx, by } : null;
+}
 export const FT = { VOID: 0, WALL: 1, FLOOR: 2, DOOR: 3, WIN: 4, STAIRS: 5 } as const;
 
 /** Night window: 20:00 → 06:00 next day, in game seconds since midnight. */
@@ -66,11 +91,15 @@ export function nextWalk(horiz: boolean, t: number): number {
 }
 
 export type Kind = 'flat' | 'office' | 'bar' | 'shop' | 'laundry' | 'cafe' | 'restaurant' | 'diner'
-  | 'mall' | 'market' | 'bus' | 'hospital' | 'police' | 'court';
+  | 'mall' | 'market' | 'bus' | 'hospital' | 'police' | 'court' | 'house' | 'prison';
 export type RoomType =
   | 'living' | 'bedroom' | 'kitchen' | 'bathroom' | 'studio' | 'office' | 'hall' | 'storage'
   | 'bar' | 'shop' | 'laundry' | 'cafe' | 'restaurant' | 'diner'
-  | 'mall' | 'market' | 'station' | 'reception' | 'ward' | 'precinct' | 'cells' | 'interview' | 'lobby' | 'courtroom' | 'wc';
+  | 'mall' | 'market' | 'station' | 'reception' | 'ward' | 'precinct' | 'cells' | 'interview' | 'lobby' | 'courtroom' | 'wc'
+  // The jail: one cell, the tier (the walkway in front of the cells), the visiting room.
+  | 'cell' | 'tier' | 'visit'
+  // A house's garage, built in at the front beside the hall.
+  | 'garage';
 /** Places that serve food or drink: a hall laid out as a set, customers seated, staff at their posts. */
 export const EATERY: readonly Kind[] = ['bar', 'cafe', 'restaurant', 'diner'];
 export const isEatery = (k: Kind) => EATERY.includes(k);
@@ -81,7 +110,12 @@ export interface Room extends Rect { type: RoomType; unit: number }
 /** `look`: how it is drawn where it stands (a restaurant's stove is a steel range), when not as `kind`. */
 export interface Furn extends Rect { kind: string; side: Side; blocks: boolean; look?: string }
 export interface Floor { t: Uint8Array; room: Int16Array; rooms: Room[]; furn: Furn[]; solid: Uint8Array }
-export interface Unit { id: number; b: number; floor: number; label: string; kind: 'flat' | 'office' | 'biz'; residents: number[] }
+/** `house`: a whole house, every floor of it (its rooms carry the unit's id on each floor). */
+export interface Unit { id: number; b: number; floor: number; label: string; kind: 'flat' | 'office' | 'biz' | 'house'; residents: number[] }
+/** Somebody's home: a flat or a house. */
+export const isHome = (u: Unit | undefined) => !!u && (u.kind === 'flat' || u.kind === 'house');
+/** How a home is written: «Кленовая, 20, кв. 2», a house just by its address. */
+export const homeAddress = (city: City, u: Unit) => `${city.buildings[u.b].address}${u.label ? `, ${u.label}` : ''}`;
 export interface Building extends Rect {
   id: number;
   front: 'N' | 'S';
@@ -100,6 +134,8 @@ export interface Building extends Rect {
   roof: string;
   open: [number, number] | null;
   units: number[];
+  /** A house's built-in garage: its overhead door in the front wall, local columns x0..x1. */
+  garage?: { x0: number; x1: number } | null;
 }
 export interface Cam { id: number; b: number; x: number; y: number; dir: number; fov: number; range: number; name: string; poly: Pt[] }
 
@@ -121,7 +157,18 @@ export type Seg =
   | { k: 'stay'; place: Place; t0: number; t1: number }
   | { k: 'walk'; path: Int32Array; t0: number; t1: number; /** Arrival at each tile, and when he leaves it (later at a red light). */ at: Float64Array; go: Float64Array }
   /** Inside building `b`: each step packs (level, y, x), level = floor × 2 + (on the half-landing below it). */
-  | { k: 'iwalk'; b: number; path: Int32Array; t0: number; t1: number; at: Float64Array };
+  | { k: 'iwalk'; b: number; path: Int32Array; t0: number; t1: number; at: Float64Array }
+  /** In the back of a car (`car`): the car's own timeline says where. */
+  | { k: 'ride'; car: Car; t0: number; t1: number };
+
+/**
+ * A car with a job of its own (the patrol taking someone in): legs in order, driving a road path or
+ * pulled up at the kerb. Before its first leg and after its last it is not in the street.
+ */
+export interface Car {
+  color: string;
+  legs: ({ k: 'drive'; pts: Int32Array; at: Float64Array; t0: number; t1: number } | { k: 'park'; x: number; y: number; horiz: boolean; t0: number; t1: number })[];
+}
 
 /** A job: where, and the hours (seconds from midnight; `to` past 24 h runs into the next day). */
 export interface Job { title: string; where: string; b: number | null; from: number; to: number }
@@ -176,7 +223,11 @@ export interface City {
   benches: (Pt & { horiz: boolean })[];
   parked: (Pt & { horiz: boolean; color: string })[];
   puddles: (Pt & { rx: number; ry: number })[];
-  decor: (Pt & { kind: 'hydrant' | 'bin' | 'dumpster' | 'manhole' | 'drain' })[];
+  decor: (Pt & { kind: 'hydrant' | 'bin' | 'dumpster' | 'manhole' | 'drain' | 'mailbox' | 'flag' | 'hoop' })[];
+  /** Garden fences, world px: a line of boards between two points. */
+  fences: { x0: number; y0: number; x1: number; y1: number; kind: 'wood' | 'picket' | 'wire' }[];
+  /** The jail's wall and its towers, tiles: drawn as low boxes. */
+  walls: (Rect & { tower: boolean })[];
   cams: Cam[];
   people: Person[];
   exits: Pt[];
@@ -192,8 +243,8 @@ export const inMap = (x: number, y: number) => x >= 0 && y >= 0 && x < MW && y <
 const MALE = ['Даниэль', 'Эрик', 'Лукас', 'Виктор', 'Томас', 'Феликс', 'Оскар', 'Марко', 'Адам', 'Йонас', 'Артур', 'Леон', 'Самуэль', 'Генри', 'Матиас', 'Пол', 'Рафаэль', 'Иван', 'Кристиан', 'Нико', 'Бруно', 'Эмиль', 'Габриэль', 'Отто'];
 const FEMALE = ['Нора', 'Мира', 'Клара', 'Ева', 'Лина', 'Ирен', 'Софи', 'Хелена', 'Анна', 'Вера', 'Юлия', 'Марта', 'Ида', 'Элиза', 'Роза', 'Агата', 'Лея', 'Дана', 'Ингрид', 'Камила', 'Ольга', 'Тесса', 'Зоя', 'Петра'];
 const LAST = ['Вос', 'Ланге', 'Беллами', 'Кольт', 'Харт', 'Мельер', 'Брандт', 'Остин', 'Ферро', 'Рейес', 'Новак', 'Дюпре', 'Келлер', 'Сторм', 'Вейл', 'Морено', 'Шайн', 'Бергман', 'Лоран', 'Хольм', 'Фишер', 'Ковач', 'Делакруа', 'Росси', 'Линд', 'Эванс', 'Мартен', 'Краус', 'Сальва', 'Блейк', 'Вендт', 'Галло'];
-const STREETS_H = ['Портовая', 'Кленовая', 'Мельничная', 'Северная'];
-const STREETS_V = ['Каштановая', 'Литейная', 'Часовая', 'Озёрная'];
+const STREETS_H = ['Портовая', 'Кленовая', 'Мельничная', 'Северная', 'Тополиная'];
+const STREETS_V = ['Каштановая', 'Литейная', 'Часовая', 'Озёрная', 'Садовая', 'Вязовая', 'Дубовая'];
 const BARS = ['«Якорь»', '«Синяя сова»', '«Полночь»'];
 
 /** Names for the face generator's clothes colours (same order): the coat in the street is the one in the portrait. */
@@ -203,6 +254,34 @@ const UMBRELLAS: [string, string][] = [
   ['#18181c', 'чёрный зонт'], ['#1e2e4a', 'синий зонт'], ['#5a1a22', 'бордовый зонт'], ['#34343a', 'серый зонт'],
   ['#2e4026', 'зелёный зонт'], ['#7a6420', 'жёлтый зонт'], ['#7a2246', 'розовый зонт'], ['#c8c4b8', 'белый зонт'],
 ];
+/** A patrol car: drawn in its livery (paint.ts). */
+export const POLICE_CAR = '#1b1e28';
+export const AMBULANCE = '#e6e2d8';
+
+/**
+ * A murder at a family house: the patrol car pulled up at the kerb across the path to the door, the
+ * ambulance beside it, whoever was parked there moved off. Only here may a car stand across a drive.
+ */
+export function sceneCars(city: City, b: Building): void {
+  const g = city.ground;
+  const dir = b.front === 'N' ? -1 : 1;
+  let y = b.door.y;
+  while (y > 0 && y < MH - 1 && g[at(b.door.x, y)] !== GD.PARK) y += dir;
+  if (g[at(b.door.x, y)] !== GD.PARK) return;
+  const ly = dir < 0 ? y - 1 : y;
+  const lane = (x0: number) => { for (let k = 0; k < 4; k++) for (let j = 0; j < 2; j++) if (g[at(x0 + k, ly + j)] !== GD.PARK) return false; return true; };
+  const spots: number[] = [];
+  const cop = b.door.x - 2;
+  if (lane(cop)) spots.push(cop);
+  for (const x0 of [cop + 5, cop - 5]) if (spots.length < 2 && lane(x0)) spots.push(x0);
+  const hit = (p: { x: number; y: number; horiz: boolean }, x0: number) => {
+    const w = p.horiz ? 4 : 2, h = p.horiz ? 2 : 4;
+    const px = p.x / T - w / 2, py = p.y / T - h / 2;
+    return px < x0 + 4 && px + w > x0 && py < ly + 2 && py + h > ly;
+  };
+  city.parked = city.parked.filter((p) => !spots.some((x0) => hit(p, x0)));
+  spots.forEach((x0, i) => city.parked.push({ x: (x0 + 2) * T, y: (ly + 1) * T, horiz: true, color: i === 0 ? POLICE_CAR : AMBULANCE }));
+}
 const CAR_COLORS = ['#5a2a2a', '#26344e', '#38383e', '#6a6a62', '#2a4a3a', '#4a3a2a', '#7a7468', '#1e1e22', '#c8a030'];
 
 // ---- ground ---------------------------------------------------------------------------------------
@@ -220,7 +299,8 @@ function layGround(ground: Uint8Array) {
     for (let bx = -1; bx <= NX; bx++) {
       const r = blockRect(bx, by);
       fill(ground, r.x - SW, r.y - SW, r.w + 2 * SW, r.h + 2 * SW, GD.WALK);
-      fill(ground, r.x, r.y, r.w, r.h, bx < 0 || by < 0 || bx >= NX || by >= NY ? GD.OUTER : GD.YARD);
+      const role = bx < 0 || by < 0 || bx >= NX || by >= NY ? null : blockRole(bx, by);
+      fill(ground, r.x, r.y, r.w, r.h, role === null ? GD.OUTER : role === 'suburb' || role === 'court' ? GD.LAWN : role === 'police' ? GD.LOT : GD.YARD);
     }
   for (let i = 0; i <= NX; i++) fill(ground, roadX(i), 0, ROAD, MH, GD.ROAD);
   for (let j = 0; j <= NY; j++) fill(ground, 0, roadY(j), MW, ROAD, GD.ROAD);
@@ -240,6 +320,16 @@ function layGround(ground: Uint8Array) {
       fill(ground, x0, y0 + ROAD, ROAD, 3, GD.CROSS);
       fill(ground, x0 - 3, y0, 3, ROAD, GD.CROSS);
       fill(ground, x0 + ROAD, y0, 3, ROAD, GD.CROSS);
+    }
+  // In the suburb a strip of lawn runs between the kerb and the pavement (the corners stay paved).
+  for (let by = 0; by < NY; by++)
+    for (let bx = 0; bx < NX; bx++) {
+      if (blockRole(bx, by) !== 'suburb') continue;
+      const r = blockRect(bx, by);
+      fill(ground, r.x, r.y - SW, r.w, 1, GD.LAWN);
+      fill(ground, r.x, r.y + r.h + SW - 1, r.w, 1, GD.LAWN);
+      fill(ground, r.x - SW, r.y, 1, r.h, GD.LAWN);
+      fill(ground, r.x + r.w + SW - 1, r.y, 1, r.h, GD.LAWN);
     }
 }
 
@@ -347,6 +437,126 @@ function layFlats(rng: Rng, f: Floor, w: number, h: number, c: number, level: nu
     const y = rng.pick(best.length ? best : rows.length ? rows : [Math.floor(h / 2)]);
     f.t[y * w + wallX] = FT.DOOR;
   }
+}
+
+/**
+ * A house's rooms by size, biggest first; the smallest are bathrooms. Downstairs the living room, the
+ * kitchen, then a study or a guest room; upstairs the bedrooms. A one-storey house has it all on one floor.
+ */
+function houseTypes(n: number, level: number, multi: boolean): RoomType[] {
+  const baths = n >= 6 ? 2 : n >= 2 ? 1 : 0;
+  const head: RoomType[] = !multi ? ['living', 'kitchen'] : level === 0 ? ['living', 'kitchen', 'office'] : [];
+  const out: RoomType[] = [];
+  for (let i = 0; i < n - baths; i++) out.push(head[i] ?? 'bedroom');
+  for (let i = 0; i < baths; i++) out.push('bathroom');
+  return out;
+}
+
+/**
+ * One floor of a family house (canonical: street at the bottom), a centre-hall plan: the hall runs from
+ * the front door to the stairs at the back, the rooms either side of it, each side reached by one door
+ * from the hall and its rooms opening one into another. Every room, the hall too, is the household's (`unit`).
+ */
+function layHouse(rng: Rng, f: Floor, w: number, h: number, c: number, level: number, multi: boolean, top: boolean, unit: number, garage: { x0: number; x1: number } | null = null) {
+  if (c > 1) for (let y = 1; y < h - 1; y++) f.t[y * w + c - 1] = FT.WALL;
+  if (c + 2 < w - 1) for (let y = 1; y < h - 1; y++) f.t[y * w + c + 2] = FT.WALL;
+  addRoom(f, w, { x: c, y: 1, w: 2, h: h - 2 }, 'hall', unit);
+  if (level === 0) f.t[(h - 1) * w + c + 1] = FT.DOOR;
+  if (multi) layStair(f, w, c, level, top);
+  const sides: { r: Rect; wallX: number; side: -1 | 1 }[] = [];
+  if (c - 2 >= 3) sides.push({ r: { x: 1, y: 1, w: c - 2, h: h - 2 }, wallX: c - 1, side: -1 });
+  if (w - 4 - c >= 3) sides.push({ r: { x: c + 3, y: 1, w: w - 4 - c, h: h - 2 }, wallX: c + 2, side: 1 });
+  const leaves: Rect[] = [];
+  // The garage, downstairs at the front on its side: walled off, a door at its back into the room behind
+  // (the laundry) and one into the house — the hall, or the room beside it.
+  const G = level === 0 && garage ? garage : null;
+  const regions: { r: Rect; depth: number }[] = [];
+  for (const { r, wallX } of sides) {
+    const gside = G && G.x0 >= r.x && G.x1 < r.x + r.w;
+    if (!gside) { regions.push({ r, depth: r.w >= 8 && rng.chance(0.5) ? 2 : 1 }); continue; }
+    const gy = h - 1 - GARAGE_D;
+    for (let x = G.x0; x <= G.x1; x++) f.t[gy * w + x] = FT.WALL;
+    const inner = G.x0 === r.x ? G.x1 + 1 : G.x0 - 1;
+    const besideW = r.w - (G.x1 - G.x0 + 1) - 1;
+    if (besideW >= 2) for (let y = 1; y < h - 1; y++) f.t[y * w + inner] = FT.WALL;
+    addRoom(f, w, { x: G.x0, y: gy + 1, w: G.x1 - G.x0 + 1, h: GARAGE_D - 1 }, 'garage', unit);
+    leaves.push({ x: G.x0, y: 1, w: G.x1 - G.x0 + 1, h: gy - 1 });
+    // Into the room behind (the laundry) at the hall's end of the garage, leaving the back wall for the bench.
+    f.t[gy * w + (Math.abs(G.x1 - wallX) < Math.abs(G.x0 - wallX) ? G.x1 : G.x0)] = FT.DOOR;
+    if (besideW >= 2) {
+      const bx0 = G.x0 === r.x ? inner + 1 : r.x;
+      regions.push({ r: { x: bx0, y: 1, w: besideW, h: h - 2 }, depth: 1 });
+      f.t[(h - 4) * w + inner] = FT.DOOR;
+      // The room behind the garage opens onto the room beside it too.
+      f.t[Math.max(1, gy - 1) * w + inner] = FT.DOOR;
+    } else f.t[(h - 4) * w + wallX] = FT.DOOR;
+  }
+  for (const { r, depth } of regions) {
+    const splits: { v: boolean; p: number; r: Rect }[] = [];
+    // Rooms of a decent size, as in a real house: a narrow side is split once, a wide one maybe twice.
+    bsp(rng, f, w, r, depth, leaves, splits);
+    for (const s of splits) {
+      const opts: Pt[] = [];
+      if (s.v) { for (let y = s.r.y; y < s.r.y + s.r.h; y++) if (f.t[y * w + s.p - 1] === FT.FLOOR && f.t[y * w + s.p + 1] === FT.FLOOR) opts.push({ x: s.p, y }); }
+      else for (let x = s.r.x; x < s.r.x + s.r.w; x++) if (f.t[(s.p - 1) * w + x] === FT.FLOOR && f.t[(s.p + 1) * w + x] === FT.FLOOR) opts.push({ x, y: s.p });
+      const d = opts.length ? rng.pick(opts) : s.v ? { x: s.p, y: s.r.y + 1 } : { x: s.r.x + 1, y: s.p };
+      f.t[d.y * w + d.x] = FT.DOOR;
+    }
+  }
+  const sorted = leaves.slice().sort((a, b) => b.w * b.h - a.w * a.h);
+  const types = houseTypes(sorted.length, level, multi);
+  sorted.forEach((lr, i) => addRoom(f, w, lr, types[i], unit));
+  for (const { wallX, side } of sides) {
+    const rows: number[] = [];
+    for (let y = 1; y < h - 1; y++) {
+      if (multi && y <= 1 + STAIR_ROWS) continue;
+      if (f.t[y * w + wallX + side] === FT.FLOOR) rows.push(y);
+    }
+    // Into the garage from the hall only by its own door (laid above).
+    const best = rows.filter((y) => { const ri = f.room[y * w + wallX + side]; return ri >= 0 && f.rooms[ri].type !== 'bathroom' && f.rooms[ri].type !== 'garage'; });
+    if (!best.length && rows.some((y) => f.rooms[f.room[y * w + wallX + side]]?.type === 'garage')) continue;
+    f.t[rng.pick(best.length ? best : rows.length ? rows : [h - 2]) * w + wallX] = FT.DOOR;
+  }
+}
+
+/**
+ * A floor of the county jail (canonical: street at the bottom), as small jails are planned. A spine runs
+ * from the front door to the stairs at the back. Across it at the back is the cell block: on each side
+ * of the spine a row of cells against the back wall and a row facing them over the tier (the walkway),
+ * each cell two tiles wide with a barred front onto the tier. One door leads from the front into the
+ * block. At the front, off the spine: the visiting room and the officers' room (upstairs: offices).
+ */
+const JAIL_BLOCK = 11;
+function layJail(f: Floor, w: number, h: number, c: number, level: number, multi: boolean, top: boolean, unit: number) {
+  const W = (x: number, y: number) => { f.t[y * w + x] = FT.WALL; };
+  for (let y = 1; y < h - 1; y++) { W(c - 1, y); W(c + 2, y); }
+  for (let x = 1; x < w - 1; x++) W(x, JAIL_BLOCK);
+  addRoom(f, w, { x: c, y: 1, w: 2, h: JAIL_BLOCK - 1 }, 'hall', unit);
+  addRoom(f, w, { x: c, y: JAIL_BLOCK + 1, w: 2, h: h - 2 - JAIL_BLOCK }, 'hall', unit);
+  f.t[JAIL_BLOCK * w + c + 1] = FT.DOOR;
+  for (const [x0, x1, wallX] of [[1, c - 2, c - 1], [c + 3, w - 2, c + 2]]) {
+    if (x1 - x0 < 1) continue;
+    // The tier, rows 5–6, and its door from the spine.
+    addRoom(f, w, { x: x0, y: 5, w: x1 - x0 + 1, h: 2 }, 'tier', unit);
+    f.t[5 * w + wallX] = FT.DOOR;
+    // Cells: rows 1–4 (bars on row 4) and 7–10 (bars on row 7), walls between.
+    let x = x0;
+    for (; x + 1 <= x1; x += 3) {
+      addRoom(f, w, { x, y: 1, w: 2, h: 4 }, 'cell', unit);
+      addRoom(f, w, { x, y: 7, w: 2, h: 4 }, 'cell', unit);
+      if (x + 2 <= x1) for (const y of [1, 2, 3, 4, 7, 8, 9, 10]) W(x + 2, y);
+    }
+    // A last column too narrow for a cell is wall.
+    for (let xx = x; xx <= x1; xx++) for (const y of [1, 2, 3, 4, 7, 8, 9, 10]) if (f.room[y * w + xx] < 0) W(xx, y);
+  }
+  const fy = JAIL_BLOCK + 1;
+  const fh = h - 2 - JAIL_BLOCK;
+  addRoom(f, w, { x: 1, y: fy, w: c - 2, h: fh }, level === 0 ? 'visit' : 'office', unit);
+  addRoom(f, w, { x: c + 3, y: fy, w: w - 4 - c, h: fh }, 'office', unit);
+  f.t[(fy + 1) * w + c - 1] = FT.DOOR;
+  f.t[(fy + 1) * w + c + 2] = FT.DOOR;
+  if (multi) layStair(f, w, c, level, top);
+  if (level === 0) f.t[(h - 1) * w + c + 1] = FT.DOOR;
 }
 
 /** Ground floor of a shop, bar, laundry or café: one hall at the front, back room(s), stairs up if any. */
@@ -460,7 +670,7 @@ function layWindows(f: Floor, w: number, h: number, level: number, biz: boolean,
     const v = f.t[y * w + x];
     if (v !== FT.FLOOR) return false;
     const ri = f.room[y * w + x];
-    return ri >= 0 && f.rooms[ri].type !== 'storage';
+    return ri >= 0 && f.rooms[ri].type !== 'storage' && f.rooms[ri].type !== 'garage';
   };
   const nearDoor = (x: number, y: number) => [[-1, 0], [1, 0], [0, -1], [0, 1]].some(([dx, dy]) => f.t[(y + dy) * w + x + dx] === FT.DOOR);
   for (let x = 2; x < w - 2; x++) {
@@ -512,6 +722,10 @@ const LISTS: Record<RoomType, string[]> = {
   lobby: ['plant', 'plant'],
   courtroom: ['plant', 'plant'],
   wc: [], // laid by furnishWCs, not from the home set
+  cell: [], // laid by furnishJailCells
+  garage: [], // laid by furnishGarage
+  tier: [],
+  visit: ['plant'], // the booths come from furnishJailCells
 };
 /** Lab pieces the game's furniture set doesn't have, for the plain wall-placement in `furnish`. */
 const LOCAL_DEFS: Record<string, { len: number; depth: number }> = { hbed: { len: 1, depth: 2 }, cot: { len: 2, depth: 1 }, medcab: { len: 1, depth: 1 } };
@@ -526,8 +740,8 @@ const DEEP_SPEC: Partial<Record<Kind, { floors: [number, number]; levels: (DeepL
   market: { floors: [1, 1], levels: [{ hall: 'market', left: 'storage', right: 'storage' }] },
   bus: { floors: [1, 1], levels: [{ hall: 'station', left: 'office', right: 'storage' }] },
   hospital: { floors: [3, 4], levels: [{ hall: 'reception', left: 'ward', right: 'storage' }, 'wards', 'wards', 'wards'] },
-  police: { floors: [2, 3], levels: [{ hall: 'precinct', left: 'cells', right: 'interview' }, null, null] },
-  court: { floors: [2, 2], levels: [{ hall: 'lobby', left: 'office', right: 'storage' }, { hall: 'courtroom', left: 'office', right: 'office' }] },
+  police: { floors: [3, 3], levels: [{ hall: 'precinct', left: 'cells', right: 'interview' }, null, null] },
+  court: { floors: [3, 3], levels: [{ hall: 'lobby', left: 'office', right: 'storage' }, { hall: 'courtroom', left: 'office', right: 'office' }, null] },
 };
 
 const walkable = (v: number) => v === FT.FLOOR || v === FT.DOOR || v === FT.STAIRS;
@@ -890,6 +1104,81 @@ function furnishCells(f: Floor, w: number, h: number) {
 }
 
 /**
+ * The jail's cells: a cot along one side wall at the back, a steel toilet beside its head, the barred
+ * front on the row by the tier with its door shut. Laid last: a cell is closed, and `furnish` wants every
+ * room reachable.
+ */
+function furnishJailCells(f: Floor, w: number) {
+  f.rooms.forEach((r) => {
+    if (r.type !== 'cell') return;
+    const tierAbove = r.y > 0 && f.room[(r.y - 1) * w + r.x] >= 0 && f.rooms[f.room[(r.y - 1) * w + r.x]].type === 'tier';
+    const bars = tierAbove ? r.y : r.y + r.h - 1;
+    const back = tierAbove ? r.y + r.h - 1 : r.y;
+    const put = (kind: string, x: number, y: number, ww: number, hh: number, side: Side) => {
+      f.furn.push({ kind, x, y, w: ww, h: hh, side, blocks: true });
+      for (let j = y; j < y + hh; j++) for (let i = x; i < x + ww; i++) f.solid[j * w + i] = 1;
+    };
+    put('cot', r.x, tierAbove ? back - 1 : back, 1, 2, 'W');
+    put('steelwc', r.x + 1, back, 1, 1, tierAbove ? 'S' : 'N');
+    put('bars', r.x, bars, 1, 1, tierAbove ? 'N' : 'S');
+    put('bardoor', r.x + 1, bars, 1, 1, tierAbove ? 'N' : 'S');
+  });
+  // Visiting: tables down the middle row, a chair either side of each, a step apart.
+  f.rooms.forEach((r) => {
+    if (r.type !== 'visit' || r.h < 3) return;
+    const y = r.y + (r.h >> 1);
+    for (let x = r.x + 1; x + 2 < r.x + r.w; x += 4) {
+      if ([0, 1].some((i) => f.solid[y * w + x + i] || f.t[y * w + x + i] !== FT.FLOOR)) continue;
+      f.furn.push({ kind: 'itable', x, y, w: 2, h: 1, side: 'N', blocks: true }, { kind: 'chair', x, y: y - 1, w: 1, h: 1, side: 'N', blocks: false }, { kind: 'chair', x: x + 1, y: y + 1, w: 1, h: 1, side: 'S', blocks: false });
+      f.solid[y * w + x] = f.solid[y * w + x + 1] = 1;
+    }
+  });
+}
+
+/**
+ * A built-in garage, laid out as people keep theirs: the cars nose-in from the overhead door (two if it is
+ * wide enough, else one and the bikes beside it), a workbench against the back wall with the tools hung
+ * over it, shelving and the chest freezer in the back corners, the water heater, the mower and the bins
+ * by the door. A walkway stays clear to the doors into the house.
+ */
+function furnishGarage(rng: Rng, f: Floor, w: number, front: 'N' | 'S') {
+  const ri = f.rooms.findIndex((r) => r.type === 'garage');
+  if (ri < 0) return;
+  const r = f.rooms[ri];
+  const frontRow = front === 'S' ? r.y + r.h - 1 : r.y;
+  const backRow = front === 'S' ? r.y : r.y + r.h - 1;
+  const dir = front === 'S' ? -1 : 1; // from the door inward
+  const back: Side = front === 'S' ? 'N' : 'S';
+  const free = (x: number, y: number) => x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h && f.t[y * w + x] === FT.FLOOR && !f.solid[y * w + x];
+  const byOpening = (x: number, y: number) => [[-1, 0], [1, 0], [0, -1], [0, 1]].some(([dx, dy]) => f.t[(y + dy) * w + x + dx] === FT.DOOR);
+  const put = (kind: string, x: number, y: number, ww: number, hh: number, side: Side, blocks = true): boolean => {
+    for (let j = y; j < y + hh; j++) for (let i = x; i < x + ww; i++) if (!free(i, j) || (blocks && byOpening(i, j))) return false;
+    f.furn.push({ kind, x, y, w: ww, h: hh, side, blocks });
+    if (blocks) for (let j = y; j < y + hh; j++) for (let i = x; i < x + ww; i++) f.solid[j * w + i] = 1;
+    return true;
+  };
+  const carY = front === 'S' ? frontRow - 3 : frontRow;
+  const cars = r.w >= 7 ? [r.x + 1, r.x + 4] : [r.x + 1];
+  for (const cx of cars) {
+    f.furn.unshift({ kind: 'oilstain', x: cx, y: carY + 1, w: 2, h: 2, side: back, blocks: false });
+    if (rng.chance(0.8)) put('gcar', cx, carY, 2, 4, front);
+  }
+  if (r.w < 7) for (let k = 0; k < 2; k++) put('bikes', r.x + 3 + k, carY + (front === 'S' ? 1 : 1), 1, 2, front === 'S' ? 'E' : 'W');
+  const bench = r.x + Math.max(0, (r.w - 3) >> 1);
+  put('workbench', bench, backRow, 3, 1, back);
+  put('toolwall', bench, backRow, 3, 1, back, false);
+  put('gshelf', r.x, backRow + (front === 'S' ? 0 : -1), 1, 2, 'W') || put('gshelf', r.x, backRow, 1, 1, 'W');
+  put('freezer', r.x + r.w - 1, backRow, 1, 1, back) || put('freezer', r.x + r.w - 1, backRow + dir, 1, 1, 'E');
+  put('wheater', r.x + r.w - 1, backRow + dir, 1, 1, 'E');
+  put('mower', r.x, frontRow, 1, 1, 'W');
+  put('gbins', r.x + r.w - 1, frontRow, 1, 1, 'E');
+  if (!reachable(f, w, f.t.length / w)) {
+    // Something cut the house in two: clear the back of the garage again.
+    for (const p of f.furn.filter((q) => f.room[q.y * w + q.x] === ri && q.kind !== 'gcar' && q.blocks)) for (let j = p.y; j < p.y + p.h; j++) for (let i = p.x; i < p.x + p.w; i++) f.solid[j * w + i] = 0;
+  }
+}
+
+/**
  * An interview room: a table in the middle, the detectives' two chairs on the side from the door, the
  * suspect's chair across from them, a camera up in the far corner, a cabinet. No other furniture.
  */
@@ -975,7 +1264,7 @@ const COMMERCIAL_KITCHEN: Record<string, string> = { stove: 'range', sink: 'ssin
 const WORKPLACE: Record<string, string> = { desk: 'odesk', bookshelf: 'filing', chair: 'ochair' };
 const SHOPFLOOR: Record<string, string> = { fridge: 'cooler', bookshelf: 'gondola', counter: 'checkout' };
 function restyle(f: Floor, w: number, kind: Kind) {
-  if (kind === 'flat') return;
+  if (kind === 'flat' || kind === 'house') return;
   for (const p of f.furn) {
     if (p.look) continue;
     const ri = f.room[p.y * w + p.x];
@@ -996,7 +1285,21 @@ function restyle(f: Floor, w: number, kind: Kind) {
 // ---- buildings --------------------------------------------------------------------------------------
 
 /** `deep`: the whole depth of the block, street to street (a venue with its kitchen at the back). */
-interface Lot extends Rect { front: 'N' | 'S'; touchL: boolean; touchR: boolean; bx: number; by: number; deep?: boolean }
+/** `c`: where the corridor goes (a house's hall), when the lot decides it; `garage`: a house's built-in garage. */
+interface Lot extends Rect { front: 'N' | 'S'; touchL: boolean; touchR: boolean; bx: number; by: number; deep?: boolean; c?: number; garage?: { x0: number; x1: number } | null }
+
+/** How deep a built-in garage is, in rows from the front wall: a car and the bench behind it. */
+const GARAGE_D = 7;
+/**
+ * Where a garage fits in a house `w` wide with its hall at `c`: on the given side, the whole side if it is
+ * narrow, else 7 wide (two cars) by the outer wall. Null if that side is too narrow for a car.
+ */
+export function garageCols(w: number, c: number, side: 'L' | 'R'): { x0: number; x1: number } | null {
+  const sw = side === 'L' ? c - 2 : w - 4 - c;
+  if (sw < 5) return null;
+  const gw = sw <= 9 ? sw : 7;
+  return side === 'L' ? { x0: 1, x1: gw } : { x0: w - 1 - gw, x1: w - 2 };
+}
 
 const SIGNS: Partial<Record<Kind, { text: string; color: string }>> = {
   bar: { text: 'BAR', color: '#ff4f9a' },
@@ -1011,15 +1314,20 @@ const SIGNS: Partial<Record<Kind, { text: string; color: string }>> = {
   hospital: { text: 'HOSPITAL', color: '#ff6a6a' },
   police: { text: 'POLICE', color: '#6a9aff' },
   court: { text: 'COURT', color: '#e8d8a8' },
+  prison: { text: 'COUNTY JAIL', color: '#d8d0b0' },
 };
 const ROOFS = ['#3a3842', '#403f48', '#36383f', '#433a38', '#3c3d38', '#3a3c46'];
+/** Shingles: a house's pitched roof. */
+const HOUSE_ROOFS = ['#4a3434', '#3a3e4c', '#4e4436', '#3a463c', '#46403e', '#3c3446'];
 
 function makeBuilding(rng: Rng, city: City, lot: Lot, kind: Kind, id: number, num: { n: number }): Building {
   const { w, h } = lot;
   const spec = DEEP_SPEC[kind];
-  const floors = spec ? rng.int(...spec.floors) : kind === 'flat' ? rng.int(2, 5) : kind === 'office' ? rng.int(3, 6) : rng.int(1, 3);
+  const floors = spec ? rng.int(...spec.floors) : kind === 'flat' ? rng.int(2, 5) : kind === 'office' ? rng.int(3, 6)
+    : kind === 'house' ? (rng.chance(0.6) ? 2 : 1) : kind === 'prison' ? 2 : rng.int(1, 3);
   // Deep lots: the corridor placed so the toilets' side is 5 wide (men's and women's side by side).
-  const c = lot.deep ? w - 9 : w >= 12 ? rng.int(5, w - 7) : 1;
+  const c = kind === 'prison' ? (w >> 1) - 1 : kind === 'house' ? lot.c ?? (rng.chance(0.5) ? 1 : w - 3)
+    : lot.deep ? w - 9 : w >= 12 ? rng.int(5, w - 7) : 1;
   const multi = floors > 1;
   const units: number[] = [];
   let flatNo = 0;
@@ -1029,6 +1337,8 @@ function makeBuilding(rng: Rng, city: City, lot: Lot, kind: Kind, id: number, nu
     units.push(u.id);
     return u.id;
   };
+  // A house is one household on every floor; the jail one institution.
+  const whole = kind === 'house' ? mk(0, 'house')() : kind === 'prison' ? mk(0, 'biz')() : -1;
   const biz = kind === 'shop' || kind === 'laundry' || isEatery(kind) || !!spec;
   const list: Floor[] = [];
   for (let level = 0; level < floors; level++) {
@@ -1036,7 +1346,9 @@ function makeBuilding(rng: Rng, city: City, lot: Lot, kind: Kind, id: number, nu
     const top = level === floors - 1;
     const lv = spec ? spec.levels[level] ?? null : null;
     const offices = kind === 'office' || (!!spec && !lv) || lv === 'wards';
-    if (lv && lv !== 'wards') layDeep(f, w, h, c, lv, multi, level, top, mk(level, 'biz'));
+    if (kind === 'house') layHouse(rng, f, w, h, c, level, multi, top, whole, lot.garage ?? null);
+    else if (kind === 'prison') layJail(f, w, h, c, level, multi, top, whole);
+    else if (lv && lv !== 'wards') layDeep(f, w, h, c, lv, multi, level, top, mk(level, 'biz'));
     else if (lot.deep && level === 0) layEatery(f, w, h, c, kind as RoomType, multi, mk(level, 'biz'));
     else if (biz && level === 0) layBiz(f, w, h, c, kind as RoomType, multi, mk(level, 'biz'));
     else layFlats(rng, f, w, h, c, level, multi, top, offices ? 'office' : 'flat', mk(level, offices ? 'office' : 'flat'));
@@ -1061,6 +1373,8 @@ function makeBuilding(rng: Rng, city: City, lot: Lot, kind: Kind, id: number, nu
     furnishInterview(f, w, h);
     if (level === 0 && (kind === 'restaurant' || kind === 'diner')) furnishCommercialKitchen(f, w, h);
     furnish(rng, f, w, h);
+    if (kind === 'prison') furnishJailCells(f, w);
+    if (kind === 'house' && level === 0 && lot.garage) furnishGarage(rng, f, w, lot.front);
     restyle(f, w, kind);
     list.push(f);
   }
@@ -1075,7 +1389,8 @@ function makeBuilding(rng: Rng, city: City, lot: Lot, kind: Kind, id: number, nu
   const name = kind === 'bar' ? `бар ${barName}` : kind === 'shop' ? 'магазин «24/7»' : kind === 'laundry' ? 'прачечная' : kind === 'cafe' ? 'кафе «Утро»'
     : kind === 'restaurant' ? 'ресторан «Гавань»' : kind === 'diner' ? 'закусочная «Ночная смена»'
     : kind === 'mall' ? 'торговый центр «Пассаж»' : kind === 'market' ? 'крытый рынок' : kind === 'bus' ? 'автостанция'
-    : kind === 'hospital' ? 'городская больница' : kind === 'police' ? 'полицейский участок' : kind === 'court' ? 'здание суда' : kind === 'office' ? `офисы ${COMPANIES[city.buildings.filter((x) => x.kind === 'office').length % COMPANIES.length]}` : address;
+    : kind === 'hospital' ? 'городская больница' : kind === 'police' ? 'полицейский участок' : kind === 'court' ? 'здание суда'
+    : kind === 'prison' ? 'окружная тюрьма' : kind === 'office' ? `офисы ${COMPANIES[city.buildings.filter((x) => x.kind === 'office').length % COMPANIES.length]}` : address;
   return {
     id, x: lot.x, y: lot.y, w, h, front: lot.front, kind, floors: list,
     door: { x: lot.x + doorLocal.x, y: lot.y + doorLocal.y }, stairs, name, address,
@@ -1083,12 +1398,13 @@ function makeBuilding(rng: Rng, city: City, lot: Lot, kind: Kind, id: number, nu
       ? { a: c, b: c + 1, land: 1, rows: Array.from({ length: STAIR_ROWS }, (_, i) => 2 + i) }
       : { a: c, b: c + 1, land: h - 2, rows: Array.from({ length: STAIR_ROWS }, (_, i) => h - 3 - i) }) : null,
     sign: kind === 'bar' && barName !== BARS[0] ? { text: 'PUB', color: '#ff7a3a' } : SIGNS[kind] ?? null,
-    roof: rng.pick(ROOFS),
+    roof: rng.pick(kind === 'house' ? HOUSE_ROOFS : ROOFS),
     open: kind === 'bar' ? [18 * 3600, 26.5 * 3600] : kind === 'shop' ? [0, 48 * 3600] : kind === 'laundry' ? [7 * 3600, 23 * 3600] : kind === 'cafe' ? [7 * 3600, 21 * 3600]
       : kind === 'restaurant' ? [18 * 3600, 24 * 3600] : kind === 'diner' ? [0, 48 * 3600]
       : kind === 'mall' ? [10 * 3600, 22 * 3600] : kind === 'market' ? [29 * 3600, 43 * 3600] : kind === 'court' ? [9 * 3600, 18 * 3600]
-      : kind === 'bus' || kind === 'hospital' || kind === 'police' ? [0, 48 * 3600] : null,
+      : kind === 'bus' || kind === 'hospital' || kind === 'police' || kind === 'prison' ? [0, 48 * 3600] : null,
     units,
+    garage: kind === 'house' ? lot.garage ?? null : null,
   };
 }
 
@@ -1115,7 +1431,7 @@ export function generateCity(seed: number): City {
   layGround(ground);
   const city: City = {
     seed, ground, bidx: new Int16Array(MW * MH).fill(-1), buildings: [], units: [], outer: [], lamps: [], trees: [], benches: [],
-    parked: [], puddles: [], decor: [], cams: [], people: [], exits: [], streetsH: STREETS_H, streetsV: STREETS_V,
+    parked: [], puddles: [], decor: [], fences: [], walls: [], cams: [], people: [], exits: [], streetsH: STREETS_H, streetsV: STREETS_V,
   };
 
   // Neighbouring blocks: just roofs.
@@ -1134,42 +1450,61 @@ export function generateCity(seed: number): City {
       }
     }
 
-  // District blocks.
-  const parkBlock = rng.int(0, NX * NY - 1);
+  // The old town: a park, and on every other block a public building on a deep lot at one end (one
+  // block gets one at each end), houses of flats and offices along both streets.
+  const town: number[] = [];
+  for (let by = 0; by < NY; by++) for (let bx = 0; bx < NX; bx++) if (blockRole(bx, by) === 'town') town.push(by * NX + bx);
+  const parkBlock = rng.pick(town);
   const lots: Lot[] = [];
   const deepLots: Lot[] = [];
-  // The public buildings, each on a deep lot at one end of a block: every block but the park gets one,
-  // and one block gets one at each end.
-  const venues: Kind[] = rng.shuffle<Kind>(['bar', 'restaurant', 'diner', 'mall', 'market', 'bus', 'hospital', 'police', 'court']);
-  const blocks = rng.shuffle([...Array(NX * NY).keys()].filter((i) => i !== parkBlock));
+  const venues: Kind[] = rng.shuffle<Kind>(['bar', 'restaurant', 'diner', 'mall', 'market', 'bus', 'hospital']);
+  const blocks = rng.shuffle(town.filter((i) => i !== parkBlock));
   const ends = new Map<number, ('L' | 'R')[]>();
   blocks.forEach((bi, k) => ends.set(bi, k === 0 ? ['L', 'R'] : [rng.chance(0.5) ? 'L' : 'R']));
+  for (const bi of town) {
+    const bx = bi % NX;
+    const by = (bi - bx) / NX;
+    const r = blockRect(bx, by);
+    if (bi === parkBlock) { layPark(rng.fork('park'), city, r); continue; }
+    const dN = rng.int(11, 13);
+    const dS = rng.int(11, 13);
+    let x0 = r.x;
+    let x1 = r.x + r.w;
+    const mine = ends.get(bi) ?? [];
+    for (const end of mine) {
+      if (deepLots.length >= venues.length) break;
+      const dw = mine.length > 1 ? 15 : 16;
+      const left = end === 'L';
+      const lx = left ? r.x : r.x + r.w - dw;
+      // As deep as the venues were planned for; the yard behind.
+      const front: 'N' | 'S' = rng.chance(0.5) ? 'S' : 'N';
+      const dh = Math.min(r.h, 24);
+      deepLots.push({ x: lx, y: front === 'S' ? r.y + r.h - dh : r.y, w: dw, h: dh, front, touchL: !left, touchR: left || mine.length > 1, bx, by, deep: true });
+      if (left) x0 += dw; else x1 -= dw;
+    }
+    if (x1 - x0 < 9 && x1 > x0) fill(ground, x0, r.y, x1 - x0, r.h, GD.YARD);
+    lotsOfRow(rng, x0, x1, r.y, dN, 'N', bx, by, lots, ground);
+    lotsOfRow(rng, x0, x1, r.y + r.h - dS, dS, 'S', bx, by, lots, ground);
+  }
+  // The civic blocks and the suburb: their buildings are what they are.
+  const fixed: { lot: Lot; kind: Kind }[] = [];
   for (let by = 0; by < NY; by++)
     for (let bx = 0; bx < NX; bx++) {
+      const role = blockRole(bx, by);
       const r = blockRect(bx, by);
-      if (by * NX + bx === parkBlock) { layPark(rng.fork('park'), city, r); continue; }
-      const dN = rng.int(10, 11);
-      const dS = rng.int(10, 11);
-      let x0 = r.x;
-      let x1 = r.x + r.w;
-      const mine = ends.get(by * NX + bx) ?? [];
-      for (const end of mine) {
-        if (deepLots.length >= venues.length) break;
-        const dw = mine.length > 1 ? 15 : 16;
-        const left = end === 'L';
-        const lx = left ? r.x : r.x + r.w - dw;
-        deepLots.push({ x: lx, y: r.y, w: dw, h: r.h, front: rng.chance(0.5) ? 'S' : 'N', touchL: !left, touchR: left || mine.length > 1, bx, by, deep: true });
-        if (left) x0 += dw; else x1 -= dw;
-      }
-      if (x1 - x0 < 9 && x1 > x0) fill(ground, x0, r.y, x1 - x0, r.h, GD.YARD);
-      lotsOfRow(rng, x0, x1, r.y, dN, 'N', bx, by, lots, ground);
-      lotsOfRow(rng, x0, x1, r.y + r.h - dS, dS, 'S', bx, by, lots, ground);
+      const brng = rng.fork(`block${bx},${by}`);
+      if (role === 'police') layPoliceBlock(brng, city, r, bx, by, fixed);
+      else if (role === 'court') layCourtBlock(brng, city, r, bx, by, fixed);
+      else if (role === 'prison') layJailBlock(brng, city, r, bx, by, fixed);
+      else if (role === 'suburb') laySuburb(brng, city, r, bx, by, fixed);
+      else if (role === 'green') layPark(brng, city, r);
     }
   const order = rng.shuffle(lots.map((_, i) => i));
   const kinds = new Map<number, Kind | 'lot'>();
   const forced: (Kind | 'lot')[] = ['shop', 'laundry', 'cafe', 'lot', 'office', 'office', 'office', 'lot'];
   order.forEach((li, k) => kinds.set(li, forced[k] ?? (rng.chance(0.85) ? 'flat' : 'office')));
   deepLots.forEach((lot, i) => { lots.push(lot); kinds.set(lots.length - 1, venues[i]); });
+  for (const { lot, kind } of fixed) { lots.push(lot); kinds.set(lots.length - 1, kind); }
   const num = { n: 0 };
   lots.forEach((lot, li) => {
     const kind = kinds.get(li)!;
@@ -1191,6 +1526,150 @@ export function generateCity(seed: number): City {
   for (let y = 0; y < MH; y++) for (const x of [0, MW - 1]) if (ground[at(x, y)] === GD.WALK) city.exits.push({ x, y });
   populate(rng.fork('people'), city);
   return city;
+}
+
+type Fixed = { lot: Lot; kind: Kind }[];
+/** People's own cars: not a cab. */
+const OWN_CARS = CAR_COLORS.filter((c) => c !== '#c8a030');
+
+/** The police station at one end of its block, its car park beside it: patrol cars in the bays, some officers' own. */
+function layPoliceBlock(rng: Rng, city: City, r: Rect, bx: number, by: number, out: Fixed) {
+  const front: 'N' | 'S' = rng.chance(0.5) ? 'S' : 'N';
+  const left = rng.chance(0.5);
+  const w = 16, h = 24;
+  out.push({ lot: { x: left ? r.x : r.x + r.w - w, y: front === 'S' ? r.y + r.h - h : r.y, w, h, front, touchL: false, touchR: false, bx, by, deep: true }, kind: 'police' });
+  const x0 = left ? r.x + w + 1 : r.x + 1;
+  const x1 = left ? r.x + r.w - 1 : r.x + r.w - w - 1;
+  for (const row of [r.y + 2.5, r.y + r.h / 2, r.y + r.h - 2.5])
+    for (let x = Math.ceil(x0 / 3) * 3; x + 3 <= x1; x += 3)
+      if (rng.chance(0.75)) city.parked.push({ x: (x + 1.5) * T, y: row * T, horiz: false, color: rng.chance(0.7) ? POLICE_CAR : rng.pick(OWN_CARS) });
+}
+
+/** The courthouse set back from the street behind its square: flags, benches, lamps; lawns and trees either side. */
+function layCourtBlock(rng: Rng, city: City, r: Rect, bx: number, by: number, out: Fixed) {
+  const front: 'N' | 'S' = rng.chance(0.5) ? 'S' : 'N';
+  const w = 18, h = 24;
+  const x = r.x + ((r.w - w) >> 1);
+  const y = front === 'S' ? r.y + 1 : r.y + r.h - 1 - h;
+  out.push({ lot: { x, y, w, h, front, touchL: false, touchR: false, bx, by, deep: true }, kind: 'court' });
+  const sy0 = front === 'S' ? y + h : r.y;
+  const sy1 = front === 'S' ? r.y + r.h : y;
+  fill(city.ground, x - 2, sy0, w + 4, sy1 - sy0, GD.WALK);
+  const near = front === 'S' ? sy0 : sy1 - 1;
+  const far = front === 'S' ? sy1 - 1 : sy0;
+  for (const fx of [x - 1, x + w]) city.decor.push({ x: fx * T + T / 2, y: near * T + T / 2, kind: 'flag' });
+  for (const fx of [x - 1, x + w]) city.lamps.push({ x: fx * T + T / 2, y: far * T + T / 2, mode: 'ok' });
+  for (let k = 0; k < 2; k++) {
+    const yy = (sy0 + sy1) / 2 + (k ? 1.5 : -1.5);
+    city.benches.push({ x: (x - 1) * T + T / 2, y: yy * T, horiz: false }, { x: (x + w) * T + T / 2, y: yy * T, horiz: false });
+  }
+  for (const [lx0, lx1] of [[r.x, x - 2], [x + w + 2, r.x + r.w]])
+    for (let ty = r.y + 3; ty < r.y + r.h - 2; ty += 6) city.trees.push({ x: ((lx0 + lx1) / 2) * T + rng.int(-4, 4), y: ty * T + rng.int(-4, 4), r: rng.int(10, 13) });
+}
+
+/**
+ * The county jail: a wall on the edge of the block with a watchtower at each corner and the gate before
+ * the front door; inside, the concrete forecourt, the jail, and behind it the exercise yard.
+ */
+function layJailBlock(rng: Rng, city: City, r: Rect, bx: number, by: number, out: Fixed) {
+  const g = city.ground;
+  const front: 'N' | 'S' = rng.chance(0.5) ? 'S' : 'N';
+  const w = 24, h = 16;
+  const jx = r.x + 3;
+  const jy = front === 'S' ? r.y + r.h - 5 - h : r.y + 5;
+  out.push({ lot: { x: jx, y: jy, w, h, front, touchL: false, touchR: false, bx, by }, kind: 'prison' });
+  const doorX = jx + (w >> 1);
+  fill(g, r.x, r.y, r.w, 1, GD.WALL);
+  fill(g, r.x, r.y + r.h - 1, r.w, 1, GD.WALL);
+  fill(g, r.x, r.y, 1, r.h, GD.WALL);
+  fill(g, r.x + r.w - 1, r.y, 1, r.h, GD.WALL);
+  fill(g, r.x + 1, front === 'S' ? jy + h : r.y + 1, r.w - 2, 4, GD.DRIVE);
+  const wy = front === 'S' ? r.y + r.h - 1 : r.y;
+  const farY = front === 'S' ? r.y : r.y + r.h - 1;
+  fill(g, doorX - 1, wy, 3, 1, GD.DRIVE);
+  city.walls.push(
+    { x: r.x, y: r.y + 2, w: 1, h: r.h - 4, tower: false }, { x: r.x + r.w - 1, y: r.y + 2, w: 1, h: r.h - 4, tower: false },
+    { x: r.x + 2, y: farY, w: r.w - 4, h: 1, tower: false },
+    { x: r.x + 2, y: wy, w: doorX - 1 - (r.x + 2), h: 1, tower: false }, { x: doorX + 2, y: wy, w: r.x + r.w - 2 - (doorX + 2), h: 1, tower: false },
+  );
+  for (const [tx, ty] of [[r.x, r.y], [r.x + r.w - 2, r.y], [r.x, r.y + r.h - 2], [r.x + r.w - 2, r.y + r.h - 2]]) {
+    city.walls.push({ x: tx, y: ty, w: 2, h: 2, tower: true });
+    fill(g, tx, ty, 2, 2, GD.WALL);
+  }
+  // Floodlights over the yard and the forecourt; a basketball hoop in the yard.
+  const yard0 = front === 'S' ? r.y + 2 : jy + h + 1;
+  for (const [lx, ly] of [[r.x + 3, yard0], [r.x + r.w - 4, yard0], [r.x + 3, front === 'S' ? jy + h + 2 : r.y + 3], [r.x + r.w - 4, front === 'S' ? jy + h + 2 : r.y + 3]])
+    city.lamps.push({ x: lx * T + T / 2, y: ly * T + T / 2, mode: rng.chance(0.1) ? 'flicker' : 'ok' });
+  city.decor.push({ x: (r.x + (r.w >> 1)) * T, y: (yard0 + 2) * T, kind: 'hoop' });
+}
+
+/**
+ * A suburban block: one house on each side, back to back, each on a lot the width of the block. A lawn in
+ * front with the path to the door, the driveway beside the house (the car on it), the mailbox at the end
+ * of the drive, the back garden fenced in. Trees on the lawns and along the kerb.
+ */
+function laySuburb(rng: Rng, city: City, r: Rect, bx: number, by: number, out: Fixed) {
+  const g = city.ground;
+  const LD = r.h >> 1;
+  const HH = 12;
+  const fence = (x0: number, y0: number, x1: number, y1: number, kind: 'wood' | 'picket' = 'wood') => city.fences.push({ x0: x0 * T, y0: y0 * T, x1: x1 * T, y1: y1 * T, kind });
+  fence(r.x, r.y + LD, r.x + r.w, r.y + LD);
+  for (const front of ['N', 'S'] as const) {
+    const y0 = front === 'N' ? r.y : r.y + LD;
+    const lawn = 3;
+    const hy = front === 'N' ? y0 + lawn : y0 + LD - lawn - HH;
+    const strip = front === 'N' ? r.y - SW : r.y + r.h + SW - 1;
+    const edgeY = front === 'N' ? y0 : y0 + LD;
+    const back0 = front === 'N' ? hy + HH : y0;
+    const backH = front === 'N' ? y0 + LD - back0 : hy - y0;
+    const backLine = front === 'N' ? hy + HH : hy;
+    const lx = r.x;
+    const LW = r.w;
+    const driveLeft = rng.chance(0.5);
+    const hw = rng.int(20, 23);
+    const hx = driveLeft ? lx + 4 : lx + LW - 4 - hw;
+    // The hall from the front door to the stairs, off the middle (rooms either side).
+    const c = rng.int(Math.floor(hw * 0.35), Math.floor(hw * 0.55));
+    // Half the houses have the garage built in on the driveway's side, the drive running up to its door.
+    const garage = rng.chance(0.55) ? garageCols(hw, c, driveLeft ? 'L' : 'R') : null;
+    out.push({ lot: { x: hx, y: hy, w: hw, h: HH, front, touchL: false, touchR: false, bx, by, c, garage }, kind: 'house' });
+    const dx = garage ? hx + garage.x0 : driveLeft ? lx + 1 : lx + LW - 3;
+    const dw = garage ? garage.x1 - garage.x0 + 1 : 2;
+    const dy0 = front === 'N' ? y0 : garage ? hy + HH : hy;
+    const dy1 = front === 'N' ? (garage ? hy : hy + HH) : y0 + LD;
+    fill(g, dx, dy0, dw, dy1 - dy0, GD.DRIVE);
+    fill(g, dx, strip, dw, 1, GD.DRIVE);
+    const doorX = hx + c + 1;
+    fill(g, doorX, front === 'N' ? y0 : hy + HH, 1, lawn, GD.DRIVE);
+    fill(g, doorX, strip, 1, 1, GD.DRIVE);
+    if (!garage) {
+      if (rng.chance(0.75)) city.parked.push({ x: (dx + 1) * T, y: (front === 'N' ? y0 + 5.5 : y0 + LD - 5.5) * T, horiz: false, color: rng.pick(OWN_CARS) });
+      if (rng.chance(0.3)) city.parked.push({ x: (dx + 1) * T, y: (front === 'N' ? y0 + 10.5 : y0 + LD - 10.5) * T, horiz: false, color: rng.pick(OWN_CARS) });
+    }
+    city.decor.push({ x: (driveLeft ? dx + dw : dx - 1) * T + T / 2, y: (front === 'N' ? y0 : y0 + LD - 1) * T + T / 2, kind: 'mailbox' });
+    // The back garden: the block's sides, and across the side yards at the back of the house (a gate over the drive).
+    fence(lx, back0, lx, back0 + backH);
+    fence(lx + LW, back0, lx + LW, back0 + backH);
+    fence(lx, backLine, hx, backLine);
+    fence(hx + hw, backLine, lx + LW, backLine);
+    if (rng.chance(0.35)) {
+      const gaps = [[dx, dx + dw], [doorX, doorX + 1]].sort((a, b) => a[0] - b[0]);
+      let x = lx;
+      for (const [a, b] of gaps) { if (a > x) fence(x, edgeY, a, edgeY, 'picket'); x = Math.max(x, b); }
+      if (x < lx + LW) fence(x, edgeY, lx + LW, edgeY, 'picket');
+    }
+    // Trees on the front lawn either side of the path, one or two in the back garden.
+    const ty = (front === 'N' ? y0 + 1.5 : y0 + LD - 1.5) * T;
+    for (const tx of [hx + 2, hx + hw - 3]) if (Math.abs(tx - doorX) > 2 && !(tx >= dx - 1 && tx <= dx + dw) && rng.chance(0.6)) city.trees.push({ x: tx * T + T / 2, y: ty, r: rng.int(9, 12) });
+    for (let k = rng.int(1, 2); k > 0; k--) {
+      let bt = lx + rng.int(4, LW - 4);
+      if (bt >= dx - 1 && bt <= dx + 2) bt = driveLeft ? lx + LW - 4 : lx + 4;
+      city.trees.push({ x: bt * T, y: (back0 + backH / 2) * T, r: rng.int(10, 14) });
+    }
+  }
+  const kerb = (x: number, y: number, i: number) => { if (g[at(x, y)] === GD.LAWN && i % 6 === 3) city.trees.push({ x: x * T + T / 2, y: y * T + T / 2, r: rng.int(8, 11) }); };
+  for (let i = 0; i < r.w; i++) { kerb(r.x + i, r.y - SW, i); kerb(r.x + i, r.y + r.h + SW - 1, i); }
+  for (let i = 0; i < r.h; i++) { kerb(r.x - SW, r.y + i, i); kerb(r.x + r.w + SW - 1, r.y + i, i); }
 }
 
 function layPark(rng: Rng, city: City, r: Rect) {
@@ -1221,8 +1700,10 @@ function dressStreets(rng: Rng, city: City) {
   };
   for (let y = 1; y < MH - 1; y++)
     for (let x = 1; x < MW - 1; x++) {
-      if (g[at(x, y)] !== GD.WALK) continue;
+      const lawn = g[at(x, y)] === GD.LAWN;
+      if (g[at(x, y)] !== GD.WALK && !lawn) continue;
       const [up, down, left, right] = kerb(x, y);
+      if (lawn && !(up || down || left || right)) continue;
       const nearCross = [[-1, 0], [1, 0], [0, -1], [0, 1], [-2, 0], [2, 0], [0, -2], [0, 2]].some(([dx, dy]) => g[at(x + dx, y + dy)] === GD.CROSS);
       if (nearCross) continue;
       if ((up || down) && x % 9 === 4) {
@@ -1231,39 +1712,44 @@ function dressStreets(rng: Rng, city: City) {
       } else if ((left || right) && y % 9 === 4) {
         const r = rng.next();
         city.lamps.push({ x: left ? x * T + 2 : x * T + T - 2, y: y * T + T / 2, mode: r < 0.04 ? 'dead' : r < 0.08 ? 'flicker' : 'ok' });
-      } else if ((up || down || left || right) && (x * 7 + y * 13) % 41 === 0) {
+      } else if (!lawn && (up || down || left || right) && (x * 7 + y * 13) % 41 === 0) {
         city.decor.push({ x: x * T + T / 2, y: y * T + T / 2, kind: 'hydrant' });
       }
     }
   // Bins by the shop doors, dumpsters in the yards.
   for (const b of city.buildings) {
-    if (b.kind !== 'flat' && b.kind !== 'office') city.decor.push({ x: (b.door.x + 2) * T + T / 2, y: (b.front === 'S' ? b.door.y + 1 : b.door.y - 1) * T + T / 2, kind: 'bin' });
+    if (b.kind !== 'flat' && b.kind !== 'office' && b.kind !== 'house' && b.kind !== 'prison') city.decor.push({ x: (b.door.x + 2) * T + T / 2, y: (b.front === 'S' ? b.door.y + 1 : b.door.y - 1) * T + T / 2, kind: 'bin' });
     const by = b.front === 'S' ? b.y - 1 : b.y + b.h;
     if (g[at(b.x + 2, by)] === GD.YARD && rng.chance(0.35)) city.decor.push({ x: (b.x + 2) * T + T, y: by * T + T / 2, kind: 'dumpster' });
   }
-  // Parked cars along the kerbs.
+  // Parked cars along the kerbs — never across a driveway: the kerb beside the bay, a tile either side, has no drive on it.
+  const drive = (x: number, y: number) => x >= 0 && y >= 0 && x < MW && y < MH && g[at(x, y)] === GD.DRIVE;
   for (let i = 0; i <= NX; i++)
     for (const dx of [0, ROAD - 2])
       for (let y = 0; y < MH - 4; y += 5) {
         const x = roadX(i) + dx;
+        const kx = dx === 0 ? x - 1 : x + 2;
         let ok = true;
         for (let k = 0; k < 4; k++) if (g[at(x, y + k)] !== GD.PARK) ok = false;
+        for (let k = -1; k <= 4; k++) if (drive(kx, y + k)) ok = false;
         if (ok && rng.chance(0.55)) city.parked.push({ x: (x + 1) * T, y: (y + 2) * T, horiz: false, color: rng.pick(CAR_COLORS) });
       }
   for (let j = 0; j <= NY; j++)
     for (const dy of [0, ROAD - 2])
       for (let x = 0; x < MW - 4; x += 5) {
         const y = roadY(j) + dy;
+        const ky = dy === 0 ? y - 1 : y + 2;
         let ok = true;
         for (let k = 0; k < 4; k++) if (g[at(x + k, y)] !== GD.PARK) ok = false;
+        for (let k = -1; k <= 4; k++) if (drive(x + k, ky)) ok = false;
         if (ok && rng.chance(0.55)) city.parked.push({ x: (x + 2) * T, y: (y + 1) * T, horiz: true, color: rng.pick(CAR_COLORS) });
       }
   for (let i = 0; i <= NX; i++) for (let j = 0; j <= NY; j++) city.decor.push({ x: (roadX(i) + ROAD / 2) * T, y: (roadY(j) + ROAD / 2) * T, kind: 'manhole' });
-  for (let k = 0; k < 90; k++) {
+  for (let k = 0; k < 160; k++) {
     const x = rng.int(0, MW - 1);
     const y = rng.int(0, MH - 1);
     const v = g[at(x, y)];
-    if (v !== GD.ROAD && v !== GD.WALK && v !== GD.YARD && v !== GD.PARK && v !== GD.INTER) continue;
+    if (v !== GD.ROAD && v !== GD.WALK && v !== GD.YARD && v !== GD.PARK && v !== GD.INTER && v !== GD.DRIVE) continue;
     city.puddles.push({ x: x * T + rng.int(0, T), y: y * T + rng.int(0, T), rx: rng.int(5, 16), ry: rng.int(3, 7) });
   }
 }
@@ -1275,7 +1761,7 @@ export const blocksSight = (city: City, x: number, y: number) => {
   const ty = Math.floor(y);
   if (!inMap(tx, ty)) return true;
   const v = city.ground[at(tx, ty)];
-  return v === GD.BLD || v === GD.OUTER;
+  return v === GD.BLD || v === GD.OUTER || v === GD.WALL;
 };
 
 /** Cone polygon (tile coords) a camera sees, cut by buildings. */
@@ -1297,9 +1783,11 @@ export function sightPoly(city: City, x: number, y: number, dir: number, fov: nu
 }
 
 function placeCams(rng: Rng, city: City) {
-  const picks = city.buildings.filter((b) => b.kind !== 'flat');
+  const picks = city.buildings.filter((b) => b.kind !== 'flat' && b.kind !== 'house');
   const flats = rng.shuffle(city.buildings.filter((b) => b.kind === 'flat')).slice(0, 3);
-  for (const b of [...picks, ...flats]) {
+  // A doorbell with a camera on a few houses.
+  const bells = city.buildings.filter((b) => b.kind === 'house' && rng.chance(0.2));
+  for (const b of [...picks, ...flats, ...bells]) {
     const out = b.front === 'S' ? 1 : -1;
     const side = rng.chance(0.5) ? -1 : 1;
     const x = b.door.x + 0.5 + side * 1.5;
@@ -1307,8 +1795,8 @@ function placeCams(rng: Rng, city: City) {
     const base = out > 0 ? Math.PI / 2 : -Math.PI / 2;
     const dir = base - side * out * (0.35 + rng.next() * 0.35);
     const fov = (70 * Math.PI) / 180;
-    const range = 8 + rng.int(0, 3);
-    city.cams.push({ id: city.cams.length + 1, b: b.id, x, y, dir, fov, range, name: b.kind === 'flat' ? b.address : b.name, poly: sightPoly(city, x, y, dir, fov, range) });
+    const range = b.kind === 'house' ? 5 + rng.int(0, 2) : 8 + rng.int(0, 3);
+    city.cams.push({ id: city.cams.length + 1, b: b.id, x, y, dir, fov, range, name: b.kind === 'flat' || b.kind === 'house' ? b.address : b.name, poly: sightPoly(city, x, y, dir, fov, range) });
   }
 }
 
@@ -1493,52 +1981,60 @@ function deskSeat(rng: Rng, b: Building, f: number): InPlace | null {
 
 // ---- where in a flat each pastime happens ----------------------------------------------------------
 
-interface Spot { x: number; y: number; pose?: 'sit' | 'lie'; side?: Side; span?: number }
+/** A place in a home: `f`, the floor (a house has two). */
+interface Spot { x: number; y: number; f?: number; pose?: 'sit' | 'lie'; side?: Side; span?: number }
 const spotCache = new Map<number, Record<Act, Spot[]>>();
 
+/** Where in a home each pastime happens: by the furniture for it, on whatever floor it stands. */
 function unitSpots(city: City, unitId: number): Record<Act, Spot[]> {
   const hit = spotCache.get(unitId);
   if (hit) return hit;
   const u = city.units[unitId];
   const b = city.buildings[u.b];
-  const f = b.floors[u.floor];
   const w = b.w;
-  const mine = (x: number, y: number) => { const ri = f.room[y * w + x]; return ri >= 0 && f.rooms[ri].unit === unitId; };
-  const free = (x: number, y: number) => x >= 0 && y >= 0 && x < w && y < b.h && f.t[y * w + x] === FT.FLOOR && !f.solid[y * w + x] && mine(x, y);
-  const furn = f.furn.filter((p) => mine(p.x, p.y));
-  const of = (...kinds: string[]) => furn.filter((p) => kinds.includes(p.kind));
-  const center = (p: Furn, pose?: 'sit' | 'lie'): Spot => ({ x: p.x + p.w / 2 - 0.5, y: p.y + p.h / 2 - 0.5, pose, side: p.side });
+  const floors = u.kind === 'house' ? b.floors.map((_, i) => i) : [u.floor];
+  const all = { furn: [] as (Furn & { f: number })[], anyFree: [] as Spot[], bathSpots: [] as Spot[] };
+  const frees: ((x: number, y: number) => boolean)[] = [];
+  for (const fi of floors) {
+    const f = b.floors[fi];
+    const mine = (x: number, y: number) => { const ri = f.room[y * w + x]; return ri >= 0 && f.rooms[ri].unit === unitId; };
+    const free = (x: number, y: number) => x >= 0 && y >= 0 && x < w && y < b.h && f.t[y * w + x] === FT.FLOOR && !f.solid[y * w + x] && mine(x, y);
+    frees[fi] = free;
+    for (const p of f.furn) if (mine(p.x, p.y)) all.furn.push({ ...p, f: fi });
+    for (let y = 0; y < b.h; y++) for (let x = 0; x < w; x++) {
+      if (!free(x, y)) continue;
+      const t = f.rooms[f.room[y * w + x]].type;
+      if (t === 'bathroom') all.bathSpots.push({ x, y, f: fi }); else if (t !== 'hall') all.anyFree.push({ x, y, f: fi });
+    }
+  }
+  const { anyFree, bathSpots } = all;
+  const of = (...kinds: string[]) => all.furn.filter((p) => kinds.includes(p.kind));
+  const center = (p: Furn & { f: number }, pose?: 'sit' | 'lie'): Spot => ({ x: p.x + p.w / 2 - 0.5, y: p.y + p.h / 2 - 0.5, f: p.f, pose, side: p.side });
   const back = (s: Side): Side => (s === 'N' ? 'S' : s === 'S' ? 'N' : s === 'W' ? 'E' : 'W');
-  const front = (p: Furn, stand = false): Spot | null => {
-    const cands = p.side === 'N' ? [{ x: p.x + Math.floor(p.w / 2), y: p.y + p.h }] : p.side === 'S' ? [{ x: p.x + Math.floor(p.w / 2), y: p.y - 1 }]
-      : p.side === 'W' ? [{ x: p.x + p.w, y: p.y + Math.floor(p.h / 2) }] : [{ x: p.x - 1, y: p.y + Math.floor(p.h / 2) }];
-    const c = cands.find((q) => free(q.x, q.y));
+  const front = (p: Furn & { f: number }, stand = false): Spot | null => {
+    const q = p.side === 'N' ? { x: p.x + Math.floor(p.w / 2), y: p.y + p.h } : p.side === 'S' ? { x: p.x + Math.floor(p.w / 2), y: p.y - 1 }
+      : p.side === 'W' ? { x: p.x + p.w, y: p.y + Math.floor(p.h / 2) } : { x: p.x - 1, y: p.y + Math.floor(p.h / 2) };
     // Facing the piece: his back is away from it.
-    return c ? { ...c, pose: stand ? undefined : 'sit', side: back(p.side) } : null;
+    return frees[p.f](q.x, q.y) ? { ...q, f: p.f, pose: stand ? undefined : 'sit', side: back(p.side) } : null;
   };
-  const around = (p: Furn): Spot[] => {
+  const around = (p: Furn & { f: number }): Spot[] => {
     const out: Spot[] = [];
     for (let y = p.y - 1; y <= p.y + p.h; y++) for (let x = p.x - 1; x <= p.x + p.w; x++) {
-      if (!free(x, y)) continue;
+      if (!frees[p.f](x, y)) continue;
       const inX = x >= p.x && x < p.x + p.w;
       const inY = y >= p.y && y < p.y + p.h;
       if (inX === inY) continue; // corners: not at the table
       const side: Side = inX ? (y < p.y ? 'N' : 'S') : x < p.x ? 'W' : 'E';
-      out.push({ x, y, pose: 'sit', side });
+      out.push({ x, y, f: p.f, pose: 'sit', side });
     }
     return out;
   };
-  const anyFree: Spot[] = [];
-  for (let y = 0; y < b.h; y++) for (let x = 0; x < w; x++) if (free(x, y) && f.rooms[f.room[y * w + x]].type !== 'bathroom') anyFree.push({ x, y });
   const beds = of('bed').flatMap((p) => {
     const two = p.side === 'N' || p.side === 'S' ? [p.x, p.x + p.w - 1].map((x) => ({ x, y: p.y + p.h / 2 - 0.5 })) : [p.y, p.y + p.h - 1].map((y) => ({ x: p.x + p.w / 2 - 0.5, y }));
-    return two.map((q) => ({ ...q, pose: 'lie' as const, side: p.side, span: p.side === 'N' || p.side === 'S' ? p.h : p.w }));
+    return two.map((q) => ({ ...q, f: p.f, pose: 'lie' as const, side: p.side, span: p.side === 'N' || p.side === 'S' ? p.h : p.w }));
   });
   const sofas = of('sofa', 'armchair').map((p) => center(p, 'sit'));
   const pick = <T,>(...lists: T[][]) => lists.find((l) => l.length) ?? [];
-  const bathroom = f.rooms.map((r, i) => ({ r, i })).filter(({ r }) => r.unit === unitId && r.type === 'bathroom');
-  const bathSpots: Spot[] = [];
-  for (const { r } of bathroom) for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) if (f.t[y * w + x] === FT.FLOOR && !f.solid[y * w + x]) bathSpots.push({ x, y });
   const res: Record<Act, Spot[]> = {
     tv: pick(sofas, beds.map((q) => ({ ...q, pose: 'sit' as const })), anyFree),
     pc: pick(of('desk').map((p) => front(p)).filter((q): q is Spot => !!q), sofas, anyFree),
@@ -1673,8 +2169,10 @@ function populate(rng: Rng, city: City) {
 
   // 1. Households.
   for (const u of city.units) {
-    if (u.kind !== 'flat') continue;
-    const r = rng.next();
+    if (u.kind !== 'flat' && u.kind !== 'house') continue;
+    // A house is more often a family's, seldom empty.
+    const r0 = rng.next();
+    const r = u.kind !== 'house' ? r0 : r0 < 0.05 ? 0 : r0 < 0.2 ? 0.3 : r0 < 0.55 ? 0.6 : 0.9;
     if (r < 0.14) continue;
     const last = rng.pick(LAST);
     const members: Person[] = [];
@@ -1736,6 +2234,11 @@ function populate(rng: Rng, city: City) {
     for (let k = 0; k < 3; k++) slot('полицейский', 'полицейская', police.name, police.id, hm(19), hm(31));
   }
   if (court) slot('охранник', 'охранница', court.name, court.id, hm(20), hm(32));
+  const jail = one('prison');
+  if (jail) {
+    slot('дежурный', 'дежурная', jail.name, jail.id, hm(19), hm(31));
+    for (let k = 0; k < 3; k++) slot('надзиратель', 'надзирательница', jail.name, jail.id, hm(19), hm(31));
+  }
   for (const o of offices) {
     const titles: [string, string][] = [['менеджер', 'менеджер'], ['юрист', 'юрист'], ['аналитик', 'аналитик'], ['секретарь', 'секретарь'], ['бухгалтер', 'бухгалтер']];
     for (let k = 0, n = rng.int(4, 7); k < n; k++) { const [m, f] = rng.pick(titles); slot(m, f, o.name, o.id, hm(9), hm(18)); }
@@ -1832,6 +2335,10 @@ function populate(rng: Rng, city: City) {
         return postAt(rng, city, b, ['pdesk', 'desk'], what, { sit: true, act: 'pc' });
       case 'court':
         return postAt(rng, city, b, ['xray'], what, { floors: [0], act: 'work' });
+      case 'prison':
+        // The duty officer at the desk in front; the officers on the tiers, by the cells.
+        if (/дежурн/.test(title)) return postAt(rng, city, b, ['desk'], what, { floors: [0], ok: room('office'), act: 'work' });
+        return { ...spotIn(rng, city, b, rng.int(0, b.floors.length - 1), room('tier')), what, act: 'work' };
     }
     if (b.kind === 'laundry') return postAt(rng, city, b, ['table', 'laundry'], what, { floors: [0], ok: room('laundry'), act: 'work' });
     if (b.kind === 'shop') return postAt(rng, city, b, ['counter'], what, { floors: [0], ok: room('shop'), act: 'serve' });
@@ -1844,8 +2351,8 @@ function populate(rng: Rng, city: City) {
     const homeB = homeUnit ? B[homeUnit.b] : null;
     const atHome = (act: Act, k = 0): Place => {
       const spots = unitSpots(city, homeUnit!.id)[act];
-      const s = spots.length ? spots[k % spots.length] : { x: 1, y: 1 };
-      return { k: 'in', b: homeB!.id, f: homeUnit!.floor, x: s.x, y: s.y, unit: homeUnit!.id, what: `дома: ${ACT_TEXT[act]}`, act, pose: s.pose, side: s.side, span: s.span };
+      const s: Spot = spots.length ? spots[k % spots.length] : { x: 1, y: 1 };
+      return { k: 'in', b: homeB!.id, f: s.f ?? homeUnit!.floor, x: s.x, y: s.y, unit: homeUnit!.id, what: `дома: ${ACT_TEXT[act]}`, act, pose: s.pose, side: s.side, span: s.span };
     };
     const slotInFamily = homeUnit ? homeUnit.residents.indexOf(p.id) : 0;
     // Bedtime: his own.
@@ -1914,7 +2421,7 @@ function populate(rng: Rng, city: City) {
           const fu = city.units[friend.home!];
           errands.push({
             dep: span(lo, Math.min(b, hm(22, 30)) - 3600),
-            go: () => { const s = unitSpots(city, fu.id).tv; const q = s[(s.length > 1 ? 1 : 0)] ?? { x: 1, y: 1 }; return [{ place: { k: 'in', b: fu.b, f: fu.floor, x: q.x, y: q.y, unit: fu.id, what: `в гостях у ${friend.name}`, pose: 'sit' } as Place, until: rng.int(60, 150) * 60 }]; },
+            go: () => { const s = unitSpots(city, fu.id).tv; const q: Spot = s[(s.length > 1 ? 1 : 0)] ?? { x: 1, y: 1 }; return [{ place: { k: 'in', b: fu.b, f: q.f ?? fu.floor, x: q.x, y: q.y, unit: fu.id, what: `в гостях у ${friend.name}`, pose: 'sit' } as Place, until: rng.int(60, 150) * 60 }]; },
           });
         }
         if (p.age > 66 && rng.chance(0.08) && city.benches.length) errands.push({
@@ -1967,10 +2474,10 @@ function populate(rng: Rng, city: City) {
   }
 
   // 4b. Those who spend the whole night in one place: patients in the wards, detainees in the cells.
-  const lodged = (b: Building | undefined, n: number, kinds: string[], what: string, age: [number, number], pose: 'lie' | 'sit') => {
+  const lodged = (b: Building | undefined, n: number, kinds: string[], what: string, age: [number, number], pose: 'lie' | 'sit', sex?: 'm' | 'f') => {
     if (!b) return;
     for (let k = 0; k < n; k++) {
-      const p = newPerson(rng, city, false, { age: rng.int(...age) });
+      const p = newPerson(rng, city, false, { age: rng.int(...age), sex });
       p.habits = habitsOf(rng, p);
       const place = postAt(rng, city, b, kinds, what, { pose: 'lie' });
       if (pose === 'sit') place.pose = 'sit';
@@ -1980,6 +2487,9 @@ function populate(rng: Rng, city: City) {
   };
   lodged(hospital, rng.int(5, 9), ['hbed'], `пациент: ${hospital?.name ?? ''}`, [24, 88], 'lie');
   lodged(police, rng.int(1, 3), ['cot'], `задержан: ${police?.name ?? ''}`, [19, 50], 'lie');
+  // The jail is a men's jail; most cells taken, one to a cell.
+  const cots = jail ? jail.floors.reduce((n, f) => n + f.furn.filter((q) => q.kind === 'cot').length, 0) : 0;
+  lodged(jail, Math.floor(cots * (0.6 + rng.next() * 0.25)), ['cot'], `заключённый: ${jail?.name ?? ''}`, [19, 62], 'lie', 'm');
 
   // 5. Passers-by: people from elsewhere crossing the district, some stop at the shop or a bar.
   let t = T0;

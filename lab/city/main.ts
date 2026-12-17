@@ -9,11 +9,11 @@ import '@fontsource/ibm-plex-mono/400.css';
 import { faceCanvas } from '../../src/render/faceGen';
 import { pixelText } from './font';
 import {
-  ACT_TEXT, FT, GD, MH, MW, NX, NY, ROAD, T, T0, blocksSight, generateCity, inMap, roadX, roadY,
+  ACT_TEXT, FT, GD, MH, MW, NX, NY, ROAD, T, T0, blocksSight, generateCity, homeAddress, inMap, roadX, roadY,
   type Building, type Cam, type Person, type Place,
   pedAt, signalAt,
 } from './gen';
-import { locate, realize, stairStep, stairZone, stayAt } from './move';
+import { carAt as jobCarAt, locate, realize, stairStep, stairZone, stayAt } from './move';
 import { canvas, corners, drawBusy, headingOf, drawCar, drawDog, drawLying, drawPerson, paintFloor, paintGround, paintOverlay, paintRoofs, shade, signAt, type Look } from './paint';
 import { actionsFor, drawAnimals, nearest, pet, spawnAnimals, stepAnimals, type Animal } from './animals';
 import { LAMP_ARM, drawCorner, drawLamp, drawParkLamp, drawTree, lift, type Glint, type Ped, type Signal } from './props';
@@ -24,7 +24,7 @@ const q = new URLSearchParams(location.search);
 const seed = Number(q.get('seed') ?? 7);
 const t0 = performance.now();
 const city = generateCity(seed);
-const ground = paintGround(city);
+let ground = paintGround(city);
 const roofs = paintRoofs(city);
 const overlay = paintOverlay(city);
 const overlayRelief = paintOverlay(city, false);
@@ -70,7 +70,7 @@ if (startB) {
   if (at?.length === 2) { det.x = startB.x + at[0] + 0.5; det.y = startB.y + at[1] + 0.5; }
 }
 // ?at=x,y: start on the street at that tile (lab only).
-if (q.get('at')) { const [ax, ay] = q.get('at')!.split(',').map(Number); det.x = ax + 0.5; det.y = ay + 0.5; det.b = -1; }
+if (q.get('at') && !startB) { const [ax, ay] = q.get('at')!.split(',').map(Number); det.x = ax + 0.5; det.y = ay + 0.5; det.b = -1; }
 const DET_LOOK: Look = { coat: '#7a6648', hair: '#2a1c14', skin: '#e3b08c', hat: 'hat', hatColor: '#3a2e26', umbrella: null };
 const animals = spawnAnimals(city, seed, det);
 const who = () => ({ x: det.x, y: det.y, outside: det.b < 0, running: det.moving && (keys.has('ShiftLeft') || keys.has('ShiftRight')) });
@@ -148,7 +148,7 @@ const passable = (v: number) => v === FT.FLOOR || v === FT.DOOR || v === FT.STAI
 function walkTile(tx: number, ty: number): boolean {
   if (!inMap(tx, ty)) return false;
   const bi = city.bidx[ty * MW + tx];
-  if (bi < 0) { const v = city.ground[ty * MW + tx]; return v !== GD.BLD && v !== GD.OUTER; }
+  if (bi < 0) { const v = city.ground[ty * MW + tx]; return v !== GD.BLD && v !== GD.OUTER && v !== GD.WALL; }
   const b = city.buildings[bi];
   if (det.b === bi) {
     const fl = b.floors[det.f];
@@ -312,6 +312,8 @@ function say(text: string) { toastEl.textContent = text; toastEl.hidden = false;
 /** Game seconds still to play out fast: what an action (a question, a search) took. */
 let skip = 0;
 const kase: CaseUI | null = caseOn ? startCase({ city, now: () => gameT + skip, advance: (s) => { skip += s; }, det, say }, Number(q.get('case') ?? 1)) : null;
+// A murder at a house brings the patrol car and the ambulance to its kerb: paint them in.
+if (kase?.k.house) ground = paintGround(city);
 let caseTarget: Target | null = null;
 const COP_LOOK: Look = { coat: '#1e2a4a', hair: '#2a1c14', skin: '#d8a888', hat: 'cap', hatColor: '#141c34', umbrella: null };
 /** The duty prosecutor: a dark plum suit, grey hair. */
@@ -377,8 +379,10 @@ function knock(d: Door) {
       else say('Никто не отвечает.');
       return;
     }
-    if (d.kind === 'unit') {
-      const there = city.units[d.unit].residents.map((id) => city.people[id]).filter((p) => awakeIn(p, d.unit));
+    // A house's front door is the household's own door.
+    const own = d.kind === 'unit' ? d.unit : d.kind === 'front' && b.kind === 'house' ? b.units[0] : -1;
+    if (own >= 0) {
+      const there = city.units[own].residents.map((id) => city.people[id]).filter((p) => awakeIn(p, own));
       if (!there.length) { say('Тишина.'); return; }
       const asleep = there.every(sleeping);
       if (asleep && !knocked.has(d.id)) { knocked.add(d.id); say('Тишина. Потом скрипнула кровать.'); return; }
@@ -386,8 +390,9 @@ function knock(d: Door) {
       return;
     }
   }
-  const inside = d.unit >= 0
-    ? city.units[d.unit].residents.map((id) => city.people[id]).filter((p) => { const pl = stayAt(city, p, gameT); return pl?.k === 'in' && pl.unit === d.unit; })
+  const unit = d.unit >= 0 ? d.unit : d.kind === 'front' && city.buildings[d.b].kind === 'house' ? city.buildings[d.b].units[0] : -1;
+  const inside = unit >= 0
+    ? city.units[unit].residents.map((id) => city.people[id]).filter((p) => { const pl = stayAt(city, p, gameT); return pl?.k === 'in' && pl.unit === unit; })
     : [];
   if (!inside.length) say('Тишина.');
   else if (inside.every((p) => stayAt(city, p, gameT)?.act === 'sleep')) say('Тишина. Потом скрипнула кровать.');
@@ -681,6 +686,8 @@ function gather(): Drawn[] {
   for (const p of city.people) {
     if (!p.segs && (p.appears > gameT + 1 || (p.stays.length === 2 && p.appears + 400 < gameT))) continue;
     const w = locate(city, p, gameT);
+    // In the back of a patrol car: the car is drawn, not him.
+    if (w.car) continue;
     const seen = (b: number, f: number) => (det.b === b && det.f === f) || (xray && f === 0 && det.b !== b);
     if (!w.place) {
       // Walking: the street, or the corridors and stairs of a house.
@@ -771,6 +778,7 @@ const tvFlick = (n: number) => 0.55 + 0.45 * Math.abs(Math.sin(realT * 3.1 + n) 
 const slabs: Slab[] = [
   ...city.outer.map((r, i) => ({ id: 1000 + i, x: r.x * T, y: r.y * T, w: r.w * T, h: r.h * T, floors: 3 + ((i * 5 + r.x) % 5), roof: r.roof, b: null })),
   ...city.buildings.map((b) => ({ id: b.id, x: b.x * T, y: b.y * T, w: b.w * T, h: b.h * T, floors: b.floors.length, roof: b.roof, b })),
+  ...city.walls.map((r, i): Slab => ({ id: 5000 + i, x: r.x * T, y: r.y * T, w: r.w * T, h: r.h * T, floors: r.tower ? 2 : 1, roof: '#6a686c', b: null, style: r.tower ? 'tower' : 'wall' })),
 ];
 let roofsRelief: HTMLCanvasElement | null = null;
 /** This frame's relief projection, null in the flat view. */
@@ -893,7 +901,7 @@ function openCard(p: Person) {
   cardEl.append(face);
   const info = document.createElement('div');
   info.className = 'info';
-  info.innerHTML = `<b>${p.name}</b>, ${p.age}<br>${work}<br>${home ? `живёт: ${city.buildings[home.b].address}, ${home.label}` : 'живёт не в районе'}<br>`
+  info.innerHTML = `<b>${p.name}</b>, ${p.age}<br>${work}<br>${home ? `живёт: ${homeAddress(city, home)}` : 'живёт не в районе'}<br>`
     + `рост ${p.height}, ${p.coatName}${p.umbrella ? `, ${p.umbrellaName}` : ''}${p.dog ? ', собака' : ''}`
     + (p.habits.length ? `<br><span class="dim">дома обычно:</span> ${p.habits.map((h) => ACT_TEXT[h]).join(', ')}` : '')
     + `<br><span class="dim">сейчас:</span> ${nowText}`
@@ -968,7 +976,7 @@ function torchPoly(): { x: number; y: number }[] {
   return pts;
 }
 const isFurn = (tx: number, ty: number) => {
-  if (det.b < 0) { const v = city.ground[ty * MW + tx]; return v !== GD.BLD && v !== GD.OUTER; }
+  if (det.b < 0) { const v = city.ground[ty * MW + tx]; return v !== GD.BLD && v !== GD.OUTER && v !== GD.WALL; }
   const b = city.buildings[det.b];
   const i = (ty - b.y) * b.w + (tx - b.x);
   return tx >= b.x && ty >= b.y && tx < b.x + b.w && ty < b.y + b.h && !!b.floors[det.f].solid[i];
@@ -1255,6 +1263,8 @@ function step(dt: number) {
   const free = sw - (kase ? kase.panel : 250) / zoom;
   vx = Math.round(Math.max(0, Math.min(MW * T - sw, camX - free / 2)));
   vy = Math.round(Math.max(0, Math.min(MH * T - sh, camY - sh / 2)));
+  // A struggle, a shot close by: the view jolts.
+  if (kase && kase.shakeUntil > gameT) { vx += Math.round((Math.random() - 0.5) * 6); vy += Math.round((Math.random() - 0.5) * 6); }
 
   drawn = gather();
   if (kase) { kase.tick(); caseTarget = kase.reach(drawn); } else scanCams();
@@ -1266,6 +1276,23 @@ function step(dt: number) {
       const { x, y } = carXY(lane, car);
       if (inView(x - 30, y - 30, 60, 60)) drawCar(S, x - vx, y - vy, lane.horiz, lane.dir, car.color);
     }
+  // The case's own cars: the patrol taking someone in, the backup.
+  if (kase) for (const c of kase.cars) {
+    const q = jobCarAt(c, gameT);
+    if (q && inView(q.x - 30, q.y - 30, 60, 60)) drawCar(S, q.x - vx, q.y - vy, q.horiz, q.dir || 1, c.color);
+  }
+  // Muzzle flashes: a burst of light for a moment where he fires from.
+  if (kase) for (const f of kase.shots) {
+    const age = gameT - f.t;
+    if (age < 0 || age > 0.35) continue;
+    const x = f.x * T - vx, y = f.y * T - vy;
+    const r = 26 * (1 - age / 0.35);
+    const grad = S.createRadialGradient(x, y, 0, x, y, r);
+    grad.addColorStop(0, 'rgba(255,240,190,0.95)');
+    grad.addColorStop(1, 'rgba(255,200,90,0)');
+    S.fillStyle = grad;
+    S.fillRect(x - r, y - r, r * 2, r * 2);
+  }
   const interiors: { b: Building; f: number }[] = [];
   for (const b of city.buildings) {
     const mine = det.b === b.id;

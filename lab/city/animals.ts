@@ -62,7 +62,7 @@ function ground(city: City, x: number, y: number, kind: Kind, road = kind === 'c
   const ty = Math.floor(y);
   if (!inMap(tx, ty) || city.bidx[ty * MW + tx] >= 0) return false;
   const v = city.ground[ty * MW + tx];
-  if (v === GD.BLD || v === GD.OUTER) return false;
+  if (v === GD.BLD || v === GD.OUTER || v === GD.WALL) return false;
   if (!road && (v === GD.ROAD || v === GD.INTER)) return false;
   return true;
 }

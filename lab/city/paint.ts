@@ -4,7 +4,7 @@
  */
 import { paintFurniture } from '../../src/render/furniture';
 import { paintVenue } from './venue';
-import { FT, GD, MH, MW, O, ROAD, T, inHRoad, inVRoad, roadX, roadY, NX, NY, type Building, type City, type RoomType } from './gen';
+import { AMBULANCE, FT, GD, MH, MW, O, POLICE_CAR, ROAD, T, inHRoad, inVRoad, roadX, roadY, NX, NY, type Building, type City, type RoomType } from './gen';
 
 type Ctx = CanvasRenderingContext2D;
 
@@ -86,6 +86,21 @@ export function paintGround(city: City): HTMLCanvasElement {
       } else if (v === GD.LOT) {
         rect(g, '#2a2b31', px, py, T, T);
         rect(g, '#30313a', px + (h % 11), py + ((h >>> 4) % 11), 1, 1);
+      } else if (v === GD.LAWN) {
+        // A mown lawn: even, the mower's stripes across it, a darker blade here and there.
+        rect(g, Math.floor(y / 2) % 2 ? '#1f3a26' : '#223f29', px, py, T, T);
+        for (let k = 0; k < 4; k++) rect(g, k % 2 ? '#284a30' : '#1a3220', px + ((h >>> (k * 3)) % 12), py + ((h >>> (k * 3 + 1)) % 11), 1, 1);
+      } else if (v === GD.DRIVE) {
+        // Poured concrete in slabs, a joint every two tiles; tyre stains down the drive.
+        rect(g, '#55555a', px, py, T, T);
+        if (x % 2 === 0) rect(g, '#46464c', px, py, 1, T);
+        if (y % 2 === 0) rect(g, '#46464c', px, py, T, 1);
+        rect(g, '#4c4c52', px + (h % 10), py + ((h >>> 5) % 10), 2, 1);
+        const edge = (n: number) => n === GD.LAWN || n === GD.GRASS;
+        if (edge(at(x - 1, y))) rect(g, '#3e3e44', px, py, 1, T);
+        if (edge(at(x + 1, y))) rect(g, '#3e3e44', px + T - 1, py, 1, T);
+      } else if (v === GD.WALL) {
+        rect(g, '#5e5c60', px, py, T, T);
       } else {
         rect(g, '#16161c', px, py, T, T);
       }
@@ -133,6 +148,7 @@ export function paintGround(city: City): HTMLCanvasElement {
   };
   for (const r of city.outer) shadow(r.x * T, r.y * T, r.w * T, r.h * T, 12);
   for (const b of city.buildings) shadow(b.x * T, b.y * T, b.w * T, b.h * T, 4 + b.floors.length * 3);
+  for (const wl of city.walls) shadow(wl.x * T, wl.y * T, wl.w * T, wl.h * T, wl.tower ? 9 : 5);
 
   for (const p of city.puddles) {
     g.fillStyle = 'rgba(70,90,140,0.22)';
@@ -144,7 +160,26 @@ export function paintGround(city: City): HTMLCanvasElement {
     if (d.kind === 'manhole') { disc(g, '#1c1d22', d.x, d.y, 5); disc(g, '#2e2f36', d.x, d.y, 4); rect(g, '#1c1d22', d.x - 3, d.y, 7, 1); rect(g, '#1c1d22', d.x, d.y - 3, 1, 7); }
     else if (d.kind === 'hydrant') { disc(g, '#5a1418', d.x, d.y, 3); disc(g, '#a8283a', d.x, d.y, 2); rect(g, '#d8d0c0', d.x, d.y - 1, 1, 1); }
     else if (d.kind === 'bin') { disc(g, '#1a1c1e', d.x, d.y, 4); disc(g, '#3a4a3e', d.x, d.y, 3); rect(g, '#22282a', d.x - 2, d.y, 5, 1); }
+    else if (d.kind === 'mailbox') { rect(g, '#2a2420', d.x, d.y - 1, 1, 5); rect(g, '#1a1a1e', d.x - 3, d.y - 3, 7, 4); rect(g, '#3a4a6a', d.x - 2, d.y - 2, 5, 2); rect(g, '#c03030', d.x + 3, d.y - 4, 1, 2); }
+    else if (d.kind === 'flag') { disc(g, '#2a2a30', d.x, d.y, 2); rect(g, '#9a9aa0', d.x, d.y - 1, 1, 1); }
+    else if (d.kind === 'hoop') {
+      // The half court: a painted key and the free-throw circle, the post and board at the end.
+      g.strokeStyle = '#8a8478'; g.lineWidth = 1;
+      g.strokeRect(d.x - 18 + 0.5, d.y - 12 + 0.5, 36, 40);
+      g.strokeRect(d.x - 7 + 0.5, d.y - 12 + 0.5, 14, 20);
+      g.beginPath(); g.arc(d.x + 0.5, d.y + 8.5, 7, 0, Math.PI); g.stroke();
+      rect(g, '#2a2a2e', d.x - 1, d.y - 14, 2, 3); rect(g, '#d8d8d0', d.x - 5, d.y - 11, 10, 1); rect(g, '#c05a2a', d.x - 2, d.y - 10, 4, 2);
+    }
     else if (d.kind === 'dumpster') { rect(g, '#1a2a22', d.x - 11, d.y - 6, 22, 12); rect(g, '#2a4a36', d.x - 10, d.y - 5, 20, 10); rect(g, '#1f3a2a', d.x - 10, d.y - 1, 20, 1); }
+  }
+  // Garden fences: boards with a post every tile; a white picket fence lower and lighter.
+  for (const f of city.fences) {
+    const horiz = f.y0 === f.y1;
+    const len = horiz ? f.x1 - f.x0 : f.y1 - f.y0;
+    const [col, post, top] = f.kind === 'picket' ? ['#b8b4a8', '#d8d4c8', '#e8e4d8'] : f.kind === 'wire' ? ['#4a4a50', '#5a5a60', '#5a5a60'] : ['#4a3626', '#5a4430', '#6a5038'];
+    if (horiz) { rect(g, 'rgba(0,0,0,0.3)', f.x0, f.y0, len, 2); rect(g, col, f.x0, f.y0 - 1, len, 2); rect(g, top, f.x0, f.y0 - 1, len, 1); }
+    else { rect(g, 'rgba(0,0,0,0.3)', f.x0 + 1, f.y0, 2, len); rect(g, col, f.x0 - 1, f.y0, 2, len); rect(g, top, f.x0 - 1, f.y0, 1, len); }
+    for (let k = 0; k <= len; k += T) { const px = horiz ? f.x0 + k : f.x0; const py = horiz ? f.y0 : f.y0 + k; rect(g, post, px - 1, py - 2, 3, 3); }
   }
   for (const b of city.benches) {
     if (b.horiz) { rect(g, '#2a1c12', b.x - 10, b.y - 3, 20, 6); rect(g, '#6a4a2a', b.x - 9, b.y - 2, 18, 1); rect(g, '#6a4a2a', b.x - 9, b.y + 1, 18, 1); }
@@ -204,6 +239,57 @@ function roof(g: Ctx, x: number, y: number, w: number, h: number, base: string, 
   }
 }
 
+/**
+ * A house's pitched roof from above: the ridge along the longer side, the slope toward the moon (north-west)
+ * lighter, rows of shingles, a capped ridge, a brick chimney near one gable.
+ */
+function gableRoof(g: Ctx, x: number, y: number, w: number, h: number, base: string, s: number) {
+  const along = w >= h;
+  rect(g, shade(base, -0.45), x, y, w, h);
+  const half = along ? Math.floor(h / 2) : Math.floor(w / 2);
+  const lit = shade(base, 0.14);
+  const dark = shade(base, -0.18);
+  if (along) { rect(g, lit, x + 1, y + 1, w - 2, half - 1); rect(g, dark, x + 1, y + half, w - 2, h - half - 1); }
+  else { rect(g, lit, x + 1, y + 1, half - 1, h - 2); rect(g, dark, x + half, y + 1, w - half - 1, h - 2); }
+  // Shingle courses parallel to the ridge, the butts staggered.
+  for (let k = 3; k < half - 1; k += 3)
+    for (const side of [-1, 1]) {
+      const off = side < 0 ? half - k : half + k - 1;
+      const col = side < 0 ? shade(lit, -0.12) : shade(dark, -0.14);
+      if (along) { rect(g, col, x + 1, y + off, w - 2, 1); for (let i = (k % 2) * 3 + 1; i < w - 1; i += 6) rect(g, col, x + i, y + off + (side < 0 ? -2 : 1), 1, 2); }
+      else { rect(g, col, x + off, y + 1, 1, h - 2); for (let i = (k % 2) * 3 + 1; i < h - 1; i += 6) rect(g, col, x + off + (side < 0 ? -2 : 1), y + i, 2, 1); }
+    }
+  if (along) { rect(g, shade(base, -0.3), x + 1, y + half, w - 2, 1); rect(g, shade(base, 0.3), x + 1, y + half - 1, w - 2, 1); }
+  else { rect(g, shade(base, -0.3), x + half, y + 1, 1, h - 2); rect(g, shade(base, 0.3), x + half - 1, y + 1, 1, h - 2); }
+  const hh = hash(s, 3, 11);
+  const cx = along ? x + (hh % 2 ? 8 : w - 16) : x + half + 3;
+  const cy = along ? y + half + 3 : y + (hh % 2 ? 8 : h - 16);
+  rect(g, 'rgba(0,0,0,0.4)', cx + 2, cy + 2, 7, 7);
+  rect(g, '#5a3226', cx, cy, 7, 7);
+  rect(g, '#6e4030', cx, cy, 7, 1);
+  rect(g, '#1c1414', cx + 2, cy + 2, 3, 3);
+}
+
+/** The jail's wall from above: a concrete coping with coils of razor wire; a tower's flat roof and its lamp. */
+function wallTop(g: Ctx, x: number, y: number, w: number, h: number, tower: boolean) {
+  if (tower) {
+    rect(g, '#3a3a40', x, y, w, h);
+    rect(g, '#5a5a62', x + 1, y + 1, w - 2, h - 2);
+    rect(g, '#4a4a52', x + 3, y + 3, w - 6, h - 6);
+    disc(g, '#e8e0b0', x + w / 2, y + h / 2, 2);
+    return;
+  }
+  rect(g, '#7a787c', x, y, w, h);
+  rect(g, '#8c8a8e', x, y, w, 1);
+  rect(g, '#5a585c', x, y + h - 1, w, 1);
+  const horiz = w > h;
+  for (let k = 2; k < (horiz ? w : h) - 2; k += 4) {
+    const px = horiz ? x + k : x + w / 2 - 1;
+    const py = horiz ? y + h / 2 - 1 : y + k;
+    rect(g, '#b0b0b8', px, py, 3, 1); rect(g, '#b0b0b8', px, py + 2, 3, 1); rect(g, '#9a9aa2', px, py, 1, 3); rect(g, '#9a9aa2', px + 2, py, 1, 3);
+  }
+}
+
 /** `signs`: the dark sign boards along the roof edge (the flat view); the relief view hangs them on the wall. */
 export function paintRoofs(city: City, signs = true): HTMLCanvasElement {
   const [c, g] = canvas(MW * T, MH * T);
@@ -211,6 +297,7 @@ export function paintRoofs(city: City, signs = true): HTMLCanvasElement {
   for (const b of city.buildings) {
     const x = b.x * T;
     const y = b.y * T;
+    if (b.kind === 'house') { gableRoof(g, x, y, b.w * T, b.h * T, b.roof, b.id); continue; }
     roof(g, x, y, b.w * T, b.h * T, b.roof, b.id, true, b.floors.length);
     if (b.floors.length > 1 && b.stairs.length) {
       // The stairwell comes up through the roof as a little box with a door.
@@ -240,6 +327,7 @@ export function paintRoofs(city: City, signs = true): HTMLCanvasElement {
       rect(g, '#26262c', sx, sy, tw, 1);
     }
   }
+  for (const wl of city.walls) wallTop(g, wl.x * T, wl.y * T, wl.w * T, wl.h * T, wl.tower);
   return c;
 }
 
@@ -281,6 +369,11 @@ const FLOORS: Record<RoomType, [string, string, Pattern]> = {
   lobby: ['#3a3630', '#2e2a26', 'check'],
   courtroom: ['#3a2a22', '#2e2018', 'plank'],
   wc: ['#3a4650', '#2e3a44', 'smalltile'],
+  // The jail: bare painted concrete in the cells, polished concrete on the tier, vinyl in visiting.
+  cell: ['#34363a', '#2c2e32', 'plain'],
+  tier: ['#3c3e44', '#33353a', 'vinyl'],
+  visit: ['#30343c', '#282c34', 'vinyl'],
+  garage: ['#46464a', '#3c3c40', 'plain'],
 };
 const WALL = { base: '#4a4566', top: '#6d6794', shade: '#2a2640' };
 
@@ -298,7 +391,7 @@ export function paintFloor(b: Building, fi: number): HTMLCanvasElement {
     return null;
   };
   // Public buildings: the corridors are stone-tiled like the rest, not a home's boards.
-  const publicHall = b.kind !== 'flat' && b.kind !== 'office' && !!b.floors[0].rooms.find((r) => r.type === 'precinct' || r.type === 'reception' || r.type === 'lobby' || r.type === 'courtroom' || r.type === 'station');
+  const publicHall = b.kind === 'prison' || b.kind !== 'flat' && b.kind !== 'office' && b.kind !== 'house' && !!b.floors[0].rooms.find((r) => r.type === 'precinct' || r.type === 'reception' || r.type === 'lobby' || r.type === 'courtroom' || r.type === 'station');
   const floorTile = (x: number, y: number, type: RoomType) => {
     const [base, accent, pattern] = type === 'hall' && publicHall ? FLOORS.precinct : FLOORS[type];
     const px = x * T;
@@ -357,8 +450,90 @@ export function paintFloor(b: Building, fi: number): HTMLCanvasElement {
         }
       }
     }
-  for (const p of f.furn) if (!paintVenue(g, p.look ?? p.kind, p.x * T, p.y * T, p.w * T, p.h * T, p.side)) paintFurniture(g, p.kind, p.x * T, p.y * T, p.w * T, p.h * T, p.side);
+  // The overhead door from inside: its panels across the front wall, the rail and the opener over it.
+  if (b.garage && fi === 0) {
+    const y = b.front === 'S' ? (b.h - 1) * T : 0;
+    const x0 = b.garage.x0 * T, x1 = (b.garage.x1 + 1) * T;
+    rect(g, '#8a8680', x0, y + 3, x1 - x0, 6);
+    for (let x = x0; x < x1; x += 6) rect(g, '#6e6a64', x, y + 3, 1, 6);
+    rect(g, '#b4b0a8', x0, b.front === 'S' ? y + 3 : y + 8, x1 - x0, 1);
+  }
+  for (const p of f.furn) if (!paintGarageThing(g, p.kind, p.x * T, p.y * T, p.w * T, p.h * T, p.side) && !paintVenue(g, p.look ?? p.kind, p.x * T, p.y * T, p.w * T, p.h * T, p.side)) paintFurniture(g, p.kind, p.x * T, p.y * T, p.w * T, p.h * T, p.side);
   return c;
+}
+
+/** Things in a garage, from above; `side` is the wall a piece stands against (a car's: the door it faces). */
+function paintGarageThing(g: Ctx, kind: string, x: number, y: number, w: number, h: number, side: string): boolean {
+  const wallTop = side === 'N';
+  switch (kind) {
+    case 'gcar': {
+      const cols = ['#5a2a2a', '#26344e', '#38383e', '#6a6a62', '#2a4a3a', '#7a7468', '#4a3a2a', '#8a8a90'];
+      drawCar(g, x + w / 2, y + h / 2, false, side === 'S' ? 1 : -1, cols[hash(x, y, 4) % cols.length]);
+      return true;
+    }
+    case 'oilstain':
+      g.fillStyle = 'rgba(14,14,18,0.45)';
+      g.beginPath(); g.ellipse(x + w / 2, y + h / 2 + 2, 7, 5, 0.3, 0, Math.PI * 2); g.fill();
+      g.fillStyle = 'rgba(14,14,18,0.3)';
+      g.beginPath(); g.ellipse(x + w / 2 - 6, y + h / 2 - 5, 3, 2, 0, 0, Math.PI * 2); g.fill();
+      return true;
+    case 'workbench': {
+      const by = wallTop ? y + 1 : y + 2;
+      rect(g, 'rgba(0,0,0,0.35)', x + 1, by + 1, w - 1, 9);
+      rect(g, '#4a3220', x, by, w, 9);
+      rect(g, '#7a5634', x + 1, by + 1, w - 2, 7);
+      for (let k = 6; k < w - 2; k += 6) rect(g, '#6a4a2c', x + k, by + 1, 1, 7);
+      rect(g, '#5a5c64', x + 3, by + 2, 5, 4); rect(g, '#7a7c84', x + 4, by + 3, 3, 1);   // the vise
+      rect(g, '#a82a22', x + w - 12, by + 2, 7, 4); rect(g, '#c8c0a8', x + w - 10, by + 2, 3, 1); // toolbox
+      rect(g, '#8a7a3a', x + w / 2, by + 3, 3, 3);                                          // a can of nails
+      return true;
+    }
+    case 'toolwall': {
+      // Pegboard on the wall, the hammer, saw, spanners hung on it.
+      const py = wallTop ? y : y + h - 2;
+      rect(g, '#8a7254', x + 1, py, w - 2, 2);
+      for (let k = 3; k < w - 3; k += 5) rect(g, k % 10 === 3 ? '#9aa0a8' : '#3a3a40', x + k, py, 2, 2);
+      return true;
+    }
+    case 'gshelf':
+      rect(g, 'rgba(0,0,0,0.35)', x + 2, y + 2, w - 2, h - 2);
+      rect(g, '#5a5c64', x + 1, y + 1, w - 2, h - 2);
+      for (let k = 2; k < h - 3; k += 5) {
+        rect(g, '#8a7050', x + 2, y + k, w - 4, 4);        // boxes
+        rect(g, '#6a5438', x + 2, y + k + 3, w - 4, 1);
+      }
+      rect(g, '#c8c8c0', x + 3, y + h - 5, 3, 3); rect(g, '#3a5a8a', x + 7, y + h - 5, 2, 3); // paint cans
+      return true;
+    case 'freezer':
+      rect(g, 'rgba(0,0,0,0.35)', x + 2, y + 2, w - 2, h - 2);
+      rect(g, '#b8b8b4', x + 1, y + 1, w - 2, h - 2);
+      rect(g, '#d8d8d4', x + 2, y + 2, w - 4, h - 4);
+      rect(g, '#8a8a88', x + 2, y + h / 2, w - 4, 1);
+      return true;
+    case 'wheater':
+      disc(g, 'rgba(0,0,0,0.35)', x + w / 2 + 1, y + h / 2 + 1, 4);
+      disc(g, '#9a9894', x + w / 2, y + h / 2, 4);
+      disc(g, '#c4c2bc', x + w / 2 - 1, y + h / 2 - 1, 2);
+      rect(g, '#b07a3a', x + w / 2, y, 1, 3);
+      return true;
+    case 'mower':
+      rect(g, 'rgba(0,0,0,0.35)', x + 3, y + 4, 7, 7);
+      rect(g, '#a82a22', x + 2, y + 3, 7, 6);
+      disc(g, '#3a3a3e', x + 5, y + 6, 2);
+      rect(g, '#2a2a2e', x + 5, y, 1, 3); rect(g, '#2a2a2e', x + 3, y, 5, 1);
+      return true;
+    case 'gbins':
+      disc(g, '#1a1a1e', x + 3, y + 6, 3); disc(g, '#2a5a3a', x + 3, y + 6, 2);
+      disc(g, '#1a1a1e', x + 8, y + 6, 3); disc(g, '#3a3a44', x + 8, y + 6, 2);
+      return true;
+    case 'bikes':
+      // A bike on its stand, from above: the wheels are lines, the bars across.
+      rect(g, '#1a1a1e', x + 5, y + 2, 2, 7); rect(g, '#1a1a1e', x + 5, y + h - 9, 2, 7);
+      rect(g, '#2a6a9a', x + 5, y + 8, 2, h - 16);
+      rect(g, '#3a3a40', x + 2, y + 5, 8, 1); rect(g, '#2a2420', x + 5, y + h / 2 + 2, 2, 2);
+      return true;
+  }
+  return false;
 }
 
 /**
@@ -860,5 +1035,18 @@ export function drawCar(g: Ctx, cx: number, cy: number, horiz: boolean, dir: num
   rect(g, '#6a1a1a', -22, -8, 1, 3);
   rect(g, '#6a1a1a', -22, 5, 1, 3);
   if (color === '#c8a030') { rect(g, '#141414', -4, -2, 5, 4); rect(g, '#e8d070', -3, -1, 3, 2); }
+  if (color === AMBULANCE) {
+    // White, the red band along both sides, the light bar and a red cross on the roof of the box.
+    rect(g, '#b82a26', -21, -10, 42, 2); rect(g, '#b82a26', -21, 8, 42, 2);
+    rect(g, '#d8d4ca', -20, -8, 24, 16);
+    rect(g, '#b82a26', -10, -1, 8, 2); rect(g, '#b82a26', -7, -4, 2, 8);
+    rect(g, '#101014', 6, -7, 2, 14); rect(g, '#c02828', 6, -7, 2, 6); rect(g, '#c02828', 6, 1, 2, 6);
+  }
+  if (color === POLICE_CAR) {
+    // Black and white: white doors along both sides, the light bar across the roof.
+    rect(g, '#d8d8d4', -10, -10, 16, 3); rect(g, '#d8d8d4', -10, 7, 16, 3);
+    rect(g, '#d8d8d4', -10, -10, 16, 1); rect(g, '#b8b8b4', -10, 9, 16, 1);
+    rect(g, '#101014', -3, -7, 3, 14); rect(g, '#c02828', -3, -7, 3, 6); rect(g, '#2850c8', -3, 1, 3, 6);
+  }
   g.restore();
 }

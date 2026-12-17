@@ -12,13 +12,13 @@
  * of his night runs that much later. What happened before stays as it was.
  */
 import {
-  FT, GD, MW, SPEED, T0, nextWalk,
-  type Building, type City, type Person, type Place, type Pt, type Seg,
+  FT, GD, MH, MW, SPEED, T, T0, nextWalk,
+  type Building, type Car, type City, type Person, type Place, type Pt, type Seg,
 } from './gen';
 
 // ---- the street ----------------------------------------------------------------------------------
 
-const pedOk = (v: number) => v === GD.WALK || v === GD.CROSS || v === GD.YARD || v === GD.GRASS || v === GD.LOT;
+const pedOk = (v: number) => v === GD.WALK || v === GD.CROSS || v === GD.YARD || v === GD.GRASS || v === GD.LOT || v === GD.DRIVE;
 let prev = new Int32Array(0);
 let queue = new Int32Array(0);
 const grow = (n: number) => { if (prev.length < n) { prev = new Int32Array(n); queue = new Int32Array(n); } };
@@ -311,6 +311,8 @@ export function realize(city: City, p: Person): Seg[] {
  */
 export interface Where {
   seg: Seg;
+  /** In the back of a car: not drawn, not to be talked to. */
+  car?: boolean;
   b: number;
   f: number;
   x: number;
@@ -332,6 +334,10 @@ export function locate(city: City, p: Person, t: number): Where {
   if (p.held !== undefined && t > p.held) return { ...locate(city, p, p.held), moving: false };
   const segs = realize(city, p);
   const seg = segs[segAt(segs, t)];
+  if (seg.k === 'ride') {
+    const c = carAt(seg.car, t);
+    return { seg, b: -1, f: 0, x: c ? c.x / T : 0, y: c ? c.y / T : 0, dx: 0, dy: 1, moving: true, place: null, car: true };
+  }
   if (seg.k === 'walk') {
     const n = seg.path.length;
     let lo = 0, hi = n - 1;
@@ -392,6 +398,8 @@ export function letGo(city: City, p: Person, t: number) {
   const seg = segs[k];
   const before = segs.slice(0, k);
   if (seg.k === 'stay') { p.segs = [...before, { ...seg, t1: seg.t1 + d }, ...segs.slice(k + 1).map((s) => shiftBy(s, d))]; return; }
+  // In the back of a car: he sits it out; nothing to split.
+  if (seg.k === 'ride') return;
   else {
     // Split the walk at the step he was on; he stands there, then walks on from it.
     const n = seg.path.length;
@@ -430,7 +438,173 @@ export function letGo(city: City, p: Person, t: number) {
 }
 
 function shiftBy(s: Seg, d: number): Seg {
+  if (s.k === 'ride') return { ...s, t0: s.t0 + d, t1: s.t1 + d };
   if (s.k === 'stay') return { ...s, t0: s.t0 + d, t1: s.t1 + d };
   if (s.k === 'iwalk') return { ...s, t0: s.t0 + d, t1: s.t1 + d, at: s.at.map((v) => v + d) };
   return { ...s, t0: s.t0 + d, t1: s.t1 + d, at: s.at.map((v) => v + d), go: s.go.map((v) => v + d) };
+}
+
+// ---- a car on a job: the patrol ------------------------------------------------------------------
+
+const DRIVE_SPEED = 5; // tiles a second, in town
+const roadOk = (v: number) => v === GD.ROAD || v === GD.INTER || v === GD.PARK || v === GD.CROSS;
+
+/** Shortest drive on the carriageway, tile to tile (4-way). Global tile indices; empty if none. */
+export function drivePath(city: City, from: Pt, to: Pt): Int32Array {
+  const g = city.ground;
+  const n = g.length;
+  grow(n);
+  prev.fill(-2, 0, n);
+  const s = from.y * MW + from.x, e = to.y * MW + to.x;
+  let qh = 0, qt = 0;
+  queue[qt++] = s; prev[s] = -1;
+  while (qh < qt) {
+    const i = queue[qh++];
+    if (i === e) break;
+    const x = i % MW;
+    for (const j of [x + 1 < MW ? i + 1 : -1, x > 0 ? i - 1 : -1, i + MW < n ? i + MW : -1, i - MW]) {
+      if (j < 0 || prev[j] !== -2 || !roadOk(g[j])) continue;
+      prev[j] = i; queue[qt++] = j;
+    }
+  }
+  if (prev[e] === -2) return new Int32Array(0);
+  const out: number[] = [];
+  for (let i = e; i !== -1; i = prev[i]) out.push(i);
+  return Int32Array.from(out.reverse());
+}
+
+/** A drive along `path` from t0; slower round the corners. */
+export function driveLeg(path: Int32Array, t0: number): Car['legs'][number] & { k: 'drive' } {
+  const at = new Float64Array(path.length);
+  let t = t0;
+  for (let i = 0; i < path.length; i++) {
+    at[i] = t;
+    const turn = i > 0 && i < path.length - 1 && path[i + 1] - path[i] !== path[i] - path[i - 1];
+    t += (turn ? 2.2 : 1) / DRIVE_SPEED;
+  }
+  return { k: 'drive', pts: path, at, t0, t1: at[at.length - 1] ?? t0 };
+}
+
+/** Where the car is at t (pixels), which way it lies; null when it is off the street. */
+export function carAt(c: Car, t: number): { x: number; y: number; horiz: boolean; dir: number } | null {
+  for (const l of c.legs) {
+    if (t < l.t0 || t > l.t1) continue;
+    if (l.k === 'park') return { x: l.x, y: l.y, horiz: l.horiz, dir: 1 };
+    const n = l.pts.length;
+    if (n < 2) continue;
+    let i = 0;
+    while (i < n - 2 && l.at[i + 1] <= t) i++;
+    const a = l.pts[i], b = l.pts[i + 1];
+    const ax = a % MW, ay = (a - ax) / MW, bx = b % MW, by = (b - bx) / MW;
+    const k = Math.max(0, Math.min(1, (t - l.at[i]) / Math.max(1e-6, l.at[i + 1] - l.at[i])));
+    const horiz = ay === by;
+    return { x: (ax + (bx - ax) * k + 0.5) * T, y: (ay + (by - ay) * k + 0.5) * T, horiz, dir: horiz ? Math.sign(bx - ax) : Math.sign(by - ay) };
+  }
+  return null;
+}
+
+/**
+ * A place at the kerb near `near` for a car to pull up: four tiles of parking lane, nobody parked on
+ * them. Its middle (pixels), which way it lies, the lane tile to drive to and the pavement tile beside it.
+ */
+export function kerbStop(city: City, near: Pt, busy: { x: number; y: number }[] = []): { x: number; y: number; horiz: boolean; road: Pt; walk: Pt } | null {
+  const g = city.ground;
+  const at = (x: number, y: number) => (x < 0 || y < 0 || x >= MW || y >= MH ? -1 : g[y * MW + x]);
+  const taken = (cx: number, cy: number) =>
+    city.parked.some((p) => Math.abs(p.x - cx) < 4 * T && Math.abs(p.y - cy) < 3 * T) || busy.some((p) => Math.abs(p.x - cx) < 4 * T && Math.abs(p.y - cy) < 3 * T);
+  let best: { x: number; y: number; horiz: boolean; road: Pt; walk: Pt } | null = null;
+  let bd = Infinity;
+  for (let y = Math.max(0, near.y - 14); y <= Math.min(MH - 2, near.y + 14); y++)
+    for (let x = Math.max(0, near.x - 14); x <= Math.min(MW - 2, near.x + 14); x++) {
+      for (const horiz of [true, false]) {
+        const w = horiz ? 4 : 2, h = horiz ? 2 : 4;
+        let ok = true;
+        for (let j = 0; j < h && ok; j++) for (let i = 0; i < w && ok; i++) if (at(x + i, y + j) !== GD.PARK) ok = false;
+        if (!ok) continue;
+        // The pavement along its kerb side.
+        const side = horiz ? [[1, -1], [1, 2]] : [[-1, 1], [2, 1]];
+        const walk = side.map(([dx, dy]) => ({ x: x + dx, y: y + dy })).find((q) => pedOk(at(q.x, q.y)));
+        if (!walk) continue;
+        const cx = (x + w / 2) * T, cy = (y + h / 2) * T;
+        if (taken(cx, cy)) continue;
+        const d = Math.hypot(x + w / 2 - near.x, y + h / 2 - near.y);
+        if (d < bd) { bd = d; best = { x: cx, y: cy, horiz, road: { x: x + (horiz ? 1 : 0), y: y + (horiz ? 0 : 1) }, walk }; }
+      }
+    }
+  return best;
+}
+
+/**
+ * Someone taken by the patrol from where he is at `t0`, to `dest` (a place indoors: the station's cell,
+ * the jail's). The car comes from `base` (a kerb near the station), pulls up near him, he is walked out to
+ * it, it drives to the kerb by `dest`, he is walked in. Returns his new segments from t0 on and the car;
+ * null if no way could be found.
+ */
+export type Stop = NonNullable<ReturnType<typeof kerbStop>>;
+export function convoy(city: City, p: Person, t0: number, base: Building, dest: Place & { k: 'in' }, color: string, ready: Stop | null = null): { segs: Seg[]; car: Car } | null {
+  const w = locate(city, p, t0);
+  const from: Pt = w.b >= 0 ? city.buildings[w.b].door : { x: Math.floor(w.x), y: Math.floor(w.y) };
+  const db = city.buildings[dest.b];
+  // `ready`: a car already standing at the kerb by him (the backup) takes him.
+  const home = ready ?? kerbStop(city, base.door);
+  const pick = ready ?? kerbStop(city, from, home ? [home] : []);
+  const drop = kerbStop(city, db.door, [...(home ? [home] : []), ...(pick ? [pick] : [])]);
+  if (!home || !pick || !drop) return null;
+  const toPick = ready ? Int32Array.of(pick.road.y * MW + pick.road.x) : drivePath(city, home.road, pick.road);
+  const toDrop = drivePath(city, pick.road, drop.road);
+  if ((!ready && toPick.length < 2) || toDrop.length < 2) return null;
+  const segs: Seg[] = [];
+  const leg1 = ready ? { k: 'drive' as const, pts: toPick, at: Float64Array.of(t0), t0, t1: t0 } : driveLeg(toPick, t0);
+  // He waits where he is until the car is there, then is walked out to it.
+  let t = leg1.t1;
+  const here: Place = w.place ?? (w.b < 0
+    ? { k: 'out', x: w.x, y: w.y, what: 'задержан' }
+    : (() => { const B = city.buildings[w.b]; return { k: 'in' as const, b: w.b, f: w.f, x: w.x - B.x - 0.5, y: w.y - B.y - 0.5, unit: -1, what: 'задержан' }; })());
+  segs.push({ k: 'stay', place: { ...here, what: 'задержан', act: undefined, pose: undefined } as Place, t0, t1: t });
+  if (w.b >= 0 && here.k === 'in') {
+    const ip = indoorPath(city.buildings[w.b], { f: w.f, x: Math.floor(here.x), y: Math.floor(here.y) }, 'door');
+    if (ip && ip.length > 1) { const s = iwalk(city.buildings[w.b], ip, t); segs.push(s); t = s.t1; }
+  }
+  const out = findPath(city, from, pick.walk);
+  if (out.length > 1) { const { at, go } = walkTimes(city, out, t); segs.push({ k: 'walk', path: out, t0: t, t1: at[at.length - 1], at, go }); t = at[at.length - 1]; }
+  const board = t + 2;
+  const leg2 = driveLeg(toDrop, board);
+  const car: Car = { color, legs: [leg1, { k: 'park', x: pick.x, y: pick.y, horiz: pick.horiz, t0: leg1.t1, t1: board }, leg2] };
+  segs.push({ k: 'ride', car, t0: t, t1: leg2.t1 + 2 });
+  t = leg2.t1 + 2;
+  const inn = findPath(city, drop.walk, db.door);
+  if (inn.length > 1) { const { at, go } = walkTimes(city, inn, t); segs.push({ k: 'walk', path: inn, t0: t, t1: at[at.length - 1], at, go }); t = at[at.length - 1]; }
+  const ip = indoorPath(db, 'door', dest);
+  if (ip && ip.length > 1) { const s = iwalk(db, ip, t); segs.push(s); t = s.t1; }
+  segs.push({ k: 'stay', place: dest, t0: t, t1: Infinity });
+  // The car waits at the kerb till he is in, then stays parked there.
+  car.legs.push({ k: 'park', x: drop.x, y: drop.y, horiz: drop.horiz, t0: leg2.t1, t1: Infinity });
+  return { segs, car };
+}
+
+/** His segments cut at t: what he did before stays, the one running is ended there. */
+export function cutAt(segs: Seg[], t: number): Seg[] {
+  return segs.filter((s) => s.t0 < t).map((s) => (s.t1 > t ? { ...s, t1: t } as Seg : s));
+}
+
+/**
+ * He runs for it from where he is at t0 to the street tile `to` (out of the building first), `k` times
+ * walking pace; then hides at `hide`. His new segments from t0 on, and when he gets there.
+ */
+export function runTo(city: City, p: Person, t0: number, to: Pt, hide: Place, k = 2.3): { segs: Seg[]; t1: number } {
+  const w = locate(city, p, t0);
+  const segs: Seg[] = [];
+  let t = t0;
+  const fast = (n: number) => { const at = new Float64Array(n); for (let i = 0; i < n; i++) at[i] = t + i / (SPEED * k); return at; };
+  let from: Pt = { x: Math.floor(w.x), y: Math.floor(w.y) };
+  if (w.b >= 0) {
+    const B = city.buildings[w.b];
+    const ip = indoorPath(B, { f: w.f, x: Math.floor(w.x) - B.x, y: Math.floor(w.y) - B.y }, 'door');
+    if (ip && ip.length > 1) { const at = fast(ip.length); segs.push({ k: 'iwalk', b: B.id, path: ip, t0: t, t1: at[at.length - 1], at }); t = at[at.length - 1]; }
+    from = B.door;
+  }
+  const path = findPath(city, from, to);
+  if (path.length > 1) { const at = fast(path.length); segs.push({ k: 'walk', path, t0: t, t1: at[at.length - 1], at, go: at }); t = at[at.length - 1]; }
+  segs.push({ k: 'stay', place: hide, t0: t, t1: Infinity });
+  return { segs, t1: t };
 }

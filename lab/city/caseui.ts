@@ -4,8 +4,9 @@
  */
 import { faceCanvas, makeGenome } from '../../src/render/faceGen';
 import { Dialogue, type Choice, type Page, type Speaker } from './dialogue';
-import { MW, T, T0, type Building, type Cam, type City, type Person, type Place } from './gen';
-import { findPath, hold, indoorPath, letGo, type Spot } from './move';
+import { MW, POLICE_CAR, T, T0, homeAddress, sceneCars, type Building, type Cam, type Car, type City, type Person, type Place, type Pt } from './gen';
+import { Rng } from '../../src/core/rng';
+import { convoy, cutAt, driveLeg, drivePath, findPath, hold, indoorPath, kerbStop, letGo, locate, runTo, stayAt, type Spot, type Stop } from './move';
 import { shade } from './paint';
 import {
   footage, he, hhmm, makeCase, motiveSays, nowOf, sawOf, tellEvening, unitDoor, witnessesFor,
@@ -69,7 +70,7 @@ const CSS = `
 #board .t { color: #ffe2a8; }
 #board .src { color: #8fb8ff; }
 #board .who { display: flex; gap: 8px; align-items: flex-start; }
-#board .who canvas { width: 40px; height: 40px; image-rendering: pixelated; flex: none; }
+#board .who canvas, #board .who img { width: 40px; height: 40px; flex: none; }
 #board .who .nm { color: #ffe2a8; }
 #board .marks { display: flex; gap: 4px; margin-top: 3px; flex-wrap: wrap; }
 #board .mark { cursor: pointer; border: 1px solid #2f2b48; padding: 0 5px; color: #8a86a0; }
@@ -108,6 +109,7 @@ export function startCase(host: Host, n: number) {
   const kase = makeCase(city, n);
   if (!kase) { console.warn('no case could be made in this city'); return null; }
   console.info(`case ${n}: ${kase.victim.name} killed ${hhmm(kase.tk)} by ${kase.killer.name} (${kase.suspects.find((s) => s.killer)!.motive}); ${Math.round(performance.now() - t0)} ms`);
+  if (kase.house) sceneCars(city, kase.b);
   return new CaseUI(host, kase);
 }
 
@@ -126,6 +128,21 @@ export class CaseUI {
   private pinned = new Map<string, number>();
   arrested: Person | null = null;
   private savedSegs: Person['segs'] = null;
+  /** Cars on a job — the patrol taking someone in, the backup: main draws them. */
+  cars: Car[] = [];
+  /** A gun going off (global tile coords, when): main draws the flash. */
+  shots: { x: number; y: number; t: number }[] = [];
+  /** Until when the view shakes (a struggle). */
+  shakeUntil = 0;
+  /** He ran from the arrest: the chase lasts while he runs; if he gets away, the patrol finds him later. */
+  private chase: { p: Person; t1: number; hide: Building } | null = null;
+  private pickup: { p: Person; t: number; hide: Building } | null = null;
+  /** He shoots from where he stands until the backup is there. */
+  private standoff: { p: Person; t1: number; next: number; backup: { car: Car; stop: Stop }[] } | null = null;
+  /** A struggle: held till then, then taken (or he breaks loose). */
+  private struggle: { p: Person; t1: number; loose: boolean } | null = null;
+  /** After a guilty verdict: his cell in the county jail, and where to stand on the tier to talk to him. */
+  jailed: { p: Person; b: Building; place: Place & { k: 'in' }; tier: Spot } | null = null;
   private charge: Record<Cat, number> = { motive: 0, opp: 0, phys: 0 };
   /** Where the dots lead: a street door (x, y global), and inside that house, a spot on a floor. */
   route: { x: number; y: number; label: string; path: Int32Array | null; inner: Int32Array | null; at: number; spot: (Spot & { b: number }) | null } | null = null;
@@ -205,6 +222,7 @@ export class CaseUI {
 
   tick() {
     const now = this.h.now();
+    this.tickArrest(now);
     for (const j of this.lab.slice()) {
       if (now < j.ready) continue;
       this.lab.splice(this.lab.indexOf(j), 1);
@@ -241,10 +259,18 @@ export class CaseUI {
       const dist = Math.hypot(this.pros.x - d.x, this.pros.y - d.y);
       if (dist < 1.5 && (!best || dist < best.d)) best = { k: 'pros', d: dist, x: this.pros.x, y: this.pros.y };
     }
+    // Through the bars of a cell he can be spoken to from the tier, a step further off.
+    const B = d.b >= 0 ? this.h.city.buildings[d.b] : null;
+    const inCell = (x: number, y: number) => {
+      if (!B || B.kind !== 'prison') return false;
+      const fl = B.floors[d.f];
+      const ri = fl.room[(Math.floor(y) - B.y) * B.w + Math.floor(x) - B.x];
+      return ri >= 0 && fl.rooms[ri].type === 'cell';
+    };
     for (const q of drawn) {
-      if (!q.p || q.p === this.k.victim) continue;
+      if (!q.p || q.p === this.k.victim || q.p === this.standoff?.p) continue;
       const dist = Math.hypot(q.x - d.x, q.y - d.y);
-      if (dist < 1.5 && (!best || dist < best.d - 0.2)) best = { k: 'person', p: q.p, d: dist, x: q.x, y: q.y };
+      if (dist < (inCell(q.x, q.y) ? 2.3 : 1.5) && (!best || dist < best.d - 0.2)) best = { k: 'person', p: q.p, d: dist, x: q.x, y: q.y };
     }
     return best;
   }
@@ -317,7 +343,7 @@ export class CaseUI {
     switch (c.kind) {
       case 'patrol':
         this.meet(V, false);
-        seen('Патрульный', `Вызов в ${hhmm(k.call)}. Звонил${he(k.caller, '', 'а')} ${k.caller.name}, ${this.h.city.units[k.caller.home!].label}: слышал${he(k.caller, '', 'а')} шум. Дверь была не заперта. В квартире ${he(V, 'хозяин', 'хозяйка')} — ${V.name}, ${V.age}, ${he(V, 'жил один', 'жила одна')}. Ничего не трогали.`, 'patrol', this.cop, [], [k.caller]);
+        seen('Патрульный', `Вызов в ${hhmm(k.call)}. Звонил${he(k.caller, '', 'а')} ${k.caller.name}, ${k.house ? `${he(k.caller, 'сосед', 'соседка')}, ${homeAddress(this.h.city, this.h.city.units[k.caller.home!])}` : this.h.city.units[k.caller.home!].label}: слышал${he(k.caller, '', 'а')} шум. Дверь была не заперта. В ${k.house ? 'доме' : 'квартире'} ${he(V, 'хозяин', 'хозяйка')} — ${V.name}, ${V.age}, ${he(V, 'жил один', 'жила одна')}. Ничего не трогали.`, 'patrol', this.cop, [], [k.caller]);
         break;
       case 'body': {
         this.meet(V, false);
@@ -389,20 +415,186 @@ export class CaseUI {
 
   // ---- people ----
 
+  /**
+   * How he takes it, decided by who he is: whoever is innocent protests and goes quietly; the killer
+   * may give himself up, own up to it, run, fight or reach for a gun. (`?arrest=flee` etc. in the lab.)
+   */
+  private arrestHow(p: Person): 'comply' | 'confess' | 'flee' | 'fight' | 'shoot' {
+    const forced = new URLSearchParams(location.search).get('arrest');
+    if (p !== this.k.killer) return 'comply';
+    if (forced === 'comply' || forced === 'confess' || forced === 'flee' || forced === 'fight' || forced === 'shoot') return forced;
+    const r = new Rng(this.h.city.seed * 31 + this.k.n * 977 + p.id).next();
+    return r < 0.25 ? 'comply' : r < 0.4 ? 'confess' : r < 0.7 ? 'flee' : r < 0.9 ? 'fight' : 'shoot';
+  }
+
   private arrest(p: Person) {
     const now = this.h.now();
     letGo(this.h.city, p, now);
-    const segs = (p.segs ?? []).slice();
     this.savedSegs = p.segs;
-    const cell = this.cellPlace();
-    p.segs = [...segs.filter((s) => s.t0 < now), { k: 'stay', place: cell, t0: now, t1: Infinity }];
     this.arrested = p;
     this.meet(p);
-    this.h.say(`${p.name}: задержан${he(p, '', 'а')}, патруль везёт в участок.`);
     this.closeTalk();
+    const who = this.speakerOf(p);
+    const sus = this.k.suspects.find((s) => s.p === p);
+    switch (this.arrestHow(p)) {
+      case 'comply':
+        this.dlg.show([{ who, text: p === this.k.killer ? 'Ладно. Пойду сам' + he(p, '', 'а') + '.' : `Это ошибка. Я ни${he(p, 'чего', 'чего')} не делал${he(p, '', 'а')}! Вы ещё пожалеете.` }]);
+        this.takeIn(p, now);
+        break;
+      case 'confess': {
+        const why: Record<string, string> = {
+          debt: 'Из-за денег. Отдать было нечем, а ' + he(this.k.victim, 'он', 'она') + ' грозил' + he(this.k.victim, '', 'а') + ' судом.',
+          work: 'Из-за той докладной. Меня выкидывали с работы.',
+          ex: `${he(this.k.victim, 'Он', 'Она')} забирал${he(this.k.victim, '', 'а')} у меня всё. Последнее.`,
+          heir: 'Мне нужны были деньги. Сейчас, а не когда-нибудь.',
+          partner: `Мастерская тонула. ${he(this.k.victim, 'Он', 'Она')} хотел${he(this.k.victim, '', 'а')} выйти — и всё бы рухнуло.`,
+        };
+        const text = `Да. Это я. ${why[sus?.motive ?? 'debt']} Я не хотел${he(p, '', 'а')}, чтобы так вышло.`;
+        this.dlg.show([{ who, text }]);
+        this.note('talk', p.name, `При задержании: «${text}»`, [{ cat: 'motive', about: p.id }], `confess:${p.id}`, [p]);
+        this.takeIn(p, now);
+        break;
+      }
+      case 'flee':
+        this.dlg.show([{ who, text: 'Нет. Не дамся!' }]);
+        this.runFrom(p, now);
+        break;
+      case 'fight':
+        this.dlg.show([{ who: null, text: `${p.name} вырывается и бьёт наотмашь.` }]);
+        this.shakeUntil = now + 4;
+        this.struggle = { p, t1: now + 20, loose: new Rng(p.id * 7 + this.k.n).next() < 0.4 };
+        p.segs = [...cutAt(p.segs ?? [], now), { k: 'stay', place: this.hereOf(p, now, 'отбивается'), t0: now, t1: Infinity }];
+        break;
+      case 'shoot': {
+        this.dlg.show([{ who: null, text: `У ${he(p, 'него', 'неё')} пистолет!` }, { who: this.cop, text: 'Все назад! Высылаем подкрепление, не лезьте под пули.' }]);
+        const city = this.h.city;
+        const w = locate(city, p, now);
+        p.segs = [...cutAt(p.segs ?? [], now), { k: 'stay', place: this.hereOf(p, now, 'отстреливается'), t0: now, t1: Infinity }];
+        // Two cars of backup to the kerb nearest him; he gives up once both are there.
+        const near: Pt = w.b >= 0 ? city.buildings[w.b].door : { x: Math.floor(w.x), y: Math.floor(w.y) };
+        const home = kerbStop(city, this.police.door);
+        const backup: { car: Car; stop: Stop }[] = [];
+        let t1 = now + 60;
+        for (let i = 0; i < 2 && home; i++) {
+          const stop = kerbStop(city, near, [home, ...backup.map((b) => b.stop)]);
+          if (!stop) break;
+          const path = drivePath(city, home.road, stop.road);
+          if (path.length < 2) break;
+          const leg = driveLeg(path, now + i * 8);
+          const car: Car = { color: POLICE_CAR, legs: [leg, { k: 'park', x: stop.x, y: stop.y, horiz: stop.horiz, t0: leg.t1, t1: Infinity }] };
+          this.cars.push(car);
+          backup.push({ car, stop });
+          t1 = Math.max(t1, leg.t1 + 25);
+        }
+        this.standoff = { p, t1, next: now + 1, backup };
+        break;
+      }
+    }
     this.tab = 'charge';
     this.renderBoard();
   }
+
+  /** The accused's state, for the board: on the run, in the car, in the cell. */
+  private whereHeld(p: Person): string {
+    if (this.chase?.p === p) return 'бежит';
+    if (this.pickup?.p === p) return 'в розыске';
+    if (this.standoff?.p === p) return 'отстреливается';
+    if (this.struggle?.p === p) return 'отбивается';
+    const now = this.h.now();
+    const w = locate(this.h.city, p, now);
+    if (w.car) return 'в патрульной машине';
+    if (w.place?.what === 'задержан') return 'ждёт патруль';
+    if (this.jailed?.p === p) return this.jailed.b.name;
+    return w.b === this.police.id ? 'в участке' : 'ведут к машине';
+  }
+
+  /** Where he stands at t, as a place to stay at. */
+  private hereOf(p: Person, t: number, what: string): Place {
+    const city = this.h.city;
+    const w = locate(city, p, t);
+    if (w.place) return { ...w.place, what, act: undefined, pose: undefined } as Place;
+    if (w.b < 0) return { k: 'out', x: w.x, y: w.y, what };
+    const B = city.buildings[w.b];
+    return { k: 'in', b: w.b, f: w.f, x: w.x - B.x - 0.5, y: w.y - B.y - 0.5, unit: -1, what };
+  }
+
+  /** The patrol comes for him and takes him to the station's cells. */
+  private takeIn(p: Person, t: number, ready: { car: Car; stop: Stop } | null = null) {
+    const c = convoy(this.h.city, p, t, this.police, this.cellPlace() as Place & { k: 'in' }, POLICE_CAR, ready?.stop ?? null);
+    if (c) {
+      // The backup car that was standing there is the one that takes him.
+      if (ready) { const last = ready.car.legs[ready.car.legs.length - 1]; last.t1 = t; }
+      p.segs = [...cutAt(p.segs ?? [], t), ...c.segs];
+      this.cars.push(c.car);
+    }
+    else p.segs = [...cutAt(p.segs ?? [], t), { k: 'stay', place: this.cellPlace(), t0: t, t1: Infinity }];
+  }
+
+  /** He runs: for some building well away; if the detective doesn't catch him on the way, he hides there. */
+  private runFrom(p: Person, t: number) {
+    const city = this.h.city;
+    const w = locate(city, p, t);
+    const far = new Rng(p.id * 13 + this.k.n).shuffle(city.buildings.filter((b) => (b.kind === 'flat' || b.kind === 'bar' || b.kind === 'office') && Math.hypot(b.door.x - w.x, b.door.y - w.y) > 30 && Math.hypot(b.door.x - w.x, b.door.y - w.y) < 60));
+    const hide = far[0] ?? this.police;
+    const inside: Place = { k: 'in', b: hide.id, f: 0, x: hide.door.x - hide.x, y: hide.door.y - hide.y + (hide.front === 'S' ? -2 : 2), unit: -1, what: 'прячется' };
+    const run = runTo(city, p, t, hide.door as Pt, inside);
+    p.segs = [...cutAt(p.segs ?? [], t), ...run.segs];
+    this.chase = { p, t1: run.t1, hide };
+  }
+
+  /** Each frame: the chase, the struggle, the shooting, the patrol finding him where he hid. */
+  private tickArrest(now: number) {
+    const d = this.h.det;
+    const city = this.h.city;
+    const c = this.chase;
+    if (c) {
+      const w = locate(city, c.p, now);
+      const near = w.b === d.b && Math.hypot(w.x - d.x, w.y - d.y) < 1.3;
+      if (near) {
+        this.chase = null;
+        this.dlg.show([{ who: this.speakerOf(c.p), text: 'Всё, всё! Сдаюсь.' }]);
+        this.shakeUntil = now + 1.5;
+        this.takeIn(c.p, now);
+        this.renderBoard();
+      } else if (now > c.t1) {
+        this.chase = null;
+        this.pickup = { p: c.p, t: now + 15 * 60, hide: c.hide };
+        this.dlg.show([{ who: this.cop, text: `Ушёл${he(c.p, '', 'а')}. Объявили в розыск, патрули ищут.` }]);
+        this.renderBoard();
+      }
+    }
+    const pk = this.pickup;
+    if (pk && now >= pk.t) {
+      this.pickup = null;
+      this.calls.push({ who: this.cop, text: `${pk.p.name} — наш${he(pk.p, 'ёл', 'ла')}ся: прятал${he(pk.p, 'ся', 'ась')}, ${pk.hide.address}. Везём в участок.` });
+      this.takeIn(pk.p, now);
+      this.renderBoard();
+    }
+    const st = this.struggle;
+    if (st && now >= st.t1) {
+      this.struggle = null;
+      if (st.loose) { this.dlg.show([{ who: null, text: `${st.p.name} вырывается и бежит!` }]); this.runFrom(st.p, now); }
+      else { this.dlg.show([{ who: null, text: 'Скрутили. Наручники.' }]); this.takeIn(st.p, now); }
+      this.renderBoard();
+    }
+    const so = this.standoff;
+    if (so) {
+      const w = locate(city, so.p, now);
+      if (now >= so.next) {
+        this.shots.push({ x: w.x, y: w.y, t: now });
+        if (Math.hypot(w.x - d.x, w.y - d.y) < 14) this.shakeUntil = Math.max(this.shakeUntil, now + 0.4);
+        so.next = now + 3 + ((now * 7) % 5);
+      }
+      this.shots = this.shots.filter((x) => now - x.t < 2);
+      if (now >= so.t1) {
+        this.standoff = null;
+        this.dlg.show([{ who: this.speakerOf(so.p), text: 'Ладно! Не стреляйте! Бросаю!' }, { who: this.cop, text: 'Лицом в землю! Руки!' }]);
+        this.takeIn(so.p, now, so.backup[0] ?? null);
+        this.renderBoard();
+      }
+    }
+  }
+
   private release() {
     const p = this.arrested;
     if (!p) return;
@@ -422,6 +614,37 @@ export class CaseUI {
         if (ri >= 0 && fl.rooms[ri].type === 'cells' && fl.t[i] === 2 && !fl.solid[i]) return { k: 'in', b: b.id, f: 0, x, y, unit: fl.rooms[ri].unit, what: `задержан: ${b.name}`, pose: 'sit', side: 'N' };
       }
     return { k: 'in', b: b.id, f: 0, x: b.door.x - b.x, y: b.door.y - b.y + (b.front === 'S' ? -2 : 2), unit: -1, what: `задержан: ${b.name}` };
+  }
+
+  /**
+   * A free cell in the county jail (no one in it now): he stands at its bars. Also the tile on the tier
+   * outside them, where the route leads.
+   */
+  private jailCell(p: Person): CaseUI['jailed'] {
+    const city = this.h.city;
+    const b = city.buildings.find((x) => x.kind === 'prison');
+    if (!b) return null;
+    const now = this.h.now();
+    const taken = new Set<string>();
+    for (const q of city.people) {
+      const pl = q !== p ? stayAt(city, q, now) : null;
+      if (pl?.k === 'in' && pl.b === b.id) taken.add(`${pl.f}:${b.floors[pl.f].room[Math.floor(pl.y) * b.w + Math.floor(pl.x)]}`);
+    }
+    const cells: { f: number; ri: number }[] = [];
+    b.floors.forEach((fl, f) => fl.rooms.forEach((r, ri) => { if (r.type === 'cell') cells.push({ f, ri }); }));
+    const c = cells.find((x) => !taken.has(`${x.f}:${x.ri}`)) ?? cells[0];
+    if (!c) return null;
+    const fl = b.floors[c.f];
+    const r = fl.rooms[c.ri];
+    const tierAbove = r.y > 0 && fl.room[(r.y - 1) * b.w + r.x] >= 0 && fl.rooms[fl.room[(r.y - 1) * b.w + r.x]].type === 'tier';
+    const y = tierAbove ? r.y + 1 : r.y + r.h - 2;
+    const place: Place & { k: 'in' } = { k: 'in', b: b.id, f: c.f, x: r.x + 1, y, unit: r.unit, what: `отбывает срок: ${b.name}`, side: tierAbove ? 'S' : 'N' };
+    return { p, b, place, tier: { f: c.f, x: r.x + 1, y: tierAbove ? r.y - 1 : r.y + r.h } };
+  }
+  /** Back to his own evening: let go, or acquitted. */
+  private free(p: Person) {
+    p.segs = this.savedSegs;
+    if (this.arrested === p) this.arrested = null;
   }
 
   // ---- talking ----
@@ -504,7 +727,7 @@ export class CaseUI {
         const l = V.links.find((x) => x.to === p.id);
         if (!l && p.home !== null && city.units[p.home].b === k.b.id) return { text: `Только в лицо: живём в одном доме.`, tags: [] };
         if (!l) return { text: `Нет. Не знал${he(p, '', 'а')} ${he(V, 'его', 'её')}.`, tags: [] };
-        if (/сосед/.test(l.kind)) return { text: `${cap(he(V, 'сосед', 'соседка'))}. Здоровались на лестнице, иногда болтали.`, tags: [] };
+        if (/сосед/.test(l.kind)) return { text: `${cap(he(V, 'сосед', 'соседка'))}. ${k.house ? 'Здоровались через забор' : 'Здоровались на лестнице'}, иногда болтали.`, tags: [] };
         if (/друг|подруга/.test(l.kind)) return { text: `Мы дружили. Не могу поверить.`, tags: [] };
         if (/коллега/.test(l.kind)) return { text: 'Работали вместе.', tags: [] };
         return { text: `${cap(l.kind)}.`, tags: [] };
@@ -585,7 +808,7 @@ export class CaseUI {
   /** To a house; with a flat, on to its door, up the stairs. */
   private routeToB(b: Building, label: string, unit = -1) {
     const u = unit >= 0 ? this.h.city.units[unit] : null;
-    const door = u && (u.floor > 0 || b.kind !== 'flat') ? unitDoor(b, u.floor, u.id) : null;
+    const door = u && u.kind !== 'house' && (u.floor > 0 || b.kind !== 'flat') ? unitDoor(b, u.floor, u.id) : null;
     this.routeTo(b.door.x, b.door.y, label, door ? { b: b.id, f: u!.floor, x: door.ox, y: door.oy } : null);
   }
   private routeToPros() {
@@ -628,13 +851,24 @@ export class CaseUI {
     if (guilty) { meta.points += pts; meta.solved++; } else meta.lost++;
     saveMeta();
     this.closed = true;
+    // Guilty: from the station cell to the county jail. Acquitted: home.
+    if (guilty) {
+      this.jailed = this.jailCell(acc);
+      const now = this.h.now();
+      if (this.jailed) {
+        // The prison van — a patrol car here — takes him from the station's cells to the county jail.
+        const c = convoy(this.h.city, acc, now, this.police, this.jailed.place, POLICE_CAR);
+        if (c) { acc.segs = [...cutAt(acc.segs ?? [], now), ...c.segs]; this.cars.push(c.car); }
+        else acc.segs = [...cutAt(acc.segs ?? [], now), { k: 'stay', place: this.jailed.place, t0: now, t1: Infinity }];
+      }
+    } else this.free(acc);
     const paper = el('div', 'paper');
     paper.append(el('h2', '', 'Приговор'));
     paper.append(el('div', guilty ? 'stamp ok' : 'stamp', guilty ? 'ЗАКРЫТО' : 'ОТЛОЖЕНО'));
     paper.append(el('div', 'row', `Обвиняем${he(acc, 'ый', 'ая')}: <b>${esc(acc.name)}</b>`));
     for (const r of res) paper.append(el('div', 'row', `<span class="${r.ok ? 'ok' : 'no'}">${r.ok ? '✓' : '✗'}</span> ${r.name}: <span class="dim">${r.n ? esc(short(r.n.text, 110)) : 'не указано'}</span>`));
     paper.append(el('div', 'row', guilty
-      ? `Виновен${he(acc, '', 'а')}. ${years} лет. <span class="dim">Отделу: +${pts}</span>`
+      ? `${he(acc, 'Виновен', 'Виновна')}. ${years} ${years % 10 >= 2 && years % 10 <= 4 && (years % 100 < 12 || years % 100 > 14) ? 'года' : 'лет'}${this.jailed ? `, ${this.jailed.b.name}` : ''}. <span class="dim">Отделу: +${pts}</span>`
       : acc === k.killer ? `Суд отпустил за недостатком доказательств. Дело отложено.` : `Суд оправдал. Дело отложено.`));
     const acts = el('div', 'acts');
     const next = el('span', 'btn', 'Следующее дело');
@@ -679,13 +913,40 @@ export class CaseUI {
     this.banner.hidden = this.closed;
     this.banner.innerHTML = '';
     // Which floor, and whose door one goes in by when the flat is over a shop.
-    const where = `${k.unit.floor + 1} этаж${k.b.kind !== 'flat' ? ` · здание: ${k.b.name}` : ''}`;
+    const where = k.house ? 'частный дом' : `${k.unit.floor + 1} этаж${k.b.kind !== 'flat' ? ` · здание: ${k.b.name}` : ''}`;
     this.banner.append(el('span', 'red', 'УБИЙСТВО'), el('span', 'addr', esc(k.address)), el('span', 'dim', esc(where)), el('span', 'dim', `вызов ${hhmm(k.call)}`));
     if (!this.banner.classList.contains('small')) {
       const r = el('span', `btn${this.route?.label === 'scene' ? ' on' : ''}`, 'Маршрут');
       r.addEventListener('click', () => { if (this.route?.label === 'scene') this.route = null; else this.routeToScene(); this.renderBanner(); });
       this.banner.append(r);
     }
+  }
+
+  /**
+   * A face for the board: scaled once to the screen's own pixels and kept as a picture, so the browser
+   * never rescales it again. A small canvas stretched by CSS at a fractional screen scale shimmers while
+   * the town behind the half-clear board keeps moving.
+   */
+  private boardFaces = new Map<number, string>();
+  private boardFace(p: Person): HTMLImageElement {
+    const dpr = window.devicePixelRatio || 1;
+    let src = this.boardFaces.get(p.id);
+    if (!src) {
+      const f = faceCanvas(p.genome, '#2a2440');
+      const n = Math.round(40 * dpr);
+      const c = document.createElement('canvas');
+      c.width = c.height = n;
+      const g = c.getContext('2d')!;
+      g.imageSmoothingEnabled = false;
+      g.drawImage(f, 0, 0, n, n);
+      src = c.toDataURL();
+      this.boardFaces.set(p.id, src);
+    }
+    const img = document.createElement('img');
+    img.src = src;
+    img.alt = '';
+    img.draggable = false;
+    return img;
   }
 
   renderBoard() {
@@ -715,6 +976,7 @@ export class CaseUI {
       if (this.route?.label === label) this.route = null;
       else if (label === 'scene') this.routeToScene();
       else if (label === 'pros') this.routeToPros();
+      else if (label === 'jail' && this.jailed) { const j = this.jailed; this.routeTo(j.b.door.x, j.b.door.y, 'jail', { b: j.b.id, ...j.tier }); }
       else this.routeToB(b, label, label === 'home' && this.home ? this.home.unit : -1);
       this.renderBoard(); this.renderBanner();
     });
@@ -728,7 +990,7 @@ export class CaseUI {
     body.append(el('h3', '', 'Дело'));
     if (this.known.has(V.id)) {
       const who = el('div', 'who');
-      const f = faceCanvas(V.genome, '#2a2440');
+      const f = this.boardFace(V);
       who.append(f, el('div', '', `<span class="nm">${esc(V.name)}</span>, ${V.age}<br><span class="dim">${esc(V.job ? `${V.job.title}, ${V.job.where}` : V.status)}</span>`));
       body.append(who);
     } else body.append(el('div', 'row dim', 'Личность — на месте.'));
@@ -738,7 +1000,8 @@ export class CaseUI {
     this.placeRow(body, 'Место преступления', k.b, 'scene', k.address);
     this.placeRow(body, 'Отдел', this.police, 'office');
     this.placeRow(body, 'Прокурор', this.courthouse, 'pros', this.courthouse.name);
-    if (this.home) this.placeRow(body, 'Дом', this.home.b, 'home', `${this.home.b.address}, ${this.h.city.units[this.home.unit].label}`);
+    if (this.home) this.placeRow(body, 'Дом', this.home.b, 'home', homeAddress(this.h.city, this.h.city.units[this.home.unit]));
+    if (this.jailed) this.placeRow(body, 'Осуждённый', this.jailed.b, 'jail', `${this.jailed.p.name}, ${this.jailed.b.name}`);
     const bag = k.clues.filter((c) => c.taken);
     if (bag.length || this.lab.length) {
       body.append(el('h3', '', 'Улики'));
@@ -757,12 +1020,12 @@ export class CaseUI {
     if (!list.length) { body.append(el('div', 'dim', 'Пока никого.')); return; }
     for (const p of list) {
       const row = el('div', 'row who');
-      const f = faceCanvas(p.genome, '#2a2440');
+      const f = this.boardFace(p);
       row.append(f);
       const info = el('div');
       const l = V.links.find((x) => x.to === p.id);
       const home = p.home !== null ? city.units[p.home] : null;
-      const addr = home ? `${city.buildings[home.b].address}, ${home.label}` : 'не в районе';
+      const addr = home ? homeAddress(city, home) : 'не в районе';
       info.innerHTML = `<span class="nm">${esc(p.name)}</span>, ${p.age}${l ? ` <span class="dim">— ${esc(l.kind)}</span>` : ''}${this.arrested === p ? ' <span style="color:#ff8a8a">задержан' + he(p, '', 'а') + '</span>' : ''}<br>`
         + `<span class="dim">${esc(p.job ? `${p.job.title}, ${p.job.where}` : p.status)}<br>${esc(addr)} · ~${Math.round(p.height / 5) * 5} см, ${esc(p.coatName)}</span>`;
       const marks = el('div', 'marks');
@@ -848,7 +1111,7 @@ export class CaseUI {
     if (this.closed) { body.append(el('div', 'dim', 'Дело закрыто.')); return; }
     if (!acc) { body.append(el('div', 'dim', 'Задержанных нет.')); return; }
     const who = el('div', 'who');
-    who.append(faceCanvas(acc.genome, '#2a2440'), el('div', '', `<span class="nm">${esc(acc.name)}</span>, ${acc.age}<br><span class="dim">в участке</span>`));
+    who.append(this.boardFace(acc), el('div', '', `<span class="nm">${esc(acc.name)}</span>, ${acc.age}<br><span class="dim">${esc(this.whereHeld(acc))}</span>`));
     body.append(who);
     const cats: [Cat, string][] = [['motive', 'Мотив'], ['opp', 'Возможность'], ['phys', 'Улика']];
     for (const [cat, name] of cats) {
