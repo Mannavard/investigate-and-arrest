@@ -7,6 +7,7 @@
 import { GD, MH, MW, NX, NY, roadWX, roadWY, roadX, roadY, streetLabel, type Building, type City, type Kind } from './gen';
 import { findPath } from './move';
 import type { CaseUI } from './caseui';
+import { WINTER } from './season';
 
 interface Host {
   city: City;
@@ -21,6 +22,8 @@ const GROUND: Partial<Record<number, string>> = {
   [GD.WALK]: '#36324c', [GD.YARD]: '#25223a', [GD.LOT]: '#2b2842', [GD.DRIVE]: '#2b2842',
   [GD.GRASS]: '#22392d', [GD.LAWN]: '#22392d', [GD.OUTER]: '#151327', [GD.WALL]: '#7a7684',
 };
+// In winter the lawns and the park lie under snow.
+if (WINTER) GROUND[GD.GRASS] = GROUND[GD.LAWN] = '#8a8ca8';
 
 /** By what a house is for: homes plum, work blue-grey, trade warm, the city's own houses each their own. */
 function fillOf(k: Kind): string {

@@ -8,6 +8,7 @@ import { paintVenue } from './venue';
 import { FT, GD, MH, MW, O, T, aveX, aveY, inHRoad, inVRoad, litAt, roadWX, roadWY, roadX, roadY, NX, NY, type Building, type City, type RoomType } from './gen';
 import { MODELS, type ModelId } from './core/models';
 import { JAMB, doorGeom } from './doors';
+import { SNOW, SNOW_HI, SNOW_LO, SNOW_SH, WINTER, snowRect } from './season';
 
 type Ctx = CanvasRenderingContext2D;
 
@@ -46,8 +47,19 @@ export function disc(g: Ctx, c: string, cx: number, cy: number, r: number) {
 const ASPHALT = '#26272e';
 const PAVE = '#45454d';
 
-export function paintGround(city: City): HTMLCanvasElement {
+/**
+ * The ground. `part`: 'all' in one picture (the rain); in winter 'base' is what the snow lies on (paving,
+ * road, lines; the lawns already white) and 'top' what stands over the snow (shadows, kerb furniture,
+ * fences, parked cars), each its own picture with the live snow drawn between them.
+ */
+export function paintGround(city: City, part: 'all' | 'base' | 'top' = 'all'): HTMLCanvasElement {
   const [c, g] = canvas(MW * T, MH * T);
+  if (part !== 'top') groundBase(g, city);
+  if (part !== 'base') groundTop(g, city);
+  return c;
+}
+
+function groundBase(g: Ctx, city: City) {
   const G = city.ground;
   const at = (x: number, y: number) => (x < 0 || y < 0 || x >= MW || y >= MH ? GD.OUTER : G[y * MW + x]);
   for (let y = 0; y < MH; y++)
@@ -83,6 +95,18 @@ export function paintGround(city: City): HTMLCanvasElement {
       } else if (v === GD.YARD) {
         rect(g, '#302e2b', px, py, T, T);
         for (let k = 0; k < 4; k++) rect(g, k % 2 ? '#3a3733' : '#272523', px + ((h >>> (k * 4)) % 12), py + ((h >>> (k * 4 + 2)) % 12), 1, 1);
+      } else if (WINTER && (v === GD.GRASS || v === GD.LAWN)) {
+        // Under snow: a rough field drifts, a dry stalk pokes through; a lawn lies even; a kerb stone shows.
+        snowRect(g, px, py, T, T, h);
+        if (v === GD.GRASS && h % 3 === 0) { rect(g, '#6a6450', px + (h % 10), py + ((h >>> 6) % 9), 1, 2); rect(g, '#7a7258', px + (h % 10) + 1, py + ((h >>> 6) % 9) - 1, 1, 2); }
+        if (v === GD.GRASS && h % 4 === 1) rect(g, SNOW_LO, px + ((h >>> 3) % 8), py + ((h >>> 11) % 10), 4, 1);
+        if (v === GD.LAWN) {
+          const road = (n: number) => n === GD.ROAD || n === GD.CROSS || n === GD.INTER || n === GD.PARK;
+          if (road(at(x, y - 1))) rect(g, SNOW_LO, px, py, T, 1);
+          if (road(at(x, y + 1))) rect(g, SNOW_SH, px, py + T - 1, T, 1);
+          if (road(at(x - 1, y))) rect(g, SNOW_LO, px, py, 1, T);
+          if (road(at(x + 1, y))) rect(g, SNOW_SH, px + T - 1, py, 1, T);
+        }
       } else if (v === GD.GRASS) {
         rect(g, '#1c3022', px, py, T, T);
         for (let k = 0; k < 5; k++) rect(g, k % 2 ? '#24402b' : '#16281b', px + ((h >>> (k * 3)) % 12), py + ((h >>> (k * 3 + 1)) % 11), 1, 2);
@@ -152,9 +176,14 @@ export function paintGround(city: City): HTMLCanvasElement {
       rect(g, '#b8b8b4', (ax - 3) * T - 3, (ay + h - 2 - ny) * T, 2, ny * T);       // eastbound
       rect(g, '#b8b8b4', (ax + w + 3) * T + 1, (ay + 2) * T, 2, ny * T);            // westbound
     }
+}
 
-  // Shadows of the buildings (moonlight from the north-west): taller, longer.
-  g.fillStyle = 'rgba(0,0,0,0.38)';
+/** A white cap over a thing on the street: a rect of snow a pixel in from its edges. */
+const cap = (g: Ctx, x: number, y: number, w: number, h: number) => { if (WINTER) { rect(g, SNOW, x, y, w, h); rect(g, SNOW_HI, x, y, w, 1); } };
+
+function groundTop(g: Ctx, city: City) {
+  // Shadows of the buildings (moonlight from the north-west): taller, longer. On snow they go blue.
+  g.fillStyle = WINTER ? 'rgba(30,40,90,0.3)' : 'rgba(0,0,0,0.38)';
   const shadow = (x: number, y: number, w: number, h: number, d: number) => {
     g.beginPath();
     g.moveTo(x, y); g.lineTo(x + w, y); g.lineTo(x + w + d, y + d); g.lineTo(x + w + d, y + h + d); g.lineTo(x + d, y + h + d); g.lineTo(x, y + h);
@@ -165,7 +194,7 @@ export function paintGround(city: City): HTMLCanvasElement {
   for (const b of city.buildings) shadow(b.x * T, b.y * T, b.w * T, b.h * T, 4 + b.floors.length * 3);
   for (const wl of city.walls) shadow(wl.x * T, wl.y * T, wl.w * T, wl.h * T, wl.tower ? 9 : 5);
 
-  for (const p of city.puddles) {
+  for (const p of WINTER ? [] : city.puddles) {
     g.fillStyle = 'rgba(70,90,140,0.22)';
     g.beginPath(); g.ellipse(p.x, p.y, p.rx, p.ry, 0, 0, Math.PI * 2); g.fill();
     g.fillStyle = 'rgba(140,160,210,0.18)';
@@ -173,15 +202,16 @@ export function paintGround(city: City): HTMLCanvasElement {
   }
   for (const d of city.decor) {
     if (d.kind === 'manhole') { disc(g, '#1c1d22', d.x, d.y, 5); disc(g, '#2e2f36', d.x, d.y, 4); rect(g, '#1c1d22', d.x - 3, d.y, 7, 1); rect(g, '#1c1d22', d.x, d.y - 3, 1, 7); }
-    else if (d.kind === 'hydrant') { disc(g, '#5a1418', d.x, d.y, 3); disc(g, '#a8283a', d.x, d.y, 2); rect(g, '#d8d0c0', d.x, d.y - 1, 1, 1); }
-    else if (d.kind === 'bin') { disc(g, '#1a1c1e', d.x, d.y, 4); disc(g, '#3a4a3e', d.x, d.y, 3); rect(g, '#22282a', d.x - 2, d.y, 5, 1); }
-    else if (d.kind === 'mailbox') { rect(g, '#2a2420', d.x, d.y - 1, 1, 5); rect(g, '#1a1a1e', d.x - 3, d.y - 3, 7, 4); rect(g, '#3a4a6a', d.x - 2, d.y - 2, 5, 2); rect(g, '#c03030', d.x + 3, d.y - 4, 1, 2); }
+    else if (d.kind === 'hydrant') { disc(g, '#5a1418', d.x, d.y, 3); disc(g, '#a8283a', d.x, d.y, 2); rect(g, '#d8d0c0', d.x, d.y - 1, 1, 1); if (WINTER) disc(g, SNOW_HI, d.x, d.y - 1, 1); }
+    else if (d.kind === 'bin') { disc(g, '#1a1c1e', d.x, d.y, 4); disc(g, '#3a4a3e', d.x, d.y, 3); rect(g, '#22282a', d.x - 2, d.y, 5, 1); if (WINTER) { disc(g, SNOW, d.x - 1, d.y - 1, 2); rect(g, SNOW_HI, d.x - 2, d.y - 2, 2, 1); } }
+    else if (d.kind === 'mailbox') { rect(g, '#2a2420', d.x, d.y - 1, 1, 5); rect(g, '#1a1a1e', d.x - 3, d.y - 3, 7, 4); rect(g, '#3a4a6a', d.x - 2, d.y - 2, 5, 2); cap(g, d.x - 3, d.y - 3, 7, 2); rect(g, '#c03030', d.x + 3, d.y - 4, 1, 2); }
     else if (d.kind === 'shelter') {
       // A bus shelter: a glass box open to the kerb, its roof, the stop's pole beside it.
       const [w, h] = d.horiz ? [26, 8] : [8, 26];
       rect(g, '#1a1c22', d.x - w / 2 - 1, d.y - h / 2 - 1, w + 2, h + 2);
       rect(g, '#3a4a5a', d.x - w / 2, d.y - h / 2, w, h);
       rect(g, '#5a7088', d.x - w / 2 + 1, d.y - h / 2 + 1, w - 2, 1);
+      cap(g, d.x - w / 2 + 1, d.y - h / 2 + 1, w - 3, h - 3);
       const [px, py] = d.horiz ? [d.x + w / 2 + 4, d.y] : [d.x, d.y + h / 2 + 4];
       disc(g, '#2a2a30', px, py, 2); rect(g, '#d8c040', px - 1, py - 1, 3, 2);
     }
@@ -194,23 +224,30 @@ export function paintGround(city: City): HTMLCanvasElement {
       g.beginPath(); g.arc(d.x + 0.5, d.y + 8.5, 7, 0, Math.PI); g.stroke();
       rect(g, '#2a2a2e', d.x - 1, d.y - 14, 2, 3); rect(g, '#d8d8d0', d.x - 5, d.y - 11, 10, 1); rect(g, '#c05a2a', d.x - 2, d.y - 10, 4, 2);
     }
-    else if (d.kind === 'dumpster') { rect(g, '#1a2a22', d.x - 11, d.y - 6, 22, 12); rect(g, '#2a4a36', d.x - 10, d.y - 5, 20, 10); rect(g, '#1f3a2a', d.x - 10, d.y - 1, 20, 1); }
+    else if (d.kind === 'dumpster') { rect(g, '#1a2a22', d.x - 11, d.y - 6, 22, 12); rect(g, '#2a4a36', d.x - 10, d.y - 5, 20, 10); rect(g, '#1f3a2a', d.x - 10, d.y - 1, 20, 1); cap(g, d.x - 9, d.y - 5, 18, 3); }
   }
   // Garden fences: boards with a post every tile; a white picket fence lower and lighter.
   for (const f of city.fences) {
     const horiz = f.y0 === f.y1;
     const len = horiz ? f.x1 - f.x0 : f.y1 - f.y0;
     const [col, post, top] = f.kind === 'picket' ? ['#b8b4a8', '#d8d4c8', '#e8e4d8'] : f.kind === 'wire' ? ['#4a4a50', '#5a5a60', '#5a5a60'] : ['#4a3626', '#5a4430', '#6a5038'];
-    if (horiz) { rect(g, 'rgba(0,0,0,0.3)', f.x0, f.y0, len, 2); rect(g, col, f.x0, f.y0 - 1, len, 2); rect(g, top, f.x0, f.y0 - 1, len, 1); }
-    else { rect(g, 'rgba(0,0,0,0.3)', f.x0 + 1, f.y0, 2, len); rect(g, col, f.x0 - 1, f.y0, 2, len); rect(g, top, f.x0 - 1, f.y0, 1, len); }
-    for (let k = 0; k <= len; k += T) { const px = horiz ? f.x0 + k : f.x0; const py = horiz ? f.y0 : f.y0 + k; rect(g, post, px - 1, py - 2, 3, 3); }
+    // In winter the rail carries a line of snow, the posts a cap each.
+    const rail = WINTER && f.kind !== 'wire' ? SNOW_HI : top;
+    if (horiz) { rect(g, 'rgba(0,0,0,0.3)', f.x0, f.y0, len, 2); rect(g, col, f.x0, f.y0 - 1, len, 2); rect(g, rail, f.x0, f.y0 - 1, len, 1); }
+    else { rect(g, 'rgba(0,0,0,0.3)', f.x0 + 1, f.y0, 2, len); rect(g, col, f.x0 - 1, f.y0, 2, len); rect(g, rail, f.x0 - 1, f.y0, 1, len); }
+    for (let k = 0; k <= len; k += T) { const px = horiz ? f.x0 + k : f.x0; const py = horiz ? f.y0 : f.y0 + k; rect(g, post, px - 1, py - 2, 3, 3); if (WINTER) rect(g, SNOW_HI, px - 1, py - 2, 3, 1); }
   }
   for (const b of city.benches) {
-    if (b.horiz) { rect(g, '#2a1c12', b.x - 10, b.y - 3, 20, 6); rect(g, '#6a4a2a', b.x - 9, b.y - 2, 18, 1); rect(g, '#6a4a2a', b.x - 9, b.y + 1, 18, 1); }
-    else { rect(g, '#2a1c12', b.x - 3, b.y - 10, 6, 20); rect(g, '#6a4a2a', b.x - 2, b.y - 9, 1, 18); rect(g, '#6a4a2a', b.x + 1, b.y - 9, 1, 18); }
+    if (b.horiz) { rect(g, '#2a1c12', b.x - 10, b.y - 3, 20, 6); rect(g, '#6a4a2a', b.x - 9, b.y - 2, 18, 1); rect(g, '#6a4a2a', b.x - 9, b.y + 1, 18, 1); cap(g, b.x - 8, b.y - 2, 14, 2); }
+    else { rect(g, '#2a1c12', b.x - 3, b.y - 10, 6, 20); rect(g, '#6a4a2a', b.x - 2, b.y - 9, 1, 18); rect(g, '#6a4a2a', b.x + 1, b.y - 9, 1, 18); cap(g, b.x - 2, b.y - 8, 2, 14); }
   }
   for (const l of city.lamps) { disc(g, '#111116', l.x, l.y, 2); rect(g, '#3a3a42', l.x - 1, l.y - 1, 2, 2); }
-  for (const p of city.parked) if (!p.live) drawCarAt(g, p.x, p.y, p.a ?? (p.horiz ? 0 : Math.PI / 2), p.color, p.model);
+  for (const p of city.parked) if (!p.live) {
+    const a = p.a ?? (p.horiz ? 0 : Math.PI / 2);
+    drawCarAt(g, p.x, p.y, a, p.color, p.model);
+    // A car that has stood out all night under the snow: a white blanket, the wipers' arcs cleared on the glass now and then.
+    if (WINTER) snowOnCar(g, p.x, p.y, a, p.model ?? 'sedan', hash(Math.round(p.x), Math.round(p.y)));
+  }
   // Traffic light poles on the corners; where two streets meet, a stop sign on each, for the cars
   // coming up on its side (right-hand traffic: the sign stands at the near right corner).
   for (let i = 0; i <= NX; i++)
@@ -222,7 +259,26 @@ export function paintGround(city: City): HTMLCanvasElement {
         disc(g, '#a82230', cx, cy - 5, 3);
         rect(g, '#e8e4dc', cx - 2, cy - 5, 4, 1);
       }
-  return c;
+}
+
+/** Snow lying on a parked car: over the roof, bonnet and boot, thinner on the glass; its edge a little ragged. */
+export function snowOnCar(g: Ctx, cx: number, cy: number, a: number, model: ModelId, n: number) {
+  const { hl, hw } = MODELS[model];
+  g.save();
+  g.translate(Math.round(cx), Math.round(cy));
+  g.rotate(a);
+  rect(g, SNOW_LO, -hl + 2, -hw + 2, 2 * hl - 4, 2 * hw - 4);
+  rect(g, SNOW, -hl + 3, -hw + 2, 2 * hl - 6, 2 * hw - 5);
+  rect(g, SNOW_HI, -hl + 3, -hw + 2, 2 * hl - 6, 1);
+  for (let k = 0; k < 6; k++) { const h = hash(k, n); rect(g, SNOW_LO, -hl + 3 + (h % (2 * hl - 6)), -hw + 3 + ((h >>> 8) % (2 * hw - 6)), 2, 1); }
+  // The glass under it shows as a dip: the windscreen and the rear window, the roof between them.
+  rect(g, SNOW_SH, hl - 11, -hw + 3, 1, 2 * hw - 6);
+  rect(g, SNOW_LO, hl - 10, -hw + 3, 2, 2 * hw - 6);
+  rect(g, SNOW_SH, -hl + 7, -hw + 3, 1, 2 * hw - 6);
+  rect(g, SNOW_LO, -hl + 8, -hw + 3, 1, 2 * hw - 6);
+  // Someone swept the windscreen this morning.
+  if (n % 3 === 0) rect(g, 'rgba(20,26,36,0.75)', hl - 12, -hw + 4, 3, 2 * hw - 8);
+  g.restore();
 }
 
 /** Pixel positions of the four traffic-light poles around intersection (i, j). */
@@ -253,6 +309,26 @@ function roof(g: Ctx, x: number, y: number, w: number, h: number, base: string, 
     const hh = hash(k, s, 9);
     rect(g, shade(col, -0.12), x + 4, y + 8 + ((hh >>> 3) % Math.max(1, h - 16)), w - 8, 1);
   }
+  if (WINTER) {
+    // Snow inside the parapet, a drift in the shade along its south and east sides; the coping stays dark.
+    snowRect(g, x + 3, y + 3, w - 6, h - 6, s);
+    // The wind lays it in long low drifts across the roof.
+    for (let ry = y + 8; ry < y + h - 6; ry += 7) {
+      for (let rx = x + 5; rx < x + w - 8;) {
+        const hh = hash(rx, ry, s);
+        const len = 5 + (hh % 18);
+        const dy = (hh >>> 8) % 3;
+        rect(g, SNOW_LO, rx, ry + dy, Math.min(len, x + w - 6 - rx), 1);
+        rect(g, SNOW_HI, rx + 1, ry + dy - 1, Math.max(0, Math.min(len - 2, x + w - 7 - rx)), 1);
+        rx += len + 4 + ((hh >>> 12) % 14);
+      }
+    }
+    rect(g, SNOW_HI, x + 3, y + 3, w - 6, 1);
+    rect(g, SNOW_HI, x + 3, y + 3, 1, h - 6);
+    rect(g, SNOW_LO, x + 3, y + h - 5, w - 6, 2);
+    rect(g, SNOW_LO, x + w - 5, y + 3, 2, h - 6);
+    rect(g, SNOW_HI, x + 1, y + 1, w - 2, 1);
+  }
   if (!detail) return;
   const n = 1 + (s % 3);
   for (let k = 0; k < n; k++) {
@@ -265,10 +341,15 @@ function roof(g: Ctx, x: number, y: number, w: number, h: number, base: string, 
     disc(g, '#34363a', ax + 5, ay + 4, 3);
     rect(g, '#5e6066', ax + 5, ay + 1, 1, 7);
     rect(g, '#5e6066', ax + 2, ay + 4, 7, 1);
+    // The fan blows its own housing clear; snow on the casing round it.
+    if (WINTER) { rect(g, SNOW, ax, ay, 11, 2); rect(g, SNOW_HI, ax, ay, 11, 1); rect(g, SNOW, ax, ay + 7, 11, 2); }
   }
   for (let k = 0; k < 3; k++) {
     const hh = hash(k, s, 7);
-    disc(g, '#2a2a30', x + 6 + (hh % Math.max(1, w - 12)), y + 6 + ((hh >>> 9) % Math.max(1, h - 12)), 2);
+    const vx = x + 6 + (hh % Math.max(1, w - 12)), vy = y + 6 + ((hh >>> 9) % Math.max(1, h - 12));
+    // A vent: warm air melts a dark ring round it.
+    if (WINTER) disc(g, SNOW_SH, vx, vy, 3);
+    disc(g, '#2a2a30', vx, vy, 2);
   }
 }
 
@@ -280,20 +361,27 @@ function gableRoof(g: Ctx, x: number, y: number, w: number, h: number, base: str
   const along = w >= h;
   rect(g, shade(base, -0.45), x, y, w, h);
   const half = along ? Math.floor(h / 2) : Math.floor(w / 2);
-  const lit = shade(base, 0.14);
-  const dark = shade(base, -0.18);
+  // Under snow the slopes go white (the moonlit one brighter), the shingle courses only a faint ripple.
+  const lit = WINTER ? SNOW_HI : shade(base, 0.14);
+  const dark = WINTER ? SNOW_LO : shade(base, -0.18);
   if (along) { rect(g, lit, x + 1, y + 1, w - 2, half - 1); rect(g, dark, x + 1, y + half, w - 2, h - half - 1); }
   else { rect(g, lit, x + 1, y + 1, half - 1, h - 2); rect(g, dark, x + half, y + 1, w - half - 1, h - 2); }
   // Shingle courses parallel to the ridge, the butts staggered.
   for (let k = 3; k < half - 1; k += 3)
     for (const side of [-1, 1]) {
       const off = side < 0 ? half - k : half + k - 1;
-      const col = side < 0 ? shade(lit, -0.12) : shade(dark, -0.14);
+      const col = side < 0 ? shade(lit, WINTER ? -0.05 : -0.12) : shade(dark, WINTER ? -0.06 : -0.14);
+      if (WINTER && k % 2) continue;
       if (along) { rect(g, col, x + 1, y + off, w - 2, 1); for (let i = (k % 2) * 3 + 1; i < w - 1; i += 6) rect(g, col, x + i, y + off + (side < 0 ? -2 : 1), 1, 2); }
       else { rect(g, col, x + off, y + 1, 1, h - 2); for (let i = (k % 2) * 3 + 1; i < h - 1; i += 6) rect(g, col, x + off + (side < 0 ? -2 : 1), y + i, 2, 1); }
     }
-  if (along) { rect(g, shade(base, -0.3), x + 1, y + half, w - 2, 1); rect(g, shade(base, 0.3), x + 1, y + half - 1, w - 2, 1); }
-  else { rect(g, shade(base, -0.3), x + half, y + 1, 1, h - 2); rect(g, shade(base, 0.3), x + half - 1, y + 1, 1, h - 2); }
+  if (along) { rect(g, WINTER ? SNOW_SH : shade(base, -0.3), x + 1, y + half, w - 2, 1); rect(g, WINTER ? '#ffffff' : shade(base, 0.3), x + 1, y + half - 1, w - 2, 1); }
+  else { rect(g, WINTER ? SNOW_SH : shade(base, -0.3), x + half, y + 1, 1, h - 2); rect(g, WINTER ? '#ffffff' : shade(base, 0.3), x + half - 1, y + 1, 1, h - 2); }
+  // The eaves: the roof's own colour shows in a thin line where the snow stops short of the edge.
+  if (WINTER) {
+    rect(g, shade(base, -0.1), x + 1, y + h - 2, w - 2, 1);
+    rect(g, shade(base, -0.1), x + w - 2, y + 1, 1, h - 2);
+  }
   const hh = hash(s, 3, 11);
   const cx = along ? x + (hh % 2 ? 8 : w - 16) : x + half + 3;
   const cy = along ? y + half + 3 : y + (hh % 2 ? 8 : h - 16);
@@ -301,6 +389,7 @@ function gableRoof(g: Ctx, x: number, y: number, w: number, h: number, base: str
   rect(g, '#5a3226', cx, cy, 7, 7);
   rect(g, '#6e4030', cx, cy, 7, 1);
   rect(g, '#1c1414', cx + 2, cy + 2, 3, 3);
+  if (WINTER) { rect(g, SNOW_HI, cx, cy, 7, 1); rect(g, SNOW_HI, cx, cy, 1, 7); }
 }
 
 /** The jail's wall from above: a concrete coping with coils of razor wire; a tower's flat roof and its lamp. */
@@ -309,12 +398,14 @@ function wallTop(g: Ctx, x: number, y: number, w: number, h: number, tower: bool
     rect(g, '#3a3a40', x, y, w, h);
     rect(g, '#5a5a62', x + 1, y + 1, w - 2, h - 2);
     rect(g, '#4a4a52', x + 3, y + 3, w - 6, h - 6);
+    if (WINTER) snowRect(g, x + 3, y + 3, w - 6, h - 6, x + y);
     disc(g, '#e8e0b0', x + w / 2, y + h / 2, 2);
     return;
   }
   rect(g, '#7a787c', x, y, w, h);
   rect(g, '#8c8a8e', x, y, w, 1);
   rect(g, '#5a585c', x, y + h - 1, w, 1);
+  if (WINTER) { rect(g, SNOW_LO, x, y, w, h); rect(g, SNOW_HI, x, y, w, 1); }
   const horiz = w > h;
   for (let k = 2; k < (horiz ? w : h) - 2; k += 4) {
     const px = horiz ? x + k : x + w / 2 - 1;
@@ -342,6 +433,7 @@ export function paintRoofs(city: City, signs = true): HTMLCanvasElement {
       rect(g, '#4d4c58', bx, by, T * 2, T * 3);
       rect(g, '#5d5c6a', bx + 1, by + 1, T * 2 - 2, T * 3 - 2);
       rect(g, '#4d4c58', bx + 2, by + 2, T * 2 - 4, 1);
+      if (WINTER) snowRect(g, bx + 1, by + 1, T * 2 - 3, T * 3 - 3, b.id);
     }
     if (b.floors.length >= 4) {
       const tx = x + b.w * T - 16;
@@ -350,6 +442,7 @@ export function paintRoofs(city: City, signs = true): HTMLCanvasElement {
       disc(g, '#3e2e22', tx, ty, 8);
       disc(g, '#5a4430', tx, ty, 7);
       disc(g, '#4a3626', tx, ty, 4);
+      if (WINTER) { disc(g, SNOW, tx, ty, 6); disc(g, SNOW_HI, tx - 1, ty - 1, 3); }
       rect(g, '#6a5038', tx - 1, ty - 6, 2, 1);
     }
     if (b.sign && signs) {
@@ -683,6 +776,8 @@ export function paintOverlay(city: City, trees = true): HTMLCanvasElement {
     const col = shade(b.sign.color, -0.6);
     for (let k = 0; k < 3 * T; k += 4) rect(g, k % 8 ? col : shade(col, -0.4), x + k, y, 4, T - 2);
     rect(g, shade(col, -0.55), x, b.front === 'S' ? y + T - 3 : y, 3 * T, 1);
+    // Snow on the awning, the scalloped edge left bare.
+    if (WINTER) { rect(g, SNOW, x + 1, y + (b.front === 'S' ? 0 : 2), 3 * T - 2, T - 5); rect(g, SNOW_HI, x + 1, y + (b.front === 'S' ? 0 : 2), 3 * T - 2, 1); }
   }
   for (const t of trees ? city.trees : []) {
     disc(g, 'rgba(0,0,0,0.35)', t.x + 4, t.y + 4, t.r);
@@ -692,9 +787,25 @@ export function paintOverlay(city: City, trees = true): HTMLCanvasElement {
       const hh = hash(k, Math.round(t.x), Math.round(t.y));
       disc(g, k % 2 ? '#1f3a26' : '#152a1c', t.x - t.r / 2 + (hh % t.r), t.y - t.r / 2 + ((hh >>> 6) % t.r), Math.max(2, Math.floor(t.r / 3)));
     }
+    if (WINTER) snowCrown(g, t.x, t.y, t.r, Math.round(t.x) * 3 + Math.round(t.y));
   }
   void O;
   return c;
+}
+
+/** Snow caught in a crown: clumps on the boughs, more on the side the moon is on (north-west). */
+export function snowCrown(g: Ctx, x: number, y: number, r: number, seed: number) {
+  const n = Math.max(4, Math.round(r * 0.8));
+  for (let k = 0; k < n; k++) {
+    const hh = hash(k, seed, 7);
+    const a = ((hh % 360) / 180) * Math.PI;
+    const d = ((hh >>> 9) % 100) / 100 * (r - 2);
+    const px = x + Math.cos(a) * d - r * 0.18;
+    const py = y + Math.sin(a) * d - r * 0.18;
+    const sz = 1 + ((hh >>> 17) % 2);
+    disc(g, k % 3 ? SNOW : SNOW_LO, px, py, sz);
+    if (sz > 1) rect(g, SNOW_HI, px - 1, py - 1, 2, 1);
+  }
 }
 
 // ---- sprites --------------------------------------------------------------------------------------
@@ -1122,6 +1233,11 @@ function carSprite(model: ModelId, color: string): HTMLCanvasElement {
     carSprites.set(key, cv);
     return cv;
   }
+  if (model === 'plow') {
+    paintPlow(r, C, hl, hw);
+    carSprites.set(key, cv);
+    return cv;
+  }
   r('rgba(0,0,0,0.4)', -hl + 1, -hw + 2, 2 * hl + 2, 2 * hw);
   r(shade(C, -0.45), -hl, -hw, 2 * hl, 2 * hw);
   r(C, -hl + 1, -hw + 1, 2 * hl - 2, 2 * hw - 2);
@@ -1286,6 +1402,44 @@ function paintDream(r: Px, model: 'hyper' | 'roadster', C: string, hl: number, h
     r('#c01820', -hl, -6, 1, 2);
     r('#c01820', -hl, 4, 1, 2);
   }
+}
+
+/**
+ * The plow from above, nose to +x: the salt spreader's open bed behind (grey sand, a fan at the tail),
+ * the orange cab with its windscreen and the beacon bar, the wide steel blade set at a slant in front.
+ */
+function paintPlow(r: Px, C: string, hl: number, hw: number) {
+  r('rgba(0,0,0,0.4)', -hl + 1, -hw + 2, 2 * hl + 2, 2 * hw);
+  // The bed: steel sides, the load of sand and salt, a little snow on it.
+  r('#2e3036', -hl, -hw, 2 * hl - 13, 2 * hw);
+  r('#5a5c64', -hl + 1, -hw + 1, 2 * hl - 15, 2 * hw - 2);
+  r('#8a7a5a', -hl + 3, -hw + 3, 2 * hl - 19, 2 * hw - 6);
+  for (let k = 0; k < 9; k++) r(k % 3 ? '#a8987a' : '#e4e6ec', -hl + 4 + ((k * 7) % (2 * hl - 21)), -hw + 4 + ((k * 5) % (2 * hw - 8)), 1, 1);
+  // The spinner at the tail that throws the salt.
+  r('#1e2026', -hl - 2, -3, 2, 6);
+  r('#d8a030', -hl - 2, -1, 2, 2);
+  // The cab.
+  const cx0 = hl - 14;
+  r(shade(C, -0.45), cx0, -hw, 12, 2 * hw);
+  r(C, cx0 + 1, -hw + 1, 10, 2 * hw - 2);
+  r(shade(C, 0.18), cx0 + 1, -hw + 1, 10, 1);
+  r('#141a24', cx0 + 8, -hw + 2, 2, 2 * hw - 4);
+  r('#2a3a4a', cx0 + 8, -hw + 2, 2, 1);
+  // The beacon bar across the cab roof (lit in winter.ts).
+  r('#2a2a30', cx0 + 3, -hw + 2, 2, 2 * hw - 4);
+  r('#8a5a10', cx0 + 3, -hw + 3, 2, 2);
+  r('#8a5a10', cx0 + 3, hw - 5, 2, 2);
+  r(shade(C, -0.4), cx0 + 6, -hw - 1, 2, 1);
+  r(shade(C, -0.4), cx0 + 6, hw, 2, 1);
+  // The blade, slanted so the snow rolls off to the right (the kerb): a steel edge on its arms.
+  r('#3a3c42', hl - 2, -3, 3, 6);
+  for (let y = -hw - 3; y <= hw + 2; y++) {
+    const x = hl + Math.floor((y + hw + 3) / 6);
+    r('#2a2c32', x, y, 3, 1);
+    r('#b8bcc4', x, y, 2, 1);
+    r('#e8ecf2', x, y, 1, 1);
+  }
+  r('#e4e8f0', hl + 4, -hw - 2, 2, 2);
 }
 
 /** A car at any angle (world px centre on screen, radians, 0 = nose east). */

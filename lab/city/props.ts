@@ -3,7 +3,8 @@
  * out from the screen centre like the building walls, so their tops sit higher than their feet and
  * you feel how tall they are. World px in, screen px out; same projection as drawSlab.
  */
-import { disc, shade } from './paint';
+import { disc, shade, snowCrown } from './paint';
+import { WINTER } from './season';
 import type { View } from './relief';
 
 type Ctx = CanvasRenderingContext2D;
@@ -44,6 +45,8 @@ export function drawTree(S: Ctx, v: View, t: { x: number; y: number; r: number }
       const hh = ((k * 73856093) ^ (Math.round(t.x) * 19349663) ^ (Math.round(t.y + z) * 83492791)) >>> 0;
       disc(S, shade(col, k % 2 ? 0.18 : -0.12), Math.round(px - r / 2 + (hh % (r + 1))), Math.round(py - r / 2 + ((hh >>> 7) % (r + 1))), Math.max(1, Math.floor(r / 3)));
     }
+    // Snow on every tier of boughs, most on the top one.
+    if (WINTER && z > TREE_TRUNK + 2) snowCrown(S, Math.round(px), Math.round(py), r, Math.round(t.x) * 3 + Math.round(t.y) + Math.round(z));
   }
 }
 

@@ -31,6 +31,8 @@ import { MODELS } from './core/models';
 import { CityMap } from './map';
 import { buildCity, openGame, openWorld, saveWorld, setWorld } from './world';
 import { dkey, drawFloorDoors, makeDoors, stepDoorSwing, type Door } from './doors';
+import { WINTER } from './season';
+import { Lights, PACKED, Plows, SnowField, Snowfall, Tractors, beaconOn, drawFir, drawSnowman, snowfall } from './winter';
 
 const q = new URLSearchParams(location.search);
 const WD_SHORT = ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'];
@@ -44,7 +46,9 @@ const caseN = q.get('case') && q.get('case') !== '0' ? Number(q.get('case')) : W
 const night = q.get('day') ? Number(q.get('day')) : W0.cases.find((c) => c.n === caseN)?.day ?? W0.day;
 const t0 = performance.now();
 const city = buildCity(W0, night);
-let ground = paintGround(city);
+// In winter the ground comes in two: what the snow lies on, and what stands over it (the live snow between).
+let ground = paintGround(city, WINTER ? 'base' : 'all');
+let groundTop = WINTER ? paintGround(city, 'top') : null;
 const roofs = paintRoofs(city);
 const overlay = paintOverlay(city);
 const overlayRelief = paintOverlay(city, false);
@@ -284,7 +288,7 @@ let skip = 0;
 const kase: CaseUI | null = caseOn ? startCase({ city, now: () => gameT + skip, advance: (s) => { skip += s; }, det, say }, caseN) : null;
 const cityMap = new CityMap({ city, det, kase: () => kase });
 // A murder at a house brings the patrol car and the ambulance to its kerb: paint them in.
-if (kase?.k.house) ground = paintGround(city);
+if (kase?.k.house) { ground = paintGround(city, WINTER ? 'base' : 'all'); if (WINTER) groundTop = paintGround(city, 'top'); }
 let caseTarget: Target | null = null;
 const COP_LOOK: Look = { coat: '#1e2a4a', hair: '#2a1c14', skin: '#d8a888', hat: 'cap', hatColor: '#141c34', umbrella: null };
 /** The duty prosecutor: a dark plum suit, grey hair. */
@@ -570,6 +574,12 @@ const world = new World(64);
 const traffic = new Traffic(world, city);
 const lanes: Lane[] = traffic.lanes;
 let realT = 0;
+// Winter: the snow on the ground, the tractors on the pavements, the plows in the traffic, the lights, the flakes.
+const snow = WINTER ? new SnowField(city) : null;
+const tractors = snow ? new Tractors(snow) : null;
+const plows = snow ? new Plows(lanes, (l, c) => traffic.xy(l, c)) : null;
+const xmas = WINTER ? new Lights(city) : null;
+const flakes = WINTER ? new Snowfall() : null;
 /** The lights run on the game clock, the same one the walkers wait on. */
 const lightFor = (horiz: boolean) => signalAt(horiz, gameT);
 /** A cab: hailed at the kerb (F), boarded (E), driven to an address. */
@@ -693,6 +703,8 @@ const SKY: [number, string, number][] = [
   [0, '#2e3256', 1], [5, '#2e3256', 1], [6, '#5a4e74', 0.8], [7, '#a89aa4', 0.45], [8.5, '#d8d6dc', 0.1],
   [12, '#e6e6ea', 0], [16.5, '#dcd8dc', 0.05], [18.5, '#c09080', 0.35], [19.5, '#6a4e70', 0.7], [20.5, '#3a3a62', 0.92], [21.5, '#2e3256', 1], [24, '#2e3256', 1],
 ];
+// A snowy night is lighter: the snow gives back what little light there is. Winter days are short and grey.
+if (WINTER) for (const s of SKY) if (s[1] === '#2e3256') s[1] = '#383e6c';
 const mix = (a: string, b: string, k: number) => {
   const pa = parseInt(a.slice(1), 16); const pb = parseInt(b.slice(1), 16);
   const ch = (s: number) => Math.round(((pa >> s) & 255) * (1 - k) + ((pb >> s) & 255) * k);
@@ -978,7 +990,8 @@ function lighting(interiors: { b: Building; f: number }[]) {
     // A pool of light on the ground under each of the two heads.
     const ax = lampAxis(l);
     if (!ax) { glow(L, l.x, l.y, 60, '255,200,140', 0.75 * a); continue; }
-    for (const s of [-1, 1]) glow(L, l.x + ax[0] * s * LAMP_ARM, l.y + ax[1] * s * LAMP_ARM, 64, '255,190,120', 0.8 * a);
+    // On snow a pool of light shows twice as bright: a little less of it.
+    for (const s of [-1, 1]) glow(L, l.x + ax[0] * s * LAMP_ARM, l.y + ax[1] * s * LAMP_ARM, 64, '255,190,120', (WINTER ? 0.62 : 0.8) * a);
   }
   for (const b of city.buildings) {
     if (!inView(b.x * T - 80, b.y * T - 80, b.w * T + 160, b.h * T + 160)) continue;
@@ -1034,6 +1047,11 @@ function lighting(interiors: { b: Building; f: number }[]) {
   taxi.light(L, glow, sky.dark, realT);
   garage.light(L, glow, sky.dark, flashes);
   glow(L, det.x * T, det.y * T, 26, '190,200,255', 0.25 * sky.dark);
+  if (xmas) {
+    xmas.light(L, glow, sky.dark, inView);
+    // The plows' and the tractors' beacons sweep the snow amber.
+    for (const b of beacons()) if (beaconOn(realT, b.ph) && inView(b.x - 50, b.y - 50, 100, 100)) glow(L, b.x, b.y, 48, '255,170,50', 0.55 * Math.max(0.3, sky.dark));
+  }
   if (det.torch) {
     const poly = torchPoly();
     const gr = L.createRadialGradient(det.x * T, det.y * T, 0, det.x * T, det.y * T, 9 * T);
@@ -1089,9 +1107,9 @@ function emissive() {
       if (!relief) pixelText(S, b.sign.text, s.x - vx, s.y - vy, b.sign.color, dead);
       S.globalCompositeOperation = 'lighter';
       if (!relief) glow(S, s.x - vx + b.sign.text.length * 2, s.y - vy + 2, 22, hexRgb(b.sign.color), 0.3);
-      // Its reflection on the wet pavement below.
+      // Its reflection on the wet pavement below (not on snow).
       const ry = b.front === 'S' ? (b.y + b.h) * T + 2 : b.y * T - 26;
-      for (let k = 0; k < 6; k++) {
+      for (let k = 0; k < (WINTER ? 0 : 6); k++) {
         const wob = Math.round(Math.sin(realT * 3 + k) * 1.5);
         S.fillStyle = `rgba(${hexRgb(b.sign.color)},${0.08 - k * 0.01})`;
         S.fillRect(s.x - vx + wob, ry - vy + k * 4, b.sign.text.length * 4, 2);
@@ -1138,6 +1156,16 @@ function emissive() {
     glow(S, g.x + g.w / 2, g.y + g.h / 2, 6, hexRgb(g.rgb), 0.5);
     S.globalCompositeOperation = 'source-over';
   }
+  if (xmas) {
+    xmas.draw(S, rv, vx, vy, sw, sh, realT, sky.dark, (id) => det.b === id || xray);
+    for (const b of beacons()) {
+      if (!inView(b.x - 10, b.y - 10, 20, 20)) continue;
+      const on = beaconOn(realT, b.ph);
+      S.fillStyle = on ? '#ffb030' : '#7a4a10';
+      S.fillRect(Math.round(b.x - vx) - 1, Math.round(b.y - vy) - 1, 2, 2);
+      if (on) { S.globalCompositeOperation = 'lighter'; glow(S, b.x - vx, b.y - vy, 8, '255,170,50', 0.6); S.globalCompositeOperation = 'source-over'; }
+    }
+  }
   for (const cam of city.cams) {
     const x = cam.x * T - vx;
     const y = cam.y * T - vy;
@@ -1157,6 +1185,21 @@ function emissive() {
       S.stroke();
     }
   }
+}
+
+/** Where the amber beacons are: one on each plow's cab (two lamps, taking turns), one on each tractor. */
+function beacons(): { x: number; y: number; ph: number }[] {
+  const out = tractors ? tractors.beacons() : [];
+  if (!plows) return out;
+  for (const lane of lanes)
+    for (const car of lane.cars) {
+      if (!plows.isPlow(car)) continue;
+      const { x, y } = carXY(lane, car);
+      const ux = lane.horiz ? lane.dir : 0, uy = lane.horiz ? 0 : lane.dir;
+      const ax = MODELS.plow.hl - 10;
+      for (const [o, ph] of [[-6, 0], [5, 0.45]]) out.push({ x: x + ux * ax - uy * o, y: y + uy * ax + ux * o, ph: ph + car.vmax * 0.01 });
+    }
+  return out;
 }
 
 // ---- rain -----------------------------------------------------------------------------------------
@@ -1263,6 +1306,14 @@ function step(dt: number) {
   let left = Math.min((dt * speed + ff) / 2, 3);
   syncBodies();
   while (left > 1e-6) { const h = Math.min(0.05, left); traffic.step(h, lightFor); taxi.drive(h); garage.drive(h); kase?.squad.drive(h); left -= h; }
+  if (snow) {
+    const dtG = dt * speed + ff;
+    const seenW = (x: number, y: number) => inView(x - 40, y - 40, 80, 80);
+    const inWay = (x: number, y: number) => (det.b < 0 && Math.hypot(det.x * T - x, det.y * T - y) < 10) || drawn.some((d) => !d.inside && Math.hypot(d.x * T - x, d.y * T - y) < 9);
+    snow.tick(dtG, gameT, openNow);
+    plows!.tick(snow, dtG, seenW);
+    tractors!.tick(dtG, seenW, inWay, gameT);
+  }
 
   const ahead = garage.lookAhead();
   camX += (det.x * T + ahead.x - camX) * Math.min(1, dt * 6);
@@ -1276,9 +1327,20 @@ function step(dt: number) {
 
   drawn = gather();
   if (kase) { kase.tick(); caseTarget = kase.reach(drawn); } else scanCams();
+  // Feet pack the snow into paths where people walk.
+  if (snow) {
+    const amt = 1.5 * (dt * speed + ff);
+    for (const d of drawn) if (!d.inside && d.moving) snow.press(d.x * T, d.y * T, PACKED, amt);
+    if (det.b < 0 && det.moving && !taxi.holds && !garage.holds) snow.press(det.x * T, det.y * T, PACKED, amt);
+  }
 
   S.globalCompositeOperation = 'source-over';
   S.drawImage(ground, vx, vy, sw, sh, 0, 0, sw, sh);
+  if (snow) {
+    snow.draw(S, vx, vy, sw, sh);
+    S.drawImage(groundTop!, vx, vy, sw, sh, 0, 0, sw, sh);
+    tractors!.draw(S, vx, vy, sw, sh);
+  }
   for (const lane of lanes)
     for (const car of lane.cars) {
       const { x, y } = carXY(lane, car);
@@ -1349,6 +1411,10 @@ function step(dt: number) {
     const at = (x: number, y: number) => Math.hypot(x - wx, y - wy);
     for (const s of slabs) if (!s.b || (det.b !== s.b.id && !xray)) items.push({ d: dist(s), draw: () => drawSlab(S, s, v, (face) => facadeOf(s, face), roofsRelief!, spots, shapes) });
     for (const t of city.trees) if (near(t.x, t.y, 60)) items.push({ d: at(t.x, t.y), draw: () => drawTree(S, v, t) });
+    if (xmas) {
+      for (const f of xmas.firs) if (near(f.x, f.y, 90)) items.push({ d: at(f.x, f.y), draw: () => drawFir(S, v, f) });
+      for (const m of xmas.snowmen) if (near(m.x, m.y, 40)) items.push({ d: at(m.x, m.y), draw: () => drawSnowman(S, v, m) });
+    }
     for (const l of city.lamps) if (near(l.x, l.y, 60)) items.push({ d: at(l.x, l.y), draw: () => drawAnyLamp(v, l) });
     for (const c of signalCorners()) if (near(c.px, c.py, 60)) items.push({ d: at(c.px, c.py), draw: () => drawCorner(S, v, c.px, c.py, c.ax, c.ay, c.fx, c.fy, c.sig, c.ped, realT, glints) });
     items.sort((a, b) => b.d - a.d);
@@ -1366,13 +1432,18 @@ function step(dt: number) {
     drawArm();
     S.drawImage(overlay, vx, vy, sw, sh, 0, 0, sw, sh);
     const flat = { cx: sw / 2, cy: sh / 2, vx, vy, sw, sh, k: 0 };
+    if (xmas) {
+      for (const f of xmas.firs) if (inView(f.x - 40, f.y - 40, 80, 80)) drawFir(S, flat, f);
+      for (const m of xmas.snowmen) if (inView(m.x - 20, m.y - 20, 40, 40)) drawSnowman(S, flat, m);
+    }
     for (const l of city.lamps) if (inView(l.x - 20, l.y - 20, 40, 40)) drawAnyLamp(flat, l);
     for (const c of signalCorners()) if (inView(c.px - 60, c.py - 60, 120, 120)) drawCorner(S, flat, c.px, c.py, c.ax, c.ay, c.fx, c.fy, c.sig, c.ped, realT, glints);
   }
   lighting(interiors);
   emissive();
   kase?.overlay(S, vx, vy, realT, caseTarget);
-  rain(dt);
+  if (flakes) flakes.draw(S, dt, vx, vy, sw, sh, snowfall(gameT), sky.dark, insideCurrent);
+  else rain(dt);
 
   sg.imageSmoothingEnabled = false;
   sg.drawImage(scene, 0, 0, sw, sh, 0, 0, sw * zoom, sh * zoom);
@@ -1456,4 +1527,4 @@ Object.defineProperty(window, 'gameT', { get: () => gameT });
 Object.defineProperty(window, 'drawnNow', { get: () => drawn });
 /** Runs n frames by hand (a hidden tab gets no animation frames). */
 Object.assign(window, { tick: (n = 1, dt = 1 / 30) => { for (let i = 0; i < n; i++) step(dt); } });
-Object.assign(window, { openCard, animals, doors, kit, kase, taxi, world, traffic, garage });
+Object.assign(window, { openCard, animals, doors, kit, kase, taxi, world, traffic, garage, snow, tractors, plows, xmas });

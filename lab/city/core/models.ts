@@ -6,7 +6,7 @@
  * Makes are made up: no real brands.
  */
 
-export type ModelId = 'compact' | 'sedan' | 'wagon' | 'coupe' | 'pickup' | 'van' | 'suv' | 'luxury' | 'truck' | 'ambulance' | 'police' | 'hyper' | 'roadster';
+export type ModelId = 'compact' | 'sedan' | 'wagon' | 'coupe' | 'pickup' | 'van' | 'suv' | 'luxury' | 'truck' | 'ambulance' | 'police' | 'hyper' | 'roadster' | 'plow';
 
 export interface CarModel {
   id: ModelId;
@@ -64,6 +64,9 @@ export const MODELS: Record<ModelId, CarModel> = {
     blurb: '', service: { color: '#e8e6e0' } },
   police: { id: 'police', name: 'Патрульная', kind: 'полиция', hl: 22, hw: 10, vmax: 150, accel: 75, seats: 5, loud: 5, price: 0, share: 0.45,
     blurb: '', service: { color: '#1e2a4a' } },
+  /** Winter only: the city's plow, a blade in front, salt in the back; the town puts some on the streets (winter.ts). */
+  plow: { id: 'plow', name: 'Снегоуборщик', kind: 'снегоуборочная', hl: 21, hw: 10, vmax: 60, accel: 30, seats: 2, loud: 4, price: 0, share: 0,
+    blurb: '', service: { color: '#e0861c' } },
 };
 export const MODEL_IDS = Object.keys(MODELS) as ModelId[];
 /** Dream cars: the lot keeps them up front, under a lamp. */
