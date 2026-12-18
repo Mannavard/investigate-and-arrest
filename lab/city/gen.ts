@@ -467,6 +467,21 @@ function layShopUnits(f: Floor, w: number, h: number, D: number, unit: number) {
     for (let y = y0; y <= yEnd; y++) if (f.room[y * w + ux] < 0 || f.rooms[f.room[y * w + ux]].type !== 'shop')
       for (let x = ux; x < ux + 3; x++) if (f.t[y * w + x] === FT.FLOOR) f.t[y * w + x] = FT.WALL;
   }
+  // A back room's door onto the concourse may now face a unit's side wall: move it along the wall to the
+  // nearest place with floor on both sides — most often the shop behind it (a stockroom's back door).
+  for (let x = 1; x < w - 1; x++) {
+    const i = (D + 1) * w + x;
+    if (f.t[i] !== FT.DOOR || f.t[(D + 2) * w + x] === FT.FLOOR) continue;
+    const behind = f.room[D * w + x];
+    for (const dx of [1, -1, 2, -2, 3, -3]) {
+      const nx = x + dx;
+      if (nx < 1 || nx >= w - 1 || f.t[(D + 1) * w + nx] !== FT.WALL) continue;
+      if (f.room[D * w + nx] !== behind || f.t[D * w + nx] !== FT.FLOOR || f.t[(D + 2) * w + nx] !== FT.FLOOR) continue;
+      f.t[i] = FT.WALL;
+      f.t[(D + 1) * w + nx] = FT.DOOR;
+      break;
+    }
+  }
 }
 
 function layWindows(f: Floor, w: number, h: number, level: number, biz: boolean, touchL: boolean, touchR: boolean) {

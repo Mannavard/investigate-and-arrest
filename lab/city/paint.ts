@@ -7,6 +7,7 @@ import { toneFor } from './things';
 import { paintVenue } from './venue';
 import { FT, GD, MH, MW, O, ROAD, T, inHRoad, inVRoad, roadX, roadY, NX, NY, type Building, type City, type RoomType } from './gen';
 import { MODELS, type ModelId } from './core/models';
+import { JAMB, doorGeom } from './doors';
 
 type Ctx = CanvasRenderingContext2D;
 
@@ -292,6 +293,8 @@ export function paintFloor(b: Building, fi: number): HTMLCanvasElement {
   const [c, g] = canvas(w * T, h * T);
   const tile = (x: number, y: number) => (x < 0 || y < 0 || x >= w || y >= h ? FT.VOID : f.t[y * w + x]);
   const isWall = (v: number) => v === FT.WALL || v === FT.WIN;
+  /** For a wall's lit top and shaded foot a doorway is still wall: its jambs carry the wall on. */
+  const wallFace = (v: number) => isWall(v) || v === FT.DOOR;
   const roomAt = (x: number, y: number) => {
     for (const [dx, dy] of [[0, 0], [0, -1], [0, 1], [-1, 0], [1, 0]]) {
       const ri = x + dx >= 0 && x + dx < w && y + dy >= 0 && y + dy < h ? f.room[(y + dy) * w + x + dx] : -1;
@@ -334,24 +337,40 @@ export function paintFloor(b: Building, fi: number): HTMLCanvasElement {
       const ri = f.room[y * w + x];
       if (v === FT.FLOOR) floorTile(x, y, ri >= 0 ? f.rooms[ri].type : 'hall');
       else if (v === FT.STAIRS) paintStairTile(g, b, x, y); else if (v === FT.DOOR) {
-        const r = roomAt(x, y);
-        floorTile(x, y, r?.type ?? 'hall');
-        const horiz = isWall(tile(x - 1, y)) || isWall(tile(x + 1, y));
-        // Jambs only: the leaf is drawn live (open, shut, broken) — see doors in main.ts.
-        // A light sill across the opening, the jambs in the wall's own colours, so a doorway reads as one.
+        // The doorway: the floor of the room one comes from runs through the wall to the leaf's face (the
+        // leaf itself is drawn live — open, shut, broken: doors.ts); the jambs are the wall's own ends,
+        // lit and shaded exactly as the wall beside them, so the wall reads as one with a gap in it.
+        const { horiz, swing } = doorGeom(b, fi, x, y);
+        const [fx, fy] = horiz ? [x, y - swing] : [x - swing, y];
+        const ri = fx >= 0 && fy >= 0 && fx < w && fy < h ? f.room[fy * w + fx] : -1;
+        floorTile(x, y, ri >= 0 ? f.rooms[ri].type : roomAt(x, y)?.type ?? 'hall');
+        const J = JAMB;
+        const topLit = !wallFace(tile(x, y - 1));
+        const footShade = !wallFace(tile(x, y + 1)) && tile(x, y + 1) !== FT.VOID;
         if (horiz) {
-          rect(g, '#4a4658', px + 2, py + 4, T - 4, 4); rect(g, '#5a566a', px + 2, py + 4, T - 4, 1);
-          rect(g, WALL.base, px, py, 2, T); rect(g, WALL.top, px, py, 2, 1); rect(g, WALL.base, px + T - 2, py, 2, T); rect(g, WALL.top, px + T - 2, py, 2, 1);
+          for (const jx of [px, px + T - J]) {
+            rect(g, WALL.base, jx, py, J, T);
+            if (topLit) rect(g, WALL.top, jx, py, J, 2);
+            if (footShade) rect(g, WALL.shade, jx, py + T - 2, J, 2);
+          }
+          // Light from the top left: the left jamb throws a sliver of shadow on the passage floor.
+          rect(g, 'rgba(0,0,0,0.22)', px + J, py, 1, T);
         } else {
-          rect(g, '#4a4658', px + 4, py + 2, 4, T - 4); rect(g, '#5a566a', px + 4, py + 2, 1, T - 4);
-          rect(g, WALL.base, px, py, T, 2); rect(g, WALL.top, px, py, T, 1); rect(g, WALL.base, px, py + T - 2, T, 2); rect(g, WALL.top, px, py + T - 2, T, 1);
+          rect(g, WALL.base, px, py, T, J);
+          if (topLit) rect(g, WALL.top, px, py, T, 1);
+          rect(g, WALL.shade, px, py + J - 1, T, 1);
+          rect(g, WALL.base, px, py + T - J, T, J);
+          rect(g, WALL.top, px, py + T - J, T, 1);
+          if (footShade) rect(g, WALL.shade, px, py + T - 1, T, 1);
+          // Under the top jamb the floor is in its shadow.
+          rect(g, 'rgba(0,0,0,0.22)', px, py + J, T, 1);
         }
       } else if (v === FT.WALL && b.stair && x === b.stair.a && b.stair.rows.includes(y) && fi === b.floors.length - 1) {
         paintStairWell(g, b, x, y);
       } else if (v === FT.WALL || v === FT.WIN) {
         rect(g, WALL.base, px, py, T, T);
-        if (!isWall(tile(x, y - 1))) rect(g, WALL.top, px, py, T, 2);
-        if (!isWall(tile(x, y + 1)) && tile(x, y + 1) !== FT.VOID) rect(g, WALL.shade, px, py + T - 2, T, 2);
+        if (!wallFace(tile(x, y - 1))) rect(g, WALL.top, px, py, T, 2);
+        if (!wallFace(tile(x, y + 1)) && tile(x, y + 1) !== FT.VOID) rect(g, WALL.shade, px, py + T - 2, T, 2);
         if (v === FT.WIN) {
           const horiz = isWall(tile(x - 1, y)) && isWall(tile(x + 1, y));
           if (horiz) { rect(g, '#2a3a4e', px, py + 4, T, 4); rect(g, '#6f9cc0', px, py + 5, T, 1); rect(g, WALL.top, px + T / 2, py + 4, 1, 4); }

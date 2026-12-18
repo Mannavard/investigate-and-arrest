@@ -26,6 +26,7 @@ import { Traffic, type Car, type Lane } from './core/traffic';
 import { Taxi } from './game/taxi';
 import { Garage } from './game/garage';
 import { MODELS } from './core/models';
+import { dkey, drawFloorDoors, makeDoors, stepDoorSwing, type Door } from './doors';
 
 const q = new URLSearchParams(location.search);
 const seed = Number(q.get('seed') ?? 7);
@@ -217,63 +218,7 @@ function tryStep(nx: number, ny: number): boolean {
 
 // ---- doors ----------------------------------------------------------------------------------------
 
-/**
- * Every door tile gets a live state. front — the street door; unit — into a flat/office/business;
- * room — between rooms of one home. lock: 0 none, 1 simple, 2 good. hours — a business front door,
- * locked outside opening hours until someone forces or keys it (then `locked` rules).
- */
-interface Door {
-  id: string; b: number; f: number; x: number; y: number; gx: number; gy: number;
-  horiz: boolean; swing: 1 | -1; kind: 'front' | 'unit' | 'room'; unit: number;
-  lock: 0 | 1 | 2; locked: boolean; hours: boolean; open: boolean; broken: boolean;
-  /** A public door (shop, bar, café): swings open for whoever walks up, shuts behind them. */
-  auto: boolean;
-}
-const doors = new Map<string, Door>();
-const doorsOf = new Map<string, Door[]>();
-const dkey = (b: number, f: number, x: number, y: number) => `${b}:${f}:${x}:${y}`;
-const dhash = (a: number, b: number, c: number) => { let h = (a * 73856093) ^ (b * 19349663) ^ (c * 83492791) ^ seed; h = Math.imul(h ^ (h >>> 13), 0x5bd1e995); return ((h ^ (h >>> 15)) >>> 0) % 1000; };
-for (const b of city.buildings)
-  b.floors.forEach((fl, f) => {
-    const list: Door[] = [];
-    for (let y = 0; y < b.h; y++)
-      for (let x = 0; x < b.w; x++) {
-        if (fl.t[y * b.w + x] !== FT.DOOR) continue;
-        const t = (xx: number, yy: number) => (xx < 0 || yy < 0 || xx >= b.w || yy >= b.h ? FT.VOID : fl.t[yy * b.w + xx]);
-        const wallish = (v: number) => v === FT.WALL || v === FT.WIN;
-        const horiz = wallish(t(x - 1, y)) || wallish(t(x + 1, y));
-        const outer = x === 0 || y === 0 || x === b.w - 1 || y === b.h - 1;
-        const roomAt = (xx: number, yy: number) => { const ri = xx < 0 || yy < 0 || xx >= b.w || yy >= b.h ? -1 : fl.room[yy * b.w + xx]; return ri >= 0 ? fl.rooms[ri] : null; };
-        const [ra, rb] = horiz ? [roomAt(x, y - 1), roomAt(x, y + 1)] : [roomAt(x - 1, y), roomAt(x + 1, y)];
-        const ua = ra?.unit ?? -1;
-        const ub = rb?.unit ?? -1;
-        const h = dhash(b.id, f * 100 + x, y);
-        let kind: Door['kind'] = 'room';
-        let swing: 1 | -1 = 1;
-        let unit = ua;
-        if (outer) { kind = 'front'; swing = (horiz ? (y === 0 ? 1 : -1) : x === 0 ? 1 : -1); unit = -1; }
-        else if (ua !== ub) { kind = 'unit'; unit = ua >= 0 && ub < 0 ? ua : ub; swing = unit === ub ? 1 : -1; }
-        else swing = rb ? 1 : -1;
-        const biz = !!b.open;
-        const shopUnit = b.kind === 'mall' && kind === 'unit' && (ua < 0 || ub < 0) && city.units[unit]?.kind === 'biz';
-        // Locks are where they are in life: the street door, a flat's or an office's own door, a shop
-        // front in the mall after hours. Toilets, storerooms, the way to the stairs — no lock.
-        const own = kind === 'unit' && (city.units[unit]?.kind === 'flat' || city.units[unit]?.kind === 'office');
-        const inner = kind === 'room' || (kind === 'unit' && !own && !shopUnit);
-        const d: Door = {
-          id: dkey(b.id, f, x, y), b: b.id, f, x, y, gx: b.x + x, gy: b.y + y, horiz, swing, kind, unit,
-          lock: inner ? 0 : kind === 'front' ? (biz ? 1 : 2) : shopUnit ? 1 : h % 3 === 0 ? 2 : 1,
-          locked: own ? h % 7 !== 0 : kind === 'front' && !biz,
-          hours: (kind === 'front' && biz) || shopUnit,
-          auto: (kind === 'front' && biz) || shopUnit,
-          open: inner ? h % 10 < 7 : false,
-          broken: false,
-        };
-        doors.set(d.id, d);
-        list.push(d);
-      }
-    doorsOf.set(`${b.id}:${f}`, list);
-  });
+const { doors, doorsOf } = makeDoors(city, seed);
 const isLocked = (d: Door) => !d.broken && d.lock > 0 && (d.hours ? !openNow(city.buildings[d.b]) : d.locked);
 /** What he carries. Lab: the bar's keys (he's a regular), a set of picks. */
 const kit = { picks: true, keys: new Set<string>() };
@@ -348,6 +293,7 @@ function setOpen(d: Door, open: boolean) {
   if (!open && onTile(d)) return;
   if (open && isLocked(d)) { say('Заперто.'); return; }
   d.open = open;
+  passing.delete(d);
 }
 
 /** E: the plain thing — open or shut the door in reach. False if there is none. */
@@ -487,13 +433,33 @@ function placeMenu() {
   menuEl.style.top = `${Math.round(((menuDoor.gy - 0.2) * T - vy) * zoom)}px`;
 }
 
+/** Doors a passer-by opened to walk through: shut again once they are past (they have the keys). */
+const passing = new Set<Door>();
 function tickDoors(dt: number) {
   for (const d of doors.values()) {
-    if (!d.auto || d.broken) continue;
-    const near = (x: number, y: number) => Math.abs(x - (d.gx + 0.5)) < 1.6 && Math.abs(y - (d.gy + 0.5)) < 1.6;
-    const someone = near(det.x, det.y) || drawn.some((p) => near(p.x, p.y));
-    if (someone && !d.open && !isLocked(d)) d.open = true;
-    else if (!someone && d.open && !onTile(d)) d.open = false;
+    stepDoorSwing(d, dt);
+    if (d.broken) continue;
+    if (d.auto) {
+      const near = (x: number, y: number) => Math.abs(x - (d.gx + 0.5)) < 1.6 && Math.abs(y - (d.gy + 0.5)) < 1.6;
+      const someone = near(det.x, det.y) || drawn.some((p) => near(p.x, p.y));
+      if (someone && !d.open && !isLocked(d)) d.open = true;
+      else if (!someone && d.open && !onTile(d)) d.open = false;
+      continue;
+    }
+    // Indoors people walk their own way through the house: on the floor in sight, whoever walks through
+    // a shut door opens it, and shuts it behind them as they found it (never in his face).
+    const inSight = (det.b === d.b && det.f === d.f) || (xray && d.f === 0 && det.b !== d.b);
+    if (!inSight) { if (passing.delete(d)) d.open = false; continue; }
+    const cx = d.gx + 0.5;
+    const cy = d.gy + 0.5;
+    // Walking up to it and through, or standing in the doorway itself — not someone just behind it.
+    const through = drawn.some((p) => {
+      if (!p.inside) return false;
+      const [along, across] = d.horiz ? [p.x - cx, p.y - cy] : [p.y - cy, p.x - cx];
+      return Math.abs(along) < 0.6 && Math.abs(across) < (p.moving ? 0.95 : 0.78);
+    });
+    if (through && !d.open) { d.open = true; passing.add(d); }
+    else if (!through && passing.has(d) && !onTile(d)) { d.open = false; passing.delete(d); }
   }
   if (toastT > 0) { toastT -= dt; if (toastT <= 0) toastEl.hidden = true; }
   if (!busy) return;
@@ -502,37 +468,9 @@ function tickDoors(dt: number) {
   if (busy.t >= busy.dur) finishBusy();
 }
 
-const LEAF = { front: '#6d3c1b', unit: '#7a4620', room: '#8a5a2e' };
 /** Leaves on the floor he sees. From the street the roof hides them. */
 function drawDoors(interiors: { b: Building; f: number }[]) {
-  for (const { b, f } of interiors)
-    for (const d of doorsOf.get(`${b.id}:${f}`) ?? []) {
-      const px = d.gx * T - vx;
-      const py = d.gy * T - vy;
-      const col = d.broken ? '#4a2c16' : LEAF[d.kind];
-      const L2 = T - 2;
-      if (!d.open) {
-        if (d.horiz) { S.fillStyle = col; S.fillRect(px + 1, py + 5, L2, 2); S.fillStyle = '#c9a24a'; S.fillRect(px + T - 4, py + (d.swing > 0 ? 7 : 4), 1, 1); }
-        else { S.fillStyle = col; S.fillRect(px + 5, py + 1, 2, L2); S.fillStyle = '#c9a24a'; S.fillRect(px + (d.swing > 0 ? 7 : 4), py + T - 4, 1, 1); }
-        continue;
-      }
-      // Swung on its hinge (left / top jamb) into the room it opens to: the path it swept, faint on the
-      // floor as on a plan, then the leaf itself — a panel with its lit edge, not a stick.
-      S.strokeStyle = 'rgba(201,162,74,0.4)';
-      S.lineWidth = 1;
-      S.beginPath();
-      if (d.horiz) S.arc(px + 1, py + 6, L2, d.swing > 0 ? 0 : -Math.PI / 2, d.swing > 0 ? Math.PI / 2 : 0);
-      else S.arc(px + 6, py + 1, L2, d.swing > 0 ? 0 : Math.PI / 2, d.swing > 0 ? Math.PI / 2 : Math.PI);
-      S.stroke();
-      S.fillStyle = col;
-      if (d.horiz) { S.fillRect(px + 1, d.swing > 0 ? py + 6 : py + 6 - L2, 3, L2); S.fillStyle = '#b07a44'; S.fillRect(px + 3, d.swing > 0 ? py + 6 : py + 6 - L2, 1, L2); }
-      else { S.fillRect(d.swing > 0 ? px + 6 : px + 6 - L2, py + 1, L2, 3); S.fillStyle = '#b07a44'; S.fillRect(d.swing > 0 ? px + 6 : px + 6 - L2, py + 3, L2, 1); }
-      if (d.broken) {
-        S.fillStyle = '#b08a5a';
-        if (d.horiz) { S.fillRect(px + T - 2, py + 4, 1, 1); S.fillRect(px + T - 3, py + 7, 1, 1); S.fillRect(px + 3, py + 5, 1, 1); }
-        else { S.fillRect(px + 4, py + T - 2, 1, 1); S.fillRect(px + 7, py + T - 3, 1, 1); S.fillRect(px + 5, py + 3, 1, 1); }
-      }
-    }
+  for (const { b, f } of interiors) drawFloorDoors(S, doorsOf.get(`${b.id}:${f}`) ?? [], b, b.x * T - vx, b.y * T - vy);
   if (busy) {
     const px = Math.round(det.x * T - vx) - 8;
     const py = Math.round(det.y * T - vy) - 16;
@@ -541,6 +479,28 @@ function drawDoors(interiors: { b: Building; f: number }[]) {
     S.fillStyle = busy.kind === 'pick' ? '#c9a24a' : '#c25a3a';
     S.fillRect(px, py, Math.round(16 * Math.min(1, busy.t / busy.dur)), 2);
   }
+}
+
+/**
+ * Blocked going (ax, ay): if the way ahead opens a step to one side (a doorway, a gap between things),
+ * and he is within half a tile of lining up with it, move him sideways toward it by up to `v`.
+ */
+function slideToGap(ax: number, ay: number, v: number) {
+  const r = 0.28;
+  const ahead = ay ? Math.floor(det.y + ay * (r + 0.1)) : Math.floor(det.x + ax * (r + 0.1));
+  const along = ay ? det.x : det.y;
+  let best: number | null = null;
+  for (const c of [Math.floor(along) - 1, Math.floor(along), Math.floor(along) + 1]) {
+    const open = ay ? walkTile(c, ahead) : walkTile(ahead, c);
+    if (!open) continue;
+    const off = c + 0.5 - along;
+    if (Math.abs(off) > 0.62 || Math.abs(off) < 1e-3) continue;
+    if (best === null || Math.abs(off) < Math.abs(best)) best = off;
+  }
+  if (best === null) return;
+  const s = Math.sign(best) * Math.min(Math.abs(best), v);
+  if (ay) tryStep(det.x + s, det.y);
+  else tryStep(det.x, det.y + s);
 }
 
 function moveDetective(dt: number) {
@@ -563,6 +523,10 @@ function moveDetective(dt: number) {
   const y0 = det.y;
   tryStep(det.x + vx, det.y);
   tryStep(det.x, det.y + vy);
+  // A doorway is one tile wide: walking at it a little off its middle, he slides along the wall into it
+  // instead of stopping dead on the jamb.
+  if (vx === 0 && det.y === y0) slideToGap(0, Math.sign(vy), Math.abs(vy));
+  if (vy === 0 && det.x === x0) slideToGap(Math.sign(vx), 0, Math.abs(vx));
   // Feet follow the ground actually covered: a stride is ~0.7 tile, so running steps faster,
   // and pressing against a wall doesn't walk on the spot.
   const moved = Math.hypot(det.x - x0, det.y - y0);
