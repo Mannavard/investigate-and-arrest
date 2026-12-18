@@ -618,6 +618,25 @@ function shadowOf(sp: HTMLCanvasElement): HTMLCanvasElement {
   return sh;
 }
 
+/**
+ * A crowd is drawn in three passes so neighbours don't spoil each other: every shadow first, onto one
+ * layer laid down once (two shadows overlapping don't darken twice, and none falls on a canopy), then
+ * the bodies, then the umbrellas over all heads. 'all' draws one figure whole, for a lone one.
+ */
+export type FigurePass = 'all' | 'shadow' | 'body' | 'top';
+let pass: FigurePass = 'all';
+export function figurePass(p: FigurePass) { pass = p; }
+/** How dark a figure's shadow is; the shadow pass draws solid and the layer is laid at this. */
+export const SHADOW_ALPHA = 0.35;
+function shadowAt(g: Ctx, img: HTMLCanvasElement, x: number, y: number, a: number) {
+  if (pass === 'shadow') { g.drawImage(img, x, y); return; }
+  if (pass !== 'all') return;
+  const prev = g.globalAlpha;
+  g.globalAlpha = prev * a;
+  g.drawImage(img, x, y);
+  g.globalAlpha = prev;
+}
+
 /** A person from above. (dx, dy) is where he faces; `phase` swings the feet. */
 export function drawPerson(g: Ctx, px: number, py: number, p: Look, dx: number, dy: number, phase: number, moving: boolean, heading?: number) {
   const X = Math.round(px);
@@ -627,11 +646,9 @@ export function drawPerson(g: Ctx, px: number, py: number, p: Look, dx: number, 
   const frame = moving ? 1 + (((Math.floor((phase / (Math.PI * 2)) * WALK_FRAMES) % WALK_FRAMES) + WALK_FRAMES) % WALK_FRAMES) : 0;
   const sp = sprite(p, facing, frame);
   const prev = g.globalAlpha;
-  g.globalAlpha = prev * 0.35;
-  g.drawImage(shadowOf(sp), X - 7 + 2, Y - 7 + 2);
-  g.globalAlpha = prev;
-  g.drawImage(sp, X - 7, Y - 7);
-  if (p.umbrella) {
+  shadowAt(g, shadowOf(sp), X - 7 + 2, Y - 7 + 2, SHADOW_ALPHA);
+  if (pass === 'all' || pass === 'body') g.drawImage(sp, X - 7, Y - 7);
+  if (p.umbrella && pass !== 'body') {
     // Held in the right hand: the canopy sits a little to that side and ahead, not on the head.
     const [ou, ow] = [1.5, 1];
     const th = stepAngle(facing);
@@ -640,11 +657,10 @@ export function drawPerson(g: Ctx, px: number, py: number, p: Look, dx: number, 
     const uy = Math.round(Y + oy);
     const um = umbrellaImg(p.umbrella);
     const R = UMB_R;
-    g.globalAlpha = prev * 0.3;
-    g.drawImage(umbrellaShadow(p.umbrella), ux - R + 3, uy - R + 3);
-    g.globalAlpha = prev;
-    g.drawImage(um, ux - R, uy - R);
+    shadowAt(g, umbrellaShadow(p.umbrella), ux - R + 3, uy - R + 3, 0.3);
+    if (pass === 'all' || pass === 'top') g.drawImage(um, ux - R, uy - R);
   }
+  g.globalAlpha = prev;
 }
 
 /**
@@ -664,9 +680,8 @@ export function drawBusy(g: Ctx, px: number, py: number, p: Look, dx: number, dy
   const look = act === 'bath' ? { ...p, coat: shade(p.skin, -0.08), hat: null, umbrella: null } : { ...p, umbrella: null };
   const sp = sprite(look, facing, 0, body, hands);
   const prev = g.globalAlpha;
-  g.globalAlpha = prev * 0.35;
-  g.drawImage(shadowOf(sp), X - 7 + 2, Y - 7 + 2);
-  g.globalAlpha = prev;
+  shadowAt(g, shadowOf(sp), X - 7 + 2, Y - 7 + 2, SHADOW_ALPHA);
+  if (pass !== 'all' && pass !== 'body') return;
   g.drawImage(sp, X - 7, Y - 7);
   // Body-grid point (south-facing, +y ahead) to the screen, turned like the sprite.
   const at = (x: number, y: number): [number, number] => {
@@ -814,6 +829,7 @@ function umbrellaShadow(color: string): HTMLCanvasElement {
  * shows, on his side only hair and a shoulder.
  */
 export function drawLying(g: Ctx, px: number, py: number, p: Look, side: 'N' | 'S' | 'W' | 'E', t = 0, n = 0, span = 3) {
+  if (pass !== 'all' && pass !== 'body') return;
   const X = Math.round(px);
   const Y = Math.round(py);
   // (ux, uy): toward the head; (vx, vy): across the bed.

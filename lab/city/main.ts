@@ -14,7 +14,7 @@ import {
   faceAt, lookAt, pedAt, signalAt,
 } from './gen';
 import { locate, realize, stairStep, stairZone, stayAt } from './move';
-import { canvas, corners, drawBusy, drawFlash, headingOf, drawCar, drawDog, drawLying, drawPerson, paintFloor, paintGround, paintOverlay, paintRoofs, shade, signAt, type Look } from './paint';
+import { canvas, corners, drawBusy, drawFlash, figurePass, headingOf, drawCar, drawDog, drawLying, drawPerson, paintFloor, SHADOW_ALPHA, paintGround, paintOverlay, paintRoofs, shade, signAt, type Look } from './paint';
 import { actionsFor, drawAnimals, nearest, pet, spawnAnimals, stepAnimals, type Animal } from './animals';
 import { LAMP_ARM, drawCorner, drawLamp, drawParkLamp, drawTree, lift, type Glint, type Ped, type Signal } from './props';
 import { drawSlab, facadeSig, paintFacade, specFor, type Env, type Face, type Facade, type Lit, type Shape, type Slab, type Spot } from './relief';
@@ -102,6 +102,9 @@ let scene: HTMLCanvasElement;
 let S: CanvasRenderingContext2D;
 let light: HTMLCanvasElement;
 let L: CanvasRenderingContext2D;
+/** The roofs seen this frame, in plain night, laid over the light map: street light stays below them. */
+let roofMask: HTMLCanvasElement;
+let RM: CanvasRenderingContext2D;
 const LS = 0.5;
 
 function resize() {
@@ -114,6 +117,7 @@ function resize() {
   sh = Math.ceil(H / zoom) + 1;
   [scene, S] = canvas(sw, sh);
   [light, L] = canvas(Math.ceil(sw * LS) + 2, Math.ceil(sh * LS) + 2);
+  [roofMask, RM] = canvas(light.width, light.height);
 }
 addEventListener('resize', resize);
 resize();
@@ -999,9 +1003,9 @@ function lighting(interiors: { b: Building; f: number }[]) {
       }
       glow(L, x - ux * MODELS[car.model ?? 'sedan'].hl, y - uy * MODELS[car.model ?? 'sedan'].hl, 16, '255,40,40', 0.5);
     }
-  glow(L, det.x * T, det.y * T, 26, '190,200,255', 0.25 * sky.dark);
   taxi.light(L, glow, sky.dark, realT);
   garage.light(L, glow, sky.dark, flashes);
+  glow(L, det.x * T, det.y * T, 26, '190,200,255', 0.25 * sky.dark);
   if (det.torch) {
     const poly = torchPoly();
     const gr = L.createRadialGradient(det.x * T, det.y * T, 0, det.x * T, det.y * T, 9 * T);
@@ -1013,6 +1017,29 @@ function lighting(interiors: { b: Building; f: number }[]) {
     L.closePath();
     L.fill();
   }
+  // Lamps, signs and headlights light the street and the walls, never the roofs over them: put the
+  // plain night back over every roof still in sight (a nearer wall cuts a farther roof).
+  RM.setTransform(1, 0, 0, 1, 0, 0);
+  RM.globalCompositeOperation = 'source-over';
+  RM.clearRect(0, 0, roofMask.width, roofMask.height);
+  RM.setTransform(LS, 0, 0, LS, -vx * LS, -vy * LS);
+  RM.fillStyle = sky.color;
+  if (rv) {
+    for (const s of shapes) {
+      if (s.k === 'roof') { RM.globalCompositeOperation = 'source-over'; RM.fillRect(s.x + vx, s.y + vy, s.w, s.h); continue; }
+      RM.globalCompositeOperation = 'destination-out';
+      RM.beginPath();
+      for (let i = 0; i < 8; i += 2) (i ? RM.lineTo(s.p[i] + vx, s.p[i + 1] + vy) : RM.moveTo(s.p[i] + vx, s.p[i + 1] + vy));
+      RM.closePath();
+      RM.fill();
+    }
+  } else if (!xray) {
+    for (const b of city.buildings)
+      if (det.b !== b.id && inView(b.x * T, b.y * T, b.w * T, b.h * T)) RM.fillRect(b.x * T, b.y * T, b.w * T, b.h * T);
+  }
+  L.setTransform(1, 0, 0, 1, 0, 0);
+  L.globalCompositeOperation = 'source-over';
+  L.drawImage(roofMask, 0, 0);
   S.globalCompositeOperation = 'multiply';
   S.imageSmoothingEnabled = true;
   S.drawImage(light, 0, 0, light.width, light.height, 0, 0, light.width / LS, light.height / LS);
@@ -1073,9 +1100,9 @@ function emissive() {
         if (f) flashes.push({ x: f.x + vx, y: f.y + vy, rgb: f.rgb });
       }
     }
-  // Lit signal lamps stay bright through the night shading, with a little halo.
   taxi.lamps(S, vx, vy, realT);
   flashes = [...flashes, ...garage.lamps(S, vx, vy, realT, sky.dark)];
+  // Lit signal lamps stay bright through the night shading, with a little halo.
   for (const g of glints) {
     S.fillStyle = g.rgb;
     S.fillRect(g.x, g.y, g.w, g.h);
@@ -1199,11 +1226,11 @@ function step(dt: number) {
   gameT += dt * speed + ff;
   updateSky();
   moveDetective(dt);
-  tickDoors(dt);
   taxi.tick(dt);
   garage.tick(dt);
   // While he drives, the clock keeps the street's own pace.
   if (garage.holds) speed = 2;
+  tickDoors(dt);
   stepAnimals(city, animals, who(), dt, world.bodies(Layer.CAR).filter((b) => !b.off).map((b) => { const [x0, y0, x1, y1] = aabb(b.shape, b); return { x: b.x / T, y: b.y / T, hw: (x1 - x0) / 2 / T, hh: (y1 - y0) / 2 / T }; }));
   // Traffic keeps pace with the clock (small steps so the cars still brake in time).
   let left = Math.min((dt * speed + ff) / 2, 3);
@@ -1228,9 +1255,9 @@ function step(dt: number) {
       const { x, y } = carXY(lane, car);
       if (inView(x - 30, y - 30, 60, 60)) drawCar(S, x - vx, y - vy, lane.horiz, lane.dir, car.color, car.model);
     }
-  const interiors: { b: Building; f: number }[] = [];
   taxi.draw(S, vx, vy);
   garage.draw(S, vx, vy, sw, sh);
+  const interiors: { b: Building; f: number }[] = [];
   for (const b of city.buildings) {
     const mine = det.b === b.id;
     if (!mine && !xray) continue;
@@ -1245,20 +1272,18 @@ function step(dt: number) {
     drawDoors(interiors);
     kase?.drawFloor(S, vx, vy, (x, y, who) => drawPerson(S, x, y, who === 'pros' ? PROS_LOOK : COP_LOOK, 0, 1, 0, false));
   };
-  const drawDet = () => {
-    if (taxi.hidesDet || garage.hidesDet) return;
-    drawPerson(S, det.x * T - vx, det.y * T - vy, DET_LOOK, det.dx, det.dy, det.phase, det.moving);
-    taxi.drawArm(S, vx, vy, realT);
-  };
+  // The detective goes into the same passes as the people round him (his shadow and theirs one layer).
+  const detFig = (): ((g: Ctx) => void)[] => taxi.hidesDet || garage.hidesDet ? [] : [(g) => drawPerson(g, det.x * T - vx, det.y * T - vy, DET_LOOK, det.dx, det.dy, det.phase, det.moving)];
+  const drawArm = () => { if (!taxi.hidesDet && !garage.hidesDet) taxi.drawArm(S, vx, vy, realT); };
   spots = [];
   shapes = [];
   glints = [];
   if (relief) {
     // Street level first (people, trees), then the boxes over it, far ones first; the building
     // he is in (or every one, with the plans open) stays a flat plan.
-    drawFolk(false);
+    drawFolk(false, det.b < 0 ? detFig() : []);
+    if (det.b < 0) drawArm();
     drawAnimals(S, animals, vx, vy, sw, sh, realT, nearest(animals, who()));
-    if (det.b < 0) drawDet();
     S.drawImage(overlayRelief, vx, vy, sw, sh, 0, 0, sw, sh);
     roofsRelief ??= paintRoofs(city, false);
     const v = { cx: sw / 2, cy: sh / 2, vx, vy, sw, sh, k: LEAN / (Math.max(sw, sh) / 2) };
@@ -1278,16 +1303,16 @@ function step(dt: number) {
     items.sort((a, b) => b.d - a.d);
     for (const it of items) it.draw();
     drawInteriors();
-    drawFolk(true);
-    if (det.b >= 0) drawDet();
+    drawFolk(true, det.b >= 0 ? detFig() : []);
+    if (det.b >= 0) drawArm();
   } else {
     rv = null;
     S.drawImage(roofs, vx, vy, sw, sh, 0, 0, sw, sh);
     drawInteriors();
     drawFolk(false);
     drawAnimals(S, animals, vx, vy, sw, sh, realT, nearest(animals, who()));
-    drawFolk(true);
-    drawDet();
+    drawFolk(true, detFig());
+    drawArm();
     S.drawImage(overlay, vx, vy, sw, sh, 0, 0, sw, sh);
     const flat = { cx: sw / 2, cy: sh / 2, vx, vy, sw, sh, k: 0 };
     for (const l of city.lamps) if (inView(l.x - 20, l.y - 20, 40, 40)) drawAnyLamp(flat, l);
@@ -1318,7 +1343,37 @@ function turnTo(id: number, target: number, dt: number): number {
   headings.set(id, h);
   return h;
 }
-function drawFolk(inside: boolean) {
+type Ctx = CanvasRenderingContext2D;
+/** Shadows of everyone in view, drawn solid here and laid on the scene once. */
+let shadowLayer: HTMLCanvasElement | null = null;
+let SL: CanvasRenderingContext2D;
+/**
+ * Everyone in view in three passes (see figurePass): all the shadows as one layer, the bodies, then the
+ * umbrellas over every head, so a neighbour's shadow never lands on a canopy and shadows don't stack.
+ * `extra` are more figures for the same passes (the detective).
+ */
+function drawFolk(inside: boolean, extra: ((g: Ctx) => void)[] = []) {
+  const figs: ((g: Ctx) => void)[] = [];
+  const bodyOnly: (() => void)[] = [];
+  gatherFolk(inside, figs, bodyOnly);
+  figs.push(...extra);
+  if (!figs.length && !bodyOnly.length) return;
+  if (!shadowLayer || shadowLayer.width !== sw || shadowLayer.height !== sh) [shadowLayer, SL] = canvas(sw, sh);
+  else SL.clearRect(0, 0, sw, sh);
+  figurePass('shadow');
+  for (const f of figs) f(SL);
+  const prev = S.globalAlpha;
+  S.globalAlpha = prev * SHADOW_ALPHA;
+  S.drawImage(shadowLayer, 0, 0);
+  S.globalAlpha = prev;
+  figurePass('body');
+  for (const f of bodyOnly) f();
+  for (const f of figs) f(S);
+  figurePass('top');
+  for (const f of figs) f(S);
+  figurePass('all');
+}
+function gatherFolk(inside: boolean, figs: ((g: Ctx) => void)[], bodyOnly: (() => void)[]) {
   const dtTurn = Math.min(0.1, Math.max(0, realT - lastTurnT));
   if (!inside) lastTurnT = realT;
   for (const d of drawn) {
@@ -1330,15 +1385,15 @@ function drawFolk(inside: boolean) {
     const ph = gameT * 6 + p.id;
     if (p.dog && !d.inside && d.place?.what !== 'дома') {
       const n = Math.hypot(d.dx, d.dy) || 1;
-      drawDog(S, px - (d.dx / n) * 10 + 5, py - (d.dy / n) * 10 + 4, d.dx, d.dy, ph);
+      bodyOnly.push(() => drawDog(S, px - (d.dx / n) * 10 + 5, py - (d.dy / n) * 10 + 4, d.dx, d.dy, ph));
     }
     const pl = d.place;
-    if (kase && p === kase.k.victim && pl?.what === 'мёртв') { kase.drawCorpse(S, px, py, p); continue; }
+    if (kase && p === kase.k.victim && pl?.what === 'мёртв') { const k = kase; bodyOnly.push(() => k.drawCorpse(S, px, py, p)); continue; }
     const hd = turnTo(p.id, headingOf(d.dx, d.dy), dtTurn || 1 / 60);
     const look = lookAt(p, gameT); // in uniform on shift, as on the card's portrait
-    if (pl && pl.pose === 'lie') drawLying(S, px, py, look, pl.k === 'in' ? pl.side ?? 'N' : 'N', realT, p.id, pl.k === 'in' ? pl.span ?? 3 : 1);
-    else if (!d.moving && pl && (pl.pose || pl.act)) drawBusy(S, px, py, look, d.dx, d.dy, pl.act, pl.pose === 'sit' ? 'sit' : 'stand', realT, p.id, hd);
-    else drawPerson(S, px, py, d.inside ? { ...look, umbrella: null } : look, d.dx, d.dy, ph, d.moving, hd);
+    if (pl && pl.pose === 'lie') figs.push((g) => drawLying(g, px, py, look, pl.k === 'in' ? pl.side ?? 'N' : 'N', realT, p.id, pl.k === 'in' ? pl.span ?? 3 : 1));
+    else if (!d.moving && pl && (pl.pose || pl.act)) figs.push((g) => drawBusy(g, px, py, look, d.dx, d.dy, pl.act, pl.pose === 'sit' ? 'sit' : 'stand', realT, p.id, hd));
+    else { const lk = d.inside ? { ...look, umbrella: null } : look; figs.push((g) => drawPerson(g, px, py, lk, d.dx, d.dy, ph, d.moving, hd)); }
   }
 }
 requestAnimationFrame(frame);
