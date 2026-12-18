@@ -4,6 +4,8 @@
  * the host's stand, the till. `side` is where the piece's back is (a booth's backrest, the stand's lamp).
  */
 import type { Side } from '../../src/core/types';
+import { toned, type Tone } from '../../src/render/furniture';
+import { THINGS } from './things';
 
 type Ctx = CanvasRenderingContext2D;
 const R = (g: Ctx, c: string, x: number, y: number, w: number, h: number) => { g.fillStyle = c; g.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h)); };
@@ -94,13 +96,17 @@ function pool(g: Ctx, x: number, y: number, w: number, h: number) {
   for (let k = 0; k < h - 12; k++) R(g, k < 3 ? '#2a1a10' : '#c8a26a', x + 5 + Math.floor(k / 3), y + 6 + k, 1, 1);
 }
 
+/** A jukebox against the wall: the chrome arch lit orange, the record window, bars of coloured light, the grille. */
 function jukebox(g: Ctx, x: number, y: number) {
   R(g, 'rgba(0,0,0,0.4)', x + 2, y + 2, 11, 11);
-  R(g, '#4a2a1a', x + 1, y + 1, 10, 10);
-  dot(g, '#ff8a3a', x + 6, y + 4, 3);
-  R(g, '#c84aa0', x + 2, y + 6, 8, 1);
-  R(g, '#3ac8e0', x + 2, y + 8, 8, 1);
-  R(g, '#ffd27a', x + 5, y + 3, 2, 1);
+  R(g, '#1a0e08', x + 1, y + 1, 10, 10);
+  R(g, '#5a2a1a', x + 2, y + 5, 8, 5);
+  dot(g, '#e8ecf0', x + 6, y + 5, 4); // the chrome arch
+  dot(g, '#ff8a3a', x + 6, y + 5, 3);
+  dot(g, '#1a1a1e', x + 6, y + 5, 1.6); R(g, '#ffd27a', x + 5, y + 4, 1, 1); // the record behind glass
+  R(g, '#c84aa0', x + 2, y + 6, 1, 4); R(g, '#3ac8e0', x + 9, y + 6, 1, 4);
+  R(g, '#c8a060', x + 4, y + 7, 4, 1); R(g, '#c8a060', x + 4, y + 9, 4, 1);
+  R(g, '#e8ecf0', x + 2, y + 10, 8, 1);
 }
 
 function podium(g: Ctx, x: number, y: number) {
@@ -166,8 +172,11 @@ const piecase = (g: Ctx, W: number, D: number) => {
 /** Beer taps: a counter tile with a row of handles. */
 const taps = (g: Ctx, W: number, D: number) => {
   R(g, '#5a3a28', 0, 0, W, D); R(g, '#6e4a34', 0, D - 2, W, 2);
-  R(g, '#b8bcc4', 1, 3, W - 2, 2);
-  ['#c02828', '#e0b020', '#2a2a30', '#3a8a4a'].forEach((c, i) => R(g, c, 2 + i * 2, 1, 1, 3));
+  // The chrome tower with four tall handles, the drip tray under it, a pint poured.
+  R(g, '#e8ecf0', 1, 3, W - 2, 1); R(g, '#9aa2ac', 1, 4, W - 2, 1);
+  ['#c02828', '#e0b020', '#f0e8d0', '#3a8a4a'].forEach((c, i) => { R(g, '#1a1a1e', 1 + i * 3, 0, 2, 4); R(g, c, 1 + i * 3, 0, 2, 2); });
+  R(g, '#2a2c30', 1, 6, W - 2, 2); for (let x = 2; x < W - 1; x += 2) R(g, '#6a727c', x, 6, 1, 2);
+  R(g, '#d8a030', W - 4, 6, 3, 3); R(g, '#f4ecd8', W - 4, 6, 3, 1);
 };
 
 const stall = (g: Ctx, W: number, D: number) => {
@@ -188,12 +197,21 @@ const rack = (g: Ctx, W: number, D: number) => {
   for (let i = 0; i < W - 2; i += 3) R(g, goods[(i / 3) % goods.length], 1 + i, 2, 2, 5);
   R(g, '#a8d8f0', 0, D - 2, W, 1);
 };
+/** A kiosk in the concourse: a ring of glass counter round the seller, goods laid out under the glass,
+ *  the till, the seller's stool in the middle, the lit sign along the back. */
 const kiosk = (g: Ctx, W: number, D: number) => {
   R(g, 'rgba(0,0,0,0.35)', 2, 2, W - 2, D - 2);
-  R(g, '#3a2a4a', 0, 0, W, D);
-  R(g, '#e8e4ec', 2, 2, W - 4, D - 4);
-  for (let i = 0; i < 4; i++) R(g, ['#c84a7a', '#4a8ac8', '#e0a030', '#5ab87a'][i], 4 + (i % 2) * 9, 4 + Math.floor(i / 2) * 9, 6, 6);
-  R(g, '#c88aff', 0, 0, W, 1);
+  R(g, '#2a2034', 0, 0, W, D);
+  R(g, '#c88aff', 0, 0, W, 2); R(g, '#f0e0ff', 2, 0, W - 4, 1);
+  // the counter: four runs of glass round a square of floor
+  R(g, '#a8d0e0', 1, 3, W - 2, 4); R(g, '#a8d0e0', 1, 3, 4, D - 4); R(g, '#a8d0e0', W - 5, 3, 4, D - 4); R(g, '#a8d0e0', 1, D - 5, W - 2, 4);
+  const goods = ['#c84a7a', '#4a8ac8', '#e0a030', '#5ab87a', '#e8e4ec'];
+  for (let i = 0; i < 6; i++) R(g, goods[i % goods.length], 3 + i * 3, 4, 2, 2);
+  for (let i = 0; i < 6; i++) R(g, goods[(i + 2) % goods.length], 3 + i * 3, D - 4, 2, 2);
+  for (let k = 0; k < 2; k++) { R(g, goods[k], 2, 9 + k * 4, 2, 2); R(g, goods[k + 2], W - 4, 9 + k * 4, 2, 2); }
+  R(g, '#3a3e48', 5, 7, W - 10, D - 12);
+  dot(g, '#121214', W / 2, D / 2, 2); dot(g, '#c84a7a', W / 2, D / 2, 1);
+  R(g, '#4a4e58', W - 8, 8, 3, 2); R(g, '#3ac870', W - 8, 8, 2, 1);
 };
 /** A bench: seat and back, slats; `metal` for a station's steel seats. */
 const bench = (wood: string, back: string) => (g: Ctx, W: number, D: number) => {
@@ -295,8 +313,8 @@ const printer = (g: Ctx, W: number, D: number) => {
   R(g, '#f4f2ea', 3, 5, W - 6, 4); R(g, '#d8d4c8', 4, 6, W - 8, 1);
   R(g, '#3ac870', W - 3, 1, 1, 1);
 };
-/** Coffee corner: a low cabinet, the machine, mugs, a jar of sugar. */
-const coffee = (g: Ctx, W: number, D: number) => {
+/** Coffee corner: a low cabinet, the machine, mugs, a jar of sugar. (Not the home's coffee table.) */
+const coffeept = (g: Ctx, W: number, D: number) => {
   R(g, 'rgba(0,0,0,0.35)', 1, 2, W - 1, D - 3);
   R(g, '#3a2e26', 0, 0, W, D - 3); R(g, '#4e3e32', 0, 0, W, 1);
   R(g, '#1a1a1e', 1, 1, 5, 6); R(g, '#3a3a42', 2, 2, 3, 2); R(g, '#c83a2a', 4, 5, 1, 1);
@@ -350,10 +368,15 @@ const wcbasin = (g: Ctx, W: number, _D: number) => {
   R(g, '#d8dce0', 2, 1, W - 4, 6); R(g, '#b8c8d4', 3, 2, W - 6, 4);
   R(g, STEEL_HI, W / 2 - 1, 1, 2, 1);
 };
+/** The bag scanner: rollers in, the lead-curtained tunnel in the middle, rollers out, a bag going through. */
 const xray = (g: Ctx, W: number, D: number) => {
-  R(g, '#2a2c32', 0, 1, W, D - 2);
-  R(g, '#5a5e68', 1, 3, W - 2, 6);
-  R(g, '#1a1c22', 2, 4, W - 4, 4);
+  R(g, 'rgba(0,0,0,0.35)', 1, 2, W - 1, D - 2);
+  R(g, '#2a2c32', 0, 2, W, D - 4);
+  for (let x = 1; x < W - 1; x += 2) R(g, '#5a5e68', x, 3, 1, D - 6);
+  R(g, '#8a8e98', W / 3, 0, W / 3, D); R(g, '#c8ccd4', W / 3, 0, W / 3, 1);
+  for (let x = W / 3 + 1; x < (2 * W) / 3 - 1; x += 2) R(g, '#3a3e48', x, 2, 1, D - 4); // the strips of the curtain
+  R(g, '#7a4a2a', 3, 4, 6, 4); R(g, '#a86a3a', 3, 4, 6, 1); R(g, '#1a1a1e', 5, 3, 2, 1); // a bag on the belt
+  R(g, '#3ac870', (2 * W) / 3 - 2, 1, 1, 1);
 };
 const judge = (g: Ctx, W: number, D: number) => {
   R(g, 'rgba(0,0,0,0.4)', 2, 2, W - 2, D - 1);
@@ -363,8 +386,14 @@ const judge = (g: Ctx, W: number, D: number) => {
   R(g, '#e8e0cc', W / 2 - 4, 3, 6, 4);
   R(g, '#2a1a10', W / 2 + 5, 4, 4, 2);
 };
+/** The witness box: a waist-high wooden pen with its rail, the step in at the back, a chair inside. */
 const witness = (g: Ctx, W: number, D: number) => {
-  R(g, '#3a2214', 0, 0, W, D); R(g, '#5a3a22', 2, 2, W - 4, D - 4);
+  R(g, 'rgba(0,0,0,0.35)', 1, 2, W - 1, D - 1);
+  R(g, '#3a2214', 0, 0, W, D);
+  R(g, '#7a5232', 0, 0, W, 1); R(g, '#7a5232', 0, 0, 1, D); R(g, '#7a5232', W - 1, 0, 1, D); R(g, '#7a5232', 0, D - 1, W, 1);
+  R(g, '#2e1c12', 2, 2, W - 4, D - 4);
+  R(g, '#5a3a22', 4, 3, 4, 2); R(g, '#7a2838', 4, 5, 4, 3); // the chair
+  R(g, '#2e1c12', W / 2 - 1, 0, 2, 1); // the gap one steps in by
 };
 const ctable = (g: Ctx, W: number, D: number) => {
   R(g, 'rgba(0,0,0,0.35)', 2, 2, W - 2, D - 2);
@@ -408,10 +437,15 @@ const vanity = (g: Ctx, W: number, _D: number) => {
 /** Commercial kitchen: a six-burner range with the hood's edge, a steel double sink, a steel upright
  *  fridge, a steel prep table with a cutting board. */
 const range = (g: Ctx, W: number, D: number) => {
+  // A steel top with four black burners, each under its grate's cross, one lit blue; the knobs in front.
   R(g, '#2a2c30', 0, 0, W, D - 1);
-  R(g, STEEL_LO, 0, 0, W, 2);
-  for (let i = 0; i < 6; i++) { const cx = 2 + (i % 3) * 3.5, cy = 4 + Math.floor(i / 3) * 3.5; dot(g, '#1a1a1e', cx + 1, cy, 1); R(g, '#3a3c42', cx + 1, cy, 1, 1); }
-  R(g, '#e86a2a', 5, 4, 1, 1);
+  R(g, STEEL, 0, 0, W, D - 3); R(g, STEEL_HI, 0, 0, W, 1);
+  for (const [cx, cy] of [[3, 3], [8, 3], [3, 7], [8, 7]]) {
+    dot(g, '#121214', cx, cy, 2);
+    R(g, '#4a4e58', cx - 2, cy, 5, 1); R(g, '#4a4e58', cx, cy - 2, 1, 5);
+  }
+  R(g, '#4a8aff', 6, 7, 1, 1); R(g, '#4a8aff', 10, 7, 1, 1); R(g, '#4a8aff', 8, 5, 1, 1); R(g, '#4a8aff', 8, 9, 1, 1);
+  for (let x = 2; x < W - 1; x += 3) R(g, '#e8ecf0', x, D - 2, 1, 1);
 };
 const ssink = (g: Ctx, W: number, D: number) => {
   R(g, STEEL, 0, 0, W, D - 1); R(g, STEEL_HI, 0, 0, W, 1);
@@ -460,12 +494,14 @@ const ochair = (g: Ctx, W: number, D: number) => {
   R(g, '#5c6172', 3, 1, W - 6, 1);
 };
 const rchair = (g: Ctx, W: number, D: number) => {
-  // Upholstered dining chair: dark wood frame, burgundy seat, a curved back.
-  R(g, 'rgba(0,0,0,0.3)', 3, 3, W - 5, D - 5);
-  R(g, '#2a1810', 2, 1, W - 4, 3);
-  R(g, '#3a2214', 2, 4, W - 4, D - 6);
-  R(g, '#7a2838', 3, 5, W - 6, D - 8);
-  R(g, '#94344a', 3, 5, W - 6, 1);
+  // Upholstered dining chair: a curved wooden back, a padded burgundy seat, a leg at each corner.
+  R(g, 'rgba(0,0,0,0.3)', 3, 3, W - 4, D - 4);
+  R(g, '#2a1810', 2, 1, W - 4, 2); R(g, '#5a3a22', 3, 1, W - 6, 1);
+  R(g, '#2a1810', 2, 3, W - 4, D - 5);
+  R(g, '#7a2838', 3, 4, W - 6, D - 7);
+  R(g, '#b04a5e', 3, 4, W - 6, 1);
+  R(g, '#5a1a28', 3, D - 4, W - 6, 1);
+  for (const [x, y] of [[2, 3], [W - 3, 3], [2, D - 3], [W - 3, D - 3]]) R(g, '#111018', x, y, 1, 1);
 };
 /** Shop floor: a glass-door drinks cooler lit from inside, a two-sided gondola of goods, a checkout with
  *  a belt and a till. */
@@ -481,11 +517,15 @@ const gondola = (g: Ctx, W: number, D: number) => {
   const goods = ['#e05a3a', '#3a8ac8', '#e8c040', '#6ab84a', '#c84a8a', '#e8e0cc'];
   for (let x = 1; x < W - 1; x += 3) { R(g, goods[(x / 3 | 0) % goods.length], x, 1, 2, 3); R(g, goods[((x / 3 | 0) + 2) % goods.length], x, 5, 2, 3); }
 };
+/** A checkout: the light counter, the black belt with shopping riding on it, the till with its lit display. */
 const checkout = (g: Ctx, W: number, D: number) => {
-  R(g, '#3a3e48', 0, 0, W, D - 1);
-  R(g, '#1a1c20', 1, 4, W - 2, 3);
-  R(g, '#2a2c30', 1, 5, W - 2, 1);
-  R(g, '#6a6e78', W - 5, 1, 4, 3); R(g, '#3ac870', W - 4, 1, 2, 1);
+  R(g, 'rgba(0,0,0,0.35)', 1, 2, W - 1, D - 2);
+  R(g, '#5a5e68', 0, 0, W, D - 1);
+  R(g, '#a8acb4', 0, 0, W, D - 3); R(g, '#c8ccd4', 0, 0, W, 1);
+  R(g, '#121214', 1, 5, W - 2, 4);
+  for (let x = 2; x < W - 1; x += 3) R(g, '#2a2c32', x, 5, 1, 4);
+  R(g, '#e05a3a', 2, 6, 2, 2); R(g, '#e8c040', 5, 6, 3, 2); R(g, '#3a8ac8', 9, 7, 1, 1);
+  R(g, '#2a2c32', W - 5, 1, 4, 3); R(g, '#3ac870', W - 4, 1, 2, 1);
 };
 /** Counters: a bar's dark wood with a brass rail; a diner's formica with a chrome edge; a service
  *  counter (reception, ticket hall, front desk) in grey laminate with a raised top. */
@@ -553,10 +593,12 @@ const safebox = (g: Ctx, W: number, D: number) => {
 };
 
 /** Draws a venue piece; false if `kind` isn't one of them (the game's painter takes it). */
-export function paintVenue(g: Ctx, kind: string, x: number, y: number, w: number, h: number, side: Side): boolean {
+export function paintVenue(g: Ctx, kind: string, x: number, y: number, w: number, h: number, side: Side, tone?: Tone): boolean {
+  const thing = THINGS[kind];
+  if (thing) { const t = toned(tone); framed(g, x, y, w, h, side, (W, D) => thing(g, W, D, t)); return true; }
   const F: Record<string, (g: Ctx, W: number, D: number) => void> = {
     range, ssink, cfridge, prep, odesk, filing, ochair, rchair, cooler, gondola, checkout, barcounter, dcounter, scounter, crates2, shelving,
-    wcstall, urinal, vanity, backbar, till, espresso, piecase, taps, stall, crates, rack, kiosk, board, timetable, vending, gurney, hbed, cot, medcab, pdesk, pdeskL, pdeskR, fdesk, gate, mat, printer, coffee, water, steelwc, bars, bardoor, itable, camera, wctoilet, wcbasin, xray, judge, witness, ctable, pew, teller, atm, safebox,
+    wcstall, urinal, vanity, backbar, till, espresso, piecase, taps, stall, crates, rack, kiosk, board, timetable, vending, gurney, hbed, cot, medcab, pdesk, pdeskL, pdeskR, fdesk, gate, mat, printer, coffeept, water, steelwc, bars, bardoor, itable, camera, wctoilet, wcbasin, xray, judge, witness, ctable, pew, teller, atm, safebox,
     mbench: bench('#6a5a7a', '#4a3e58'), sbench: bench('#8a8e98', '#5a5e68'), wbench: bench('#4a6a7a', '#34505e'),
   };
   if (F[kind]) { framed(g, x, y, w, h, side, (W, D) => F[kind](g, W, D)); return true; }

@@ -6,6 +6,7 @@ import { MODELS, SALE_COLORS, SALE_IDS, modelFor, type ModelId } from './core/mo
 import { Rng } from '../../src/core/rng';
 import type { Side } from '../../src/core/types';
 import { FURNITURE } from '../../src/data/furniture';
+import { THING_DEFS } from './things';
 import { FACE_PALETTES, makeGenome, uniformColour, uniformFor, uniformNoun, type Genome, type Uniform } from '../../src/render/faceGen';
 
 export const T = 12;
@@ -784,6 +785,21 @@ function layShopUnits(f: Floor, w: number, h: number, D: number, unit: number) {
     for (let y = y0; y <= yEnd; y++) if (f.room[y * w + ux] < 0 || f.rooms[f.room[y * w + ux]].type !== 'shop')
       for (let x = ux; x < ux + 3; x++) if (f.t[y * w + x] === FT.FLOOR) f.t[y * w + x] = FT.WALL;
   }
+  // A back room's door onto the concourse may now face a unit's side wall: move it along the wall to the
+  // nearest place with floor on both sides — most often the shop behind it (a stockroom's back door).
+  for (let x = 1; x < w - 1; x++) {
+    const i = (D + 1) * w + x;
+    if (f.t[i] !== FT.DOOR || f.t[(D + 2) * w + x] === FT.FLOOR) continue;
+    const behind = f.room[D * w + x];
+    for (const dx of [1, -1, 2, -2, 3, -3]) {
+      const nx = x + dx;
+      if (nx < 1 || nx >= w - 1 || f.t[(D + 1) * w + nx] !== FT.WALL) continue;
+      if (f.room[D * w + nx] !== behind || f.t[D * w + nx] !== FT.FLOOR || f.t[(D + 2) * w + nx] !== FT.FLOOR) continue;
+      f.t[i] = FT.WALL;
+      f.t[(D + 1) * w + nx] = FT.DOOR;
+      break;
+    }
+  }
 }
 
 function layWindows(f: Floor, w: number, h: number, level: number, biz: boolean, touchL: boolean, touchR: boolean) {
@@ -816,32 +832,42 @@ function flipFloor(f: Floor, w: number, h: number): Floor {
 
 // ---- furniture ------------------------------------------------------------------------------------
 
+/**
+ * What each room is furnished with, most needed first. An entry is `kind`, or `kind=look` (the same
+ * piece drawn otherwise: a worktop with the microwave on it is still a worktop to the residents);
+ * `*` stands it in the room rather than at a wall; `?` puts it in one room of two; `a|b` takes one
+ * of them. So no two homes come out alike.
+ */
 const LISTS: Record<RoomType, string[]> = {
-  living: ['sofa', 'tv', 'armchair', 'bookshelf', 'plant', 'lamp', 'rug*', 'coffee*'],
-  bedroom: ['bed', 'nightstand', 'wardrobe', 'dresser', 'lamp'],
-  kitchen: ['counter', 'stove', 'sink', 'fridge', 'table*'],
-  bathroom: ['toilet', 'basin', 'shower', 'washer'],
-  studio: ['bed', 'sofa', 'counter', 'stove', 'fridge', 'tv', 'table*'],
-  office: ['desk', 'desk', 'bookshelf', 'plant', 'chair*'],
-  hall: ['plant'],
-  storage: ['boxes', 'boxes', 'pipes', 'boiler'],
+  living: ['sofa', 'tv', 'armchair', 'bookshelf|sideboard', 'plant', 'lamp', 'rug*|rug*|rug=rug22*|rug=rugbig*|rug=roundrug*', 'coffee*',
+    'sideboard?', 'stereo?', 'phonetable?', 'fireplace?', 'piano?', 'aquarium?', 'clock?', 'cat?', 'radiator?', 'plant?', 'table=dining*?'],
+  bedroom: ['bed|bed|bed=single', 'nightstand', 'wardrobe|closet', 'dresser|dresser|vanitytable', 'lamp', 'rug=rug22*?|rug=roundrug*?|rug=runner*?',
+    'mirror?', 'chest?', 'hamper?', 'ironing?', 'crib?', 'toys?', 'cat?', 'radiator?', 'plant?'],
+  kitchen: ['counter', 'stove', 'sink', 'fridge', 'table*|table=dining*', 'counter=micro?', 'counter=kettle?',
+    'dishwasher?', 'bin', 'jars?', 'radiator?', 'plant?'],
+  bathroom: ['toilet', 'basin', 'shower|shower|bathtub', 'washer', 'towels?', 'cabinet?', 'hamper?', 'bucket?', 'mirror?'],
+  studio: ['bed|bed=single', 'sofa', 'counter', 'stove', 'fridge', 'tv', 'table*', 'counter=kettle?', 'armchair?', 'lamp?',
+    'stereo?', 'plant?', 'bin?', 'cat?', 'bookshelf?', 'rug*?|rug=rug22*?|rug=roundrug*?'],
+  office: ['desk', 'desk', 'rug=rugbig*?', 'bookshelf', 'plant', 'chair*', 'printer?', 'water?', 'coffeept?', 'board?', 'table=meeting*?', 'safe?', 'lockers?', 'coatstand?', 'plant?'],
+  hall: ['rug=runner*?', 'plant', 'coats?', 'shoes?', 'umbrella?', 'hallbench?', 'mirror?', 'bike?'],
+  storage: ['boxes', 'boxes', 'pipes', 'boiler', 'toolbench?', 'ladder?', 'bucket?', 'bike?', 'jars?'],
   // Counter, stools and tables come from furnishHall first; these fill in round them.
-  bar: ['piano', 'plant', 'plant'],
-  shop: ['fridge', 'fridge', 'fridge', 'bookshelf', 'bookshelf*', 'bookshelf*', 'counter', 'counter'],
-  laundry: ['washer', 'washer', 'washer', 'washer', 'washer', 'laundry', 'washer', 'washer', 'table*'],
-  cafe: ['plant', 'plant'],
-  restaurant: ['plant', 'plant', 'coats', 'aquarium'],
-  diner: ['plant'],
-  mall: ['plant', 'plant', 'plant'],
+  bar: ['piano', 'darts', 'arcade?', 'plant', 'plant', 'arcade?'],
+  shop: ['fridge', 'fridge', 'fridge', 'bookshelf', 'bookshelf*', 'bookshelf*', 'counter', 'counter', 'freezer', 'magrack', 'baskets', 'atm?'],
+  laundry: ['washer', 'washer', 'washer', 'dryer', 'washer', 'dryer', 'washer', 'dryer', 'folding', 'laundry', 'cart*', 'table*', 'vending?'],
+  cafe: ['menuboard', 'cakestand', 'plant', 'coatstand?', 'plant'],
+  restaurant: ['winerack', 'coatstand', 'plant', 'plant', 'coats', 'aquarium'],
+  diner: ['plant', 'arcade?', 'menuboard?'],
+  mall: ['plant', 'plant', 'plant', 'atm?'],
   market: [],
-  station: ['plant'],
-  reception: ['plant', 'plant'],
-  ward: ['hbed', 'hbed', 'hbed', 'hbed', 'medcab', 'hbed', 'hbed'],
+  station: ['plant', 'lockers', 'atm?', 'magrack?'],
+  reception: ['plant', 'plant', 'water?', 'wheelchair?'],
+  ward: ['hbed', 'ivstand', 'hbed', 'ivstand?', 'hbed', 'hbed', 'medcab', 'wardscreen?', 'wheelchair?', 'hbed', 'hbed'],
   precinct: [], // laid as a set by furnishHall
   cells: [], // laid by furnishCells
   interview: [], // laid by furnishInterview
-  lobby: ['plant', 'plant'],
-  courtroom: ['plant', 'plant'],
+  lobby: ['plant', 'plant', 'flag?'],
+  courtroom: ['flag', 'plant', 'plant'],
   wc: [], // laid by furnishWCs, not from the home set
   cell: [], // laid by furnishJailCells
   garage: [], // laid by furnishGarage
@@ -851,7 +877,11 @@ const LISTS: Record<RoomType, string[]> = {
   vault: [], // laid by furnishVault
 };
 /** Lab pieces the game's furniture set doesn't have, for the plain wall-placement in `furnish`. */
-const LOCAL_DEFS: Record<string, { len: number; depth: number }> = { hbed: { len: 1, depth: 2 }, cot: { len: 2, depth: 1 }, medcab: { len: 1, depth: 1 } };
+const LOCAL_DEFS: Record<string, { len: number; depth: number }> = {
+  hbed: { len: 1, depth: 2 }, cot: { len: 2, depth: 1 }, medcab: { len: 1, depth: 1 },
+  printer: { len: 1, depth: 1 }, water: { len: 1, depth: 1 }, coffeept: { len: 1, depth: 1 }, board: { len: 3, depth: 1 }, vending: { len: 1, depth: 1 },
+  ...THING_DEFS,
+};
 
 /**
  * The public buildings on deep lots: floors, and per floor the hall at the front and the two back rooms
@@ -900,25 +930,27 @@ function furnish(rng: Rng, f: Floor, w: number, h: number) {
   const wallish = (x: number, y: number) => { const v = f.t[y * w + x]; return v === FT.WALL || v === FT.WIN; };
 
   f.rooms.forEach((r, ri) => {
-    for (const raw of LISTS[r.type]) {
+    for (const entry of LISTS[r.type]) {
+      let raw = rng.pick(entry.split('|'));
+      if (raw.endsWith('?')) { if (!rng.chance(0.5)) continue; raw = raw.slice(0, -1); }
       const center = raw.endsWith('*');
-      const kind = raw.replace('*', '');
-      const def = FURNITURE[kind] ?? LOCAL_DEFS[kind];
+      const [kind, look] = raw.replace('*', '').split('=');
+      const def = (look ? LOCAL_DEFS[look] : undefined) ?? FURNITURE[kind] ?? LOCAL_DEFS[kind];
       if (!def) continue;
       const L = def.len;
       const D = def.depth;
       const cands: Furn[] = [];
       if (center) {
         for (let y = r.y + 1; y + D <= r.y + r.h - 1; y++)
-          for (let x = r.x + 1; x + L <= r.x + r.w - 1; x++) cands.push({ kind, x, y, w: L, h: D, side: 'N', blocks: kind !== 'rug' });
+          for (let x = r.x + 1; x + L <= r.x + r.w - 1; x++) cands.push({ kind, look, x, y, w: L, h: D, side: 'N', blocks: kind !== 'rug' });
       } else {
         for (let x = r.x; x + L <= r.x + r.w; x++) {
-          cands.push({ kind, x, y: r.y, w: L, h: D, side: 'N', blocks: true });
-          cands.push({ kind, x, y: r.y + r.h - D, w: L, h: D, side: 'S', blocks: true });
+          cands.push({ kind, look, x, y: r.y, w: L, h: D, side: 'N', blocks: true });
+          cands.push({ kind, look, x, y: r.y + r.h - D, w: L, h: D, side: 'S', blocks: true });
         }
         for (let y = r.y; y + L <= r.y + r.h; y++) {
-          cands.push({ kind, x: r.x, y, w: D, h: L, side: 'W', blocks: true });
-          cands.push({ kind, x: r.x + r.w - D, y, w: D, h: L, side: 'E', blocks: true });
+          cands.push({ kind, look, x: r.x, y, w: D, h: L, side: 'W', blocks: true });
+          cands.push({ kind, look, x: r.x + r.w - D, y, w: D, h: L, side: 'E', blocks: true });
         }
       }
       for (const c of rng.shuffle(cands)) {
@@ -1082,7 +1114,7 @@ function furnishHall(_rng: Rng, f: Floor, w: number, h: number, front: 'N' | 'S'
     first(...[0, 1, 2].map((d) => () => group([one('filing', d, 0, 'N')])));
     first(...[r.w - 1, r.w - 2].map((d) => () => group([one('filing', d, 0, 'N')])));
     first(...Array.from({ length: r.w - 2 }, (_, i) => i + 1).map((d) => () => group([one('printer', d, 0, 'N')])));
-    first(...[r.w - 3, r.w - 4, r.w - 2].map((d) => () => group([one('coffee', d, 0, 'N')])));
+    first(...[r.w - 3, r.w - 4, r.w - 2].map((d) => () => group([one('coffeept', d, 0, 'N')])));
     group([one('filing', 0, fk - 2, 'W')]);
     group([one('water', r.w - 1, fk - 2, 'E')]);
     // Public side: benches along both walls facing in, a plant, the mat inside the door.
@@ -2232,7 +2264,7 @@ function spotIn(rng: Rng, _city: City, b: Building, f: number, ok: (r: Room) => 
  */
 interface Seat extends Pt { side: Side; busy: [number, number][]; uses: number }
 const FACES: Partial<Record<Kind, string[]>> = {
-  bar: ['counter', 'table'], cafe: ['counter', 'table'], shop: ['fridge', 'bookshelf', 'counter'], laundry: ['washer', 'laundry', 'table'],
+  bar: ['counter', 'table'], cafe: ['counter', 'table'], shop: ['fridge', 'bookshelf', 'counter'], laundry: ['washer', 'dryer', 'laundry', 'table', 'folding'],
   mall: ['rack', 'kiosk', 'fridge', 'bookshelf', 'counter'], market: ['stall'],
 };
 /** Where customers sit, building by building; elsewhere they stand facing FACES. */
@@ -2989,7 +3021,7 @@ export function liveNight(city: City, day: number) {
       if (/касс/.test(title)) return postAt(rng, city, b, ['teller'], what, { back: true, floors: [0], act: 'serve' });
       return { ...spotIn(rng, city, b, 0, (r) => r.type === 'bank'), what, act: 'work' };
     }
-    if (b.kind === 'laundry') return postAt(rng, city, b, ['table', 'laundry'], what, { floors: [0], ok: room('laundry'), act: 'work' });
+    if (b.kind === 'laundry') return postAt(rng, city, b, ['table', 'folding', 'laundry'], what, { floors: [0], ok: room('laundry'), act: 'work' });
     if (b.kind === 'shop') return postAt(rng, city, b, ['counter'], what, { floors: [0], ok: room('shop'), act: 'serve' });
     return inBiz(b, `на работе: ${b.name}`);
   };

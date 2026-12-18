@@ -3,9 +3,11 @@
  * tree canopies — and the small moving sprites (people, dogs, cars). Everything drawn in code.
  */
 import { paintFurniture } from '../../src/render/furniture';
+import { toneFor } from './things';
 import { paintVenue } from './venue';
 import { FT, GD, MH, MW, O, T, aveX, aveY, inHRoad, inVRoad, litAt, roadWX, roadWY, roadX, roadY, NX, NY, type Building, type City, type RoomType } from './gen';
 import { MODELS, type ModelId } from './core/models';
+import { JAMB, doorGeom } from './doors';
 
 type Ctx = CanvasRenderingContext2D;
 
@@ -417,6 +419,8 @@ export function paintFloor(b: Building, fi: number): HTMLCanvasElement {
   const [c, g] = canvas(w * T, h * T);
   const tile = (x: number, y: number) => (x < 0 || y < 0 || x >= w || y >= h ? FT.VOID : f.t[y * w + x]);
   const isWall = (v: number) => v === FT.WALL || v === FT.WIN;
+  /** For a wall's lit top and shaded foot a doorway is still wall: its jambs carry the wall on. */
+  const wallFace = (v: number) => isWall(v) || v === FT.DOOR;
   const roomAt = (x: number, y: number) => {
     for (const [dx, dy] of [[0, 0], [0, -1], [0, 1], [-1, 0], [1, 0]]) {
       const ri = x + dx >= 0 && x + dx < w && y + dy >= 0 && y + dy < h ? f.room[(y + dy) * w + x + dx] : -1;
@@ -459,24 +463,40 @@ export function paintFloor(b: Building, fi: number): HTMLCanvasElement {
       const ri = f.room[y * w + x];
       if (v === FT.FLOOR) floorTile(x, y, ri >= 0 ? f.rooms[ri].type : 'hall');
       else if (v === FT.STAIRS) paintStairTile(g, b, x, y); else if (v === FT.DOOR) {
-        const r = roomAt(x, y);
-        floorTile(x, y, r?.type ?? 'hall');
-        const horiz = isWall(tile(x - 1, y)) || isWall(tile(x + 1, y));
-        // Jambs only: the leaf is drawn live (open, shut, broken) — see doors in main.ts.
-        // A light sill across the opening, the jambs in the wall's own colours, so a doorway reads as one.
+        // The doorway: the floor of the room one comes from runs through the wall to the leaf's face (the
+        // leaf itself is drawn live — open, shut, broken: doors.ts); the jambs are the wall's own ends,
+        // lit and shaded exactly as the wall beside them, so the wall reads as one with a gap in it.
+        const { horiz, swing } = doorGeom(b, fi, x, y);
+        const [fx, fy] = horiz ? [x, y - swing] : [x - swing, y];
+        const ri = fx >= 0 && fy >= 0 && fx < w && fy < h ? f.room[fy * w + fx] : -1;
+        floorTile(x, y, ri >= 0 ? f.rooms[ri].type : roomAt(x, y)?.type ?? 'hall');
+        const J = JAMB;
+        const topLit = !wallFace(tile(x, y - 1));
+        const footShade = !wallFace(tile(x, y + 1)) && tile(x, y + 1) !== FT.VOID;
         if (horiz) {
-          rect(g, '#4a4658', px + 2, py + 4, T - 4, 4); rect(g, '#5a566a', px + 2, py + 4, T - 4, 1);
-          rect(g, WALL.base, px, py, 2, T); rect(g, WALL.top, px, py, 2, 1); rect(g, WALL.base, px + T - 2, py, 2, T); rect(g, WALL.top, px + T - 2, py, 2, 1);
+          for (const jx of [px, px + T - J]) {
+            rect(g, WALL.base, jx, py, J, T);
+            if (topLit) rect(g, WALL.top, jx, py, J, 2);
+            if (footShade) rect(g, WALL.shade, jx, py + T - 2, J, 2);
+          }
+          // Light from the top left: the left jamb throws a sliver of shadow on the passage floor.
+          rect(g, 'rgba(0,0,0,0.22)', px + J, py, 1, T);
         } else {
-          rect(g, '#4a4658', px + 4, py + 2, 4, T - 4); rect(g, '#5a566a', px + 4, py + 2, 1, T - 4);
-          rect(g, WALL.base, px, py, T, 2); rect(g, WALL.top, px, py, T, 1); rect(g, WALL.base, px, py + T - 2, T, 2); rect(g, WALL.top, px, py + T - 2, T, 1);
+          rect(g, WALL.base, px, py, T, J);
+          if (topLit) rect(g, WALL.top, px, py, T, 1);
+          rect(g, WALL.shade, px, py + J - 1, T, 1);
+          rect(g, WALL.base, px, py + T - J, T, J);
+          rect(g, WALL.top, px, py + T - J, T, 1);
+          if (footShade) rect(g, WALL.shade, px, py + T - 1, T, 1);
+          // Under the top jamb the floor is in its shadow.
+          rect(g, 'rgba(0,0,0,0.22)', px, py + J, T, 1);
         }
       } else if (v === FT.WALL && b.stair && x === b.stair.a && b.stair.rows.includes(y) && fi === b.floors.length - 1) {
         paintStairWell(g, b, x, y);
       } else if (v === FT.WALL || v === FT.WIN) {
         rect(g, WALL.base, px, py, T, T);
-        if (!isWall(tile(x, y - 1))) rect(g, WALL.top, px, py, T, 2);
-        if (!isWall(tile(x, y + 1)) && tile(x, y + 1) !== FT.VOID) rect(g, WALL.shade, px, py + T - 2, T, 2);
+        if (!wallFace(tile(x, y - 1))) rect(g, WALL.top, px, py, T, 2);
+        if (!wallFace(tile(x, y + 1)) && tile(x, y + 1) !== FT.VOID) rect(g, WALL.shade, px, py + T - 2, T, 2);
         if (v === FT.WIN) {
           const horiz = isWall(tile(x - 1, y)) && isWall(tile(x + 1, y));
           if (horiz) { rect(g, '#2a3a4e', px, py + 4, T, 4); rect(g, '#6f9cc0', px, py + 5, T, 1); rect(g, WALL.top, px + T / 2, py + 4, 1, 4); }
@@ -492,7 +512,14 @@ export function paintFloor(b: Building, fi: number): HTMLCanvasElement {
     for (let x = x0; x < x1; x += 6) rect(g, '#6e6a64', x, y + 3, 1, 6);
     rect(g, '#b4b0a8', x0, b.front === 'S' ? y + 3 : y + 8, x1 - x0, 1);
   }
-  for (const p of f.furn) if (!paintGarageThing(g, p.kind, p.x * T, p.y * T, p.w * T, p.h * T, p.side) && !paintVenue(g, p.look ?? p.kind, p.x * T, p.y * T, p.w * T, p.h * T, p.side)) paintFurniture(g, p.kind, p.x * T, p.y * T, p.w * T, p.h * T, p.side);
+  // Each home furnished to its own taste (see toneFor); a piece's own seed picks its small things.
+  for (const p of f.furn) {
+    const ri = f.room[p.y * w + p.x];
+    const unit = ri >= 0 ? f.rooms[ri].unit : -1;
+    const tone = b.kind === 'flat' && unit >= 0 ? { ...toneFor(unit * 31 + b.id), seed: (unit * 7 + p.x * 13 + p.y * 17) % 97 } : undefined;
+    if (paintGarageThing(g, p.kind, p.x * T, p.y * T, p.w * T, p.h * T, p.side)) continue;
+    if (!paintVenue(g, p.look ?? p.kind, p.x * T, p.y * T, p.w * T, p.h * T, p.side, tone)) paintFurniture(g, p.kind, p.x * T, p.y * T, p.w * T, p.h * T, p.side, false, tone);
+  }
   return c;
 }
 
@@ -800,6 +827,25 @@ function shadowOf(sp: HTMLCanvasElement): HTMLCanvasElement {
   return sh;
 }
 
+/**
+ * A crowd is drawn in three passes so neighbours don't spoil each other: every shadow first, onto one
+ * layer laid down once (two shadows overlapping don't darken twice, and none falls on a canopy), then
+ * the bodies, then the umbrellas over all heads. 'all' draws one figure whole, for a lone one.
+ */
+export type FigurePass = 'all' | 'shadow' | 'body' | 'top';
+let pass: FigurePass = 'all';
+export function figurePass(p: FigurePass) { pass = p; }
+/** How dark a figure's shadow is; the shadow pass draws solid and the layer is laid at this. */
+export const SHADOW_ALPHA = 0.35;
+function shadowAt(g: Ctx, img: HTMLCanvasElement, x: number, y: number, a: number) {
+  if (pass === 'shadow') { g.drawImage(img, x, y); return; }
+  if (pass !== 'all') return;
+  const prev = g.globalAlpha;
+  g.globalAlpha = prev * a;
+  g.drawImage(img, x, y);
+  g.globalAlpha = prev;
+}
+
 /** A person from above. (dx, dy) is where he faces; `phase` swings the feet. */
 export function drawPerson(g: Ctx, px: number, py: number, p: Look, dx: number, dy: number, phase: number, moving: boolean, heading?: number) {
   const X = Math.round(px);
@@ -809,11 +855,9 @@ export function drawPerson(g: Ctx, px: number, py: number, p: Look, dx: number, 
   const frame = moving ? 1 + (((Math.floor((phase / (Math.PI * 2)) * WALK_FRAMES) % WALK_FRAMES) + WALK_FRAMES) % WALK_FRAMES) : 0;
   const sp = sprite(p, facing, frame);
   const prev = g.globalAlpha;
-  g.globalAlpha = prev * 0.35;
-  g.drawImage(shadowOf(sp), X - 7 + 2, Y - 7 + 2);
-  g.globalAlpha = prev;
-  g.drawImage(sp, X - 7, Y - 7);
-  if (p.umbrella) {
+  shadowAt(g, shadowOf(sp), X - 7 + 2, Y - 7 + 2, SHADOW_ALPHA);
+  if (pass === 'all' || pass === 'body') g.drawImage(sp, X - 7, Y - 7);
+  if (p.umbrella && pass !== 'body') {
     // Held in the right hand: the canopy sits a little to that side and ahead, not on the head.
     const [ou, ow] = [1.5, 1];
     const th = stepAngle(facing);
@@ -822,11 +866,10 @@ export function drawPerson(g: Ctx, px: number, py: number, p: Look, dx: number, 
     const uy = Math.round(Y + oy);
     const um = umbrellaImg(p.umbrella);
     const R = UMB_R;
-    g.globalAlpha = prev * 0.3;
-    g.drawImage(umbrellaShadow(p.umbrella), ux - R + 3, uy - R + 3);
-    g.globalAlpha = prev;
-    g.drawImage(um, ux - R, uy - R);
+    shadowAt(g, umbrellaShadow(p.umbrella), ux - R + 3, uy - R + 3, 0.3);
+    if (pass === 'all' || pass === 'top') g.drawImage(um, ux - R, uy - R);
   }
+  g.globalAlpha = prev;
 }
 
 /**
@@ -846,9 +889,8 @@ export function drawBusy(g: Ctx, px: number, py: number, p: Look, dx: number, dy
   const look = act === 'bath' ? { ...p, coat: shade(p.skin, -0.08), hat: null, umbrella: null } : { ...p, umbrella: null };
   const sp = sprite(look, facing, 0, body, hands);
   const prev = g.globalAlpha;
-  g.globalAlpha = prev * 0.35;
-  g.drawImage(shadowOf(sp), X - 7 + 2, Y - 7 + 2);
-  g.globalAlpha = prev;
+  shadowAt(g, shadowOf(sp), X - 7 + 2, Y - 7 + 2, SHADOW_ALPHA);
+  if (pass !== 'all' && pass !== 'body') return;
   g.drawImage(sp, X - 7, Y - 7);
   // Body-grid point (south-facing, +y ahead) to the screen, turned like the sprite.
   const at = (x: number, y: number): [number, number] => {
@@ -996,6 +1038,7 @@ function umbrellaShadow(color: string): HTMLCanvasElement {
  * shows, on his side only hair and a shoulder.
  */
 export function drawLying(g: Ctx, px: number, py: number, p: Look, side: 'N' | 'S' | 'W' | 'E', t = 0, n = 0, span = 3) {
+  if (pass !== 'all' && pass !== 'body') return;
   const X = Math.round(px);
   const Y = Math.round(py);
   // (ux, uy): toward the head; (vx, vy): across the bed.

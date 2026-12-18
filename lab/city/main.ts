@@ -16,7 +16,7 @@ import {
 } from './gen';
 import { locate, realize, stairStep, stairZone, stayAt } from './move';
 import { Squad } from './game/squad';
-import { canvas, corners, drawBusy, drawCarAt, drawFlash, headingOf, drawCar, drawDog, drawLying, drawPerson, paintFloor, paintGround, paintOverlay, paintRoofs, shade, signAt, type Look } from './paint';
+import { canvas, corners, drawBusy, drawCarAt, drawFlash, figurePass, headingOf, drawCar, drawDog, drawLying, drawPerson, paintFloor, SHADOW_ALPHA, paintGround, paintOverlay, paintRoofs, shade, signAt, type Look } from './paint';
 import { actionsFor, drawAnimals, nearest, pet, spawnAnimals, stepAnimals, type Animal } from './animals';
 import { LAMP_ARM, drawCorner, drawLamp, drawParkLamp, drawTree, lift, type Glint, type Ped, type Signal } from './props';
 import { drawSlab, facadeSig, paintFacade, specFor, type Env, type Face, type Facade, type Lit, type Shape, type Slab, type Spot } from './relief';
@@ -30,6 +30,7 @@ import { Garage } from './game/garage';
 import { MODELS } from './core/models';
 import { CityMap } from './map';
 import { buildCity, openGame, openWorld, saveWorld, setWorld } from './world';
+import { dkey, drawFloorDoors, makeDoors, stepDoorSwing, type Door } from './doors';
 
 const q = new URLSearchParams(location.search);
 const WD_SHORT = ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'];
@@ -235,63 +236,7 @@ function tryStep(nx: number, ny: number): boolean {
 
 // ---- doors ----------------------------------------------------------------------------------------
 
-/**
- * Every door tile gets a live state. front — the street door; unit — into a flat/office/business;
- * room — between rooms of one home. lock: 0 none, 1 simple, 2 good. hours — a business front door,
- * locked outside opening hours until someone forces or keys it (then `locked` rules).
- */
-interface Door {
-  id: string; b: number; f: number; x: number; y: number; gx: number; gy: number;
-  horiz: boolean; swing: 1 | -1; kind: 'front' | 'unit' | 'room'; unit: number;
-  lock: 0 | 1 | 2; locked: boolean; hours: boolean; open: boolean; broken: boolean;
-  /** A public door (shop, bar, café): swings open for whoever walks up, shuts behind them. */
-  auto: boolean;
-}
-const doors = new Map<string, Door>();
-const doorsOf = new Map<string, Door[]>();
-const dkey = (b: number, f: number, x: number, y: number) => `${b}:${f}:${x}:${y}`;
-const dhash = (a: number, b: number, c: number) => { let h = (a * 73856093) ^ (b * 19349663) ^ (c * 83492791) ^ seed; h = Math.imul(h ^ (h >>> 13), 0x5bd1e995); return ((h ^ (h >>> 15)) >>> 0) % 1000; };
-for (const b of city.buildings)
-  b.floors.forEach((fl, f) => {
-    const list: Door[] = [];
-    for (let y = 0; y < b.h; y++)
-      for (let x = 0; x < b.w; x++) {
-        if (fl.t[y * b.w + x] !== FT.DOOR) continue;
-        const t = (xx: number, yy: number) => (xx < 0 || yy < 0 || xx >= b.w || yy >= b.h ? FT.VOID : fl.t[yy * b.w + xx]);
-        const wallish = (v: number) => v === FT.WALL || v === FT.WIN;
-        const horiz = wallish(t(x - 1, y)) || wallish(t(x + 1, y));
-        const outer = x === 0 || y === 0 || x === b.w - 1 || y === b.h - 1;
-        const roomAt = (xx: number, yy: number) => { const ri = xx < 0 || yy < 0 || xx >= b.w || yy >= b.h ? -1 : fl.room[yy * b.w + xx]; return ri >= 0 ? fl.rooms[ri] : null; };
-        const [ra, rb] = horiz ? [roomAt(x, y - 1), roomAt(x, y + 1)] : [roomAt(x - 1, y), roomAt(x + 1, y)];
-        const ua = ra?.unit ?? -1;
-        const ub = rb?.unit ?? -1;
-        const h = dhash(b.id, f * 100 + x, y);
-        let kind: Door['kind'] = 'room';
-        let swing: 1 | -1 = 1;
-        let unit = ua;
-        if (outer) { kind = 'front'; swing = (horiz ? (y === 0 ? 1 : -1) : x === 0 ? 1 : -1); unit = -1; }
-        else if (ua !== ub) { kind = 'unit'; unit = ua >= 0 && ub < 0 ? ua : ub; swing = unit === ub ? 1 : -1; }
-        else swing = rb ? 1 : -1;
-        const biz = !!b.open;
-        const shopUnit = b.kind === 'mall' && kind === 'unit' && (ua < 0 || ub < 0) && city.units[unit]?.kind === 'biz';
-        // Locks are where they are in life: the street door, a flat's or an office's own door, a shop
-        // front in the mall after hours. Toilets, storerooms, the way to the stairs — no lock.
-        const own = kind === 'unit' && (city.units[unit]?.kind === 'flat' || city.units[unit]?.kind === 'office');
-        const inner = kind === 'room' || (kind === 'unit' && !own && !shopUnit);
-        const d: Door = {
-          id: dkey(b.id, f, x, y), b: b.id, f, x, y, gx: b.x + x, gy: b.y + y, horiz, swing, kind, unit,
-          lock: inner ? 0 : kind === 'front' ? (biz ? 1 : 2) : shopUnit ? 1 : h % 3 === 0 ? 2 : 1,
-          locked: own ? h % 7 !== 0 : kind === 'front' && !biz,
-          hours: (kind === 'front' && biz) || shopUnit,
-          auto: (kind === 'front' && biz) || shopUnit,
-          open: inner ? h % 10 < 7 : false,
-          broken: false,
-        };
-        doors.set(d.id, d);
-        list.push(d);
-      }
-    doorsOf.set(`${b.id}:${f}`, list);
-  });
+const { doors, doorsOf } = makeDoors(city, seed);
 const isLocked = (d: Door) => !d.broken && d.lock > 0 && (d.hours ? !openNow(city.buildings[d.b]) : d.locked);
 /** What he carries. Lab: the bar's keys (he's a regular), a set of picks. */
 const kit = { picks: true, keys: new Set<string>() };
@@ -369,6 +314,7 @@ function setOpen(d: Door, open: boolean) {
   if (!open && onTile(d)) return;
   if (open && isLocked(d)) { say('Заперто.'); return; }
   d.open = open;
+  passing.delete(d);
 }
 
 /** E: the plain thing — open or shut the door in reach. False if there is none. */
@@ -511,13 +457,33 @@ function placeMenu() {
   menuEl.style.top = `${Math.round(((menuDoor.gy - 0.2) * T - vy) * zoom)}px`;
 }
 
+/** Doors a passer-by opened to walk through: shut again once they are past (they have the keys). */
+const passing = new Set<Door>();
 function tickDoors(dt: number) {
   for (const d of doors.values()) {
-    if (!d.auto || d.broken) continue;
-    const near = (x: number, y: number) => Math.abs(x - (d.gx + 0.5)) < 1.6 && Math.abs(y - (d.gy + 0.5)) < 1.6;
-    const someone = near(det.x, det.y) || drawn.some((p) => near(p.x, p.y));
-    if (someone && !d.open && !isLocked(d)) d.open = true;
-    else if (!someone && d.open && !onTile(d)) d.open = false;
+    stepDoorSwing(d, dt);
+    if (d.broken) continue;
+    if (d.auto) {
+      const near = (x: number, y: number) => Math.abs(x - (d.gx + 0.5)) < 1.6 && Math.abs(y - (d.gy + 0.5)) < 1.6;
+      const someone = near(det.x, det.y) || drawn.some((p) => near(p.x, p.y));
+      if (someone && !d.open && !isLocked(d)) d.open = true;
+      else if (!someone && d.open && !onTile(d)) d.open = false;
+      continue;
+    }
+    // Indoors people walk their own way through the house: on the floor in sight, whoever walks through
+    // a shut door opens it, and shuts it behind them as they found it (never in his face).
+    const inSight = (det.b === d.b && det.f === d.f) || (xray && d.f === 0 && det.b !== d.b);
+    if (!inSight) { if (passing.delete(d)) d.open = false; continue; }
+    const cx = d.gx + 0.5;
+    const cy = d.gy + 0.5;
+    // Walking up to it and through, or standing in the doorway itself — not someone just behind it.
+    const through = drawn.some((p) => {
+      if (!p.inside) return false;
+      const [along, across] = d.horiz ? [p.x - cx, p.y - cy] : [p.y - cy, p.x - cx];
+      return Math.abs(along) < 0.6 && Math.abs(across) < (p.moving ? 0.95 : 0.78);
+    });
+    if (through && !d.open) { d.open = true; passing.add(d); }
+    else if (!through && passing.has(d) && !onTile(d)) { d.open = false; passing.delete(d); }
   }
   if (toastT > 0) { toastT -= dt; if (toastT <= 0) toastEl.hidden = true; }
   if (!busy) return;
@@ -526,37 +492,9 @@ function tickDoors(dt: number) {
   if (busy.t >= busy.dur) finishBusy();
 }
 
-const LEAF = { front: '#6d3c1b', unit: '#7a4620', room: '#8a5a2e' };
 /** Leaves on the floor he sees. From the street the roof hides them. */
 function drawDoors(interiors: { b: Building; f: number }[]) {
-  for (const { b, f } of interiors)
-    for (const d of doorsOf.get(`${b.id}:${f}`) ?? []) {
-      const px = d.gx * T - vx;
-      const py = d.gy * T - vy;
-      const col = d.broken ? '#4a2c16' : LEAF[d.kind];
-      const L2 = T - 2;
-      if (!d.open) {
-        if (d.horiz) { S.fillStyle = col; S.fillRect(px + 1, py + 5, L2, 2); S.fillStyle = '#c9a24a'; S.fillRect(px + T - 4, py + (d.swing > 0 ? 7 : 4), 1, 1); }
-        else { S.fillStyle = col; S.fillRect(px + 5, py + 1, 2, L2); S.fillStyle = '#c9a24a'; S.fillRect(px + (d.swing > 0 ? 7 : 4), py + T - 4, 1, 1); }
-        continue;
-      }
-      // Swung on its hinge (left / top jamb) into the room it opens to: the path it swept, faint on the
-      // floor as on a plan, then the leaf itself — a panel with its lit edge, not a stick.
-      S.strokeStyle = 'rgba(201,162,74,0.4)';
-      S.lineWidth = 1;
-      S.beginPath();
-      if (d.horiz) S.arc(px + 1, py + 6, L2, d.swing > 0 ? 0 : -Math.PI / 2, d.swing > 0 ? Math.PI / 2 : 0);
-      else S.arc(px + 6, py + 1, L2, d.swing > 0 ? 0 : Math.PI / 2, d.swing > 0 ? Math.PI / 2 : Math.PI);
-      S.stroke();
-      S.fillStyle = col;
-      if (d.horiz) { S.fillRect(px + 1, d.swing > 0 ? py + 6 : py + 6 - L2, 3, L2); S.fillStyle = '#b07a44'; S.fillRect(px + 3, d.swing > 0 ? py + 6 : py + 6 - L2, 1, L2); }
-      else { S.fillRect(d.swing > 0 ? px + 6 : px + 6 - L2, py + 1, L2, 3); S.fillStyle = '#b07a44'; S.fillRect(d.swing > 0 ? px + 6 : px + 6 - L2, py + 3, L2, 1); }
-      if (d.broken) {
-        S.fillStyle = '#b08a5a';
-        if (d.horiz) { S.fillRect(px + T - 2, py + 4, 1, 1); S.fillRect(px + T - 3, py + 7, 1, 1); S.fillRect(px + 3, py + 5, 1, 1); }
-        else { S.fillRect(px + 4, py + T - 2, 1, 1); S.fillRect(px + 7, py + T - 3, 1, 1); S.fillRect(px + 5, py + 3, 1, 1); }
-      }
-    }
+  for (const { b, f } of interiors) drawFloorDoors(S, doorsOf.get(`${b.id}:${f}`) ?? [], b, b.x * T - vx, b.y * T - vy);
   if (busy) {
     const px = Math.round(det.x * T - vx) - 8;
     const py = Math.round(det.y * T - vy) - 16;
@@ -565,6 +503,28 @@ function drawDoors(interiors: { b: Building; f: number }[]) {
     S.fillStyle = busy.kind === 'pick' ? '#c9a24a' : '#c25a3a';
     S.fillRect(px, py, Math.round(16 * Math.min(1, busy.t / busy.dur)), 2);
   }
+}
+
+/**
+ * Blocked going (ax, ay): if the way ahead opens a step to one side (a doorway, a gap between things),
+ * and he is within half a tile of lining up with it, move him sideways toward it by up to `v`.
+ */
+function slideToGap(ax: number, ay: number, v: number) {
+  const r = 0.28;
+  const ahead = ay ? Math.floor(det.y + ay * (r + 0.1)) : Math.floor(det.x + ax * (r + 0.1));
+  const along = ay ? det.x : det.y;
+  let best: number | null = null;
+  for (const c of [Math.floor(along) - 1, Math.floor(along), Math.floor(along) + 1]) {
+    const open = ay ? walkTile(c, ahead) : walkTile(ahead, c);
+    if (!open) continue;
+    const off = c + 0.5 - along;
+    if (Math.abs(off) > 0.62 || Math.abs(off) < 1e-3) continue;
+    if (best === null || Math.abs(off) < Math.abs(best)) best = off;
+  }
+  if (best === null) return;
+  const s = Math.sign(best) * Math.min(Math.abs(best), v);
+  if (ay) tryStep(det.x + s, det.y);
+  else tryStep(det.x, det.y + s);
 }
 
 function moveDetective(dt: number) {
@@ -587,6 +547,10 @@ function moveDetective(dt: number) {
   const y0 = det.y;
   tryStep(det.x + vx, det.y);
   tryStep(det.x, det.y + vy);
+  // A doorway is one tile wide: walking at it a little off its middle, he slides along the wall into it
+  // instead of stopping dead on the jamb.
+  if (vx === 0 && det.y === y0) slideToGap(0, Math.sign(vy), Math.abs(vy));
+  if (vy === 0 && det.x === x0) slideToGap(Math.sign(vx), 0, Math.abs(vx));
   // Feet follow the ground actually covered: a stride is ~0.7 tile, so running steps faster,
   // and pressing against a wall doesn't walk on the spot.
   const moved = Math.hypot(det.x - x0, det.y - y0);
@@ -1067,9 +1031,9 @@ function lighting(interiors: { b: Building; f: number }[]) {
       }
       glow(L, x - ux * MODELS[car.model ?? 'sedan'].hl, y - uy * MODELS[car.model ?? 'sedan'].hl, 16, '255,40,40', 0.5);
     }
-  glow(L, det.x * T, det.y * T, 26, '190,200,255', 0.25 * sky.dark);
   taxi.light(L, glow, sky.dark, realT);
   garage.light(L, glow, sky.dark, flashes);
+  glow(L, det.x * T, det.y * T, 26, '190,200,255', 0.25 * sky.dark);
   if (det.torch) {
     const poly = torchPoly();
     const gr = L.createRadialGradient(det.x * T, det.y * T, 0, det.x * T, det.y * T, 9 * T);
@@ -1164,9 +1128,9 @@ function emissive() {
         if (f) flashes.push({ x: f.x + vx, y: f.y + vy, rgb: f.rgb });
       }
     }
-  // Lit signal lamps stay bright through the night shading, with a little halo.
   taxi.lamps(S, vx, vy, realT);
   flashes = [...flashes, ...garage.lamps(S, vx, vy, realT, sky.dark)];
+  // Lit signal lamps stay bright through the night shading, with a little halo.
   for (const g of glints) {
     S.fillStyle = g.rgb;
     S.fillRect(g.x, g.y, g.w, g.h);
@@ -1289,11 +1253,11 @@ function step(dt: number) {
   gameT += dt * speed + ff;
   updateSky();
   moveDetective(dt);
-  tickDoors(dt);
   taxi.tick(dt);
   garage.tick(dt);
   // While he drives, the clock keeps the street's own pace.
   if (garage.holds) speed = 2;
+  tickDoors(dt);
   stepAnimals(city, animals, who(), dt, world.bodies(Layer.CAR).filter((b) => !b.off).map((b) => { const [x0, y0, x1, y1] = aabb(b.shape, b); return { x: b.x / T, y: b.y / T, hw: (x1 - x0) / 2 / T, hh: (y1 - y0) / 2 / T }; }));
   // Traffic keeps pace with the clock (small steps so the cars still brake in time).
   let left = Math.min((dt * speed + ff) / 2, 3);
@@ -1342,9 +1306,9 @@ function step(dt: number) {
     S.fillStyle = grad;
     S.fillRect(x - r, y - r, r * 2, r * 2);
   }
-  const interiors: { b: Building; f: number }[] = [];
   taxi.draw(S, vx, vy);
   garage.draw(S, vx, vy, sw, sh);
+  const interiors: { b: Building; f: number }[] = [];
   for (const b of city.buildings) {
     const mine = det.b === b.id;
     if (!mine && !xray) continue;
@@ -1359,20 +1323,18 @@ function step(dt: number) {
     drawDoors(interiors);
     kase?.drawFloor(S, vx, vy, (x, y, who) => drawPerson(S, x, y, who === 'pros' ? PROS_LOOK : COP_LOOK, 0, 1, 0, false));
   };
-  const drawDet = () => {
-    if (taxi.hidesDet || garage.hidesDet) return;
-    drawPerson(S, det.x * T - vx, det.y * T - vy, DET_LOOK, det.dx, det.dy, det.phase, det.moving);
-    taxi.drawArm(S, vx, vy, realT);
-  };
+  // The detective goes into the same passes as the people round him (his shadow and theirs one layer).
+  const detFig = (): ((g: Ctx) => void)[] => taxi.hidesDet || garage.hidesDet ? [] : [(g) => drawPerson(g, det.x * T - vx, det.y * T - vy, DET_LOOK, det.dx, det.dy, det.phase, det.moving)];
+  const drawArm = () => { if (!taxi.hidesDet && !garage.hidesDet) taxi.drawArm(S, vx, vy, realT); };
   spots = [];
   shapes = [];
   glints = [];
   if (relief) {
     // Street level first (people, trees), then the boxes over it, far ones first; the building
     // he is in (or every one, with the plans open) stays a flat plan.
-    drawFolk(false);
+    drawFolk(false, det.b < 0 ? detFig() : []);
+    if (det.b < 0) drawArm();
     drawAnimals(S, animals, vx, vy, sw, sh, realT, nearest(animals, who()));
-    if (det.b < 0) drawDet();
     S.drawImage(overlayRelief, vx, vy, sw, sh, 0, 0, sw, sh);
     roofsRelief ??= paintRoofs(city, false);
     const v = { cx: sw / 2, cy: sh / 2, vx, vy, sw, sh, k: LEAN / (Math.max(sw, sh) / 2) };
@@ -1392,16 +1354,16 @@ function step(dt: number) {
     items.sort((a, b) => b.d - a.d);
     for (const it of items) it.draw();
     drawInteriors();
-    drawFolk(true);
-    if (det.b >= 0) drawDet();
+    drawFolk(true, det.b >= 0 ? detFig() : []);
+    if (det.b >= 0) drawArm();
   } else {
     rv = null;
     S.drawImage(roofs, vx, vy, sw, sh, 0, 0, sw, sh);
     drawInteriors();
     drawFolk(false);
     drawAnimals(S, animals, vx, vy, sw, sh, realT, nearest(animals, who()));
-    drawFolk(true);
-    drawDet();
+    drawFolk(true, detFig());
+    drawArm();
     S.drawImage(overlay, vx, vy, sw, sh, 0, 0, sw, sh);
     const flat = { cx: sw / 2, cy: sh / 2, vx, vy, sw, sh, k: 0 };
     for (const l of city.lamps) if (inView(l.x - 20, l.y - 20, 40, 40)) drawAnyLamp(flat, l);
@@ -1433,7 +1395,37 @@ function turnTo(id: number, target: number, dt: number): number {
   headings.set(id, h);
   return h;
 }
-function drawFolk(inside: boolean) {
+type Ctx = CanvasRenderingContext2D;
+/** Shadows of everyone in view, drawn solid here and laid on the scene once. */
+let shadowLayer: HTMLCanvasElement | null = null;
+let SL: CanvasRenderingContext2D;
+/**
+ * Everyone in view in three passes (see figurePass): all the shadows as one layer, the bodies, then the
+ * umbrellas over every head, so a neighbour's shadow never lands on a canopy and shadows don't stack.
+ * `extra` are more figures for the same passes (the detective).
+ */
+function drawFolk(inside: boolean, extra: ((g: Ctx) => void)[] = []) {
+  const figs: ((g: Ctx) => void)[] = [];
+  const bodyOnly: (() => void)[] = [];
+  gatherFolk(inside, figs, bodyOnly);
+  figs.push(...extra);
+  if (!figs.length && !bodyOnly.length) return;
+  if (!shadowLayer || shadowLayer.width !== sw || shadowLayer.height !== sh) [shadowLayer, SL] = canvas(sw, sh);
+  else SL.clearRect(0, 0, sw, sh);
+  figurePass('shadow');
+  for (const f of figs) f(SL);
+  const prev = S.globalAlpha;
+  S.globalAlpha = prev * SHADOW_ALPHA;
+  S.drawImage(shadowLayer, 0, 0);
+  S.globalAlpha = prev;
+  figurePass('body');
+  for (const f of bodyOnly) f();
+  for (const f of figs) f(S);
+  figurePass('top');
+  for (const f of figs) f(S);
+  figurePass('all');
+}
+function gatherFolk(inside: boolean, figs: ((g: Ctx) => void)[], bodyOnly: (() => void)[]) {
   const dtTurn = Math.min(0.1, Math.max(0, realT - lastTurnT));
   if (!inside) lastTurnT = realT;
   for (const d of drawn) {
@@ -1445,15 +1437,15 @@ function drawFolk(inside: boolean) {
     const ph = gameT * 6 + p.id;
     if (p.dog && !d.inside && d.place?.what !== 'дома') {
       const n = Math.hypot(d.dx, d.dy) || 1;
-      drawDog(S, px - (d.dx / n) * 10 + 5, py - (d.dy / n) * 10 + 4, d.dx, d.dy, ph);
+      bodyOnly.push(() => drawDog(S, px - (d.dx / n) * 10 + 5, py - (d.dy / n) * 10 + 4, d.dx, d.dy, ph));
     }
     const pl = d.place;
-    if (kase && p === kase.k.victim && pl?.what === 'мёртв') { kase.drawCorpse(S, px, py, p); continue; }
+    if (kase && p === kase.k.victim && pl?.what === 'мёртв') { const k = kase; bodyOnly.push(() => k.drawCorpse(S, px, py, p)); continue; }
     const hd = turnTo(p.id, headingOf(d.dx, d.dy), dtTurn || 1 / 60);
     const look = lookAt(p, gameT); // in uniform on shift, as on the card's portrait
-    if (pl && pl.pose === 'lie') drawLying(S, px, py, look, pl.k === 'in' ? pl.side ?? 'N' : 'N', realT, p.id, pl.k === 'in' ? pl.span ?? 3 : 1);
-    else if (!d.moving && pl && (pl.pose || pl.act)) drawBusy(S, px, py, look, d.dx, d.dy, pl.act, pl.pose === 'sit' ? 'sit' : 'stand', realT, p.id, hd);
-    else drawPerson(S, px, py, d.inside ? { ...look, umbrella: null } : look, d.dx, d.dy, ph, d.moving, hd);
+    if (pl && pl.pose === 'lie') figs.push((g) => drawLying(g, px, py, look, pl.k === 'in' ? pl.side ?? 'N' : 'N', realT, p.id, pl.k === 'in' ? pl.span ?? 3 : 1));
+    else if (!d.moving && pl && (pl.pose || pl.act)) figs.push((g) => drawBusy(g, px, py, look, d.dx, d.dy, pl.act, pl.pose === 'sit' ? 'sit' : 'stand', realT, p.id, hd));
+    else { const lk = d.inside ? { ...look, umbrella: null } : look; figs.push((g) => drawPerson(g, px, py, lk, d.dx, d.dy, ph, d.moving, hd)); }
   }
 }
 requestAnimationFrame(frame);
