@@ -81,6 +81,30 @@ const way = (dx: number, dy: number) => (Math.abs(dy) >= Math.abs(dx) ? (dy < 0 
 
 export const streetAt = (city: City, x: number, y: number) => streetNear(city, x, y);
 
+// ---- can it be solved ----------------------------------------------------------------------------------
+
+/**
+ * What tells the killer apart from someone else, from what the player can find: the fibres on the weapon
+ * (the coat's colour), the DNA on the cup (man or woman), the shoe print (size), the street witness
+ * (height, coat, hat), and being by the scene near the time on a camera or not. An empty list: nothing.
+ */
+export function tellsApart(city: City, K: Person, S: Person, o: { near: (p: Person) => boolean; saw: boolean; stranger: boolean }): string[] {
+  const out: string[] = [];
+  if (fibreColour(K) !== fibreColour(S)) out.push('волокна');
+  if (!o.stranger && K.sex !== S.sex) out.push('ДНК');
+  if (o.stranger && shoeSize(K) !== shoeSize(S)) out.push('след');
+  if (o.saw && (K.sex !== S.sex || tallWord(K.height, K.sex === 'f') !== tallWord(S.height, S.sex === 'f') || inCoat(K) !== inCoat(S))) out.push('свидетель');
+  if (o.near(K) && !o.near(S)) out.push('камера');
+  return out;
+}
+export const shoeSize = (K: Person) => (K.sex === 'm' ? Math.round((K.height - 180) / 5) + 43 : Math.round((K.height - 165) / 5) + 38);
+
+/** Someone on a camera within reach of the scene, within 45 minutes of the killing (what the board counts). */
+export function nearScene(city: City, scene: Building, tk: number) {
+  const cams = city.cams.filter((c) => Math.hypot(c.x - (scene.door.x + 0.5), c.y - (scene.door.y + 0.5)) < 45);
+  return (p: Person) => cams.some((c) => footage(city, c, tk - 2700, tk + 2700, [p]).length > 0);
+}
+
 // ---- the flat ------------------------------------------------------------------------------------------
 
 /** The door of a flat: its tile, the tile just inside and the one just outside (local). */
@@ -469,6 +493,13 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
     if (m === 'ex') return s.sex !== V.sex && Math.abs(s.age - V.age) <= 12 && !s.links.some((l) => l.kind === 'муж' || l.kind === 'жена');
     return m === 'debt' || m === 'grudge';
   };
+  // Only someone the evidence can tell from him: else the player has two people and no way to choose.
+  const nearC = new Map<number, boolean>();
+  const isNear = nearScene(city, b, tk);
+  const byScene = (p: Person) => { let v = nearC.get(p.id); if (v === undefined) nearC.set(p.id, v = isNear(p)); return v; };
+  const apart = (q: Person) => tellsApart(city, K, q, { near: byScene, saw: saw.size > 0, stranger }).length > 0;
+  // A stranger is found from the street: no more than a couple of people in the district may fit what is known of him.
+  if (stranger && P.slice(0, city.base).filter((q) => q !== K && q.resident && !q.gone && q.age >= 18 && !apart(q)).length > 2) return undo();
   const km: Motive = forced ?? motiveOf(city, K, V) ?? (['debt', 'grudge', 'ex'] as Motive[]).find((m) => can(m, K)) ?? 'debt';
   // A stranger's case: three people with a grudge, every one of them innocent; he is not among them.
   const suspects: Suspect[] = stranger ? [] : [{ p: K, motive: km, killer: true }];
@@ -476,7 +507,7 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
   for (const l of rng.shuffle(V.links.slice())) {
     if (suspects.length >= 3) break;
     const q = P[l.to];
-    if (!q || used.has(q.id) || !q.resident || q.gone || q.home === null || q.age < 20 || suspects.some((x) => x.p === q)) continue;
+    if (!q || used.has(q.id) || !q.resident || q.gone || q.home === null || q.age < 20 || suspects.some((x) => x.p === q) || !apart(q)) continue;
     const m = motiveOf(city, q, V);
     if (m && !suspects.some((x) => x.motive === m)) suspects.push({ p: q, motive: m, killer: false });
   }
@@ -486,7 +517,7 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
   for (const m of kinds) {
     if (suspects.length >= 3) break;
     if (suspects.some((s) => s.motive === m)) continue;
-    const s = pool.find((q) => can(m, q) && !suspects.some((x) => x.p === q) && !V.links.some((l) => l.to === q.id));
+    const s = pool.find((q) => can(m, q) && !suspects.some((x) => x.p === q) && !V.links.some((l) => l.to === q.id) && apart(q));
     if (s) suspects.push({ p: s, motive: m, killer: false });
   }
   for (const s of rng.shuffle(suspects)) {
@@ -558,7 +589,7 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
   if (cups) cups.lab = { text: `Вторая чашка: следы слюны. ДНК — ${he(K, 'мужчина', 'женщина')}, в базе не числится.`, tags: [{ cat: 'phys', about: K.id }] };
   const print = clues.find((c) => c.kind === 'print');
   if (print) {
-    const size = K.sex === 'm' ? Math.round((K.height - 180) / 5) + 43 : Math.round((K.height - 165) / 5) + 38;
+    const size = shoeSize(K);
     print.lab = { text: `След подошвы: ${he(K, 'мужской', 'женский')} ботинок, размер ${size}, протектор «ёлочкой», стёрт с внешней стороны пятки. Песок и соль с тротуара.`, tags: [{ cat: 'phys', about: K.id }] };
   }
 
