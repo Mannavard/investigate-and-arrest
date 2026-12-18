@@ -11,7 +11,7 @@
  */
 import { Rng } from '../../src/core/rng';
 import {
-  FT, MW, SPEED, blocksSight, homeAddress, isHome, streetLabel, streetNear,
+  dressed, headName, FT, MW, SPEED, blocksSight, homeAddress, isHome, streetLabel, streetNear,
   type Building, type Cam, type City, type Person, type Place, type Seg, type Stay, type Unit,
 } from './gen';
 import { findPath, locate, realize, stayAt } from './move';
@@ -74,7 +74,8 @@ const first = (p: Person) => p.name.split(' ')[0];
 export const inCoat = (p: Person) => 'в ' + p.coatName.replace(/ое(?= |$)/g, 'ом').replace(/ее(?= |$)/g, 'ем');
 /** «бордовое пальто» → «бордовые». */
 const fibreColour = (p: Person) => p.coatName.split(' ')[0].replace(/ое$/, 'ые').replace(/ее$/, 'ие');
-export const headWear = (p: Person) => (p.umbrella ? `под ${p.umbrellaName.split(' ')[0].replace(/ый$/, 'ым').replace(/ий$/, 'им')} зонтом` : p.hat === 'hood' ? 'в капюшоне' : p.hat === 'hat' ? 'в шляпе' : p.hat === 'cap' ? 'в кепке' : 'без шапки');
+/** What a witness saw on his head, dressed for the weather (an umbrella in the rain, a knitted cap in the snow). */
+export const headWear = (p0: Person) => { const p = dressed(p0); return p.umbrella ? `под ${p.umbrellaName.split(' ')[0].replace(/ый$/, 'ым').replace(/ий$/, 'им')} зонтом` : p.hat === 'hood' ? 'в капюшоне' : p.hat === 'hat' ? 'в шляпе' : p.hat === 'cap' ? 'в кепке' : p.hat === 'beanie' ? 'в вязаной шапке' : 'без шапки'; };
 const lightCoat = (p: Person) => { const n = parseInt(p.coat.slice(1), 16); return ((n >> 16) & 255) * 0.3 + ((n >> 8) & 255) * 0.59 + (n & 255) * 0.11 > 110; };
 const tallWord = (h: number, f: boolean) => (h >= 183 ? (f ? 'высокая' : 'высокий') : h <= 168 ? (f ? 'невысокая' : 'невысокий') : 'среднего роста');
 const way = (dx: number, dy: number) => (Math.abs(dy) >= Math.abs(dx) ? (dy < 0 ? 'на север' : 'на юг') : dx < 0 ? 'на запад' : 'на восток');
@@ -629,7 +630,7 @@ function inCone(city: City, cam: Cam, x: number, y: number) {
 /** How a figure reads on a grainy night camera. */
 export function camLook(p: Person, cam: Cam) {
   const est = Math.round((p.height + (((p.id * 31 + cam.id * 17) % 9) - 4)) / 5) * 5;
-  const head = p.umbrella ? p.umbrellaName : p.hat === 'hood' ? 'капюшон' : p.hat === 'hat' ? 'шляпа' : p.hat === 'cap' ? 'кепка' : 'без головного убора';
+  const head = headName(dressed(p)) || 'без головного убора';
   return `фигура ~${est} см, ${p.coatName}, ${head}${p.dog ? ', с собакой' : ''}`;
 }
 

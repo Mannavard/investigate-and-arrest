@@ -810,7 +810,7 @@ export function snowCrown(g: Ctx, x: number, y: number, r: number, seed: number)
 
 // ---- sprites --------------------------------------------------------------------------------------
 
-export interface Look { coat: string; hair: string; skin: string; bald?: boolean; hat: 'hat' | 'hood' | 'cap' | null; hatColor: string; umbrella: string | null }
+export interface Look { coat: string; hair: string; skin: string; bald?: boolean; hat: 'hat' | 'hood' | 'cap' | 'beanie' | null; hatColor: string; umbrella: string | null }
 
 /*
  * A figure from above, drawn facing south on a 9×9 grid and turned for the other three sides,
@@ -825,6 +825,8 @@ const HEADS: Record<string, { at: [number, number]; rows: string[] }> = {
   hood: { at: [3, 4], rows: ['dddd', 'dccd', 'dccd', '.ss.'] },
   cap: { at: [3, 4], rows: ['.qq.', 'qqqq', 'qQqq', '.vv.'] },
   hat: { at: [2, 3], rows: ['.BBBB.', 'BqqqqB', 'BqQqqB', 'BqqqqB', 'BqqqqB', '.BBBB.'] },
+  // A knitted cap from above: the round crown, a pompom on top, the turned-up band over the brow.
+  beanie: { at: [3, 4], rows: ['.qq.', 'qPqq', 'qqqq', '.vv.'] },
 };
 /** Walk cycle: frame 0 stands, frames 1–8 are one full stride (left foot forward at 3, right at 7). */
 export const WALK_FRAMES = 8;
@@ -848,7 +850,7 @@ export function turnStep(th: number): number {
 }
 const stepAngle = (k: number) => (k * Math.PI * 2) / TURNS;
 function sprite(p: Look, facing: number, frame: number, body: Body = 'stand', hands = false): HTMLCanvasElement {
-  const head = p.hat === 'hat' ? 'hat' : p.hat === 'hood' ? 'hood' : p.hat === 'cap' ? 'cap' : p.bald ? 'bald' : 'hair';
+  const head = p.hat === 'hat' ? 'hat' : p.hat === 'hood' ? 'hood' : p.hat === 'cap' ? 'cap' : p.hat === 'beanie' ? 'beanie' : p.bald ? 'bald' : 'hair';
   const hold = !!p.umbrella;
   const key = `${p.coat}${p.hair}${p.skin}${head}${p.hatColor}${facing}${frame}${hold}${body}${hands}`;
   const hit = spriteCache.get(key);
@@ -856,7 +858,7 @@ function sprite(p: Look, facing: number, frame: number, body: Body = 'stand', ha
   const grid: (string | null)[][] = Array.from({ length: N }, () => Array(N).fill(null));
   const col: Record<string, string> = {
     d: shade(p.coat, -0.35), c: p.coat, l: shade(p.coat, 0.16), h: p.hair, H: shade(p.hair, 0.22), s: p.skin, S: shade(p.skin, 0.15),
-    B: shade(p.hatColor, -0.25), q: p.hatColor, Q: shade(p.hatColor, 0.18), v: shade(p.hatColor, -0.35), f: '#24222c', t: '#34323e',
+    B: shade(p.hatColor, -0.25), q: p.hatColor, Q: shade(p.hatColor, 0.18), v: shade(p.hatColor, -0.35), P: shade(p.hatColor, 0.6), f: '#24222c', t: '#34323e',
   };
   const put = (x: number, y: number, c: string) => { if (x + M >= 0 && y + M >= 0 && x + M < N && y + M < N) grid[y + M][x + M] = c; };
   // Drawn facing south (+y is forward). s: -1…1, how far the left leg is ahead.

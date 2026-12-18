@@ -12,7 +12,7 @@ import { pixelText } from './font';
 import {
   ACT_TEXT, FT, GD, weekday, MH, MW, NX, NY, T, T0, blocksSight, homeAddress, inMap, litAt, aveX, aveY, roadWX, roadWY, roadX, roadY, streetLabel, streetNear,
   type Building, type Cam, type Person, type Place,
-  faceAt, lookAt, pedAt, signalAt,
+  dressed, faceAt, headName, lookAt, pedAt, signalAt,
 } from './gen';
 import { locate, realize, stairStep, stairZone, stayAt } from './move';
 import { Squad } from './game/squad';
@@ -31,7 +31,7 @@ import { MODELS } from './core/models';
 import { CityMap } from './map';
 import { buildCity, openGame, openWorld, saveWorld, setWorld } from './world';
 import { dkey, drawFloorDoors, makeDoors, stepDoorSwing, type Door } from './doors';
-import { WINTER } from './season';
+import { WEATHER, WINTER } from './season';
 import { Lights, PACKED, Plows, SnowField, Snowfall, Tractors, beaconOn, drawFir, drawSnowman, snowfall } from './winter';
 
 const q = new URLSearchParams(location.search);
@@ -817,7 +817,7 @@ function scanCams() {
     desc: (cam) => {
       const p = lookAt(d.p!, gameT); // in uniform on shift
       const est = Math.round((p.height + (((p.id * 31 + cam.id * 17) % 9) - 4)) / 5) * 5;
-      const head = p.umbrella ? p.umbrellaName : p.capName ? p.capName : p.hat === 'hood' ? 'капюшон' : p.hat === 'hat' ? 'шляпа' : p.hat === 'cap' ? 'кепка' : 'без головного убора';
+      const head = headName(p) || 'без головного убора';
       return `фигура ~${est} см, ${p.coatName}, ${head}${p.dog ? ', с собакой' : ''}`;
     },
   }));
@@ -852,7 +852,7 @@ function openCard(p: Person) {
     const info = document.createElement('div');
     info.className = 'info';
     info.innerHTML = `<b>${known ? p.name : p.sex === 'm' ? 'Незнакомец' : 'Незнакомка'}</b>${known ? `, ${p.age}` : ''}<br>`
-      + `<span class="dim">на глаз:</span> ~${Math.round(p.height / 5) * 5} см, ${look.coatName}${p.umbrella ? `, ${p.umbrellaName}` : look.capName ? `, ${look.capName}` : look.hat === 'hood' ? ', капюшон' : look.hat === 'hat' ? ', шляпа' : look.hat === 'cap' ? ', кепка' : ''}${p.dog ? ', с собакой' : ''}`;
+      + `<span class="dim">на глаз:</span> ~${Math.round(p.height / 5) * 5} см, ${look.coatName}${headName(look) ? `, ${headName(look)}` : ''}${p.dog ? ', с собакой' : ''}`;
     cardEl.append(info);
     cardEl.hidden = false;
     return;
@@ -883,7 +883,7 @@ function openCard(p: Person) {
   const info = document.createElement('div');
   info.className = 'info';
   info.innerHTML = `<b>${p.name}</b>, ${p.age}<br>${work}<br>${home ? `живёт: ${homeAddress(city, home)}` : 'живёт не в районе'}<br>`
-    + `рост ${p.height}, ${p.coatName}${p.umbrella ? `, ${p.umbrellaName}` : ''}${p.dog ? ', собака' : ''}`
+    + `рост ${p.height}, ${p.coatName}${dressed(p).umbrella ? `, ${p.umbrellaName}` : ''}${p.dog ? ', собака' : ''}`
     + (p.habits.length ? `<br><span class="dim">дома обычно:</span> ${p.habits.map((h) => ACT_TEXT[h]).join(', ')}` : '')
     + `<br><span class="dim">сейчас:</span> ${nowText}`
     + (links ? `<div class="links">${links}</div>` : '')
@@ -1443,7 +1443,7 @@ function step(dt: number) {
   emissive();
   kase?.overlay(S, vx, vy, realT, caseTarget);
   if (flakes) flakes.draw(S, dt, vx, vy, sw, sh, snowfall(gameT), sky.dark, insideCurrent);
-  else rain(dt);
+  else if (WEATHER === 'rain') rain(dt);
 
   sg.imageSmoothingEnabled = false;
   sg.drawImage(scene, 0, 0, sw, sh, 0, 0, sw * zoom, sh * zoom);

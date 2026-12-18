@@ -7,6 +7,7 @@ import { Rng } from '../../src/core/rng';
 import type { Side } from '../../src/core/types';
 import { FURNITURE } from '../../src/data/furniture';
 import { THING_DEFS } from './things';
+import { WEATHER } from './season';
 import { FACE_PALETTES, makeGenome, uniformColour, uniformFor, uniformNoun, type Genome, type Uniform } from '../../src/render/faceGen';
 
 export const T = 12;
@@ -237,10 +238,15 @@ export interface Person {
   hair: string;
   skin: string;
   bald: boolean;
-  hat: 'hat' | 'hood' | 'cap' | null;
+  /** What he wears on his head when it rains or it is mild (with an umbrella, mostly nothing). */
+  hat: 'hat' | 'hood' | 'cap' | 'beanie' | null;
   hatColor: string;
+  /** His umbrella, if he owns one: out only in the rain (see dressed). */
   umbrella: string | null;
   umbrellaName: string;
+  /** What he puts on in the snow: a knitted cap, the hood up, his hat, or nothing at all; its colour. */
+  winterHat: 'beanie' | 'hood' | 'hat' | null;
+  winterColor: string;
   /** A uniform's hat by name (фуражка, колпак), set by lookAt: `hat` alone would read as кепка / шляпа. */
   capName?: string;
   status: Status;
@@ -2542,7 +2548,8 @@ export function faceAt(p: Person, t: number): Genome {
  * The figure as seen at `t`, matching faceAt: on shift the coat is the uniform's colour, a patrolman wears
  * his cap and a cook the white toque (round from above); no hat or hood of his own over a uniform.
  */
-export function lookAt(p: Person, t: number): Person {
+export function lookAt(p0: Person, t: number): Person {
+  const p = dressed(p0);
   const w = wornAt(p, t);
   if (!w) return p;
   const { uniform, cap } = w;
@@ -2568,6 +2575,29 @@ function shiftsTonight(job: Job): [number, number][] {
 // ---- making people ----------------------------------------------------------------------------------
 
 const UMBRELLA_CHANCE = 0.45;
+const KNITS = ['#8a2a2a', '#2a4a7a', '#d8d0c0', '#3a5a3a', '#5a3a5a', '#c0782a', '#2a2a30', '#a85a7a'];
+
+/**
+ * What he wears in the snow, from what he is like (a hat man keeps his hat, a cap goes for a knitted one);
+ * fixed by who he is, not drawn from the town's dice, so the rest of the town comes out the same.
+ */
+function winterWear(seed: number, id: number, hat: Person['hat'], age: number): Pick<Person, 'winterHat' | 'winterColor'> {
+  const h = (((seed * 73856093) ^ (id * 19349663) ^ 0x5bd1e995) >>> 0) % 1000 / 1000;
+  const winterHat = hat === 'hat' ? 'hat' : hat === 'hood' ? (h < 0.6 ? 'hood' : 'beanie') : h < 0.08 && age < 45 ? null : h < 0.3 ? 'hood' : 'beanie';
+  return { winterHat, winterColor: hat === 'hat' ? '#2a2420' : KNITS[Math.floor(h * 977) % KNITS.length] };
+}
+
+/** Dressed for the weather: the umbrella only in the rain; in the snow his winter headwear. */
+export function dressed(p: Person): Person {
+  if (WEATHER === 'rain') return p;
+  if (WEATHER === 'snow') return { ...p, umbrella: null, umbrellaName: '', hat: p.winterHat, hatColor: p.winterHat === 'hood' ? p.coat : p.winterColor };
+  return { ...p, umbrella: null, umbrellaName: '' };
+}
+
+/** What is on his head, as a word for a camera log or a card ('' for nothing). */
+export function headName(p: Person): string {
+  return p.umbrella ? p.umbrellaName : p.capName ? p.capName : p.hat === 'hood' ? 'капюшон' : p.hat === 'hat' ? 'шляпа' : p.hat === 'cap' ? 'кепка' : p.hat === 'beanie' ? 'вязаная шапка' : '';
+}
 
 function newPerson(rng: Rng, city: City, resident: boolean, want: { sex?: 'm' | 'f'; age?: number; last?: string } = {}): Person {
   const sex = want.sex ?? (rng.chance(0.5) ? 'm' : 'f');
@@ -2590,6 +2620,7 @@ function newPerson(rng: Rng, city: City, resident: boolean, want: { sex?: 'm' | 
     bald: genome.hair === 'bald',
     hat, hatColor: hat === 'hood' ? coat : rng.pick(['#2a2420', '#1c1c22', '#3a3026', '#4a2a2a']),
     umbrella: um?.[0] ?? null, umbrellaName: um?.[1] ?? '',
+    ...winterWear(city.seed, id, hat, age),
     status: 'работает', job: null, work: null, resident, home: null, links: [], habits: [], dog: false,
     traits: { temper: 0.5, greed: 0.5, nerve: 0.3, loyal: 0.7, vice: null },
     sleepAt: hm(23), stays: [], segs: null, appears: T0,

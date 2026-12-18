@@ -1,9 +1,17 @@
 /**
- * The season the town is drawn in. Winter (the default for the holidays): snow instead of rain, snow on
- * the lawns and roofs, the pavements and roads under snow that the plows clear, and the New Year lights.
- * ?winter=0 brings back the rainy autumn. No imports from the painters: they import this.
+ * The season the town is drawn in, and its weather. Winter (the default for the holidays): snow instead of
+ * rain, snow on the lawns and roofs, the pavements and roads under snow that the plows clear, the New Year
+ * lights. Autumn: the rain. ?season=autumn|winter picks one (?winter=0 is autumn). The people are made the
+ * same in any season: what they own stays theirs, the weather decides what they put on (gen.ts dressed).
+ * No imports from the painters: they import this.
  */
-export const WINTER = new URLSearchParams(location.search).get('winter') !== '0';
+export type Season = 'winter' | 'spring' | 'summer' | 'autumn';
+export type Weather = 'snow' | 'rain' | 'clear';
+const q = new URLSearchParams(location.search);
+export const SEASON: Season = (['winter', 'spring', 'summer', 'autumn'] as Season[]).find((s) => s === q.get('season')) ?? (q.get('winter') === '0' ? 'autumn' : 'winter');
+/** What falls from the sky this season (spring and summer have no look of their own yet: clear sky, rain's town). */
+export const WEATHER: Weather = SEASON === 'winter' ? 'snow' : SEASON === 'autumn' ? 'rain' : 'clear';
+export const WINTER = SEASON === 'winter';
 
 /** Snow in the shade of the night (the light map tints it further): fresh, its shadowed side, deep shade, the glint. */
 export const SNOW = '#dde2ec';
