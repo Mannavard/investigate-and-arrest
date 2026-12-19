@@ -136,6 +136,25 @@ export const SURFACES: Record<Surface, { name: string; area: [number, number, nu
   floor: { name: 'Пол у тела', area: [20, 20, 236, 172] },
   // Front view: a paper stands in a gap between the books, its foot on the shelf board.
   shelf: { name: 'Книжный шкаф', area: [0, 0, 256, 192] },
+  // Kitchen: things lie on the counter round the hob or the sink, or inside.
+  stove: { name: 'Плита', area: [8, 8, 248, 186], keep: [[44, 4, 198, 188], [226, 0, 256, 42]] },
+  sink: { name: 'Мойка', area: [8, 8, 248, 160], keep: [[64, 0, 176, 132], [178, 36, 252, 124]] },
+  fridge: { name: 'Холодильник', area: [76, 24, 140, 104] },
+  bin: { name: 'Мусорное ведро', area: [86, 44, 170, 134] },
+  // Bathroom.
+  bathtub: { name: 'Ванна', area: [44, 40, 200, 130] },
+  shower: { name: 'Душ', area: [44, 28, 196, 166] },
+  basin: { name: 'Раковина', area: [8, 8, 248, 186], keep: [[56, 0, 176, 130], [24, 4, 72, 44], [136, 16, 184, 42]] },
+  toilet: { name: 'Унитаз', area: [8, 8, 248, 186], keep: [[74, 0, 170, 140], [176, 30, 214, 80]] },
+  washer: { name: 'Стиральная машина', area: [108, 76, 162, 132] },
+  hamper: { name: 'Корзина для белья', area: [66, 44, 156, 132] },
+  // Bedroom and living room.
+  bed: { name: 'Кровать', area: [36, 60, 216, 184] },
+  wardrobe: { name: 'Шкаф с одеждой', area: [36, 164, 220, 188] },
+  sofa: { name: 'Диван', area: [36, 16, 228, 91] },
+  armchair: { name: 'Кресло', area: [80, 36, 164, 106] },
+  // The hall: what she dropped coming in lies by the shoe rack.
+  coats: { name: 'Вешалка в прихожей', area: [40, 148, 216, 190] },
 };
 /** Where a paper can stand on the bookshelf: gaps between the books (top-left of the tucked sprite). */
 const SHELF_GAPS: [number, number][] = [[112, 27], [189, 27], [124, 89], [142, 149]];
@@ -233,7 +252,8 @@ export function things(k: Case, city: City): Things {
       const officer = people.find((q) => /участков/.test(q.job?.title ?? ''));
       const doc: Doc = { paper: 'a4', meta: [`Участковому уполномоченному${officer ? ` ${officer.name}` : ''}`, `Заявитель: ${V.name}`], title: 'Заявление', body };
       if (computer) files.push({ name: 'Заявление_участковому.docx', size: '24 КБ', date: date(7), ev, doc });
-      else put({ art: 'a4', name: 'Черновик заявления', ev, doc: { ...doc, hand: true } }, ['kitchen', 'desk', 'coffee', 'sideboard', 'shelf']);
+      // A draft she gave up on may have gone into the bin.
+      else put({ art: 'a4', name: 'Черновик заявления', ev, doc: { ...doc, hand: true } }, rng.chance(0.35) ? ['bin', 'kitchen'] : ['kitchen', 'desk', 'coffee', 'sideboard', 'shelf']);
     } else if (m === 'jealous') {
       put({ art: 'note', name: 'Листок из блокнота', ev, doc: { paper: 'note', hand: true, body: quote } }, ['night', 'coffee', 'desk', 'kitchen', 'sideboard']);
     } else if (m === 'gang') {
@@ -245,7 +265,7 @@ export function things(k: Case, city: City): Things {
   // ---- the phone: dropped by the body, or where it was left; a robber may have taken it ----
   let phoneAt: Spot | null = null;
   if (!(k.stranger && rng.chance(0.4))) {
-    const where: Surface[] = rng.chance(0.4) ? ['floor'] : rng.shuffle(['night', 'coffee', 'desk', 'kitchen', 'sideboard'] as Surface[]);
+    const where: Surface[] = rng.chance(0.4) ? ['floor'] : rng.shuffle(['night', 'coffee', 'desk', 'kitchen', 'sideboard', 'bed', 'sofa', 'armchair'] as Surface[]);
     phoneAt = put({ art: 'phonelie', name: 'Телефон', open: 'phone' }, where);
   }
 
@@ -258,7 +278,7 @@ export function things(k: Case, city: City): Things {
     issued: `${String(rng.int(1, 28)).padStart(2, '0')}.${String(rng.int(1, 12)).padStart(2, '0')}.${rng.int(2018, 2024)}`, until: '',
   };
   id.until = id.issued.replace(/\d{4}$/, (y) => String(+y + 10));
-  put({ art: 'wallet', name: 'Кошелёк', open: 'wallet' }, robbed ? ['floor'] : rng.shuffle(['sideboard', 'night', 'desk', 'kitchen', 'coffee'] as Surface[]));
+  put({ art: 'wallet', name: 'Кошелёк', open: 'wallet' }, robbed ? ['floor'] : rng.shuffle(['sideboard', 'night', 'desk', 'kitchen', 'coffee', 'coats'] as Surface[]));
   // The shop she bought food in: a real one near home (the all-night one, the market, the mall), the nearest few.
   const near = (b: Building) => Math.hypot(b.x - k.b.x, b.y - k.b.y);
   const shops = city.buildings.filter((b) => b.kind === 'market' || b.kind === 'mall' || (b.kind === 'shop' && /24|продукт|маркет/i.test(b.name))).sort((a, b) => near(a) - near(b)).slice(0, 3);
@@ -286,7 +306,7 @@ export function things(k: Case, city: City): Things {
       shop, address: shopB ? shopB.address : '', reg: `${rng.int(1000, 9999)}-${rng.int(100000, 999999)}`, till: rng.int(1, 4), no: rng.int(1200, 9800),
       cashier: rng.pick(['Анна', 'Марк', 'Ли', 'Ольга', 'Пол', 'Ирма']), date: rcDate, time: rcTime, rows: bought,
       card: byCard ? last4 : null, auth: String(rng.int(100000, 999999)), club: rng.chance(0.6) ? cards[1].no : null,
-    } } }, rng.shuffle(['kitchen', 'desk', 'coffee', 'sideboard'] as Surface[]));
+    } } }, rng.chance(0.3) ? ['bin'] : rng.shuffle(['kitchen', 'desk', 'coffee', 'sideboard'] as Surface[]));
   // The password on a sticky by the computer; without one, a note to self.
   if (pcAt) put({ art: 'sticky', name: 'Стикер', doc: { paper: 'sticky', hand: true, body: rng.chance(0.5) ? `${pcKind === 'pc' ? 'комп' : 'ноут'}\n${pw}` : `пароль\n${pw}` } }, [pcAt.surf, 'desk', 'sideboard']);
   else if (rng.chance(0.6)) put({ art: 'sticky', name: 'Стикер', doc: { paper: 'sticky', hand: true, body: rng.pick(['хлеб\nмолоко', 'стоматолог\nпт 10:00', 'позвонить\nмаме']) } }, ['kitchen', 'desk', 'sideboard', 'night']);

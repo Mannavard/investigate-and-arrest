@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Лаборатория: мебель крупным планом</title>
+<link rel="stylesheet" href="/src/styles/fonts.css">
+<style>
+  html, body { margin: 0; background: #07061a; color: #ebe6f6; font: 13px/1.5 'Segoe UI', system-ui, sans-serif; }
+  .bar { padding: 16px 40px 0; display: flex; gap: 14px; align-items: center; }
+  .bar label { cursor: pointer; user-select: none; }
+  .grid { display: flex; flex-wrap: wrap; gap: 28px; padding: 20px 40px 60px; }
+  .cell h2 { font: 15px/1.8 'Head', monospace; color: #c8a060; margin: 0; font-weight: normal; }
+  canvas { display: block; width: 512px; height: 384px; image-rendering: pixelated; box-shadow: 0 8px 30px rgba(0,0,0,.6); }
+</style>
+</head>
+<body>
+<div class="bar"><label><input type="checkbox" id="zones" checked> зоны</label><label><input type="checkbox" id="things" checked> вещи</label><button id="again">разложить заново</button></div>
+<div class="grid" id="grid"></div>
+<script type="module" src="./surfaces/main.ts"></script>
+</body>
+</html>

@@ -27,7 +27,9 @@ export interface Note { id: number; t: number; src: string; text: string; tags: 
  */
 export type ClueKind = 'patrol' | 'body' | 'door' | 'weapon' | 'phone' | 'papers' | 'cups' | 'print' | 'nails' | 'sample' | 'coat' | 'shoes' | 'spot';
 /** A piece of the victim's furniture things can lie on, looked at close (devices.ts says what lies there). */
-export type Surface = 'desk' | 'coffee' | 'night' | 'kitchen' | 'shelf' | 'sideboard' | 'floor';
+export type Surface = 'desk' | 'coffee' | 'night' | 'kitchen' | 'shelf' | 'sideboard' | 'floor'
+  | 'stove' | 'sink' | 'fridge' | 'bin' | 'bathtub' | 'shower' | 'basin' | 'toilet' | 'washer' | 'hamper'
+  | 'bed' | 'wardrobe' | 'sofa' | 'armchair' | 'coats';
 export interface Surf { kind: Surface; x: number; y: number }
 export interface Clue {
   kind: ClueKind; b: number; f: number;
@@ -629,7 +631,10 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
   }
 
   // What the phone, the papers and the wallet can lie on: each piece of furniture once, and the floor.
-  const SURF: [Surface, string[]][] = [['desk', ['desk']], ['coffee', ['coffee']], ['night', ['nightstand']], ['kitchen', ['table']], ['shelf', ['bookshelf', 'shelf']], ['sideboard', ['sideboard', 'dresser']]];
+  const SURF: [Surface, string[]][] = [['desk', ['desk']], ['coffee', ['coffee']], ['night', ['nightstand']], ['kitchen', ['table']], ['shelf', ['bookshelf', 'shelf']], ['sideboard', ['sideboard', 'dresser']],
+    ['stove', ['stove']], ['sink', ['sink']], ['fridge', ['fridge']], ['bin', ['bin']],
+    ['bathtub', ['bathtub']], ['shower', ['shower']], ['basin', ['basin']], ['toilet', ['toilet']], ['washer', ['washer']], ['hamper', ['hamper']],
+    ['bed', ['bed']], ['wardrobe', ['wardrobe', 'closet']], ['sofa', ['sofa']], ['armchair', ['armchair']], ['coats', ['coats']]];
   const surfaces: Surf[] = [];
   for (const [kind, kinds] of SURF) { const f = furn(kinds); if (f) surfaces.push({ kind, ...at(f, bodyT) }); }
   surfaces.push({ kind: 'floor', ...g(spare()) });
