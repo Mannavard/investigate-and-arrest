@@ -312,7 +312,7 @@ function say(text: string) { toastEl.textContent = text; toastEl.hidden = false;
 
 /** Game seconds still to play out fast: what an action (a question, a search) took. */
 let skip = 0;
-const kase: CaseUI | null = caseOn ? startCase({ city, now: () => gameT + skip, advance: (s) => { skip += s; }, det, say, sfx: (n) => sound.fx(n), doorAsk }, caseN) : null;
+const kase: CaseUI | null = caseOn ? startCase({ city, now: () => gameT + skip, advance: (s) => { skip += s; }, det, say, sfx: (n) => sound.fx(n), doorAsk, inDoorway: (p) => answer?.p === p }, caseN) : null;
 const cityMap = new CityMap({ city, det, kase: () => kase });
 // A murder at a house brings the patrol car and the ambulance to its kerb: paint them in.
 if (kase?.k.house) { ground = paintGround(city, WINTER ? 'base' : 'all'); if (WINTER) groundTop = paintGround(city, 'top'); }
@@ -775,6 +775,8 @@ interface Drawn { p: Person | null; x: number; y: number; dx: number; dy: number
 let drawn: Drawn[] = [];
 /** Rooms with someone awake in them: 'tv' glows blue. Key: building:floor:room. */
 const litRooms = new Map<string, 'warm' | 'tv'>();
+/** Rooms he put the light on in, on his way to the door: on until he is back where he was. */
+const trail = new Map<number, Set<string>>();
 
 function gather(): Drawn[] {
   const out: Drawn[] = [];
@@ -785,6 +787,22 @@ function gather(): Drawn[] {
     // In the back of a patrol car: the car is drawn, not him.
     if (w.car) continue;
     const seen = (b: number, f: number) => (det.b === b && det.f === f) || (xray && f === 0 && det.b !== b);
+    // Walking about his own flat he puts the light on where he goes; the way to a knocked door stays lit
+    // until he is settled again.
+    if (!w.place && w.b >= 0) {
+      const B = city.buildings[w.b];
+      const ri = B.floors[w.f].room[Math.floor(w.y - B.y) * B.w + Math.floor(w.x - B.x)];
+      if (ri >= 0 && B.floors[w.f].rooms[ri].unit >= 0) {
+        const key = `${B.id}:${w.f}:${ri}`;
+        litRooms.set(key, 'warm');
+        if (p.away || answer?.p === p) { let s = trail.get(p.id); if (!s) trail.set(p.id, (s = new Set())); s.add(key); }
+      }
+    }
+    const lights = trail.get(p.id);
+    if (lights) {
+      if (w.place && !p.away && answer?.p !== p) trail.delete(p.id);
+      else for (const k of lights) litRooms.set(k, 'warm');
+    }
     if (!w.place) {
       // Walking: the street, or the corridors and stairs of a house.
       if (w.b < 0) out.push({ p, x: w.x, y: w.y, dx: w.dx, dy: w.dy, moving: w.moving, place: null, inside: false });

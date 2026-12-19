@@ -32,6 +32,8 @@ export interface Host {
   sfx?(n: 'ui-click' | 'paper'): void;
   /** Questions for whoever stands in his own doorway: to come in, to call another of the family. */
   doorAsk?(p: Person): { key: string; text: string; ask: () => { text: string; tags: Tag[] } }[];
+  /** Whether he stands in his own doorway, answering the knock: spoken to across the threshold. */
+  inDoorway?(p: Person): boolean;
 }
 export type Target = { k: 'clue'; c: Clue; d: number } | { k: 'person'; p: Person; d: number; x: number; y: number }
   /** The prosecutor on duty, at his desk in the court. */
@@ -344,7 +346,9 @@ export class CaseUI {
     for (const q of drawn) {
       if (!q.p || q.p === this.k.victim || q.p === this.standoff?.p) continue;
       const dist = Math.hypot(q.x - d.x, q.y - d.y);
-      if (dist < (inCell(q.x, q.y) ? 2.3 : 1.5) && (!best || dist < best.d - 0.2)) best = { k: 'person', p: q.p, d: dist, x: q.x, y: q.y };
+      // Across a threshold, or through the bars of a cell, a step further off.
+      const far = inCell(q.x, q.y) || !!this.h.inDoorway?.(q.p);
+      if (dist < (far ? 2.6 : 1.5) && (!best || dist < best.d - 0.2)) best = { k: 'person', p: q.p, d: dist, x: q.x, y: q.y };
     }
     return best;
   }
