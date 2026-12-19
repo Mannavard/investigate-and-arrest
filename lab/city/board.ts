@@ -229,6 +229,27 @@ body.board-open #hud, body.board-open #bannerWrap, body.board-open #keys, body.b
 #board .dark select { width: 100%; background: #14122a; color: #ebe6f6; border: 1px solid #2f2b48; font: inherit; margin: 2px 0 8px; }
 #board .dark input[type=time] { background: #14122a; color: #ebe6f6; border: 1px solid #2f2b48; font: inherit; }
 @media (max-width: 1280px) { #board .bh h1 { font-size: 17px; margin-right: 10px; } #board .tab { font-size: 13px; padding: 2px 8px 0; } #board .bh .clock { display: none; } }
+#board .wallc { padding: 0; position: relative; }
+#board .wall { position: relative; min-width: 100%; min-height: 100%; }
+#board .wall > [data-key] { position: absolute; cursor: grab; user-select: none; box-shadow: 3px 4px 0 rgba(0,0,0,.55); }
+#board .wall > .wc { width: 212px; box-sizing: border-box; font-size: 12px; line-height: 1.38; }
+#board .wall > .wc.photo { background: #d9d4c8; border: 6px solid #f2efe6; border-bottom-width: 14px; }
+#board .wall > .wp { width: 122px; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; text-align: center; padding: 12px 6px 7px; background: #e6dfcc; color: #15121c; font-size: 12px; line-height: 1.25; transform: rotate(var(--tilt, 0deg)); }
+#board .wall > .wp img { width: 48px; height: 48px; image-rendering: pixelated; background: #2a2440; margin-bottom: 3px; }
+#board .wall > .wp small { color: #5a5468; font-size: 11px; }
+#board .wall > .wp.victim { background: #efd9d0; padding-bottom: 26px; }
+#board .wall > .wp.victim .stamp { top: auto; bottom: 3px; right: 50%; margin-right: -32px; transform: rotate(-7deg); }
+#board .wall > .wp.struck { filter: brightness(.5); }
+#board .wall > .lift { cursor: grabbing; box-shadow: 8px 12px 10px rgba(0,0,0,.55); }
+#board .wall .pin { width: 13px; height: 13px; margin-left: -6px; top: -6px; cursor: crosshair; z-index: 1; }
+#board .wall .pin:hover { background: #ff8a96; }
+#board .threads { position: absolute; left: 0; top: 0; pointer-events: none; }
+#board .threads .th { fill: none; stroke: #c4182c; stroke-width: 2.2; }
+#board .threads .th.pull { stroke-dasharray: 6 4; }
+#board .threads .sh { fill: none; stroke: rgba(0,0,0,.45); stroke-width: 2.2; transform: translate(2px, 3px); }
+#board .threads .hit { fill: none; stroke: transparent; stroke-width: 12; pointer-events: stroke; cursor: pointer; }
+#board .threads .hit:hover + .pn, #board .threads .hit:hover { stroke: rgba(255,90,110,.25); }
+#board .threads .pn { fill: #ff3d55; stroke: #000; stroke-width: 1; }
 #board .empty { color: #b8a890; text-align: center; margin-top: 40px; font: 15px/1.7 'Head', monospace; letter-spacing: 1px; }
 #banner .now { flex-basis: 100%; text-align: center; color: #ebe6f6; cursor: pointer; }
 #banner .now .k { color: #f0c050; }
@@ -248,13 +269,18 @@ const pin = () => el('span', 'pin');
 
 /** The board, drawn whole into `root` from the case's state. */
 export function drawBoard(ui: CaseUI, root: HTMLElement) {
+  // Mid-drag the board waits: it is drawn again when the mouse lets go.
+  if (drag) { pending = true; return; }
+  const prev = root.querySelector('.cork');
+  const scroll = root.dataset.tab === ui.tab && prev ? [prev.scrollLeft, prev.scrollTop] : null;
+  root.dataset.tab = ui.tab;
   root.innerHTML = '';
   ui.fresh.delete(ui.tab);
   // Head: the title, the tabs, the clock, close.
   const bh = el('div', 'bh');
   bh.append(el('h1', '', 'ДОСКА РАССЛЕДОВАНИЯ'));
   const count: Partial<Record<BoardTab, number>> = { people: people(ui).length, notes: ui.notes.length };
-  const tabs: [BoardTab, string][] = [['case', 'ДЕЛО'], ['people', 'ПОДОЗРЕВАЕМЫЕ'], ['notes', 'ЗАМЕТКИ'], ['cams', 'КАМЕРЫ'], ['charge', 'СУД']];
+  const tabs: [BoardTab, string][] = [['case', 'ДЕЛО'], ['people', 'ПОДОЗРЕВАЕМЫЕ'], ['notes', 'СТЕНА'], ['cams', 'КАМЕРЫ'], ['charge', 'СУД']];
   for (const [id, name] of tabs) {
     const n = count[id];
     const t = el('div', `tab${ui.tab === id ? ' on' : ''}`, `${name}${n ? `<span class="n">${n}</span>` : ''}${ui.fresh.has(id) ? '<span class="dot">•</span>' : ''}`);
@@ -291,7 +317,7 @@ export function drawBoard(ui: CaseUI, root: HTMLElement) {
 
   if (ui.tab === 'case') drawCase(ui, root);
   if (ui.tab === 'people') drawPeople(ui, root);
-  if (ui.tab === 'notes') drawNotes(ui, root);
+  if (ui.tab === 'notes') drawWall(ui, root);
   if (ui.tab === 'cams' || ui.tab === 'charge') {
     const cork = el('div', 'cork');
     const dark = el('div', 'dark');
@@ -299,6 +325,8 @@ export function drawBoard(ui: CaseUI, root: HTMLElement) {
     cork.append(dark);
     root.append(cork);
   }
+  const cork = root.querySelector('.cork');
+  if (scroll && cork) { cork.scrollLeft = scroll[0]; cork.scrollTop = scroll[1]; }
 }
 
 function drawCase(ui: CaseUI, root: HTMLElement) {
@@ -423,24 +451,178 @@ const KINDS: { k: Note['kind']; name: string; col: string; y?: boolean }[] = [
   { k: 'cam', name: 'КАМЕРЫ', col: '#6a3aa0' },
 ];
 
-function drawNotes(ui: CaseUI, root: HTMLElement) {
-  const cork = el('div', 'cork');
-  if (!ui.notes.length) { cork.append(el('div', 'empty', 'Пока пусто')); root.append(cork); return; }
-  const cols = el('div', 'cols');
-  for (const K of KINDS) {
-    const ns = ui.notes.filter((n) => n.kind === K.k);
-    if (!ns.length) continue;
-    const col = el('div', 'col');
-    col.append(el('h4', '', `${K.name} <span class="n">· ${ns.length}</span>`));
-    for (const n of ns.slice().reverse()) {
-      const c = el('div', `pp${K.y ? ' y' : ''}`);
-      tilt(c, n.id);
-      const hd = el('div', 'hd', `<i style="background:${K.col}"></i>${esc(n.src)}<span class="tm">${hhmm(n.t)}</span>`);
-      c.append(pin(), hd, el('div', 'tx', esc(n.text)));
-      col.append(c);
+// ---- the wall: notes and people pinned where the player wants them, red thread between them ----------
+
+const SVGNS = 'http://www.w3.org/2000/svg';
+/** A card being dragged, or a thread being pulled from a pin; the board is not redrawn meanwhile. */
+let drag: { kind: 'card'; key: string; sx: number; sy: number; ox: number; oy: number } | { kind: 'thread'; from: string; x: number; y: number } | null = null;
+let pending = false;
+/** The wall now on screen (one at a time): what the window's mouse handlers work on. */
+let live: { ui: CaseUI; wall: HTMLElement; nodes: Map<string, HTMLElement>; threads: () => void; grow: () => void } | null = null;
+let installed = false;
+const hash = (s: string) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
+/** −1…1, the same for a key every time. */
+const jit = (key: string, salt: number) => ((hash(key + salt) % 1000) / 500) - 1;
+
+function install() {
+  if (installed) return;
+  installed = true;
+  addEventListener('mousemove', (e) => {
+    if (!drag || !live) return;
+    const r = live.wall.getBoundingClientRect();
+    if (drag.kind === 'card') {
+      const pos = live.ui.wall.get(drag.key)!;
+      pos.x = Math.max(0, drag.ox + e.clientX - drag.sx);
+      pos.y = Math.max(0, drag.oy + e.clientY - drag.sy);
+      const n = live.nodes.get(drag.key)!;
+      n.style.left = `${pos.x}px`;
+      n.style.top = `${pos.y}px`;
+      live.grow();
+    } else { drag.x = e.clientX - r.left; drag.y = e.clientY - r.top; }
+    live.threads();
+  });
+  addEventListener('mouseup', (e) => {
+    if (!drag || !live) return;
+    const d = drag;
+    drag = null;
+    if (d.kind === 'card') live.nodes.get(d.key)?.classList.remove('lift');
+    else {
+      const to = (document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null)?.closest<HTMLElement>('[data-key]')?.dataset.key;
+      const T = live.ui.threads;
+      if (to && to !== d.from && !T.some((t) => (t.a === d.from && t.b === to) || (t.a === to && t.b === d.from))) T.push({ a: d.from, b: to });
     }
-    cols.append(col);
-  }
-  cork.append(cols);
+    live.threads();
+    if (pending) { pending = false; live.ui.renderBoard(); }
+  });
+}
+
+/** A person pinned on the wall: the face, the name, what he is to her; the victim marked. */
+function personPin(ui: CaseUI, p: Person, victim: boolean): HTMLElement {
+  const c = el('div', `wp${!victim && struck(ui, p) ? ' struck' : ''}${victim ? ' victim' : ''}`);
+  c.append(ui.boardFace(p), el('b', '', esc(p.name)));
+  const l = ui.k.victim.links.find((x) => x.to === p.id);
+  c.append(el('small', '', esc(victim ? he(p, 'погибший', 'погибшая') : l ? l.kind : p.job ? p.job.title : p.status)));
+  if (victim) c.append(el('span', 'stamp', 'ЖЕРТВА'));
+  if (ui.arrested === p) c.append(el('span', 'stamp held', he(p, 'ЗАДЕРЖАН', 'ЗАДЕРЖАНА')));
+  return c;
+}
+function notePin(n: Note): HTMLElement {
+  const K = KINDS.find((x) => x.k === n.kind)!;
+  const c = el('div', `wc pp${K.y ? ' y' : ''}${n.kind === 'cam' ? ' photo' : ''}`);
+  c.append(el('div', 'hd', `<i style="background:${K.col}"></i>${esc(n.src)}<span class="tm">${hhmm(n.t)}</span>`), el('div', 'tx', esc(n.text)));
+  return c;
+}
+
+function drawWall(ui: CaseUI, root: HTMLElement) {
+  install();
+  const cork = el('div', 'cork wallc');
+  const wall = el('div', 'wall');
+  cork.append(wall);
   root.append(cork);
+  const V = ui.k.victim;
+  const items: { key: string; node: HTMLElement; group: string }[] = [];
+  if (ui.known.has(V.id)) items.push({ key: 'v', node: personPin(ui, V, true), group: 'people' });
+  for (const p of people(ui)) items.push({ key: `p${p.id}`, node: personPin(ui, p, false), group: 'people' });
+  for (const n of ui.notes) items.push({ key: `n${n.id}`, node: notePin(n), group: n.kind });
+  if (!items.length) { cork.append(el('div', 'empty', 'Пока пусто')); live = null; return; }
+  const nodes = new Map<string, HTMLElement>();
+  for (const it of items) {
+    it.node.dataset.key = it.key;
+    tilt(it.node, hash(it.key));
+    const pn = el('span', 'pin');
+    pn.title = 'нить';
+    it.node.prepend(pn);
+    wall.append(it.node);
+    nodes.set(it.key, it.node);
+  }
+  const svg = document.createElementNS(SVGNS, 'svg');
+  svg.classList.add('threads');
+  wall.append(svg);
+
+  // New cards find a place: the people in a row along the top, the notes under them in loose heaps by
+  // where they came from, each a little off the last, the way paper gets pinned up.
+  const pos = ui.wall;
+  const box = (k: string) => { const q = pos.get(k)!; const n = nodes.get(k)!; return { x: q.x, y: q.y, r: q.x + n.offsetWidth, b: q.y + n.offsetHeight }; };
+  let px = 20;
+  for (const it of items.filter((i) => i.group === 'people')) {
+    if (!pos.has(it.key)) {
+      const right = Math.max(20, ...items.filter((i) => i.group === 'people' && pos.has(i.key)).map((i) => box(i.key).r + 26));
+      pos.set(it.key, { x: Math.max(px, right) + jit(it.key, 1) * 8, y: 22 + jit(it.key, 2) * 10 });
+    }
+    px = box(it.key).r + 26;
+  }
+  const top = Math.max(22, ...items.filter((i) => i.group === 'people').map((i) => box(i.key).b)) + 34;
+  // The notes: masonry across the wall, kind after kind, each card dropped into the lowest column.
+  const cols = Math.max(2, Math.floor((cork.clientWidth - 30) / 238));
+  const CW = Math.max(238, (cork.clientWidth - 30) / cols);
+  const bottom = Array.from({ length: cols }, () => top);
+  const notes = KINDS.flatMap((K) => items.filter((i) => i.group === K.k));
+  for (const it of notes.filter((i) => pos.has(i.key))) {
+    const b = box(it.key);
+    const c = Math.min(cols - 1, Math.max(0, Math.floor((b.x + 106 - 20) / CW)));
+    bottom[c] = Math.max(bottom[c], b.b);
+  }
+  for (const it of notes) {
+    if (pos.has(it.key)) continue;
+    const c = bottom.indexOf(Math.min(...bottom));
+    pos.set(it.key, { x: 20 + c * CW + jit(it.key, 3) * 10, y: bottom[c] + 14 + jit(it.key, 4) * 8 });
+    it.node.style.left = `${pos.get(it.key)!.x}px`;
+    bottom[c] = box(it.key).b;
+  }
+  for (const it of items) { const q = pos.get(it.key)!; it.node.style.left = `${q.x}px`; it.node.style.top = `${q.y}px`; }
+  const grow = () => {
+    let w = cork.clientWidth, h = cork.clientHeight;
+    for (const it of items) { const b = box(it.key); w = Math.max(w, b.r + 40); h = Math.max(h, b.b + 60); }
+    wall.style.width = `${w}px`;
+    wall.style.height = `${h}px`;
+    svg.setAttribute('width', String(w));
+    svg.setAttribute('height', String(h));
+  };
+  grow();
+
+  // The threads: from pin to pin, sagging a little under their own weight.
+  const pinAt = (k: string) => { const q = pos.get(k)!; return { x: q.x + nodes.get(k)!.offsetWidth / 2, y: q.y + 1 }; };
+  const path = (a: { x: number; y: number }, b: { x: number; y: number }) => {
+    const sag = Math.min(60, Math.hypot(b.x - a.x, b.y - a.y) * 0.1);
+    return `M${a.x},${a.y} Q${(a.x + b.x) / 2},${(a.y + b.y) / 2 + sag} ${b.x},${b.y}`;
+  };
+  const mk = (tag: string, at: Record<string, string>) => { const e = document.createElementNS(SVGNS, tag); for (const [k, v] of Object.entries(at)) e.setAttribute(k, v); svg.append(e); return e; };
+  const threads = () => {
+    svg.innerHTML = '';
+    const ends: { x: number; y: number }[] = [];
+    ui.threads = ui.threads.filter((t) => nodes.has(t.a) && nodes.has(t.b));
+    for (const t of ui.threads) {
+      if (!nodes.has(t.a) || !nodes.has(t.b)) continue;
+      const a = pinAt(t.a), b = pinAt(t.b);
+      const d = path(a, b);
+      mk('path', { d, class: 'sh' });
+      mk('path', { d, class: 'th' });
+      const hit = mk('path', { d, class: 'hit' });
+      hit.addEventListener('click', () => { ui.threads = ui.threads.filter((x) => x !== t); threads(); });
+      ends.push(a, b);
+    }
+    if (drag?.kind === 'thread') { const a = pinAt(drag.from); mk('path', { d: path(a, drag), class: 'th pull' }); ends.push(a); }
+    for (const e of ends) mk('circle', { cx: String(e.x), cy: String(e.y), r: '5', class: 'pn' });
+  };
+  live = { ui, wall, nodes, threads, grow };
+  threads();
+
+  wall.addEventListener('mousedown', (e) => {
+    if (e.button !== 0) return;
+    const t = e.target as HTMLElement;
+    const card = t.closest<HTMLElement>('[data-key]');
+    if (!card) return;
+    e.preventDefault();
+    const key = card.dataset.key!;
+    if (t.classList.contains('pin')) {
+      const r = wall.getBoundingClientRect();
+      drag = { kind: 'thread', from: key, x: e.clientX - r.left, y: e.clientY - r.top };
+    } else {
+      const q = pos.get(key)!;
+      drag = { kind: 'card', key, sx: e.clientX, sy: e.clientY, ox: q.x, oy: q.y };
+      // On top of the others: last in the wall, under the threads.
+      wall.insertBefore(card, svg);
+      card.classList.add('lift');
+    }
+  });
 }

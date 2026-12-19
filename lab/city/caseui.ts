@@ -131,6 +131,9 @@ export class CaseUI {
   colourWord: string | null = null;
   /** The person whose file is open beside the cards. */
   sel: number | null = null;
+  /** The wall: where each card is pinned (v — the victim, p<id> — a person, n<id> — a note), and the threads between them. */
+  wall = new Map<string, { x: number; y: number }>();
+  threads: { a: string; b: string }[] = [];
   /** The questions Harris has already spoken to (the first case only). */
   private coached = new Set<string>();
   private lab: { c: Clue; ready: number }[] = [];
