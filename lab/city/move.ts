@@ -447,8 +447,11 @@ function shiftBy(s: Seg, d: number): Seg {
 
 // ---- a knock: he comes to his door, then goes back to what he was doing ---------------------------
 
-/** From where he is at t0, through the flat to `at` (inside, by his door): he stands there till fromDoor. */
-export function toDoor(city: City, p: Person, t0: number, b: Building, at: Spot, unit: number) {
+/**
+ * From where he is at t0, through the flat to `at` (inside, by his door): he stands there till fromDoor.
+ * The same for one woken by the knock who gets up and stands by his bed (`what` says which).
+ */
+export function toDoor(city: City, p: Person, t0: number, b: Building, at: Spot, unit: number, what = 'у двери') {
   const segs = realize(city, p);
   if (!p.away) p.away = segs;
   const w = locate(city, p, t0);
@@ -458,7 +461,7 @@ export function toDoor(city: City, p: Person, t0: number, b: Building, at: Spot,
     const ip = indoorPath(b, { f: w.f, x: Math.floor(w.x) - b.x, y: Math.floor(w.y) - b.y }, at);
     if (ip && ip.length > 1) { const s = iwalk(b, ip, t); out.push(s); t = s.t1; }
   }
-  out.push({ k: 'stay', place: { k: 'in', b: b.id, f: at.f, x: at.x, y: at.y, unit, what: 'у двери' }, t0: t, t1: Infinity });
+  out.push({ k: 'stay', place: { k: 'in', b: b.id, f: at.f, x: at.x, y: at.y, unit, what }, t0: t, t1: Infinity });
   p.segs = out;
 }
 

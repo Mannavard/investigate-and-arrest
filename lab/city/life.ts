@@ -7,7 +7,7 @@
  * cases a handful of things happen — someone falls out with a neighbour, someone borrows, now and then an
  * affair, a divorce, an old man dies in his sleep.
  */
-import { outsideJob, type City, type Person } from './gen';
+import { outsideJob, sleepRoom, type City, type Person } from './gen';
 import type { Ev } from './world';
 import { Rng } from '../../src/core/rng';
 import { motiveOf, type Motive } from './case';
@@ -251,7 +251,7 @@ function jailDay(city: City, rng: Rng, day: number, evs: Ev[]) {
 function divorce(city: City, rng: Rng, a: Person, b: Person, day: number, evs: Ev[], tie: (a: Person, b: Person, ab: string, ba: string) => void) {
   tie(a, b, he(b, 'бывший муж', 'бывшая жена'), he(a, 'бывший муж', 'бывшая жена'));
   const mover = rng.chance(0.5) ? a : b;
-  const empty = city.units.filter((u) => (u.kind === 'flat' || u.kind === 'house') && u.residents.length === 0);
+  const empty = city.units.filter((u) => (u.kind === 'flat' || u.kind === 'house') && u.residents.length === 0 && sleepRoom(city, u.id) > 0);
   if (empty.length) {
     const u = rng.pick(empty);
     evs.push({ day, k: 'move', p: mover.id, unit: u.id });

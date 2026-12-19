@@ -988,8 +988,38 @@ function stranded(f: Floor, w: number, h: number, ri: number): number {
 }
 
 /**
+ * Pieces one uses from the front (sits on, opens, stands at, watches): the tile before it stays free,
+ * so it can be walked up to. A bed is got into from its side or its foot; a table from any side.
+ */
+const USED_FROM_FRONT = new Set(['sofa', 'armchair', 'wardrobe', 'closet', 'dresser', 'vanitytable', 'bookshelf', 'sideboard', 'desk', 'tv',
+  'stove', 'counter', 'sink', 'fridge', 'dishwasher', 'washer', 'toilet', 'basin', 'shower', 'bathtub', 'piano', 'chest', 'stereo', 'fireplace']);
+const USED_ALL_ROUND = new Set(['bed', 'table']);
+/** Tiles from which a piece is used: before its face; a bed's sides and foot; all round a table. */
+function useTiles(c: Furn): [number, number][] {
+  const out: [number, number][] = [];
+  if (USED_ALL_ROUND.has(c.kind)) {
+    for (let x = c.x; x < c.x + c.w; x++) { out.push([x, c.y - 1], [x, c.y + c.h]); }
+    for (let y = c.y; y < c.y + c.h; y++) { out.push([c.x - 1, y], [c.x + c.w, y]); }
+    return out;
+  }
+  if (!USED_FROM_FRONT.has(c.kind)) return out;
+  if (c.side === 'N') for (let x = c.x; x < c.x + c.w; x++) out.push([x, c.y + c.h]);
+  else if (c.side === 'S') for (let x = c.x; x < c.x + c.w; x++) out.push([x, c.y - 1]);
+  else if (c.side === 'W') for (let y = c.y; y < c.y + c.h; y++) out.push([c.x + c.w, y]);
+  else for (let y = c.y; y < c.y + c.h; y++) out.push([c.x - 1, y]);
+  return out;
+}
+const opp = (s: Side): Side => (s === 'N' ? 'S' : s === 'S' ? 'N' : s === 'W' ? 'E' : 'W');
+
+/**
  * The home sets, piece by piece. A piece goes in only if every free tile of its room can still be walked
- * to (nothing walled off behind a sofa); in a home the extras stop once a third of the room's floor is taken.
+ * to (nothing walled off behind a sofa), and only if it and every piece before it can still be walked up
+ * to and used (useTiles); in a home the extras stop once a third of the room's floor is taken.
+ *
+ * A living room starts from its TV corner, laid as people lay it: the sofa against a wall, the coffee
+ * table just before it (shorter, so one end of the sofa stays open to sit down at), a free aisle, and the
+ * TV against the opposite wall facing the sofa. The aisle is kept clear of whatever comes after. A room
+ * too shallow for the table gets sofa, aisle and TV; too shallow for that, the pieces go one by one.
  */
 const HOME_ROOMS: RoomType[] = ['living', 'bedroom', 'kitchen', 'bathroom', 'studio', 'hall'];
 function furnish(rng: Rng, f: Floor, w: number, h: number) {
@@ -998,17 +1028,107 @@ function furnish(rng: Rng, f: Floor, w: number, h: number) {
   const nearOpening = (x: number, y: number) =>
     [[-1, 0], [1, 0], [0, -1], [0, 1]].some(([dx, dy]) => { const v = f.t[(y + dy) * w + x + dx]; return v === FT.DOOR || v === FT.STAIRS; });
   const wallish = (x: number, y: number) => { const v = f.t[y * w + x]; return v === FT.WALL || v === FT.WIN; };
+  /** Tiles nothing may stand on: the aisle of a TV corner. */
+  const keep = new Set<number>();
 
   f.rooms.forEach((r, ri) => {
     const area = r.w * r.h;
     let full = 0;
     for (let i = 0; i < w * h; i++) if (f.room[i] === ri && f.solid[i]) full++;
+    const placed: Furn[] = [];
+    const usable = (c: Furn) => { const t = useTiles(c); return !t.length || t.some(([x, y]) => free(x, y, ri) && !keep.has(y * w + x)); };
+    const backToWall = (c: Furn) => {
+      for (let i = 0; i < (c.side === 'N' || c.side === 'S' ? c.w : c.h); i++) {
+        const bx = c.side === 'W' ? c.x - 1 : c.side === 'E' ? c.x + c.w : c.x + i;
+        const by = c.side === 'N' ? c.y - 1 : c.side === 'S' ? c.y + c.h : c.y + i;
+        if (!wallish(bx, by)) return false;
+      }
+      return true;
+    };
+    /** Puts a group in together, or none of it: every check of a single piece, for all of them at once. */
+    const tryGroup = (cs: Furn[], wall: boolean[], aisle: number[] = []): boolean => {
+      for (const [k, c] of cs.entries()) {
+        for (let y = c.y; y < c.y + c.h; y++)
+          for (let x = c.x; x < c.x + c.w; x++) if (!free(x, y, ri) || (c.blocks && (keep.has(y * w + x) || nearOpening(x, y)))) return false;
+        if (wall[k] && !backToWall(c)) return false;
+      }
+      for (const i of aisle) if (!free(i % w, Math.floor(i / w), ri)) return false;
+      const solid = cs.filter((c) => c.blocks);
+      const before = stranded(f, w, h, ri);
+      const set = (v: 0 | 1) => { for (const c of solid) for (let y = c.y; y < c.y + c.h; y++) for (let x = c.x; x < c.x + c.w; x++) f.solid[y * w + x] = v; };
+      set(1);
+      aisle.forEach((i) => keep.add(i));
+      if (!reachable(f, w, h) || stranded(f, w, h, ri) > before || ![...placed, ...solid].every(usable)) {
+        set(0);
+        aisle.forEach((i) => keep.delete(i));
+        return false;
+      }
+      for (const c of cs) {
+        if (!c.blocks) { f.furn.unshift(c); continue; }
+        full += c.w * c.h;
+        f.furn.push(c);
+        placed.push(c);
+      }
+      return true;
+    };
+
+    // The TV corner first.
+    const skip = new Set<string>();
+    if ((r.type === 'living' || r.type === 'studio') && !rng.chance(0.08)) {
+      const sides = rng.shuffle<Side>(['N', 'S', 'W', 'E']);
+      /** A piece `len` long and `dep` deep, its back to wall `s`, `u` along that wall, `v` out from it. */
+      const at = (kind: string, s: Side, u: number, v: number, len: number, dep: number): Furn =>
+        s === 'N' ? { kind, x: r.x + u, y: r.y + v, w: len, h: dep, side: s, blocks: true }
+          : s === 'S' ? { kind, x: r.x + u, y: r.y + r.h - v - dep, w: len, h: dep, side: s, blocks: true }
+            : s === 'W' ? { kind, x: r.x + v, y: r.y + u, w: dep, h: len, side: s, blocks: true }
+              : { kind, x: r.x + r.w - v - dep, y: r.y + u, w: dep, h: len, side: s, blocks: true };
+      const tile = (s: Side, u: number, v: number) => { const c = at('', s, u, v, 1, 1); return c.y * w + c.x; };
+      const S = FURNITURE.sofa, C = FURNITURE.coffee, V = FURNITURE.tv;
+      let done = false;
+      for (const withTable of [true, false]) {
+        for (const s of sides) {
+          const long = s === 'N' || s === 'S' ? r.w : r.h;
+          const deep = s === 'N' || s === 'S' ? r.h : r.w;
+          // sofa, (table), at least one tile of aisle, TV.
+          const need = S.depth + (withTable ? C.depth : 0) + 1 + V.depth;
+          if (deep < need) continue;
+          for (const su of rng.shuffle(Array.from({ length: Math.max(0, long - S.len + 1) }, (_, i) => i))) {
+            const sofa = at('sofa', s, su, 0, S.len, S.depth);
+            // The TV across from the sofa's middle, give or take a tile.
+            const tvs = rng.shuffle([0, S.len - V.len].map((d) => su + d).filter((u, i, a) => u >= 0 && u + V.len <= long && a.indexOf(u) === i));
+            const offs = withTable ? rng.shuffle([0, S.len - C.len].filter((d, i, a) => a.indexOf(d) === i)) : [0];
+            for (const tu of tvs) {
+              for (const off of offs) {
+                const group = [sofa];
+                const walls = [true];
+                const v0 = S.depth + (withTable ? C.depth : 0);
+                if (withTable) { group.push({ ...at('coffee', s, su + off, S.depth, C.len, C.depth), side: 'N' }); walls.push(false); }
+                group.push(at('tv', opp(s), tu, 0, V.len, V.depth));
+                walls.push(true);
+                // The aisle: every tile between the table (or the sofa) and the TV, across the TV's width,
+                // and the open end of the sofa.
+                const aisle: number[] = [];
+                for (let v = v0; v < deep - V.depth; v++) for (let u = tu; u < tu + V.len; u++) aisle.push(tile(s, u, v));
+                if (withTable) for (let u = su; u < su + S.len; u++) if (u < su + off || u >= su + off + C.len) aisle.push(tile(s, u, S.depth));
+                if (tryGroup(group, walls, aisle)) { done = true; break; }
+              }
+              if (done) break;
+            }
+            if (done) break;
+          }
+          if (done) break;
+        }
+        if (done) { skip.add('sofa'); skip.add('tv'); if (withTable) skip.add('coffee'); break; }
+      }
+    }
+
     for (const entry of LISTS[r.type]) {
       let raw = rng.pick(entry.split('|'));
       const extra = raw.endsWith('?');
       if (extra) { if (!rng.chance(0.5)) continue; raw = raw.slice(0, -1); }
       const center = raw.endsWith('*');
       const [kind, look] = raw.replace('*', '').split('=');
+      if (skip.has(kind)) { skip.delete(kind); continue; }
       const def = (look ? LOCAL_DEFS[look] : undefined) ?? FURNITURE[kind] ?? LOCAL_DEFS[kind];
       if (!def) continue;
       const L = def.len;
@@ -1028,30 +1148,8 @@ function furnish(rng: Rng, f: Floor, w: number, h: number) {
         }
       }
       for (const c of rng.shuffle(cands)) {
-        let ok = true;
-        for (let y = c.y; y < c.y + c.h && ok; y++)
-          for (let x = c.x; x < c.x + c.w && ok; x++) if (!free(x, y, ri) || (c.blocks && nearOpening(x, y))) ok = false;
-        if (!ok) continue;
-        if (!center) {
-          // Its back must be against a wall all along.
-          for (let i = 0; i < (c.side === 'N' || c.side === 'S' ? c.w : c.h) && ok; i++) {
-            const bx = c.side === 'W' ? c.x - 1 : c.side === 'E' ? c.x + c.w : c.x + i;
-            const by = c.side === 'N' ? c.y - 1 : c.side === 'S' ? c.y + c.h : c.y + i;
-            if (!wallish(bx, by)) ok = false;
-          }
-          if (!ok) continue;
-        }
-        if (!c.blocks) { f.furn.unshift(c); break; }
-        if (extra && HOME_ROOMS.includes(r.type) && full + c.w * c.h > area * 0.34) break;
-        const before = stranded(f, w, h, ri);
-        for (let y = c.y; y < c.y + c.h; y++) for (let x = c.x; x < c.x + c.w; x++) f.solid[y * w + x] = 1;
-        if (!reachable(f, w, h) || stranded(f, w, h, ri) > before) {
-          for (let y = c.y; y < c.y + c.h; y++) for (let x = c.x; x < c.x + c.w; x++) f.solid[y * w + x] = 0;
-          continue;
-        }
-        full += c.w * c.h;
-        f.furn.push(c);
-        break;
+        if (c.blocks && extra && HOME_ROOMS.includes(r.type) && full + c.w * c.h > area * 0.34) break;
+        if (tryGroup([c], [!center])) break;
       }
     }
   });
@@ -2652,6 +2750,89 @@ function deskSeat(rng: Rng, b: Building, f: number): InPlace | null {
 interface Spot { x: number; y: number; f?: number; pose?: 'sit' | 'lie'; side?: Side; span?: number }
 const spotCache = new Map<number, Record<Act, Spot[]>>();
 
+/**
+ * Where people sleep, as in life: a double bed sleeps two (one on each side), a single bed one, a sofa
+ * one. Nobody sleeps on the floor, and never more than two to a place.
+ */
+interface SleepPlace { kind: 'double' | 'single' | 'sofa'; spots: Spot[] }
+function sleepPlacesOf(furn: readonly (Furn & { f: number })[]): SleepPlace[] {
+  const out: SleepPlace[] = [];
+  const along = (p: Furn) => p.side === 'N' || p.side === 'S';
+  for (const p of furn) {
+    if (p.kind !== 'bed') continue;
+    const span = along(p) ? p.h : p.w;
+    const lie = (x: number, y: number): Spot => ({ x, y, f: p.f, pose: 'lie', side: p.side, span });
+    const wide = along(p) ? p.w : p.h;
+    if (p.look === 'single' || wide < 2) {
+      out.push({ kind: 'single', spots: [lie(p.x + p.w / 2 - 0.5, p.y + p.h / 2 - 0.5)] });
+      continue;
+    }
+    out.push({
+      kind: 'double',
+      spots: along(p) ? [p.x, p.x + p.w - 1].map((x) => lie(x, p.y + p.h / 2 - 0.5)) : [p.y, p.y + p.h - 1].map((y) => lie(p.x + p.w / 2 - 0.5, y)),
+    });
+  }
+  for (const p of furn) {
+    if (p.kind !== 'sofa') continue;
+    // Along the sofa, head at one arm: a sofa on a north or south wall runs east–west.
+    const across = along(p);
+    out.push({ kind: 'sofa', spots: [{ x: p.x + p.w / 2 - 0.5, y: p.y + p.h / 2 - 0.5, f: p.f, pose: 'lie', side: across ? 'W' : 'N', span: across ? p.w : p.h }] });
+  }
+  return out;
+}
+/** A home's places to sleep, every floor of it. */
+function homeSleep(city: City, unitId: number): SleepPlace[] {
+  const u = city.units[unitId];
+  const b = city.buildings[u.b];
+  const floors = u.kind === 'house' ? b.floors.map((_, i) => i) : [u.floor];
+  const furn: (Furn & { f: number })[] = [];
+  for (const fi of floors) {
+    const f = b.floors[fi];
+    for (const p of f.furn) { const ri = f.room[p.y * b.w + p.x]; if (ri >= 0 && f.rooms[ri].unit === unitId) furn.push({ ...p, f: fi }); }
+  }
+  return sleepPlacesOf(furn);
+}
+/** How many can sleep in a home: two to a double bed, one to a single bed or a sofa. */
+export function sleepRoom(city: City, unitId: number): number {
+  return homeSleep(city, unitId).reduce((n, q) => n + q.spots.length, 0);
+}
+const isSpouse = (kind: string) => kind === 'муж' || kind === 'жена';
+/**
+ * Who sleeps where in a home, by the index into its `sleep` spots. A married couple shares a double bed;
+ * everybody else gets a place of his own — a single bed, then a sofa, then a double bed alone — and only
+ * when the home has nothing else left do two share one (never three).
+ */
+function bedsOf(city: City, unitId: number): Map<number, number> {
+  const places = homeSleep(city, unitId);
+  const idx: number[] = [];
+  let n = 0;
+  for (const q of places) { idx.push(n); n += q.spots.length; }
+  const used = places.map(() => 0);
+  const out = new Map<number, number>();
+  const home = city.units[unitId].residents.map((id) => city.people[id]).filter((p) => p && !p.gone && !p.town);
+  const take = (pid: number, pi: number) => { out.set(pid, idx[pi] + used[pi]); used[pi]++; };
+  // Couples first, one double bed each.
+  for (const p of home) {
+    if (out.has(p.id)) continue;
+    const mate = home.find((q) => q !== p && !out.has(q.id) && p.links.some((l) => l.to === q.id && isSpouse(l.kind)));
+    if (!mate) continue;
+    const pi = places.findIndex((q, i) => q.kind === 'double' && used[i] === 0);
+    if (pi < 0) continue;
+    take(p.id, pi);
+    take(mate.id, pi);
+  }
+  const order: SleepPlace['kind'][] = ['single', 'sofa', 'double'];
+  for (const p of home) {
+    if (out.has(p.id)) continue;
+    let pi = -1;
+    for (const k of order) { pi = places.findIndex((q, i) => q.kind === k && used[i] === 0); if (pi >= 0) break; }
+    // Nothing free: share the other side of a double bed.
+    if (pi < 0) pi = places.findIndex((q, i) => q.kind === 'double' && used[i] === 1);
+    if (pi >= 0) take(p.id, pi);
+  }
+  return out;
+}
+
 /** Where in a home each pastime happens: by the furniture for it, on whatever floor it stands. */
 function unitSpots(city: City, unitId: number): Record<Act, Spot[]> {
   const hit = spotCache.get(unitId);
@@ -2696,10 +2877,8 @@ function unitSpots(city: City, unitId: number): Record<Act, Spot[]> {
     }
     return out;
   };
-  const beds = of('bed').flatMap((p) => {
-    const two = p.side === 'N' || p.side === 'S' ? [p.x, p.x + p.w - 1].map((x) => ({ x, y: p.y + p.h / 2 - 0.5 })) : [p.y, p.y + p.h - 1].map((y) => ({ x: p.x + p.w / 2 - 0.5, y }));
-    return two.map((q) => ({ ...q, f: p.f, pose: 'lie' as const, side: p.side, span: p.side === 'N' || p.side === 'S' ? p.h : p.w }));
-  });
+  const places = sleepPlacesOf(all.furn);
+  const beds = places.filter((q) => q.kind !== 'sofa').flatMap((q) => q.spots);
   const sofas = of('sofa', 'armchair').map((p) => center(p, 'sit'));
   const pick = <T,>(...lists: T[][]) => lists.find((l) => l.length) ?? [];
   const res: Record<Act, Spot[]> = {
@@ -2710,11 +2889,8 @@ function unitSpots(city: City, unitId: number): Record<Act, Spot[]> {
     eat: pick(of('table').flatMap(around), sofas, anyFree),
     bath: pick(of('shower', 'bathtub').map((p) => center(p)), bathSpots, anyFree),
     toilet: pick(of('toilet').map((p) => center(p, 'sit')), bathSpots, anyFree),
-    sleep: pick(beds, of('sofa').map((p): Spot => {
-      // Along the sofa, head at one arm: a sofa on a north or south wall runs east–west.
-      const across = p.side === 'N' || p.side === 'S';
-      return { ...center(p), pose: 'lie', side: across ? 'W' : 'N', span: across ? p.w : p.h };
-    }), anyFree),
+    // Every bed and sofa, a place each spot: whose is whose comes from bedsOf, never two to a spot.
+    sleep: places.flatMap((q) => q.spots),
     phone: pick(anyFree, sofas),
     music: pick(sofas, anyFree),
     chores: pick(of('sink', 'washer', 'counter').map((p) => front(p, true)).filter((q): q is Spot => !!q), anyFree, sofas),
@@ -2892,13 +3068,24 @@ function populate(rng: Rng, city: City) {
     const r0 = rng.next();
     const r = u.kind !== 'house' ? r0 : r0 < 0.05 ? 0 : r0 < 0.2 ? 0.3 : r0 < 0.55 ? 0.6 : 0.9;
     if (r < 0.14) continue;
+    // No more people than the home has beds for: a double bed sleeps two, a single bed or a sofa one.
+    // A married couple fits a double bed; anyone else wants a place of his own.
+    const places = homeSleep(city, u.id);
+    const room = places.reduce((n, q) => n + q.spots.length, 0);
+    const doubles = places.filter((q) => q.kind === 'double').length;
+    const own = places.length;
+    if (room < 1) continue;
+    const pairFits = room >= 2;
+    const familyFits = pairFits && ((doubles >= 1 && own >= 2) || own >= 3);
+    const kind = r < 0.52 || !pairFits ? 'one' : r < 0.82 || !familyFits ? 'pair' : 'family';
     const last = rng.pick(LAST);
     const members: Person[] = [];
     const add = (want: Parameters<typeof newPerson>[3]) => { const p = newPerson(rng, city, true, want); p.home = u.id; u.residents.push(p.id); people.push(p); members.push(p); return p; };
-    if (r < 0.52) add({});
-    else if (r < 0.82) {
+    if (kind === 'one') add({});
+    else if (kind === 'pair') {
       const a = add({ age: rng.int(23, 80), last });
-      const married = rng.chance(0.7);
+      // One double bed and nothing else: only a couple shares it.
+      const married = rng.chance(0.7) || own < 2;
       const bb = add({ sex: married ? (a.sex === 'm' ? 'f' : 'm') : undefined, age: Math.max(18, Math.min(84, a.age + rng.int(-6, 6))), last: married && rng.chance(0.7) ? last : undefined });
       if (married) link(a, bb, he(bb, 'муж', 'жена'), he(a, 'муж', 'жена'));
       else link(a, bb, he(bb, 'сосед по квартире', 'соседка по квартире'), he(a, 'сосед по квартире', 'соседка по квартире'));
@@ -3283,6 +3470,13 @@ export function liveNight(city: City, day: number) {
     return inBiz(b, `на работе: ${b.name}`);
   };
 
+  // Whose bed is whose, home by home, from who lives there tonight.
+  const bedMaps = new Map<number, Map<number, number>>();
+  const bedOf = (unit: number, pid: number) => {
+    let m = bedMaps.get(unit);
+    if (!m) bedMaps.set(unit, (m = bedsOf(city, unit)));
+    return m.get(pid) ?? 0;
+  };
   for (const p of people) {
     if ((!p.resident && !p.job) || p.town || p.gone || (p.hurt ?? -1) > day) continue;
     const homeUnit = p.home !== null ? city.units[p.home] : null;
@@ -3305,7 +3499,7 @@ export function liveNight(city: City, day: number) {
       let lastAct: Act | null = null;
       if (arrived && t >= p.sleepAt) { stays.push({ place: atHome('bath'), until: t + rng.int(8, 20) * 60 }); t += 15 * 60; }
       while (t < b - 60) {
-        if (t >= p.sleepAt) { stays.push({ place: atHome('sleep', slotInFamily), until: b }); return; }
+        if (t >= p.sleepAt) { stays.push({ place: atHome('sleep', bedOf(homeUnit!.id, p.id)), until: b }); return; }
         let act: Act;
         if (!ate) { act = rng.chance(0.5) ? 'cook' : 'eat'; ate = true; }
         else if (t > p.sleepAt - 40 * 60 && lastAct !== 'bath' && rng.chance(0.6)) act = 'bath';

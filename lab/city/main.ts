@@ -12,7 +12,7 @@ import { pixelText } from './font';
 import {
   ACT_TEXT, FT, GD, weekday, MH, MW, NX, NY, T, T0, blocksSight, homeAddress, inMap, litAt, aveX, aveY, roadWX, roadWY, roadX, roadY, streetLabel, streetNear,
   type Building, type Cam, type Person, type Place,
-  dressed, faceAt, headName, lookAt, pedAt, signalAt,
+  dressed, faceAt, headName, lookAt, onShift, pedAt, signalAt,
 } from './gen';
 import { fromDoor, locate, realize, stairStep, stairZone, stayAt, toDoor, type Spot as Tile } from './move';
 import { Squad } from './game/squad';
@@ -312,7 +312,7 @@ function say(text: string) { toastEl.textContent = text; toastEl.hidden = false;
 
 /** Game seconds still to play out fast: what an action (a question, a search) took. */
 let skip = 0;
-const kase: CaseUI | null = caseOn ? startCase({ city, now: () => gameT + skip, advance: (s) => { skip += s; }, det, say, sfx: (n) => sound.fx(n), doorAsk, inDoorway: (p) => answer?.p === p }, caseN) : null;
+const kase: CaseUI | null = caseOn ? startCase({ city, now: () => gameT + skip, advance: (s) => { skip += s; }, det, say, sfx: (n) => sound.fx(n), doorAsk, inDoorway: (p) => answer?.p === p, doorOnly: (p) => answer?.p === p && !answer.intro, doorHello }, caseN) : null;
 const cityMap = new CityMap({ city, det, kase: () => kase });
 // A murder at a house brings the patrol car and the ambulance to its kerb: paint them in.
 if (kase?.k.house) { ground = paintGround(city, WINTER ? 'base' : 'all'); if (WINTER) groundTop = paintGround(city, 'top'); }
@@ -371,8 +371,14 @@ function finishBusy() {
 
 const knocked = new Set<string>();
 
-/** Someone at his own door: who, the tile he stands on inside, whether he has let the detective in. */
-let answer: { d: Door; p: Person; unit: number; at: Tile; let: boolean; shut: boolean; wasLocked: boolean } | null = null;
+/**
+ * Someone at his own door: who, the tile he stands on inside, whether he has let the detective in;
+ * whether the detective has said who he is, and whom of the household he has asked about.
+ */
+let answer: { d: Door; p: Person; unit: number; at: Tile; let: boolean; shut: boolean; wasLocked: boolean; intro: boolean; asked: Set<number> } | null = null;
+/** Woken by the knock: up and standing by their beds until the detective is gone. */
+let roused: { unit: number; b: number; f: number; ps: Person[] } | null = null;
+const g = (p: Person, m: string, f: string) => (p.sex === 'm' ? m : f);
 /** The tile just inside a flat's door, on the flat's side. */
 function insideOf(d: Door, unit: number): Tile | null {
   const b = city.buildings[d.b];
@@ -387,11 +393,71 @@ function insideOf(d: Door, unit: number): Tile | null {
   }
   return null;
 }
-function callToDoor(d: Door, p: Person, unit: number) {
+/** The unit the detective stands in (−1: a corridor, the stairs, the street). */
+function detUnit(): number {
+  if (det.b < 0) return -1;
+  const B = city.buildings[det.b];
+  const fl = B.floors[det.f];
+  const ri = fl.room[Math.floor(det.y - B.y) * B.w + Math.floor(det.x - B.x)];
+  return ri >= 0 ? fl.rooms[ri].unit : -1;
+}
+function callToDoor(d: Door, p: Person, unit: number, intro = false) {
   const at = insideOf(d, unit);
   if (!at) { d.locked = false; d.open = true; return; }
   toDoor(city, p, gameT, city.buildings[d.b], at, unit);
-  answer = { d, p, unit, at, let: false, shut: !d.open, wasLocked: d.locked };
+  answer = { d, p, unit, at, let: false, shut: !d.open, wasLocked: d.locked, intro, asked: new Set() };
+  if (roused) roused.ps = roused.ps.filter((q) => q !== p);
+}
+const asleepNow = (p: Person) => stayAt(city, p, gameT)?.act === 'sleep';
+/**
+ * Up from his bed: to the nearest free floor beside it in his own home (not where another of them
+ * already stands), and he stays there on his feet, awake, until the detective has gone.
+ */
+function getUp(p: Person, unit: number): boolean {
+  const w = locate(city, p, gameT);
+  if (w.b < 0) return false;
+  const B = city.buildings[w.b];
+  const fl = B.floors[w.f];
+  const taken = new Set<string>();
+  if (answer) taken.add(`${answer.at.f}:${answer.at.x}:${answer.at.y}`);
+  for (const q of roused?.ps ?? []) { const s = locate(city, q, gameT).place; if (s?.k === 'in') taken.add(`${s.f}:${s.x}:${s.y}`); }
+  const mine = (x: number, y: number) => x >= 0 && y >= 0 && x < B.w && y < B.h && fl.room[y * B.w + x] >= 0 && fl.rooms[fl.room[y * B.w + x]].unit === unit;
+  const x0 = Math.floor(w.x) - B.x, y0 = Math.floor(w.y) - B.y;
+  const seen = new Set<number>([y0 * B.w + x0]);
+  const q: [number, number][] = [[x0, y0]];
+  while (q.length) {
+    const [x, y] = q.shift()!;
+    const i = y * B.w + x;
+    if (fl.t[i] === FT.FLOOR && !fl.solid[i] && !taken.has(`${w.f}:${x}:${y}`)) {
+      toDoor(city, p, gameT, B, { f: w.f, x, y }, unit, g(p, 'проснулся', 'проснулась'));
+      return true;
+    }
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nx = x + dx, ny = y + dy;
+      if (!mine(nx, ny) || seen.has(ny * B.w + nx)) continue;
+      seen.add(ny * B.w + nx);
+      q.push([nx, ny]);
+    }
+  }
+  return false;
+}
+/** The knock woke the household: whoever was asleep at home gets up (the one going to the door aside). */
+function rouse(d: Door, unit: number, except: Person) {
+  const B = city.buildings[d.b];
+  if (!roused || roused.unit !== unit) { settle(); roused = { unit, b: B.id, f: d.f, ps: [] }; }
+  for (const id of city.units[unit].residents) {
+    const p = city.people[id];
+    if (p === except || roused.ps.includes(p) || !asleepNow(p)) continue;
+    const pl = stayAt(city, p, gameT);
+    if (pl?.k !== 'in' || pl.unit !== unit) continue;
+    if (getUp(p, unit)) roused.ps.push(p);
+  }
+}
+/** The detective has gone: the woken go back to bed. */
+function settle() {
+  if (!roused) return;
+  for (const p of roused.ps) if (kase?.talking !== p) fromDoor(city, p, gameT);
+  roused = null;
 }
 /** He goes back in: the door shut again behind him unless the detective was let in. */
 function sendBack(keepOpen: boolean) {
@@ -401,23 +467,119 @@ function sendBack(keepOpen: boolean) {
   fromDoor(city, a.p, gameT);
   if (!keepOpen && a.shut && !onTile(a.d)) { a.d.open = false; a.d.locked = a.wasLocked; }
 }
-/** Each frame: he opens once at the door; he goes back once the detective walks off. */
+/** Each frame: he opens once at the door; he goes back once the detective walks off (not while he is let in and inside). */
 function tickAnswer() {
+  if (roused) {
+    const inside = det.b === roused.b && detUnit() === roused.unit;
+    // Still at the door, or talking to whoever was called to it.
+    const near = answer?.unit === roused.unit;
+    if (!inside && !near && !roused.ps.includes(kase?.talking as Person)) settle();
+  }
   if (!answer) return;
   const a = answer;
   const w = locate(city, a.p, gameT);
   const B = city.buildings[a.d.b];
   const there = w.b === a.d.b && w.f === a.d.f && Math.abs(w.x - (B.x + a.at.x + 0.5)) < 0.3 && Math.abs(w.y - (B.y + a.at.y + 0.5)) < 0.3;
   if (there && !a.d.open) { a.d.locked = false; a.d.open = true; }
-  const far = det.b !== a.d.b || det.f !== a.d.f || Math.hypot(det.x - a.d.gx - 0.5, det.y - a.d.gy - 0.5) > 4.5;
-  if (far && kase?.talking !== a.p) sendBack(a.let);
+  const inside = a.let && det.b === a.d.b && detUnit() === a.unit;
+  // On the street before a house's own front door counts as at the door: only the distance tells.
+  const elsewhere = det.b >= 0 ? det.b !== a.d.b || det.f !== a.d.f : a.d.kind !== 'front';
+  const far = elsewhere || Math.hypot(det.x - a.d.gx - 0.5, det.y - a.d.gy - 0.5) > 4.5;
+  if (far && !inside && kase?.talking !== a.p) sendBack(a.let);
 }
-/** The doorway's questions, for the talk with whoever stands in it. */
+const lateHour = () => { const h = (gameT / 3600) % 24; return h >= 23 || h < 6; };
+/** A pick that stays the same for the same person and question. */
+const pickFor = <T,>(p: Person, salt: number, xs: T[]): T => xs[Math.abs((p.id * 7919 + salt * 104729 + city.seed) | 0) % xs.length];
+/** What he opens the door with. */
+function doorHello(p: Person): string | null {
+  const a = answer;
+  if (!a || a.p !== p) return null;
+  if (a.intro) return pickFor(p, 1, ['Да? Вы ко мне?', 'Да? Это вы меня спрашивали?']);
+  return lateHour() ? pickFor(p, 2, ['Кто там? Вы время видели?', 'Да?.. Что случилось, ночь же.']) : pickFor(p, 3, ['Да? Вы к кому?', 'Здравствуйте. Вы к кому?']);
+}
+/** What X is to him, as he would say it: «мой сын», «моя жена». */
+function kinOf(p: Person, x: Person): string | null {
+  const l = p.links.find((q) => q.to === x.id);
+  if (!l) return null;
+  return `${g(x, 'мой', 'моя')} ${l.kind}`;
+}
+const FAMILY = /^(муж|жена|сын|дочь|отец|мать)$/;
+/**
+ * The doorway's questions. First the detective says who he is; then he can ask whether they know the
+ * one he is after, whether that one is at home and could come to the door; who else lives there; and
+ * to come in.
+ */
 function doorAsk(p: Person) {
   const a = answer;
   if (!a || a.p !== p) return [];
-  const f = p.sex === 'f';
-  const out: { key: string; text: string; ask: () => { text: string; tags: [] } }[] = [];
+  const out: { key: string; text: string; ask: () => { text: string; tags: []; who?: Person[]; link?: { a: Person; b: Person; kind: string }; end?: boolean } }[] = [];
+  if (!a.intro) {
+    out.push({
+      key: `intro:${a.unit}`, text: lateHour() ? 'Простите за поздний час. Полиция, я веду расследование. Пара вопросов.' : 'Здравствуйте. Полиция, я веду расследование. Пара вопросов.',
+      ask: () => {
+        a.intro = true;
+        const guilty = kase?.k.killer === p;
+        if (guilty) return { text: pickFor(p, 4, ['Полиция? А что случилось?', 'Расследование? Ну, спрашивайте.']), tags: [] };
+        return { text: lateHour() ? pickFor(p, 5, ['Ночь на дворе… Ладно, что случилось?', 'Хорошо. Только потише, пожалуйста.']) : pickFor(p, 6, ['Да, конечно. Что случилось?', 'Слушаю вас.']), tags: [] };
+      },
+    });
+    return out;
+  }
+  const home = city.units[a.unit].residents.map((id) => city.people[id]).filter((q) => !q.gone);
+  // Whom he can ask about: the household people the detective knows by name.
+  for (const x of home.filter((q) => q !== p && kase?.known.has(q.id))) {
+    if (a.asked.has(x.id)) continue;
+    out.push({
+      key: `knows:${a.unit}:${x.id}`, text: `${x.name} — знаете ${g(x, 'такого', 'такую')}?`,
+      ask: () => {
+        a.asked.add(x.id);
+        const kin = kinOf(p, x);
+        const l = p.links.find((q) => q.to === x.id);
+        const link = l ? { a: p, b: x, kind: l.kind } : undefined;
+        // Family keep their own: a guarded answer, the way still open.
+        const wary = !!l && FAMILY.test(l.kind) && (kase?.k.killer === x ? pickFor(p, 8, [true, true, false]) : pickFor(p, 9, [false, false, false, true]));
+        if (kin && wary) return { text: `Допустим. Это ${kin}. А вам ${g(x, 'он', 'она')} зачем?`, tags: [], link };
+        if (kin && l && FAMILY.test(l.kind)) return { text: pickFor(p, 10, [`Да, это ${kin}.`, `${cap(kin)}. А что случилось?`, `Конечно, это ${kin}.`]), tags: [], link };
+        if (l) return { text: `Да, мы вместе снимаем эту квартиру.`, tags: [], link };
+        return { text: `Да, ${g(x, 'он', 'она')} живёт здесь.`, tags: [] };
+      },
+    });
+  }
+  // Asked about and not the one at the door: is he in, can he come?
+  for (const x of home.filter((q) => a.asked.has(q.id) && q !== p)) {
+    out.push({
+      key: `call:${a.unit}:${x.id}`, text: `${g(x, 'Он', 'Она')} дома? Можно с ${g(x, 'ним', 'ней')} поговорить?`,
+      ask: () => {
+        const pl = stayAt(city, x, gameT);
+        const w = locate(city, x, gameT);
+        const inHome = (pl?.k === 'in' && pl.unit === a.unit) || (!pl && w.b === a.d.b && !x.away);
+        if (!inHome) {
+          if (onShift(x, gameT) && x.job) return { text: `Нет, ${g(x, 'он', 'она')} на работе. ${cap(x.job.where)}.`, tags: [] };
+          return { text: `Нет, ${g(x, 'его', 'её')} нет дома. Ушл${g(x, 'ёл', 'а')}, ещё не вернул${g(x, 'ся', 'ась')}.`, tags: [] };
+        }
+        const sleeping = asleepNow(x);
+        // The one at the door goes to fetch him and stays up; the other comes to the door.
+        p.held = undefined;
+        const d = a.d;
+        const shut = a.shut;
+        sendBack(true);
+        if (roused?.unit === a.unit && getUp(p, a.unit)) roused.ps.push(p);
+        callToDoor(d, x, a.unit, true);
+        if (answer) answer.shut = shut;
+        return { text: sleeping ? `${g(x, 'Он', 'Она')} спит. Сейчас разбужу.` : 'Сейчас позову.', tags: [], end: true };
+      },
+    });
+  }
+  out.push({
+    key: `who:${a.unit}`, text: 'Кто ещё здесь живёт?',
+    ask: () => {
+      const rest = home.filter((q) => q !== p);
+      if (!rest.length) return { text: `Я живу ${g(p, 'один', 'одна')}.`, tags: [] };
+      for (const q of rest) a.asked.add(q.id);
+      const parts = rest.map((q) => { const l = p.links.find((z) => z.to === q.id); return l ? `${l.kind} — ${q.name}` : q.name; });
+      return { text: `${cap(parts.join(', '))}.`, tags: [], who: rest };
+    },
+  });
   if (!a.let) out.push({
     key: `in:${a.unit}`, text: 'Можно войти, осмотреться?', ask: () => {
       // Whoever has something to hide keeps the door; some people just do.
@@ -428,23 +590,9 @@ function doorAsk(p: Person) {
       return { text: 'Проходите.', tags: [] };
     },
   });
-  // A family: he can ask for another of them.
-  const home = city.units[a.unit].residents.map((id) => city.people[id]).filter((q) => q !== p && q.age >= 12);
-  for (const q of home) {
-    const w = locate(city, q, gameT);
-    if (!(w.b === a.d.b && w.place?.k === 'in' && w.place.unit === a.unit) || stayAt(city, q, gameT)?.act === 'sleep') continue;
-    out.push({
-      key: `call:${q.id}`, text: `Позовите, пожалуйста, ${q.name}.`, ask: () => {
-        p.held = undefined;
-        sendBack(true);
-        callToDoor(a.d, q, a.unit);
-        if (answer) answer.shut = a.shut;
-        return { text: f ? 'Сейчас позову.' : 'Сейчас позову.', tags: [] };
-      },
-    });
-  }
   return out;
 }
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 function knock(d: Door) {
   if (kase) {
     const b = city.buildings[d.b];
@@ -470,6 +618,8 @@ function knock(d: Door) {
       const pool = (up.length ? up : there).filter((p) => p.age >= 16);
       const p = (pool.length ? pool : there)[Math.floor(Math.random() * (pool.length || there.length))];
       callToDoor(d, p, own);
+      // The knock woke the house: the others get up too.
+      rouse(d, own, p);
       say(asleep ? 'Шаги за дверью: кого-то разбудили.' : 'Шаги за дверью.');
       return;
     }
@@ -1819,4 +1969,3 @@ Object.defineProperty(window, 'drawnNow', { get: () => drawn });
 /** Runs n frames by hand (a hidden tab gets no animation frames). */
 Object.assign(window, { tick: (n = 1, dt = 1 / 30) => { for (let i = 0; i < n; i++) step(dt); } });
 Object.assign(window, { openCard, animals, doors, kit, kase, taxi, world, traffic, garage, snow, tractors, plows, xmas });
-

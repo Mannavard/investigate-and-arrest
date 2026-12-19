@@ -30,8 +30,12 @@ export interface Host {
   say(text: string): void;
   /** A sound of the hands: a click, a paper. */
   sfx?(n: 'ui-click' | 'paper'): void;
-  /** Questions for whoever stands in his own doorway: to come in, to call another of the family. */
-  doorAsk?(p: Person): { key: string; text: string; ask: () => { text: string; tags: Tag[] } }[];
+  /** Questions for whoever stands in his own doorway: who the detective is, whom he is after, to call them, to come in. */
+  doorAsk?(p: Person): { key: string; text: string; ask: () => Answer }[];
+  /** At the door before the detective has said who he is: only the doorway's questions. */
+  doorOnly?(p: Person): boolean;
+  /** What he says on opening (null: the usual «Да?»). */
+  doorHello?(p: Person): string | null;
   /** Whether he stands in his own doorway, answering the knock: spoken to across the threshold. */
   inDoorway?(p: Person): boolean;
 }
@@ -123,7 +127,7 @@ interface Tape { cam: Cam; t1: number; rows: CamRow[] }
  * `link`: a's word for b, as a said it; `told`: what was said of someone; `self`: what he said of himself
  * (field → text). All of it goes into the department's dossier (dossier.ts) with the speaker as its source.
  */
-interface Answer { text: string; tags: Tag[]; who?: Person[]; link?: { a: Person; b: Person; kind: string }; told?: { about: Person; text: string }[]; self?: Record<string, string> }
+export interface Answer { text: string; tags: Tag[]; who?: Person[]; link?: { a: Person; b: Person; kind: string }; told?: { about: Person; text: string }[]; self?: Record<string, string>; /** He walks off after saying it: the talk ends. */ end?: boolean }
 
 export class CaseUI {
   readonly k: Case;
@@ -1005,7 +1009,7 @@ export class CaseUI {
     hold(p, this.h.now());
     this.meet(p);
     this.renderBoard();
-    this.talkMenu(p, 'Да?');
+    this.talkMenu(p, this.h.doorHello?.(p) ?? 'Да?');
   }
   closeTalk() {
     if (this.talking) letGo(this.h.city, this.talking, this.h.now());
@@ -1039,7 +1043,7 @@ export class CaseUI {
     const sp = this.speakerOf(p);
     const ch: Choice[] = this.questions(p).map((q) => ({ text: q.text, done: this.asked.has(`${p.id}:${q.key}`), run: () => this.askQ(p, q.key, q.text, q.ask) }));
     const others = [...this.known].map((id) => this.h.city.people[id]).filter((s) => s !== p && s !== this.k.victim);
-    if (others.length) ch.push({ text: 'Спросить о человеке…', run: () => this.aboutMenu(p) });
+    if (others.length && !this.h.doorOnly?.(p)) ch.push({ text: 'Спросить о человеке…', run: () => this.aboutMenu(p) });
     this.dlg.choose(sp, line, ch, () => this.closeTalk());
   }
   private aboutMenu(p: Person) {
@@ -1057,7 +1061,7 @@ export class CaseUI {
     this.learnFrom(p, ans);
     this.note('talk', p.name, `«${text}» — ${ans.text}`, ans.tags, `talk:${once}:${ans.text.length}`, ans.who);
     this.renderBoard();
-    this.dlg.show([{ who: this.speakerOf(p), asked: text, text: ans.text }], () => this.talkMenu(p, null), () => this.closeTalk());
+    this.dlg.show([{ who: this.speakerOf(p), asked: text, text: ans.text }], () => (ans.end ? this.closeTalk() : this.talkMenu(p, null)), () => this.closeTalk());
   }
 
   private window(): [number, number] {
@@ -1076,6 +1080,7 @@ export class CaseUI {
     const sus = k.suspects.find((s) => s.p === p);
     const out: { key: string; text: string; ask: () => Answer }[] = [];
     out.push(...(this.h.doorAsk?.(p) ?? []));
+    if (this.h.doorOnly?.(p)) return out;
     // Once there is a DNA trace to compare with: a swab, by consent. Whoever did it will not give one.
     if (p !== V && this.dnaTraces().length && !this.sampleOf(p) && this.arrested !== p) out.push({
       key: 'dna', text: 'Сдадите образец ДНК? Это мазок, минута.', ask: () => {
