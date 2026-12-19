@@ -92,6 +92,8 @@ export class Garage {
 
   get holds() { return this.state !== 'foot'; }
   get driving() { return this.state === 'driving'; }
+  /** Its speed while he drives (px/s), for the engine's sound. */
+  get speed() { return this.state === 'driving' ? this.own!.drive.v : 0; }
   get hidesDet() { return this.holds; }
   private save() { localStorage.setItem(SAVE, JSON.stringify({ cash: this.cash, model: this.own?.model.id, color: this.own?.color })); }
 

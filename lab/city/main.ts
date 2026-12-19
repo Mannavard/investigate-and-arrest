@@ -4,7 +4,7 @@
  * R — floor plans of every building, 1/2/3 — clock speed, wheel — zoom, click a person — his card,
  * E — action (pet the stray beside you, else open/shut the door), F — context menu of whatever is beside you
  * (an animal: pet, feed, send away; a door: key, lockpick, kick, knock). Every kind of thing gets one. 4 — a whole day in minutes. Public doors open by themselves.
- * Tab — the whole map (the town stands still; click to set a mark), B — the board.
+ * Tab — the whole map (the town stands still; click to set a mark), B — the board, M — sound on/off.
  */
 import '@fontsource/ibm-plex-mono/400.css';
 import { faceCanvas } from '../../src/render/faceGen';
@@ -35,6 +35,7 @@ import { lifeOf } from './story';
 import { hasDos, type DosLine } from './dossier';
 import { dkey, drawFloorDoors, makeDoors, stepDoorSwing, type Door } from './doors';
 import { WEATHER, WINTER } from './season';
+import { CitySound } from './sound';
 import { Lights, Plows, SnowField, Snowfall, Tractors, beaconOn, drawFir, drawSnowman, snowfall } from './winter';
 
 const q = new URLSearchParams(location.search);
@@ -1404,6 +1405,30 @@ function hud() {
   whereEl.textContent = `${b.name}${unit?.label ? `, ${unit.label}` : ''} · ${level}`;
 }
 
+// ---- sound ----------------------------------------------------------------------------------------
+
+const sound = new CitySound();
+const heardShots = new WeakSet<object>();
+const heardBarks = new WeakSet<object>();
+function listen(dt: number) {
+  const cars: { id: object; x: number; y: number; siren: boolean; police: boolean }[] = [];
+  for (const lane of lanes) for (const car of lane.cars) {
+    const { x, y } = carXY(lane, car);
+    cars.push({ id: car, x: x / T, y: y / T, siren: !!car.siren, police: car.model === 'police' });
+  }
+  if (kase) for (const u of kase.squad.units) if (u.shown) cars.push({ id: u, x: u.x / T, y: u.y / T, siren: u.lit(gameT), police: u.model === 'police' });
+  const barks: { x: number; y: number }[] = [];
+  for (const a of animals) for (const p of a.pops) if (p.s === 'гав' && !heardBarks.has(p)) { heardBarks.add(p); barks.push({ x: a.x, y: a.y }); }
+  const shots: { x: number; y: number }[] = [];
+  if (kase) for (const f of kase.shots) if (!heardShots.has(f) && f.t <= gameT) { heardShots.add(f); shots.push({ x: f.x, y: f.y }); }
+  sound.tick(dt, {
+    x: det.x, y: det.y, inside: det.b >= 0, floor: det.f, hour: (gameT / 3600) % 24, pace: skip > 0 ? 600 : speed,
+    moving: det.moving, running: who().running, phase: det.phase,
+    driving: garage.driving, carSpeed: garage.speed, riding: taxi.holds,
+    cars, barks, shots,
+  });
+}
+
 let last = performance.now();
 function frame(now: number) {
   const dt = Math.min(0.05, (now - last) / 1000);
@@ -1452,6 +1477,7 @@ function step(dt: number) {
 
   drawn = gather();
   if (kase) { kase.tick(); caseTarget = kase.reach(drawn); } else scanCams();
+  listen(dt);
   S.globalCompositeOperation = 'source-over';
   S.drawImage(ground, vx, vy, sw, sh, 0, 0, sw, sh);
   if (snow) {
