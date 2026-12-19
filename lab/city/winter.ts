@@ -1,19 +1,19 @@
 /**
  * Lab (dev only): the town in winter, for the New Year.
- *  - SnowField: how much snow lies on every paved tile (pavements, yards, drives, lots, the roads). It keeps
- *    falling; feet pack it into trodden paths, wheels into slush, the plows scrape it off; it is drawn
- *    tile by tile between the ground and what stands on it.
+ *  - SnowField: the snow on every paved tile (pavements, yards, drives, lots, the roads) as the services left
+ *    it; it lies still. Drawn tile by tile between the ground and what stands on it.
  *  - Tractors: little sidewalk plows going round the blocks, a beacon on the cab.
  *  - Plows: a few of the street's own cars turned into plow trucks, handed from lane to lane off screen.
- *  - Lights: the New Year strings — houses' eaves, their paths and fences, a fir and a snowman in front,
- *    garlands across the streets, fairy lights in the kerb trees, the big tree in the park.
+ *  - Lights: the New Year strings — houses' eaves, their paths and fences, a fir and a snowman in front;
+ *    the town's buildings along their parapets, over the shop fronts and round tenants' windows;
+ *    fairy lights in the kerb trees, the big tree in the park.
  *  - Snowfall: the flakes over the picture.
  * Whether it is winter: season.ts.
  */
-import { BH, BW, GD, MH, MW, NX, NY, SW, T, roadWX, roadWY, roadX, roadY, type Building, type City } from './gen';
+import { BH, BW, FT, GD, MH, MW, NX, NY, SW, T, roadWX, roadWY, roadX, roadY, type City } from './gen';
 import { canvas, disc, shade } from './paint';
-import { LAMP_ARM, LAMP_Z, TREE_TRUNK, lift } from './props';
-import { heightOf, type View } from './relief';
+import { TREE_TRUNK, lift } from './props';
+import { FH, FH0, heightOf, type View } from './relief';
 import { SNOW, SNOW_HI, SNOW_LO, SNOW_SH, snowRect } from './season';
 import { MODELS, type ModelId } from './core/models';
 import type { Car, Lane } from './core/traffic';
@@ -35,82 +35,52 @@ const K_ROAD = 2;
 /** Depth 0 … 1 by look: bare, a dusting, packed (a path) or slush (a road), fresh. */
 const L1 = 0.1, L2 = 0.3, L3 = 0.62;
 const levelOf = (d: number) => (d < L1 ? 0 : d < L2 ? 1 : d < L3 ? 2 : 3);
-/** What feet and wheels pack the snow down to: the middle of 'packed'. */
-export const PACKED = 0.42;
-/** A fresh tile fills up again in about ten game minutes at full fall. */
-const FALL = 0.0012;
 
+/**
+ * The snow as the town's services left it before the night: it lies still, nobody's feet or wheels move
+ * it. Pavements cleared down the middle with a bank thrown to the kerb, the crossings and the doorsteps
+ * swept, yards trodden, drives shovelled, the roads slush in the lanes and banked along the parking strip.
+ */
 export class SnowField {
   readonly depth = new Float32Array(MW * MH);
   readonly kind = new Uint8Array(MW * MH);
   private atlas: HTMLCanvasElement;
-  /** Doorsteps the janitors and the shop staff keep swept. */
-  private steps: { x: number; y: number; w: number; h: number; b: Building }[] = [];
-  private sweepT = 0;
 
   constructor(private city: City) {
     this.atlas = paintAtlas();
     this.lay();
   }
 
-  /** Which tiles hold snow that can be moved, and how much lies on them as the night begins. */
-  lay() {
+  private lay() {
     const G = this.city.ground;
+    const g = (x: number, y: number) => (x < 0 || y < 0 || x >= MW || y >= MH ? GD.OUTER : G[y * MW + x]);
+    const near = (x: number, y: number, ...v: number[]) => [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => v.includes(g(x + dx, y + dy)));
     for (let i = 0; i < MW * MH; i++) {
       const v = G[i];
       const x = i % MW, y = (i / MW) | 0;
-      const n = (hash(x, y, 5) % 100) / 100;
       if (v === GD.WALK || v === GD.YARD || v === GD.LOT || v === GD.DRIVE) {
         this.kind[i] = K_WALK;
-        // Drives were shovelled by their owners, yards and the park's paths trodden; the rest lies as it fell.
-        this.depth[i] = v === GD.DRIVE ? 0.04 + n * 0.08 : v === GD.LOT ? 0.6 + n * 0.3 : v === GD.YARD ? PACKED - 0.05 + n * 0.15 : 0.8 + n * 0.2;
+        if (v === GD.WALK) this.depth[i] = near(x, y, GD.ROAD, GD.PARK) && !near(x, y, GD.CROSS) ? 0.9 : 0.2;
+        else if (v === GD.YARD) this.depth[i] = 0.45;
+        else if (v === GD.LOT) this.depth[i] = near(x, y, GD.BLD, GD.LAWN, GD.GRASS, GD.WALL) ? 0.9 : 0.45;
+        else this.depth[i] = 0.15;
       } else if (v === GD.ROAD || v === GD.INTER || v === GD.CROSS || v === GD.PARK) {
         this.kind[i] = K_ROAD;
-        // The lanes slushy from the wheels, the kerbside strips banked up.
-        this.depth[i] = v === GD.PARK ? 0.75 + n * 0.25 : PACKED - 0.04 + n * 0.12;
+        this.depth[i] = v === GD.PARK ? 0.9 : v === GD.CROSS ? 0.2 : 0.45;
       }
     }
-    this.steps = [];
+    // Doorsteps swept: the tiles in front of every door.
     for (const b of this.city.buildings) {
-      if (b.kind === 'house' || b.kind === 'prison') continue;
-      const out = b.front === 'S' ? b.y + b.h : b.y - 2;
-      this.steps.push({ x: b.door.x - 1, y: out, w: 3, h: 2, b });
+      const out = b.front === 'S' ? b.y + b.h : b.y - 1;
+      for (let dy = 0; dy < 2; dy++) for (let x = b.door.x - 1; x <= b.door.x + 1; x++) {
+        const yy = out + (b.front === 'S' ? dy : -dy);
+        const i = this.at(x, yy);
+        if (i >= 0 && this.kind[i]) this.depth[i] = Math.min(this.depth[i], 0.05);
+      }
     }
   }
 
   at(tx: number, ty: number) { return tx < 0 || ty < 0 || tx >= MW || ty >= MH ? -1 : ty * MW + tx; }
-
-  /** Snow keeps coming down on everything that holds it; the doorsteps are swept now and then. */
-  tick(dtG: number, gameT: number, open: (b: Building) => boolean) {
-    const add = FALL * snowfall(gameT) * dtG;
-    const d = this.depth, k = this.kind;
-    for (let i = 0; i < d.length; i++) if (k[i] && d[i] < 1) d[i] = Math.min(1, d[i] + add);
-    this.sweepT -= dtG;
-    if (this.sweepT <= 0) {
-      this.sweepT = 240;
-      for (const s of this.steps) {
-        if (s.b.open && !open(s.b)) continue;
-        for (let y = s.y; y < s.y + s.h; y++) for (let x = s.x; x < s.x + s.w; x++) { const i = this.at(x, y); if (i >= 0 && this.kind[i]) d[i] = Math.min(d[i], 0.05); }
-      }
-    }
-  }
-
-  /** Feet or wheels at world px (x, y): the snow there packs down toward `to`, `amt` of the way at most. */
-  press(x: number, y: number, to: number, amt: number) {
-    const i = this.at(Math.floor(x / T), Math.floor(y / T));
-    if (i < 0 || !this.kind[i] || this.depth[i] <= to) return;
-    this.depth[i] = Math.max(to, this.depth[i] - amt);
-  }
-  /** A blade over world px (x, y): scraped down to the bare paving. */
-  scrape(x: number, y: number) {
-    const i = this.at(Math.floor(x / T), Math.floor(y / T));
-    if (i >= 0 && this.kind[i]) this.depth[i] = 0;
-  }
-  /** Snow pushed off the blade onto world px (x, y). */
-  heap(x: number, y: number, amt: number) {
-    const i = this.at(Math.floor(x / T), Math.floor(y / T));
-    if (i >= 0 && this.kind[i]) this.depth[i] = Math.min(1, this.depth[i] + amt);
-  }
 
   /** The snow in view, tile by tile, over the ground; a bank's edge lit on its north-west side. */
   draw(S: Ctx, vx: number, vy: number, sw: number, sh: number) {
@@ -184,7 +154,7 @@ const TRACTOR_V = 9;
 
 export class Tractors {
   readonly all: Tractor[] = [];
-  constructor(private snow: SnowField, n = 8, warm = 600) {
+  constructor(n = 8) {
     for (let k = 0; k < n; k++) {
       const t: Tractor = { pts: [], seg: 0, s: 0, x: 0, y: 0, dx: 1, dy: 0, laps: 0, ph: k * 0.37 };
       this.place(t, k * 5 + 3);
@@ -192,8 +162,6 @@ export class Tractors {
       t.seg = k % 4;
       this.all.push(t);
     }
-    // They have been at it a while before the night begins: their wakes behind them.
-    for (let s = 0; s < warm; s += 1) this.tick(1, () => false, () => false, 0);
   }
 
   private place(t: Tractor, n: number) {
@@ -217,7 +185,6 @@ export class Tractors {
         const st = Math.min(go, len - t.s, 4);
         t.s += st; go -= st;
         t.x = ax + t.dx * t.s; t.y = ay + t.dy * t.s;
-        this.clear(t);
         if (t.s >= len - 1e-6) {
           t.s = 0; t.seg++;
           if (t.seg >= t.pts.length - 1) {
@@ -228,14 +195,6 @@ export class Tractors {
         }
       }
     }
-  }
-
-  /** The blade clears the middle and the kerb side of the pavement and heaps it on the building side. */
-  private clear(t: Tractor) {
-    const ox = t.dy, oy = -t.dx; // out, toward the kerb (it goes clockwise)
-    this.snow.scrape(t.x, t.y);
-    this.snow.scrape(t.x + ox * T, t.y + oy * T);
-    this.snow.heap(t.x - ox * T, t.y - oy * T, 0.04);
   }
 
   draw(S: Ctx, vx: number, vy: number, sw: number, sh: number) {
@@ -285,7 +244,6 @@ interface Was { model?: ModelId; color: string; vmax: number }
 
 export class Plows {
   private was = new Map<Car, Was>();
-  private last = new Map<Car, [number, number]>();
   private swapT = 30;
 
   constructor(private lanes: Lane[], private xy: (lane: Lane, car: Car) => { x: number; y: number }, n = 7) {
@@ -312,30 +270,8 @@ export class Plows {
 
   isPlow(car: Car) { return this.was.has(car); }
 
-  /** Each car on the snow: a plow scrapes its lane to the asphalt and banks it at the kerb, the rest churn it to slush. */
-  tick(snow: SnowField, dtG: number, seen: (x: number, y: number) => boolean) {
-    for (const lane of this.lanes)
-      for (const car of lane.cars) {
-        const { x, y } = this.xy(lane, car);
-        const ux = lane.horiz ? lane.dir : 0, uy = lane.horiz ? 0 : lane.dir;
-        if (this.was.has(car)) {
-          const prev = this.last.get(car);
-          this.last.set(car, [x, y]);
-          // Along the way it came since last frame (it drives on even off screen); a wrap round the map is no way.
-          let [px, py] = prev ?? [x, y];
-          if (Math.hypot(x - px, y - py) > 400) [px, py] = [x, y];
-          const n = Math.max(1, Math.ceil(Math.hypot(x - px, y - py) / 6));
-          for (let s = 0; s <= n; s++) {
-            const cx = px + ((x - px) * s) / n, cy = py + ((y - py) * s) / n;
-            for (const o of [-10, -4, 4, 10]) snow.scrape(cx - uy * o, cy + ux * o);
-            // The blade throws it off to the right, onto the kerbside strip.
-            snow.heap(cx - uy * 22, cy + ux * 22, 0.06);
-          }
-        } else {
-          const hl = MODELS[car.model ?? 'sedan'].hl - 5;
-          for (const s of [-hl, 0, hl]) for (const o of [-5, 5]) snow.press(x + ux * s - uy * o, y + uy * s + ux * o, PACKED, 2 * dtG);
-        }
-      }
+  /** Now and then a plow hands its job to a car in another lane (the snow itself stays as it lies). */
+  tick(dtG: number, seen: (x: number, y: number) => boolean) {
     // Now and then a plow hands its job to a car in another lane: never where anyone can see it happen.
     this.swapT -= dtG;
     if (this.swapT > 0) return;
@@ -351,7 +287,6 @@ export class Plows {
     const c = l?.cars.find((c) => (!c.model || !MODELS[c.model].service) && !seen(this.xy(l, c).x, this.xy(l, c).y));
     if (!c) return;
     this.unmake(p);
-    this.last.delete(p);
     this.make(c);
   }
 }
@@ -361,7 +296,7 @@ export class Plows {
 /** One bulb: world px, height, colour, its place along the string. */
 interface Bulb { x: number; y: number; z: number; c: string; i: number }
 type Theme = 'multi' | 'warm' | 'icy' | 'candy';
-interface Strand { bulbs: Bulb[]; theme: Theme; x0: number; y0: number; x1: number; y1: number; hide: number; size: 1 | 2; icicles?: { face: 'N' | 'S' | 'W' | 'E'; e: number; a0: number; a1: number; z: number } }
+interface Strand { bulbs: Bulb[]; theme: Theme; x0: number; y0: number; x1: number; y1: number; hide: number; size: 1 | 2; wall?: { face: 'N' | 'S'; e: number }; icicles?: { face: 'N' | 'S' | 'W' | 'E'; e: number; a0: number; a1: number; z: number } }
 export interface Fir { x: number; y: number; r: number; h: number; seed: number }
 export interface Snowman { x: number; y: number; dx: number; dy: number; scarf: string }
 
@@ -448,28 +383,51 @@ export class Lights {
       line(bulbs, THEME_COLS.warm, f.x0, f.y0 - 1, 4, f.x1, f.y1 - 1, 4, 5, 1);
       this.strands.push(strand(bulbs, 'warm', -1, 1));
     }
-    // Garlands across the streets, lamp to lamp over the road, every other pair.
-    const lamps = city.lamps.filter((l) => l.mode !== 'dead');
-    const used = new Set<object>();
-    for (const a of lamps)
-      for (const b of lamps) {
-        if (a === b || used.has(a) || used.has(b)) continue;
-        const across = Math.abs(a.x - b.x) <= 3 && b.y - a.y > 5 * T && b.y - a.y < 17 * T;
-        const along = Math.abs(a.y - b.y) <= 3 && b.x - a.x > 5 * T && b.x - a.x < 17 * T;
-        if (!across && !along) continue;
-        const mx = Math.floor((a.x + b.x) / 2 / T), my = Math.floor((a.y + b.y) / 2 / T);
-        const m = at(mx, my);
-        if (m !== GD.ROAD && m !== GD.PARK && m !== GD.LAWN) continue;
-        if (hash(Math.floor(a.x / T / 9), Math.floor(a.y / T / 9), 2) % 2) continue;
-        used.add(a); used.add(b);
-        // From the head over the road on one side to the one over the road on the other.
-        const [ax, ay, bx, by] = across ? [a.x, a.y + LAMP_ARM, b.x, b.y - LAMP_ARM] : [a.x + LAMP_ARM, a.y, b.x - LAMP_ARM, b.y];
+    // The town's buildings dressed for the holiday, on the street side: a string along the parapet, festoons
+    // over a shop's glass, and here and there a flat whose tenants framed their window in lights.
+    for (const b of city.buildings) {
+      if (b.kind === 'house' || b.kind === 'prison') continue;
+      const H = heightOf(b.floors.length);
+      const face = b.front;
+      const e = face === 'S' ? (b.y + b.h) * T + 1 : b.y * T - 1;
+      const xa = b.x * T + 2, xb = (b.x + b.w) * T - 2;
+      const wall = { face, e };
+      const th = (['warm', 'multi', 'icy', 'warm', 'candy'] as Theme[])[hash(b.id, 21) % 5];
+      // Along the parapet: scallops, a dip between every pair of hooks.
+      if (hash(b.id, 22) % 4) {
         const bulbs: Bulb[] = [];
-        const th: Theme = hash(mx, my, 3) % 3 === 0 ? 'warm' : 'multi';
-        line(bulbs, THEME_COLS[th], ax, ay, LAMP_Z, bx, by, LAMP_Z, 5, 7);
-        this.strands.push(strand(bulbs, th));
-        this.pools.push({ x: (ax + bx) / 2, y: (ay + by) / 2, r: 46, rgb: th === 'warm' ? '255,210,140' : '255,170,170', a: 0.18 });
+        for (let x = xa; x < xb - 1; x += 24) line(bulbs, THEME_COLS[th], x, e, H - 1, Math.min(xb, x + 24), e, H - 1, 3, 3);
+        const st = strand(bulbs, th, b.id, 1);
+        st.wall = wall;
+        this.strands.push(st);
       }
+      // Over the shop front, under the sign: festoons the width of the building.
+      if (b.sign && b.kind !== 'police' && b.kind !== 'court' && b.kind !== 'hospital') {
+        const bulbs: Bulb[] = [];
+        const ft: Theme = hash(b.id, 23) % 2 ? 'multi' : 'warm';
+        for (let x = xa; x < xb - 1; x += 12) line(bulbs, THEME_COLS[ft], x, e, FH0 - 1, Math.min(xb, x + 12), e, FH0 - 1, 3, 3);
+        const st = strand(bulbs, ft, b.id, 1);
+        st.wall = wall;
+        this.strands.push(st);
+        this.pools.push({ x: (xa + xb) / 2, y: e + (face === 'S' ? 10 : -10), r: 40, rgb: ft === 'warm' ? '255,210,140' : '255,170,170', a: 0.14 });
+      }
+      // Windows framed in lights: a few flats (or offices) on each floor above the street.
+      const row = face === 'S' ? b.h - 1 : 0;
+      for (let f = 1; f < b.floors.length; f++)
+        for (let i = 1; i < b.w - 1; i++) {
+          if (b.floors[f].t[row * b.w + i] !== FT.WIN || hash(b.id * 31 + f, i, 24) % 5) continue;
+          const wt: Theme = (['multi', 'warm', 'icy'] as Theme[])[hash(b.id, f * 7 + i, 25) % 3];
+          const x0 = (b.x + i) * T + 1, x1 = (b.x + i + 1) * T - 1;
+          const z0 = FH0 + (f - 1) * FH + 1, z1 = z0 + 8;
+          const bulbs: Bulb[] = [];
+          line(bulbs, THEME_COLS[wt], x0, e, z1, x1, e, z1, 2);
+          line(bulbs, THEME_COLS[wt], x1, e, z1 - 2, x1, e, z0, 2);
+          line(bulbs, THEME_COLS[wt], x0, e, z1 - 2, x0, e, z0, 2);
+          const st = strand(bulbs, wt, b.id, 1);
+          st.wall = wall;
+          this.strands.push(st);
+        }
+    }
     // Fairy lights in the trees along the kerbs and the avenue's median; a few in the park.
     city.trees.forEach((t, i) => {
       const tx = Math.floor(t.x / T), ty = Math.floor(t.y / T);
@@ -537,6 +495,8 @@ export class Lights {
     for (const s of this.strands) {
       if (s.x1 < vx - M || s.y1 < vy - M || s.x0 > vx + sw + M || s.y0 > vy + sh + M) continue;
       if (s.hide >= 0 && hidden(s.hide)) continue;
+      // Hung on a wall: seen only while that wall faces the camera (and the flat map has no walls).
+      if (s.wall && (!v || (s.wall.face === 'S' ? v.vy + v.cy < s.wall.e : v.vy + v.cy > s.wall.e))) continue;
       // Icicles first, under the eave bulbs: on a wall the camera sees (relief only).
       if (lit && v && s.icicles) this.icicles(S, v, s, t);
       for (const b of s.bulbs) {

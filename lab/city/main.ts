@@ -32,7 +32,7 @@ import { CityMap } from './map';
 import { buildCity, openGame, openWorld, saveWorld, setWorld } from './world';
 import { dkey, drawFloorDoors, makeDoors, stepDoorSwing, type Door } from './doors';
 import { WEATHER, WINTER } from './season';
-import { Lights, PACKED, Plows, SnowField, Snowfall, Tractors, beaconOn, drawFir, drawSnowman, snowfall } from './winter';
+import { Lights, Plows, SnowField, Snowfall, Tractors, beaconOn, drawFir, drawSnowman, snowfall } from './winter';
 
 const q = new URLSearchParams(location.search);
 const WD_SHORT = ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'];
@@ -213,6 +213,22 @@ function canStand(x: number, y: number) {
  * up flight A to the landing and the next floor is drawn (he is on the half-landing below it); along
  * the landing and down flight B into its corridor. `det.half` says he is on the landing below the floor shown.
  */
+/**
+ * On or by the stairs, the four corners of his body: each on a tile he may walk, and never over the
+ * banister — from one flight into the other.
+ */
+function stairBody(b: Building, x: number, y: number, z: ReturnType<typeof stairZone>): boolean {
+  const r = 0.28;
+  for (const [cx, cy] of [[x - r, y - r], [x + r, y - r], [x - r, y + r], [x + r, y + r]]) {
+    const tx = Math.floor(cx), ty = Math.floor(cy);
+    const zc = stairZone(b, tx - b.x, ty - b.y);
+    if (zc === z) continue;
+    if ((zc === 'A' && z === 'B') || (zc === 'B' && z === 'A')) return false;
+    if (!walkTile(tx, ty)) return false;
+  }
+  return true;
+}
+
 function tryStep(nx: number, ny: number): boolean {
   if (det.b >= 0) {
     const b = city.buildings[det.b];
@@ -226,7 +242,9 @@ function tryStep(nx: number, ny: number): boolean {
       const was = { f: det.f, half: det.half };
       det.f = st.f;
       det.half = st.half;
-      if (!walkTile(Math.floor(nx), Math.floor(ny))) { det.f = was.f; det.half = was.half; return false; }
+      // His body as well as his feet: it keeps clear of the walls and the banister between the flights,
+      // so he never sinks into them and comes off the stairs where he can walk on.
+      if (!walkTile(Math.floor(nx), Math.floor(ny)) || !stairBody(b, nx, ny, z1)) { det.f = was.f; det.half = was.half; return false; }
       det.x = nx;
       det.y = ny;
       return true;
@@ -576,7 +594,7 @@ const lanes: Lane[] = traffic.lanes;
 let realT = 0;
 // Winter: the snow on the ground, the tractors on the pavements, the plows in the traffic, the lights, the flakes.
 const snow = WINTER ? new SnowField(city) : null;
-const tractors = snow ? new Tractors(snow) : null;
+const tractors = snow ? new Tractors() : null;
 const plows = snow ? new Plows(lanes, (l, c) => traffic.xy(l, c)) : null;
 const xmas = WINTER ? new Lights(city) : null;
 const flakes = WINTER ? new Snowfall() : null;
@@ -1310,8 +1328,7 @@ function step(dt: number) {
     const dtG = dt * speed + ff;
     const seenW = (x: number, y: number) => inView(x - 40, y - 40, 80, 80);
     const inWay = (x: number, y: number) => (det.b < 0 && Math.hypot(det.x * T - x, det.y * T - y) < 10) || drawn.some((d) => !d.inside && Math.hypot(d.x * T - x, d.y * T - y) < 9);
-    snow.tick(dtG, gameT, openNow);
-    plows!.tick(snow, dtG, seenW);
+    plows!.tick(dtG, seenW);
     tractors!.tick(dtG, seenW, inWay, gameT);
   }
 
@@ -1327,13 +1344,6 @@ function step(dt: number) {
 
   drawn = gather();
   if (kase) { kase.tick(); caseTarget = kase.reach(drawn); } else scanCams();
-  // Feet pack the snow into paths where people walk.
-  if (snow) {
-    const amt = 1.5 * (dt * speed + ff);
-    for (const d of drawn) if (!d.inside && d.moving) snow.press(d.x * T, d.y * T, PACKED, amt);
-    if (det.b < 0 && det.moving && !taxi.holds && !garage.holds) snow.press(det.x * T, det.y * T, PACKED, amt);
-  }
-
   S.globalCompositeOperation = 'source-over';
   S.drawImage(ground, vx, vy, sw, sh, 0, 0, sw, sh);
   if (snow) {

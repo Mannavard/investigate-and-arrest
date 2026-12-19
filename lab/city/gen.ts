@@ -480,24 +480,41 @@ function addRoom(f: Floor, w: number, r: Rect, type: RoomType, unit: number): nu
   return id;
 }
 
-/** Splits a region into rooms with walls between them; returns the leaf rects. */
-function bsp(rng: Rng, f: Floor, w: number, r: Rect, depth: number, out: Rect[], splits: { v: boolean; p: number; r: Rect }[]) {
+/**
+ * Where a building's windows go, along one wall `n` tiles long: every `step` tiles, centred, the same on
+ * every floor (the walls' end tiles and the corners stay blank).
+ */
+export function rhythm(n: number, step: number): Set<number> {
+  const out = new Set<number>();
+  if (n < 5) return out;
+  const k = Math.floor((n - 5) / step) + 1;
+  const s0 = 2 + Math.floor((n - 5 - (k - 1) * step) / 2);
+  for (let i = 0; i < k; i++) out.add(s0 + i * step);
+  return out;
+}
+/** A building's window columns (front and back) and rows (the sides). */
+export interface Grid { cols: Set<number>; rows: Set<number> }
+
+/** Splits a region into rooms with walls between them; returns the leaf rects. A wall never runs where a window is (`grid`). */
+function bsp(rng: Rng, f: Floor, w: number, r: Rect, depth: number, out: Rect[], splits: { v: boolean; p: number; r: Rect }[], grid?: Grid) {
   const canV = r.w >= 6;
   const canH = r.h >= 6;
   if (depth <= 0 || (!canV && !canH)) { out.push(r); return; }
   const v = canV && canH ? (r.w === r.h ? rng.chance(0.5) : r.w > r.h) : canV;
+  // Where the wall may go: not on a window's line, if there is any other place.
+  const at = (a: number, b: number, bad?: Set<number>) => { const all: number[] = []; for (let i = a; i <= b; i++) all.push(i); const ok = all.filter((i) => !bad?.has(i)); return rng.pick(ok.length ? ok : all); };
   if (v) {
-    const p = r.x + rng.int(2, r.w - 3);
+    const p = at(r.x + 2, r.x + r.w - 3, grid?.cols);
     for (let y = r.y; y < r.y + r.h; y++) f.t[y * w + p] = FT.WALL;
     splits.push({ v, p, r });
-    bsp(rng, f, w, { x: r.x, y: r.y, w: p - r.x, h: r.h }, depth - 1, out, splits);
-    bsp(rng, f, w, { x: p + 1, y: r.y, w: r.x + r.w - 1 - p, h: r.h }, depth - 1, out, splits);
+    bsp(rng, f, w, { x: r.x, y: r.y, w: p - r.x, h: r.h }, depth - 1, out, splits, grid);
+    bsp(rng, f, w, { x: p + 1, y: r.y, w: r.x + r.w - 1 - p, h: r.h }, depth - 1, out, splits, grid);
   } else {
-    const p = r.y + rng.int(2, r.h - 3);
+    const p = at(r.y + 2, r.y + r.h - 3, grid?.rows);
     for (let x = r.x; x < r.x + r.w; x++) f.t[p * w + x] = FT.WALL;
     splits.push({ v, p, r });
-    bsp(rng, f, w, { x: r.x, y: r.y, w: r.w, h: p - r.y }, depth - 1, out, splits);
-    bsp(rng, f, w, { x: r.x, y: p + 1, w: r.w, h: r.y + r.h - 1 - p }, depth - 1, out, splits);
+    bsp(rng, f, w, { x: r.x, y: r.y, w: r.w, h: p - r.y }, depth - 1, out, splits, grid);
+    bsp(rng, f, w, { x: r.x, y: p + 1, w: r.w, h: r.y + r.h - 1 - p }, depth - 1, out, splits, grid);
   }
 }
 
@@ -522,7 +539,7 @@ function layStair(f: Floor, w: number, c: number, level: number, top: boolean) {
 }
 
 /** Corridor + flats (or offices) on both sides. Canonical: front at the bottom. */
-function layFlats(rng: Rng, f: Floor, w: number, h: number, c: number, level: number, multi: boolean, top: boolean, kind: 'flat' | 'office', mkUnit: () => number) {
+function layFlats(rng: Rng, f: Floor, w: number, h: number, c: number, level: number, multi: boolean, top: boolean, kind: 'flat' | 'office', mkUnit: () => number, grid?: Grid) {
   if (c > 1) for (let y = 1; y < h - 1; y++) f.t[y * w + c - 1] = FT.WALL;
   for (let y = 1; y < h - 1; y++) f.t[y * w + c + 2] = FT.WALL;
   addRoom(f, w, { x: c, y: 1, w: 2, h: h - 2 }, 'hall', -1);
@@ -537,7 +554,7 @@ function layFlats(rng: Rng, f: Floor, w: number, h: number, c: number, level: nu
     const unit = mkUnit();
     const leaves: Rect[] = [];
     const splits: { v: boolean; p: number; r: Rect }[] = [];
-    bsp(rng, f, w, r, 2, leaves, splits);
+    bsp(rng, f, w, r, 2, leaves, splits, grid);
     for (const s of splits) {
       const opts: Pt[] = [];
       if (s.v) {
@@ -585,7 +602,7 @@ function houseTypes(n: number, level: number, multi: boolean): RoomType[] {
  * the front door to the stairs at the back, the rooms either side of it, each side reached by one door
  * from the hall and its rooms opening one into another. Every room, the hall too, is the household's (`unit`).
  */
-function layHouse(rng: Rng, f: Floor, w: number, h: number, c: number, level: number, multi: boolean, top: boolean, unit: number, garage: { x0: number; x1: number } | null = null) {
+function layHouse(rng: Rng, f: Floor, w: number, h: number, c: number, level: number, multi: boolean, top: boolean, unit: number, garage: { x0: number; x1: number } | null = null, grid?: Grid) {
   if (c > 1) for (let y = 1; y < h - 1; y++) f.t[y * w + c - 1] = FT.WALL;
   if (c + 2 < w - 1) for (let y = 1; y < h - 1; y++) f.t[y * w + c + 2] = FT.WALL;
   addRoom(f, w, { x: c, y: 1, w: 2, h: h - 2 }, 'hall', unit);
@@ -622,7 +639,7 @@ function layHouse(rng: Rng, f: Floor, w: number, h: number, c: number, level: nu
   for (const { r, depth } of regions) {
     const splits: { v: boolean; p: number; r: Rect }[] = [];
     // Rooms of a decent size, as in a real house: a narrow side is split once, a wide one maybe twice.
-    bsp(rng, f, w, r, depth, leaves, splits);
+    bsp(rng, f, w, r, depth, leaves, splits, grid);
     for (const s of splits) {
       const opts: Pt[] = [];
       if (s.v) { for (let y = s.r.y; y < s.r.y + s.r.h; y++) if (f.t[y * w + s.p - 1] === FT.FLOOR && f.t[y * w + s.p + 1] === FT.FLOOR) opts.push({ x: s.p, y }); }
@@ -808,7 +825,8 @@ function layShopUnits(f: Floor, w: number, h: number, D: number, unit: number) {
   }
 }
 
-function layWindows(f: Floor, w: number, h: number, level: number, biz: boolean, touchL: boolean, touchR: boolean) {
+/** Windows on the building's grid, column over column on every floor; a shop's ground floor is all glass. */
+function layWindows(f: Floor, w: number, h: number, level: number, biz: boolean, touchL: boolean, touchR: boolean, grid: Grid) {
   const inner = (x: number, y: number) => {
     const v = f.t[y * w + x];
     if (v !== FT.FLOOR) return false;
@@ -817,15 +835,16 @@ function layWindows(f: Floor, w: number, h: number, level: number, biz: boolean,
   };
   const nearDoor = (x: number, y: number) => [[-1, 0], [1, 0], [0, -1], [0, 1]].some(([dx, dy]) => f.t[(y + dy) * w + x + dx] === FT.DOOR);
   for (let x = 2; x < w - 2; x++) {
-    if ((x + level) % 3 === 1 && inner(x, 1) && f.t[x] === FT.WALL) f.t[x] = FT.WIN;
+    if (grid.cols.has(x) && inner(x, 1) && f.t[x] === FT.WALL) f.t[x] = FT.WIN;
     const fy = (h - 1) * w + x;
     if (f.t[fy] !== FT.WALL) continue;
     if (biz && level === 0) { if (inner(x, h - 2) && !nearDoor(x, h - 1)) f.t[fy] = FT.WIN; }
-    else if ((x + level) % 3 === 1 && inner(x, h - 2) && !nearDoor(x, h - 1)) f.t[fy] = FT.WIN;
+    else if (grid.cols.has(x) && inner(x, h - 2) && !nearDoor(x, h - 1)) f.t[fy] = FT.WIN;
   }
   for (let y = 2; y < h - 2; y++) {
-    if (!touchL && (y + level) % 3 === 1 && inner(1, y)) f.t[y * w] = FT.WIN;
-    if (!touchR && (y + level) % 3 === 1 && inner(w - 2, y)) f.t[y * w + w - 1] = FT.WIN;
+    if (!grid.rows.has(y)) continue;
+    if (!touchL && inner(1, y)) f.t[y * w] = FT.WIN;
+    if (!touchR && inner(w - 2, y)) f.t[y * w + w - 1] = FT.WIN;
   }
 }
 
@@ -928,6 +947,32 @@ function reachable(f: Floor, w: number, h: number): boolean {
   return roomSeen.every((v, i) => v || f.rooms[i].w * f.rooms[i].h === 0);
 }
 
+/** Free floor tiles of room `ri` that cannot be walked to from the doors (or the whole room, if it cannot be entered). */
+function stranded(f: Floor, w: number, h: number, ri: number): number {
+  const seen = new Uint8Array(w * h);
+  const q: number[] = [];
+  for (let i = 0; i < w * h; i++) if ((f.t[i] === FT.DOOR || f.t[i] === FT.STAIRS) && !f.solid[i]) { q.push(i); seen[i] = 1; }
+  while (q.length) {
+    const i = q.pop()!;
+    const x = i % w;
+    for (const j of [i - 1, i + 1, i - w, i + w]) {
+      if (j < 0 || j >= w * h || seen[j]) continue;
+      if ((j === i - 1 && x === 0) || (j === i + 1 && x === w - 1)) continue;
+      if (!walkable(f.t[j]) || f.solid[j]) continue;
+      seen[j] = 1;
+      q.push(j);
+    }
+  }
+  let n = 0;
+  for (let i = 0; i < w * h; i++) if (f.room[i] === ri && f.t[i] === FT.FLOOR && !f.solid[i] && !seen[i]) n++;
+  return n;
+}
+
+/**
+ * The home sets, piece by piece. A piece goes in only if every free tile of its room can still be walked
+ * to (nothing walled off behind a sofa); in a home the extras stop once a third of the room's floor is taken.
+ */
+const HOME_ROOMS: RoomType[] = ['living', 'bedroom', 'kitchen', 'bathroom', 'studio', 'hall'];
 function furnish(rng: Rng, f: Floor, w: number, h: number) {
   const free = (x: number, y: number, ri: number) =>
     x >= 0 && y >= 0 && x < w && y < h && f.t[y * w + x] === FT.FLOOR && f.room[y * w + x] === ri && !f.solid[y * w + x];
@@ -936,9 +981,13 @@ function furnish(rng: Rng, f: Floor, w: number, h: number) {
   const wallish = (x: number, y: number) => { const v = f.t[y * w + x]; return v === FT.WALL || v === FT.WIN; };
 
   f.rooms.forEach((r, ri) => {
+    const area = r.w * r.h;
+    let full = 0;
+    for (let i = 0; i < w * h; i++) if (f.room[i] === ri && f.solid[i]) full++;
     for (const entry of LISTS[r.type]) {
       let raw = rng.pick(entry.split('|'));
-      if (raw.endsWith('?')) { if (!rng.chance(0.5)) continue; raw = raw.slice(0, -1); }
+      const extra = raw.endsWith('?');
+      if (extra) { if (!rng.chance(0.5)) continue; raw = raw.slice(0, -1); }
       const center = raw.endsWith('*');
       const [kind, look] = raw.replace('*', '').split('=');
       const def = (look ? LOCAL_DEFS[look] : undefined) ?? FURNITURE[kind] ?? LOCAL_DEFS[kind];
@@ -974,11 +1023,14 @@ function furnish(rng: Rng, f: Floor, w: number, h: number) {
           if (!ok) continue;
         }
         if (!c.blocks) { f.furn.unshift(c); break; }
+        if (extra && HOME_ROOMS.includes(r.type) && full + c.w * c.h > area * 0.34) break;
+        const before = stranded(f, w, h, ri);
         for (let y = c.y; y < c.y + c.h; y++) for (let x = c.x; x < c.x + c.w; x++) f.solid[y * w + x] = 1;
-        if (!reachable(f, w, h)) {
+        if (!reachable(f, w, h) || stranded(f, w, h, ri) > before) {
           for (let y = c.y; y < c.y + c.h; y++) for (let x = c.x; x < c.x + c.w; x++) f.solid[y * w + x] = 0;
           continue;
         }
+        full += c.w * c.h;
         f.furn.push(c);
         break;
       }
@@ -1534,13 +1586,19 @@ function makeBuilding(rng: Rng, city: City, lot: Lot, kind: Kind, id: number, nu
   // A house is one household on every floor; the jail one institution.
   const whole = kind === 'house' ? mk(0, 'house')() : kind === 'prison' ? mk(0, 'biz')() : -1;
   const biz = kind === 'shop' || kind === 'laundry' || kind === 'bank' || isEatery(kind) || !!spec;
+  // The windows' rhythm, the building's own: office and public blocks close-set, homes every third tile
+  // (a few blocks of flats wider apart); the same on every floor.
+  const step = kind === 'office' || !!spec ? 2 : kind === 'flat' && rng.chance(0.3) ? 4 : 3;
+  const grid: Grid = { cols: rhythm(w, step), rows: rhythm(h, kind === 'house' ? 3 : step) };
+  // Flats are planned once and the plan repeated up the building, as they are built.
+  const plan = rng.int(0, 2 ** 30);
   const list: Floor[] = [];
   for (let level = 0; level < floors; level++) {
     let f = newFloor(w, h);
     const top = level === floors - 1;
     const lv = spec ? spec.levels[level] ?? null : null;
     const offices = kind === 'office' || (!!spec && !lv) || lv === 'wards';
-    if (kind === 'house') layHouse(rng, f, w, h, c, level, multi, top, whole, lot.garage ?? null);
+    if (kind === 'house') layHouse(rng, f, w, h, c, level, multi, top, whole, lot.garage ?? null, grid);
     else if (kind === 'prison') layJail(f, w, h, c, level, multi, top, whole);
     else if (lv && lv !== 'wards') layDeep(f, w, h, c, lv, multi, level, top, mk(level, 'biz'));
     else if (lot.deep && level === 0) layEatery(f, w, h, c, kind as RoomType, multi, mk(level, 'biz'));
@@ -1553,7 +1611,7 @@ function makeBuilding(rng: Rng, city: City, lot: Lot, kind: Kind, id: number, nu
         if (back) back.type = 'vault';
       }
     }
-    else layFlats(rng, f, w, h, c, level, multi, top, offices ? 'office' : 'flat', mk(level, offices ? 'office' : 'flat'));
+    else layFlats(new Rng(plan), f, w, h, c, level, multi, top, offices ? 'office' : 'flat', mk(level, offices ? 'office' : 'flat'), grid);
     // A hospital's upper floors: the same rooms, as wards.
     // A hospital's upper floors: each section's smallest room its washroom, one room on the floor the
     // nurses' post, the rest wards.
@@ -1566,7 +1624,7 @@ function makeBuilding(rng: Rng, city: City, lot: Lot, kind: Kind, id: number, nu
         rs.forEach((r, i) => { r.type = i === 0 && rs.length > 1 ? 'wc' : !post && i === 1 ? 'office' : 'ward'; if (i === 1) post = true; });
       }
     }
-    layWindows(f, w, h, level, biz && level === 0, lot.touchL, lot.touchR);
+    layWindows(f, w, h, level, biz && level === 0, lot.touchL, lot.touchR, grid);
     if (lot.front === 'N') f = flipFloor(f, w, h);
     const hall = f.rooms.find((r) => r.y > 0 && HALL_SETS.includes(r.type));
     if (hall && (lot.deep || level === 0)) furnishHall(rng, f, w, h, lot.front, hall.type, level > 0);

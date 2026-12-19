@@ -50,9 +50,20 @@ export interface FacadeSpec {
   open: boolean;
   cool: boolean;
   sign: { text: string; color: string; i: number } | null;
-  /** brick (the town), siding (a house: clapboards, a home's windows downstairs too), concrete (the jail and its wall). */
-  look?: 'brick' | 'siding' | 'concrete';
+  /** brick, stucco or stone (the town), siding (a house: clapboards, a home's windows downstairs too), concrete (the jail and its wall). */
+  look?: Look;
+  /** How the windows are cut, whether the flats have balconies, what runs under the parapet: each building its own. */
+  win?: WinCut;
+  balconies?: boolean;
+  cornice?: 0 | 1 | 2;
 }
+type Look = 'brick' | 'stucco' | 'stone' | 'siding' | 'concrete';
+type WinCut = 'std' | 'tall' | 'wide' | 'arch';
+const TOWN_LOOKS: Look[] = ['brick', 'brick', 'stucco', 'stone'];
+const WIN_CUTS: WinCut[] = ['std', 'tall', 'wide', 'arch'];
+/** Plaster and stone take paler, quieter colours than brick. */
+const STUCCO = ['#7a7488', '#86786a', '#6c7a80', '#8a7a7e', '#78806e'];
+const STONE = ['#6e6a66', '#76705e', '#646a70'];
 
 export interface Env {
   lit: (b: Building, face: Face) => (f: number, i: number) => Lit;
@@ -86,10 +97,14 @@ export function specFor(sl: Slab, face: Face, env: Env): FacadeSpec {
     };
   }
   const at = (i: number) => (face === 'N' ? i : face === 'S' ? (b.h - 1) * b.w + i : face === 'W' ? i * b.w : i * b.w + b.w - 1);
-  const look = b.kind === 'house' ? 'siding' as const : b.kind === 'prison' ? 'concrete' as const : 'brick' as const;
+  const look: Look = b.kind === 'house' ? 'siding' : b.kind === 'prison' ? 'concrete' : TOWN_LOOKS[hash(b.id, 7, 3) % TOWN_LOOKS.length];
   return {
     n: horiz ? b.w : b.h, floors: b.floors.length, seed: b.id, face, look,
-    base: look === 'siding' ? SIDING[hash(sl.id, 5, 1) % SIDING.length] : look === 'concrete' ? '#6e6a66' : base,
+    win: b.kind === 'house' || b.kind === 'prison' ? 'std' : WIN_CUTS[hash(b.id, 9, 4) % WIN_CUTS.length],
+    balconies: b.kind === 'flat' && face === b.front && hash(b.id, 11, 5) % 5 < 2,
+    cornice: b.kind === 'house' || b.kind === 'prison' ? 0 : (hash(b.id, 13, 6) % 3) as 0 | 1 | 2,
+    base: look === 'siding' ? SIDING[hash(sl.id, 5, 1) % SIDING.length] : look === 'concrete' ? '#6e6a66'
+      : look === 'stucco' ? STUCCO[hash(b.id, 15, 7) % STUCCO.length] : look === 'stone' ? STONE[hash(b.id, 17, 8) % STONE.length] : base,
     cell: (f, i) => {
       if (f === 0 && b.garage && face === b.front && i >= b.garage.x0 && i <= b.garage.x1) return 'gdoor';
       const v = b.floors[f].t[at(i)]; return v === FT.WIN ? 'win' : v === FT.DOOR && f === 0 ? 'door' : 'wall';
@@ -126,6 +141,17 @@ export function paintFacade(o: FacadeSpec): Facade {
     // Poured panels: a joint every two tiles and between the floors, tie holes in rows.
     for (let x = 0; x < L; x += 2 * T) R(shade(wall, -0.16), x, 0, 1, H);
     for (let z = 6; z < H - PARAPET; z += 8) for (let x = 6; x < L; x += 12) R(shade(wall, -0.22), x, z, 1, 1);
+  } else if (look === 'stucco') {
+    // Smooth plaster: a plinth at the foot, a band along each floor, quoins up the corners.
+    R(shade(wall, -0.2), 0, 0, L, 4);
+    for (let z = 0; z < H - PARAPET - 3; z += 6) { const q = (z / 6) % 2 ? 3 : 5; R(shade(wall, 0.12), 0, z, q, 4); R(shade(wall, 0.12), L - q, z, q, 4); }
+  } else if (look === 'stone') {
+    // Big dressed blocks: wide courses, joints staggered.
+    for (let z = 0; z < H - PARAPET; z += 5) {
+      R(shade(wall, -0.16), 0, z, L, 1);
+      const off = (z / 5) % 2 ? 5 : 0;
+      for (let x = off; x < L; x += 10) R(shade(wall, -0.12), x, z + 1, 1, 4);
+    }
   } else {
     // Brick courses and joints.
     for (let z = 0; z < H - PARAPET; z += 3) {
@@ -139,8 +165,14 @@ export function paintFacade(o: FacadeSpec): Facade {
     R(hh % 2 ? shade(wall, 0.07) : shade(wall, -0.08), hh % L, (hh >>> 8) % (H - PARAPET), 1, 1);
   }
   R('rgba(0,0,0,0.25)', 0, 0, L, 2);
-  // Floor slabs.
-  for (let f = 1; f < o.floors; f++) { R(shade(wall, -0.32), 0, floorZ(f) - 1, L, 1); R(shade(wall, 0.14), 0, floorZ(f), L, 1); }
+  // Floor slabs (plaster has a broader band).
+  for (let f = 1; f < o.floors; f++) {
+    R(shade(wall, -0.32), 0, floorZ(f) - 1, L, 1); R(shade(wall, 0.14), 0, floorZ(f), L, 1);
+    if (look === 'stucco') R(shade(wall, 0.08), 0, floorZ(f) + 1, L, 1);
+  }
+  // Under the parapet: a row of dentils, or a heavy cornice.
+  if (o.cornice === 1) for (let x = 1; x < L; x += 3) R(shade(wall, -0.3), x, H - PARAPET - 3, 1, 2);
+  if (o.cornice === 2) { R(shade(wall, 0.22), 0, H - PARAPET - 3, L, 2); R(shade(wall, -0.45), 0, H - PARAPET - 4, L, 1); }
   // Parapet.
   R(shade(wall, 0.18), 0, H - PARAPET, L, PARAPET);
   R(shade(wall, -0.4), 0, H - PARAPET - 1, L, 1);
@@ -153,17 +185,29 @@ export function paintFacade(o: FacadeSpec): Facade {
       const kind = o.cell(f, i);
       if (kind === 'win') {
         // The ground floor is shop glass in town; a house or the jail has the same windows all the way up.
-        const shop = f === 0 && look === 'brick';
-        const x = shop ? i * T + 1 : i * T + 2;
-        const w = shop ? T - 2 : T - 4;
-        const z = shop ? 4 : floorZ(f) + 3;
-        const hz = shop ? 9 : 6;
+        const shop = f === 0 && look !== 'siding' && look !== 'concrete';
+        const cut = o.win ?? 'std';
+        const x = shop ? i * T + 1 : i * T + (cut === 'tall' ? 3 : cut === 'wide' ? 1 : 2);
+        const w = shop ? T - 2 : cut === 'tall' ? T - 6 : cut === 'wide' ? T - 2 : T - 4;
+        const z = shop ? 4 : floorZ(f) + (cut === 'tall' ? 2 : 3);
+        const hz = shop ? 9 : cut === 'tall' ? 7 : cut === 'wide' ? 5 : 6;
         const l = o.lit(f, i);
         R(frame, x - 1, z - 1, w + 2, hz + 2);
         const rgbHex = l === 'tv' ? '#7890d8' : shop && o.open ? (o.cool ? '#d8f0ff' : '#ffc890') : '#e8b870';
         R(l ? rgbHex : '#16202e', x, z, w, hz);
         if (l) R(shade(rgbHex, -0.25), x + (w >> 1), z, 1, hz);
         else { R('#2c4056', x, z + hz - 1, w, 1); R(frame, x + (w >> 1), z, 1, hz); }
+        if (!shop) {
+          // An arched head: the top corners filled in; a stone sill under every window.
+          if (cut === 'arch') { R(frame, x, z + hz - 1, 1, 1); R(frame, x + w - 1, z + hz - 1, 1, 1); R(shade(wall, 0.3), x + 1, z + hz + 1, w - 2, 1); }
+          R(shade(wall, 0.3), x - 1, z - 2, w + 2, 1);
+          // A balcony: its slab under the window, a railing across the lower part.
+          if (o.balconies && f > 0) {
+            R(shade(wall, -0.5), x - 2, z - 3, w + 4, 2);
+            R('#26262e', x - 2, z + 1, w + 4, 1);
+            for (let px = x - 2; px < x + w + 2; px += 2) R('#26262e', px, z - 1, 1, 2);
+          }
+        }
         if (l) lit.push({ f, i, kind: 'win', rgb: hexRgb(rgbHex), z: z + hz / 2 });
       } else if (kind === 'gdoor') {
         // The overhead door: white panels in rows, the trim over it, a little row of windows near the top.
