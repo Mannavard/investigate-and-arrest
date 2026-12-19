@@ -10,6 +10,8 @@
 import { outsideJob, type City, type Person } from './gen';
 import type { Ev } from './world';
 import { Rng } from '../../src/core/rng';
+import { motiveOf, type Motive } from './case';
+import { ARC_STEPS, arcGrows, arcKey } from './story';
 
 const he = (p: Person, m: string, f: string) => (p.sex === 'm' ? m : f);
 const FAMILY = /^(муж|жена|сын|дочь|отец|мать|племянни(к|ца)|дядя|тётя)$/;
@@ -97,9 +99,57 @@ export function liveDay(city: City, seed: number, day: number): Ev[] {
   }
   gangDay(city, rng, day, evs);
   jailDay(city, rng, day, evs);
+  arcDay(city, seed, day, evs);
   return evs;
 }
 
+
+/**
+ * The stories' day: between two people with a reason (a debt, a divorce, a quarrel, a wronged marriage,
+ * an inheritance, a failing business) things go a step further now and then — the quick-tempered sooner.
+ * A step is seen by someone close to one of them: a neighbour, a colleague, a friend. Its own dice, so the
+ * other rules' days stay as they were.
+ */
+function arcDay(city: City, seed: number, day: number, evs: Ev[]) {
+  const rng = new Rng(seed * 6007 + day * 977 + 5);
+  const P = city.people;
+  const ok = (p: Person | undefined): p is Person => !!p && p.resident && !p.gone && p.home !== null;
+  const seen = new Set<string>();
+  // Ties that changed today start their story over tomorrow (world.ts drops the arc).
+  const changed = new Set(evs.filter((e) => e.k === 'tie').map((e) => e.k === 'tie' ? arcKey(e.a, e.b) : ''));
+  for (let id = 0; id < city.base; id++) {
+    const p = P[id];
+    if (!ok(p)) continue;
+    for (const l of p.links) {
+      const q = P[l.to];
+      if (!ok(q)) continue;
+      const key = arcKey(p.id, q.id);
+      if (seen.has(key) || changed.has(key)) continue;
+      seen.add(key);
+      const arc = city.arcs[key];
+      let a: Person, b: Person, m: Motive;
+      if (arc) {
+        if (arc.n >= ARC_STEPS) continue;
+        a = P[arc.a]; b = P[arc.b]; m = arc.m;
+        // The reason went away (the debt paid by other means, a marriage over): the story stops here.
+        if (motiveOf(city, a, b) !== m) continue;
+      } else {
+        const m1 = motiveOf(city, p, q), m2 = motiveOf(city, q, p);
+        if (m1 && arcGrows(m1)) { a = p; b = q; m = m1; }
+        else if (m2 && arcGrows(m2)) { a = q; b = p; m = m2; }
+        else continue;
+      }
+      // Family ties that were always there (an heir, a partner) grow slowly; a fresh quarrel fast.
+      const rate = (m === 'heir' || m === 'partner' ? 0.02 : 0.12) * (0.4 + (a.traits.temper + b.traits.temper) / 2);
+      if (!rng.chance(rate)) continue;
+      const near = [...a.links, ...b.links]
+        .filter((x) => x.to !== a.id && x.to !== b.id && /сосед|коллега|друг|подруга/.test(x.kind) && ok(P[x.to]))
+        .map((x) => x.to);
+      const w = rng.shuffle([...new Set(near)]).slice(0, rng.chance(0.4) ? 2 : 1);
+      evs.push({ day, k: 'step', a: a.id, b: b.id, m, i: arc ? arc.n : 0, w });
+    }
+  }
+}
 
 /**
  * The gangs' day. Bad blood between two of them creeps up on its own and jumps with every fight; now and

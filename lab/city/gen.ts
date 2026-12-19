@@ -320,6 +320,10 @@ export interface City {
   gangs: Gang[];
   /** Bad blood between two gangs, 0..1, by `${a}-${b}` (a < b): rises with every fight (life.ts). */
   feud: Record<string, number>;
+  /** Stories growing between two people (story.ts), by arcKey: the reason, whose it is, how many steps so far. */
+  arcs: Record<string, { m: import('./case').Motive; a: number; b: number; n: number }>;
+  /** Every step of every story so far, in order (the log's 'step' events). */
+  steps: import('./story').Step[];
   puddles: (Pt & { rx: number; ry: number })[];
   decor: (Pt & { kind: 'hydrant' | 'bin' | 'dumpster' | 'manhole' | 'drain' | 'mailbox' | 'flag' | 'hoop' | 'shelter'; horiz?: boolean })[];
   /** Garden fences, world px: a line of boards between two points. */
@@ -1697,7 +1701,7 @@ export function generateCity(seed: number, day = 0, world?: (city: City) => void
   layGround(ground);
   const city: City = {
     seed, ground, bidx: new Int16Array(MW * MH).fill(-1), buildings: [], units: [], outer: [], lamps: [], trees: [], benches: [],
-    parked: [], stripes: [], dealer: null, puddles: [], decor: [], fences: [], walls: [], cams: [], people: [], base: 0, day: 0, gangs: [], feud: {}, exits: [], streetsH: STREETS_H, streetsV: STREETS_V,
+    parked: [], stripes: [], dealer: null, puddles: [], decor: [], fences: [], walls: [], cams: [], people: [], base: 0, day: 0, gangs: [], feud: {}, arcs: {}, steps: [], exits: [], streetsH: STREETS_H, streetsV: STREETS_V,
   };
 
   // Neighbouring blocks: just roofs.

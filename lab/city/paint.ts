@@ -985,18 +985,39 @@ export function drawPerson(g: Ctx, px: number, py: number, p: Look, dx: number, 
   g.globalAlpha = prev;
 }
 
+/** How far a sitter at a computer is drawn pulled in from his chair's middle toward the desk, px. */
+const DESK_IN = 5;
+/** What a monitor shows: a document, a form, a dark table, a photo — another every so often, lines scrolling. */
+const SCREENS: { bg: string; ink: string }[] = [
+  { bg: '#d8dce4', ink: '#6a7080' },
+  { bg: '#6ab0ff', ink: '#e8f2ff' },
+  { bg: '#24303e', ink: '#7ad08a' },
+  { bg: '#e8e0c8', ink: '#8a7454' },
+];
+function screenAt(dot: (x: number, y: number, c: string, a?: number) => void, t: number, n: number) {
+  // The monitor's lit face (as workdesk/odesk draw it): grid row 14 from where he sits pulled in, columns 2–7.
+  const kind = SCREENS[(Math.floor((t + n * 5.3) / 9) + n) % SCREENS.length];
+  const line = Math.floor(t * 1.5 + n);
+  for (let x = 2; x <= 7; x++) {
+    const h = ((x * 73856093) ^ ((line + x) * 19349663) ^ (n * 83492791)) >>> 0;
+    dot(x, 14, h % 3 ? kind.bg : kind.ink);
+  }
+}
+
 /**
  * Someone at something: sitting or standing still, with what they're doing in their hands — a book, a
  * plate, a glass, a pan, a cigarette, a phone at the ear, the shower running. `t` is real seconds (for
  * the little loops: a page turned, a glass raised, steam), `n` staggers people.
  */
-export function drawBusy(g: Ctx, px: number, py: number, p: Look, dx: number, dy: number, act: string | undefined, body: Body, t: number, n: number, heading?: number) {
+export function drawBusy(g: Ctx, px: number, py: number, p: Look, dx: number, dy: number, act: string | undefined, body: Body, t: number, n: number, heading?: number, desk: [number, number] | null = null) {
   const facing = heading === undefined ? octant(dx, dy) : turnStep(heading);
   const handsActs = ['read', 'pc', 'eat', 'cook', 'chores', 'wash', 'serve', 'toilet', 'tv'];
   const hands = handsActs.includes(act ?? '');
   const lift = (period: number, len: number) => ((t + n * 1.37) % period) < len;
   let X = Math.round(px);
   let Y = Math.round(py);
+  // At a desk he sits pulled in to it, the keyboard under his hands (`desk`: the way to it).
+  if (desk) { X += desk[0] * DESK_IN; Y += desk[1] * DESK_IN; }
   // Headphones: the head nods to the beat.
   if (act === 'music' && Math.floor(t * 2.2 + n) % 2) { X += Math.round(-Math.sin(stepAngle(facing))); Y += Math.round(Math.cos(stepAngle(facing))); }
   const look = act === 'bath' ? { ...p, coat: shade(p.skin, -0.08), hat: null, umbrella: null } : { ...p, umbrella: null };
@@ -1023,10 +1044,24 @@ export function drawBusy(g: Ctx, px: number, py: number, p: Look, dx: number, dy
       break;
     }
     case 'pc': {
-      // Typing: the hands take turns; the screen's light on the lap.
-      if (Math.floor(t * 7 + n) % 2) dot(2, 10, p.skin); else dot(7, 10, p.skin);
-      const f = 0.25 + 0.1 * Math.sin(t * 5 + n);
-      box(2, 11, 7, 11, '#8fc4ff', f);
+      if (!desk) {
+        // A laptop on the lap: the hands take turns, the screen's light on the knees.
+        if (Math.floor(t * 7 + n) % 2) dot(2, 10, p.skin); else dot(7, 10, p.skin);
+        box(2, 11, 7, 11, '#8fc4ff', 0.25 + 0.1 * Math.sin(t * 5 + n));
+        break;
+      }
+      // At the desk: sleeves out to the keyboard, the fingers on the keys — now one hand, now the other,
+      // now and then a pause to read; the right hand goes to the mouse a while.
+      const sleeve = shade(p.coat, -0.2);
+      const beat = Math.floor(t * 6 + n * 3);
+      const reading = (t + n * 2.3) % 7 < 1.6;
+      const mouse = (t + n * 1.1) % 11 < 2.2;
+      dot(2, 10, sleeve); dot(7, 10, sleeve); dot(2, 11, sleeve); dot(7, 11, sleeve);
+      dot(3, 12, p.skin); dot(mouse ? 8 : 6, 12, p.skin);
+      if (!reading && beat % 2) dot(3, 13, p.skin);
+      if (!reading && !mouse && !(beat % 2)) dot(6, 13, p.skin);
+      // The screen, on the desk beyond the keyboard: what is on it changes as he works.
+      screenAt(dot, t, n);
       break;
     }
     case 'tv': dot(7, 9, '#1c1b22'); break;

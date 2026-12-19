@@ -15,6 +15,7 @@ import {
   type Building, type Cam, type City, type Person, type Place, type Seg, type Stay, type Unit,
 } from './gen';
 import { findPath, locate, realize, stayAt } from './move';
+import { arcKey, stepsBetween, stepTold } from './story';
 
 export type Motive = 'debt' | 'work' | 'ex' | 'heir' | 'partner' | 'grudge' | 'jealous' | 'gang';
 export type Cat = 'motive' | 'opp' | 'phys';
@@ -228,7 +229,10 @@ export function tensions(city: City, rng: Rng): { V: Person; K: Person; m: Motiv
       if (seen.has(V.id) || V === K || !V.resident || V.gone || V.home === null) return;
       seen.add(V.id);
       const m = motiveOf(city, K, V);
-      if (m) out.push({ V, K, m, w: urge(city, K, V, m) * (0.6 + rng.next() * 0.8) });
+      // A story that has been growing between them weighs more with every step it took.
+      const arc = m ? city.arcs[arcKey(K.id, V.id)] : undefined;
+      const heat = arc && arc.m === m ? arc.n : 0;
+      if (m) out.push({ V, K, m, w: urge(city, K, V, m) * (1 + 2 * heat) * (0.6 + rng.next() * 0.8) });
     };
     for (const l of K.links) if (P[l.to]) consider(P[l.to]);
     if (K.gang !== undefined && K.rank !== 'боец' || (K.gang !== undefined && K.traits.nerve > 0.4))
@@ -548,6 +552,26 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
     }
     return true;
   };
+  // Those who saw the steps of a story between a suspect and her tell it as they saw it, from the first.
+  for (const s of suspects) {
+    for (const st of stepsBetween(city, s.p.id, V.id)) {
+      if (st.m !== s.motive) continue;
+      for (const id of st.w) {
+        const q = P[id];
+        if (!q || q === V || !q.resident || q.gone || q.home === null || suspects.some((x) => x.p === q)) continue;
+        const list = gossip.get(q.id) ?? [];
+        const text = stepTold(city, st, q, city.day);
+        const had = list.find((f) => f.about === s.p.id);
+        if (had) had.text += ' ' + text;
+        else list.push({ about: s.p.id, text, tags: [{ cat: 'motive', about: s.p.id }] });
+        gossip.set(q.id, list);
+        if (!V.links.some((l) => l.to === q.id)) {
+          V.links.push({ to: q.id, kind: he(q, 'знакомый', 'знакомая') });
+          q.links.push({ to: V.id, kind: he(V, 'знакомый', 'знакомая') });
+        }
+      }
+    }
+  }
   let k = 0;
   for (const s of suspects) {
     const want = s.killer ? 2 : 1;

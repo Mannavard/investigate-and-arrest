@@ -9,6 +9,7 @@ import { Rng } from '../../src/core/rng';
 import { cutAt, findPath, hold, indoorPath, iwalk, letGo, locate, runTo, stayAt, walkInto, walkOut, type Spot } from './move';
 import type { Squad, Unit } from './game/squad';
 import { cotOf, gapAfter, newGame, saveWorld, world } from './world';
+import { hasDos, learnField, learnLink, learnTold } from './dossier';
 import { shade } from './paint';
 import {
   footage, he, hhmm, makeCase, motiveSays, nowOf, sawOf, tellEvening, unitDoor, witnessesFor,
@@ -133,7 +134,11 @@ export function startCase(host: Host, n: number) {
 }
 
 interface Tape { cam: Cam; t1: number; rows: CamRow[] }
-interface Answer { text: string; tags: Tag[]; who?: Person[] }
+/**
+ * `link`: a's word for b, as a said it; `told`: what was said of someone; `self`: what he said of himself
+ * (field → text). All of it goes into the department's dossier (dossier.ts) with the speaker as its source.
+ */
+interface Answer { text: string; tags: Tag[]; who?: Person[]; link?: { a: Person; b: Person; kind: string }; told?: { about: Person; text: string }[]; self?: Record<string, string> }
 
 export class CaseUI {
   readonly k: Case;
@@ -229,14 +234,42 @@ export class CaseUI {
     this.notes.push(n);
     this.fresh.add('notes');
     const P = this.h.city.people;
-    for (const p of [...who, ...tags.filter((t) => t.cat === 'motive').map((t) => P[t.about])]) if (p !== this.k.victim) this.meet(p);
+    for (const p of [...who, ...tags.filter((t) => t.cat === 'motive').map((t) => P[t.about])]) if (p !== this.k.victim) this.meet(p, true, kind === 'talk' ? `со слов: ${src}` : src);
     return n;
   }
-  meet(p: Person, mark = true) {
+  meet(p: Person, mark = true, src = 'знакомство') {
+    this.record(p, src);
     if (this.known.has(p.id)) return;
     this.known.add(p.id);
     this.marks.set(p.id, { m: 0, a: 0 });
     if (mark) this.fresh.add('people');
+  }
+
+  /**
+   * His name in the dossier, from `src`; with a name, the department's base gives the rest of the record:
+   * age and address (a resident's). Work, evenings, ties — only from what people say.
+   */
+  private record(p: Person, src: string) {
+    const w = world();
+    if (hasDos(w, p.id)) return;
+    const n = this.k.n;
+    learnField(w, p.id, 'name', { text: p.name, src, n });
+    learnField(w, p.id, 'age', { text: String(p.age), src: 'база отдела', n });
+    if (p.home !== null) learnField(w, p.id, 'address', { text: homeAddress(this.h.city, this.h.city.units[p.home]), src: 'база отдела', n });
+    saveWorld(w);
+  }
+  /** What an answer told, into the dossier: the speaker is the source. */
+  private learnFrom(p: Person, ans: Answer) {
+    const w = world();
+    const n = this.k.n;
+    const src = p.name;
+    if (ans.link) learnLink(w, ans.link.a.id, ans.link.b.id, { text: ans.link.kind, src, n });
+    for (const t of ans.told ?? []) { this.record(t.about, `со слов: ${src}`); learnTold(w, t.about.id, { text: t.text, src, n }); }
+    for (const [f, text] of Object.entries(ans.self ?? {})) {
+      if (f === 'eve') learnTold(w, p.id, { text: `Вечер дела: ${text}`, src: he(p, 'сам', 'сама'), n });
+      else learnField(w, p.id, f, { text, src: he(p, 'сам', 'сама'), n });
+    }
+    saveWorld(w);
   }
 
   // ---- time ----
@@ -365,12 +398,14 @@ export class CaseUI {
     };
     switch (c.kind) {
       case 'patrol':
-        this.meet(V, false);
+        this.meet(V, false, 'на месте');
         seen('Патрульный', `Вызов в ${hhmm(k.call)}. Звонил${he(k.caller, '', 'а')} ${k.caller.name}, ${k.house ? `${he(k.caller, 'сосед', 'соседка')}, ${homeAddress(this.h.city, this.h.city.units[k.caller.home!])}` : this.h.city.units[k.caller.home!].label}: слышал${he(k.caller, '', 'а')} шум. Дверь была не заперта. В ${k.house ? 'доме' : 'квартире'} ${he(V, 'хозяин', 'хозяйка')} — ${V.name}, ${V.age}, ${he(V, 'жил один', 'жила одна')}. Ничего не трогали.`, 'patrol', this.cop, [], [k.caller]);
         break;
       case 'body': {
-        this.meet(V, false);
+        this.meet(V, false, 'на месте');
         const job = cap(V.job ? `${V.job.title}, ${V.job.where}` : V.status);
+        learnField(world(), V.id, 'work', { text: job, src: 'документы при теле', n: k.n });
+        saveWorld(world());
         this.note('scene', 'Тело', `${V.name}, ${V.age}. ${job}. ${k.cause}. Судмедэксперт: смерть наступила между ${hhmm(k.win[0])} и ${hhmm(k.win[1])}.`, [], 'body');
         pages.push({ who: eye, text: `${V.name}, ${V.age}. ${job}. ${k.cause}.` });
         pages.push({ who: this.medic, text: `Смерть наступила между ${hhmm(k.win[0])} и ${hhmm(k.win[1])}.` });
@@ -840,6 +875,7 @@ export class CaseUI {
     const once = `${p.id}:${key}`;
     const ans = fn();
     this.asked.add(once);
+    this.learnFrom(p, ans);
     this.note('talk', p.name, `«${text}» — ${ans.text}`, ans.tags, `talk:${once}:${ans.text.length}`, ans.who);
     this.renderBoard();
     this.dlg.show([{ who: this.speakerOf(p), asked: text, text: ans.text }], () => this.talkMenu(p, null), () => this.closeTalk());
@@ -862,18 +898,26 @@ export class CaseUI {
     const out: { key: string; text: string; ask: () => Answer }[] = [];
     if (this.known.has(V.id) && p !== V) out.push({
       key: 'knew', text: `Вы знали ${he(V, 'погибшего', 'погибшую')}?`, ask: () => {
-        if (sus) return { text: motiveSays(sus.motive, p, V), tags: [] };
+        const own = p.links.find((x) => x.to === V.id);
+        const link = own ? { a: p, b: V, kind: own.kind } : undefined;
+        if (sus) return { text: motiveSays(sus.motive, p, V), tags: [], link: { a: p, b: V, kind: /^(в ссоре|любовни|из )/.test(own?.kind ?? '') ? he(V, 'знакомый', 'знакомая') : own?.kind ?? he(V, 'знакомый', 'знакомая') } };
         const l = V.links.find((x) => x.to === p.id);
-        if (!l && p.home !== null && city.units[p.home].b === k.b.id) return { text: `Только в лицо: живём в одном доме.`, tags: [] };
+        if (!l && p.home !== null && city.units[p.home].b === k.b.id) return { text: `Только в лицо: живём в одном доме.`, tags: [], link: { a: p, b: V, kind: 'в лицо, один дом' } };
         if (!l) return { text: `Нет. Не знал${he(p, '', 'а')} ${he(V, 'его', 'её')}.`, tags: [] };
-        if (/сосед/.test(l.kind)) return { text: `${cap(he(V, 'сосед', 'соседка'))}. ${k.house ? 'Здоровались через забор' : 'Здоровались на лестнице'}, иногда болтали.`, tags: [] };
-        if (/друг|подруга/.test(l.kind)) return { text: `Мы дружили. Не могу поверить.`, tags: [] };
-        if (/коллега/.test(l.kind)) return { text: 'Работали вместе.', tags: [] };
-        return { text: `${cap(l.kind)}.`, tags: [] };
+        if (/сосед/.test(l.kind)) return { text: `${cap(he(V, 'сосед', 'соседка'))}. ${k.house ? 'Здоровались через забор' : 'Здоровались на лестнице'}, иногда болтали.`, tags: [], link };
+        if (/друг|подруга/.test(l.kind)) return { text: `Мы дружили. Не могу поверить.`, tags: [], link };
+        if (/коллега/.test(l.kind)) return { text: 'Работали вместе.', tags: [], link };
+        return { text: `${cap(l.kind)}.`, tags: [], link };
       },
     });
     out.push({
-      key: `where:${a}`, text: `Где вы были ${span}?`, ask: () => ({ text: tellEvening(city, p, a, b, now, p === k.killer ? k.claim : undefined), tags: [] }),
+      key: `where:${a}`, text: `Где вы были ${span}?`, ask: () => { const t = tellEvening(city, p, a, b, now, p === k.killer ? k.claim : undefined); return { text: t, tags: [], self: { eve: t } }; },
+    });
+    if (p !== V) out.push({
+      key: 'job', text: 'Чем вы занимаетесь?', ask: () => {
+        const t = p.job ? `${cap(p.job.title)}, ${p.job.where}.${p.status === 'работает' ? ` Смена ${hhmm(p.job.from)}–${hhmm(p.job.to)}.` : ''}` : `${cap(p.status)}.`;
+        return { text: t, tags: [], self: { work: t } };
+      },
     });
     if (this.asked.has(`${p.id}:where:${a}`)) out.push({
       key: `alibi:${a}`, text: 'Кто может это подтвердить?', ask: () => {
@@ -898,7 +942,7 @@ export class CaseUI {
       key: 'enemies', text: `Кто мог желать ${he(V, 'ему', 'ей')} зла?`, ask: () => {
         const g = k.gossip.get(p.id);
         if (!g?.length) return { text: `Не знаю. Врагов у ${he(V, 'него', 'неё')} вроде не было.`, tags: [] };
-        return { text: g.map((f) => f.text).join(' '), tags: g.flatMap((f) => f.tags) };
+        return { text: g.map((f) => f.text).join(' '), tags: g.flatMap((f) => f.tags), told: g.map((f) => ({ about: city.people[f.about], text: f.text })) };
       },
     });
     if (p === k.killer && !k.stranger && this.known.has(V.id)) out.push({
@@ -914,18 +958,19 @@ export class CaseUI {
     const [a, b] = this.window();
     const parts: string[] = [];
     const tags: Tag[] = [];
+    const told: { about: Person; text: string }[] = [];
     const l = p.links.find((x) => x.to === s.id);
     if (l) parts.push(`${cap(l.kind)}.`);
     const g = (k.gossip.get(p.id) ?? []).filter((f) => f.about === s.id);
-    for (const f of g) { parts.push(f.text); tags.push(...f.tags); }
+    for (const f of g) { parts.push(f.text); tags.push(...f.tags); told.push({ about: s, text: f.text }); }
     if (p !== k.killer) {
       const seen = sawOf(city, p, s, Math.max(a, T0), b, now, k.tk);
-      if (seen) { parts.push(seen.text); tags.push(...seen.tags); }
+      if (seen) { parts.push(seen.text); tags.push(...seen.tags); told.push({ about: s, text: seen.text }); }
     }
     const nw = nowOf(city, p, s, now);
     if (nw) parts.push(nw);
     if (!parts.length) parts.push(`Не знаю ${he(s, 'такого', 'такую')}.`);
-    return { text: parts.join(' '), tags };
+    return { text: parts.join(' '), tags, told, link: l ? { a: p, b: s, kind: l.kind } : undefined };
   }
 
   /** Keys: the dialogue box first (E/Space go on, digits pick, Esc leaves). True if the key was used. */

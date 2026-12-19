@@ -10,6 +10,7 @@
 import { generateCity, type City, type Job, type Person, type Place, type Status } from './gen';
 import { Rng } from '../../src/core/rng';
 import { liveDay } from './life';
+import { arcKey } from './story';
 
 export const GEN = 5;
 
@@ -32,6 +33,8 @@ export type Ev =
   | { day: number; k: 'hurt'; p: number; until: number }
   /** Bad blood between gangs a < b set to `level`. */
   | { day: number; k: 'feud'; a: number; b: number; level: number }
+  /** A story between two people grows a step (story.ts): `a` has the reason, `b` is who it is against; `w` saw it. */
+  | { day: number; k: 'step'; a: number; b: number; m: import('./case').Motive; i: number; w: number[] }
   /** What the police bulletin says about the day: a fight, a robbery, an arrest, a death. Changes nothing. */
   | { day: number; k: 'news'; text: string };
 
@@ -50,7 +53,11 @@ export interface CaseRec {
 }
 
 /** `sim`: the days before it have been lived (their events are in the log). */
-export interface World { gen: number; seed: number; day: number; sim: number; events: Ev[]; cases: CaseRec[] }
+export interface World {
+  gen: number; seed: number; day: number; sim: number; events: Ev[]; cases: CaseRec[];
+  /** What the department has learned about people, by person id (dossier.ts). */
+  dossier?: Record<number, import('./dossier').Dos>;
+}
 
 const key = (seed: number) => `city.world.${seed}`;
 const GAME = 'city.game';
@@ -146,9 +153,16 @@ export function applyEvent(city: City, e: Ev) {
   const jail = city.buildings.find((b) => b.kind === 'prison');
   if (e.k === 'news') return;
   if (e.k === 'feud') { city.feud[`${e.a}-${e.b}`] = e.level; return; }
+  if (e.k === 'step') {
+    city.steps.push(e);
+    city.arcs[arcKey(e.a, e.b)] = { m: e.m, a: e.a, b: e.b, n: e.i + 1 };
+    return;
+  }
   if (e.k === 'tie') {
     const a = city.people[e.a], b = city.people[e.b];
     if (a && b) tie(a, b, e.ab, e.ba);
+    // What they are to each other changed: whatever story there was between them starts over.
+    delete city.arcs[arcKey(e.a, e.b)];
     return;
   }
   const p = city.people[e.p];

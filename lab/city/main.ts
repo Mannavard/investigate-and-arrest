@@ -29,7 +29,9 @@ import { Taxi } from './game/taxi';
 import { Garage } from './game/garage';
 import { MODELS } from './core/models';
 import { CityMap } from './map';
-import { buildCity, openGame, openWorld, saveWorld, setWorld } from './world';
+import { buildCity, openGame, openWorld, saveWorld, setWorld, world as theWorld } from './world';
+import { lifeOf } from './story';
+import { hasDos, type DosLine } from './dossier';
 import { dkey, drawFloorDoors, makeDoors, stepDoorSwing, type Door } from './doors';
 import { WEATHER, WINTER } from './season';
 import { Lights, Plows, SnowField, Snowfall, Tractors, beaconOn, drawFir, drawSnowman, snowfall } from './winter';
@@ -858,19 +860,63 @@ function scanCams() {
 
 // ---- card -----------------------------------------------------------------------------------------
 
+/** Debug only: everything the city's log holds about him. */
+function lifeHtml(p: Person) {
+  const w = theWorld();
+  const lines = lifeOf(city, w.events, w.cases, p);
+  if (!lines.length) return '';
+  const rows = lines.map((l) => `<li><span class="t">день ${l.day}</span> ${l.text}${l.private ? '' : ' <span class="dim">· в документах</span>'}</li>`).join('');
+  return `<div class="life"><span class="dim">Журнал города (отладка)</span><ul>${rows}</ul></div>`;
+}
+
+const srcTag = (l: DosLine) => `<span class="dim"> · ${l.src}</span>`;
+/**
+ * The department's dossier on him: only what the player has learned, each line with its source. What he
+ * sees with his own eyes (height, coat) is always there; a name, a record, ties and stories only once
+ * someone has given them.
+ */
+function dossierHtml(p: Person, look: Person) {
+  const w = theWorld();
+  const d = w.dossier?.[p.id];
+  const named = hasDos(w, p.id);
+  const f = d?.f ?? {};
+  let h = `<b>${named ? p.name : p.sex === 'm' ? 'Незнакомец' : 'Незнакомка'}</b>${f.age ? `, ${f.age.text}` : ''}${f.name ? srcTag(f.name) : ''}<br>`
+    + `<span class="dim">на глаз:</span> ~${Math.round(p.height / 5) * 5} см, ${look.coatName}${headName(look) ? `, ${headName(look)}` : ''}${p.dog ? ', с собакой' : ''}`;
+  if (f.address) h += `<br><span class="dim">адрес:</span> ${f.address.text}${srcTag(f.address)}`;
+  if (f.work) h += `<br><span class="dim">работа:</span> ${f.work.text}${srcTag(f.work)}`;
+  if (!named) return h;
+  // The base's records: what happened to him that some paper has (a job, a move, a hospital, a jail, a divorce).
+  const rec = lifeOf(city, w.events, w.cases, p).filter((l) => !l.private).slice(-4);
+  if (rec.length) h += `<div class="life"><span class="dim">в базе отдела</span><ul>${rec.map((l) => `<li>${l.text}</li>`).join('')}</ul></div>`;
+  // Ties: what he said of others, and what others said he is to them.
+  const ties: string[] = [];
+  for (const [id, l] of Object.entries(d?.links ?? {})) ties.push(`<li>${city.people[Number(id)].name} — ${l.text}${srcTag(l)}</li>`);
+  for (const [id, o] of Object.entries(w.dossier ?? {})) {
+    const l = o.links[p.id];
+    if (l && Number(id) !== p.id && !d?.links[Number(id)]) ties.push(`<li>${city.people[Number(id)].name}: «${l.text}»${srcTag(l)}</li>`);
+  }
+  if (ties.length) h += `<div class="life"><span class="dim">связи</span><ul>${ties.join('')}</ul></div>`;
+  // What was said of him, case by case.
+  const byCase = new Map<number, DosLine[]>();
+  for (const l of d?.told ?? []) byCase.set(l.n, [...(byCase.get(l.n) ?? []), l]);
+  for (const [n, ls] of [...byCase].sort((a, b) => a[0] - b[0])) {
+    const c = w.cases.find((x) => x.n === n);
+    const head = `дело ${n}${c ? `: ${city.people[c.victim].name}` : ''}`;
+    h += `<div class="life"><span class="dim">${head}</span><ul>${ls.map((l) => `<li>${l.text}${srcTag(l)}</li>`).join('')}</ul></div>`;
+  }
+  return h;
+}
+
 function openCard(p: Person) {
   const face = faceCanvas(faceAt(p, gameT), '#2a2440', true);
   face.className = 'face';
-  if (kase && !q.get('debug')) {
-    // In a case he sees a face and what a person wears; a name only once they've met.
+  if (!q.get('debug')) {
+    // He sees a face and what a person wears; the rest is the department's dossier.
     cardEl.innerHTML = '';
     cardEl.append(face);
-    const known = kase.known.has(p.id);
-    const look = lookAt(p, gameT);
     const info = document.createElement('div');
     info.className = 'info';
-    info.innerHTML = `<b>${known ? p.name : p.sex === 'm' ? 'Незнакомец' : 'Незнакомка'}</b>${known ? `, ${p.age}` : ''}<br>`
-      + `<span class="dim">на глаз:</span> ~${Math.round(p.height / 5) * 5} см, ${look.coatName}${headName(look) ? `, ${headName(look)}` : ''}${p.dog ? ', с собакой' : ''}`;
+    info.innerHTML = dossierHtml(p, lookAt(p, gameT));
     cardEl.append(info);
     cardEl.hidden = false;
     return;
@@ -905,6 +951,7 @@ function openCard(p: Person) {
     + (p.habits.length ? `<br><span class="dim">дома обычно:</span> ${p.habits.map((h) => ACT_TEXT[h]).join(', ')}` : '')
     + `<br><span class="dim">сейчас:</span> ${nowText}`
     + (links ? `<div class="links">${links}</div>` : '')
+    + lifeHtml(p)
     + `<ul>${rows}</ul>`;
   for (const el of info.querySelectorAll<HTMLElement>('.link')) el.addEventListener('click', () => openCard(city.people[Number(el.dataset.id)]));
   cardEl.append(info);
@@ -1506,6 +1553,19 @@ function drawFolk(inside: boolean, extra: ((g: Ctx) => void)[] = []) {
   for (const f of figs) f(S);
   figurePass('all');
 }
+const DESKS = /^(desk|pdesk|odesk|pdeskL|pdeskR)$/;
+/** At a computer: the side his desk is on (a unit step), if there is one next to his seat; else he has it on his lap. */
+function deskAhead(pl: Place): [number, number] | null {
+  if (pl.k !== 'in') return null;
+  const fl = city.buildings[pl.b]?.floors[pl.f];
+  if (!fl) return null;
+  const x = Math.floor(pl.x), y = Math.floor(pl.y);
+  for (const [dx, dy] of [[0, 1], [0, -1], [1, 0], [-1, 0]] as const) {
+    const tx = x + dx, ty = y + dy;
+    if (fl.furn.some((q) => (DESKS.test(q.kind) || DESKS.test(q.look ?? '')) && tx >= q.x && tx < q.x + q.w && ty >= q.y && ty < q.y + q.h)) return [dx, dy];
+  }
+  return null;
+}
 function gatherFolk(inside: boolean, figs: ((g: Ctx) => void)[], bodyOnly: (() => void)[]) {
   const dtTurn = Math.min(0.1, Math.max(0, realT - lastTurnT));
   if (!inside) lastTurnT = realT;
@@ -1525,7 +1585,10 @@ function gatherFolk(inside: boolean, figs: ((g: Ctx) => void)[], bodyOnly: (() =
     const hd = turnTo(p.id, headingOf(d.dx, d.dy), dtTurn || 1 / 60);
     const look = lookAt(p, gameT); // in uniform on shift, as on the card's portrait
     if (pl && pl.pose === 'lie') figs.push((g) => drawLying(g, px, py, look, pl.k === 'in' ? pl.side ?? 'N' : 'N', realT, p.id, pl.k === 'in' ? pl.span ?? 3 : 1));
-    else if (!d.moving && pl && (pl.pose || pl.act)) figs.push((g) => drawBusy(g, px, py, look, d.dx, d.dy, pl.act, pl.pose === 'sit' ? 'sit' : 'stand', realT, p.id, hd));
+    else if (!d.moving && pl && (pl.pose || pl.act)) {
+      const reach = pl.act === 'pc' && pl.pose === 'sit' ? deskAhead(pl) : null;
+      figs.push((g) => drawBusy(g, px, py, look, d.dx, d.dy, pl.act, pl.pose === 'sit' ? 'sit' : 'stand', realT, p.id, reach ? headingOf(reach[0], reach[1]) : hd, reach));
+    }
     else { const lk = d.inside ? { ...look, umbrella: null } : look; figs.push((g) => drawPerson(g, px, py, lk, d.dx, d.dy, ph, d.moving, hd)); }
   }
 }
