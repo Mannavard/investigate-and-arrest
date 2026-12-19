@@ -97,12 +97,14 @@ export function questions(ui: CaseUI): Question[] {
   });
   // What will stand in court: a sample that matches a trace from the scene.
   const match = ui.notes.find((n) => n.kind === 'lab' && n.tags.some((t) => t.cat === 'phys'));
-  const samples = k.clues.filter((c) => c.kind === 'sample');
+  const samples = k.clues.filter((c) => c.kind === 'sample' || c.kind === 'coat' || c.kind === 'shoes');
   if (match || samples.length || ui.arrested || k.clues.some((c) => c.kind === 'nails')) {
     out.push({
       id: 'proof', q: 'Чем это доказать?', a: match ? shortT(match.text, 110) : null,
-      hint: samples.some((c) => c.sent && !ui.notes.some((n) => n.key === `lab:sample:${c.pid}`)) ? 'образец в лаборатории'
-        : samples.some((c) => !c.sent) ? 'образец с собой — сдать в Отделе' : 'нужен образец ДНК для сравнения',
+      hint: samples.some((c) => c.sent && !ui.notes.some((n) => n.key === `lab:${c.kind}:${c.pid}`)) ? 'в лаборатории'
+        : samples.some((c) => !c.sent) ? 'изъятое с собой — сдать в Отделе'
+        : ui.warrants.size && [...ui.warrants].some((id) => !ui.searched.has(id)) ? 'ордер есть — обыск у него дома'
+        : 'образец ДНК или обыск по ордеру',
     });
   }
   if (ui.arrested || ui.closed) {
@@ -394,6 +396,7 @@ function drawPeople(ui: CaseUI, root: HTMLElement) {
     if (m?.m === 1) c.append(el('span', 'stamp', 'МОТИВ'));
     if (m?.a === 1) c.append(el('span', 'stamp ok', 'АЛИБИ'));
     if (ui.arrested === p) c.append(el('span', 'stamp held', he(p, 'ЗАДЕРЖАН', 'ЗАДЕРЖАНА')));
+    else if (ui.warrants.has(p.id)) c.append(el('span', 'stamp held', 'ОРДЕР'));
     c.addEventListener('click', () => { ui.sel = sel === p ? null : p.id; ui.renderBoard(); });
     grid.append(c);
   }
@@ -447,6 +450,10 @@ function drawFile(ui: CaseUI, p: Person): HTMLElement {
     }
     box.append(marks);
   }
+  // The petition as the prosecutor would read it.
+  const g = ui.grounds(p);
+  box.append(el('h4', '', 'ОСНОВАНИЯ ДЛЯ ОРДЕРА'));
+  box.append(el('div', '', ui.warrants.has(p.id) ? `<span class="ok">ордер подписан${ui.searched.has(p.id) ? ' · обыск проведён' : ''}</span>` : g.length ? `${esc(g.join(', '))} <span class="${g.length >= 2 ? 'ok' : 'bad'}">${g.length >= 2 ? '— достаточно' : '— мало'}</span>` : '<span class="bad">нет</span>'));
   const ment = ui.notes.filter((n) => n.who?.includes(p.id) || n.tags.some((tg) => tg.cat === 'motive' && tg.about === p.id));
   box.append(el('h4', '', `УПОМИНАНИЯ · ${ment.length}`));
   for (const n of ment.slice().reverse()) box.append(el('div', 'mini', `<span class="s">${hhmm(n.t)} · ${esc(n.src)}</span><br>${esc(n.text)}`));

@@ -138,6 +138,10 @@ export class CaseUI {
   threads: { a: string; b: string }[] = [];
   /** The questions Harris has already spoken to (the first case only). */
   private coached = new Set<string>();
+  /** Who refused a swab; whose home the prosecutor let us search; whose home was searched. */
+  refused = new Set<number>();
+  warrants = new Set<number>();
+  searched = new Set<number>();
   private lab: { c: Clue; ready: number }[] = [];
   private tapes: Tape[] = [];
   private pinned = new Map<string, number>();
@@ -278,8 +282,8 @@ export class CaseUI {
     for (const j of this.lab.slice()) {
       if (now < j.ready) continue;
       this.lab.splice(this.lab.indexOf(j), 1);
-      if (j.c.kind === 'sample') j.c.lab = this.compare(j.c);
-      this.note('lab', 'Лаборатория', j.c.lab!.text, j.c.lab!.tags, j.c.kind === 'sample' ? `lab:sample:${j.c.pid}` : `lab:${j.c.kind}`, j.c.kind === 'sample' ? [this.h.city.people[j.c.pid!]] : []);
+      if (j.c.kind === 'sample' || j.c.kind === 'coat' || j.c.kind === 'shoes') j.c.lab = this.compare(j.c);
+      this.note('lab', 'Лаборатория', j.c.lab!.text, j.c.lab!.tags, j.c.pid !== undefined ? `lab:${j.c.kind}:${j.c.pid}` : `lab:${j.c.kind}`, j.c.pid !== undefined ? [this.h.city.people[j.c.pid]] : []);
       // The lab's paper marks the strip itself: the fibres' colour, the DNA's sex.
       const K = this.k.killer;
       if (j.c.kind === 'weapon') { this.signs.colour = fibreColour(K); this.colourWord = K.coatName.split(' ')[0]; this.locked.add('colour'); }
@@ -337,7 +341,7 @@ export class CaseUI {
   /** E: the plain thing. */
   act(t: Target) {
     if (t.k === 'person') this.openTalk(t.p);
-    else if (t.k === 'pros') this.toPros();
+    else if (t.k === 'pros') this.prosDesk();
     else this.examine(t.c);
   }
 
@@ -356,7 +360,10 @@ export class CaseUI {
       }
       return items;
     }
-    if (t.k === 'pros') return [{ text: 'Передать дело', ok: !!this.arrested && !this.closed, note: this.closed ? 'дело в суде' : !this.arrested ? 'нет задержанного' : undefined, run: () => this.toPros() }];
+    if (t.k === 'pros') return [
+      { text: 'Передать дело', ok: !!this.arrested && !this.closed, note: this.closed ? 'дело в суде' : !this.arrested ? 'нет задержанного' : undefined, run: () => this.toPros() },
+      { text: 'Ходатайство об обыске', ok: !this.closed, run: () => this.petition() },
+    ];
     const c = t.c;
     const items: MenuItem[] = [{ text: c.kind === 'patrol' ? 'Выслушать доклад' : 'Осмотреть', ok: true, run: () => this.examine(c) }];
     if (c.takeable) items.push({ text: 'Изъять', ok: !c.taken, note: c.taken ? 'изъято' : undefined, run: () => this.take(c) });
@@ -367,6 +374,12 @@ export class CaseUI {
   placeMenu(): MenuItem[] {
     const d = this.h.det;
     const items: MenuItem[] = [];
+    // In the home of someone the prosecutor let us search: the search.
+    for (const id of this.warrants) {
+      const p = this.h.city.people[id];
+      if (p.home === null || this.h.city.units[p.home].b !== d.b) continue;
+      items.push({ text: `Обыск по ордеру: ${p.name}`, ok: !this.searched.has(id), note: this.searched.has(id) ? 'проведён' : undefined, run: () => this.search(p) });
+    }
     if (d.b === this.police.id) {
       const bag = this.k.clues.filter((c) => c.taken && !c.sent);
       items.push({ text: 'Сдать улики в лабораторию', ok: bag.length > 0, note: bag.length ? `${bag.length}` : 'нечего сдавать', run: () => this.sendLab() });
@@ -494,11 +507,75 @@ export class CaseUI {
   /** The lab's word on a sample: it matches a trace from the scene, or it does not. Only a match is proof. */
   private compare(c: Clue): { text: string; tags: Tag[] } {
     const p = this.h.city.people[c.pid!];
+    const K = this.k.killer;
+    if (c.kind === 'coat') {
+      if (!this.k.clues.some((x) => x.kind === 'weapon' && x.taken)) return { text: `Пальто, ${p.name}: сравнить не с чем — орудие с места не изъято.`, tags: [] };
+      return p === K
+        ? { text: `Пальто, ${p.name}: волокна с орудия идентичны волокнам пальто — тот же состав шерсти, тот же краситель. На рукаве — замытое пятно, кровь погибшей.`, tags: [{ cat: 'phys', about: p.id }] }
+        : { text: `Пальто, ${p.name}: волокна с орудия не совпадают — другой состав, другой краситель.`, tags: [] };
+    }
+    if (c.kind === 'shoes') {
+      return p === K
+        ? { text: `Ботинки, ${p.name}: след у порога оставлен левым ботинком — тот же размер, протектор «ёлочкой», тот же износ пятки.`, tags: [{ cat: 'phys', about: p.id }] }
+        : { text: `Ботинки, ${p.name}: со следом у порога не совпадают.`, tags: [] };
+    }
     const where = this.dnaTraces().map((t) => (t.kind === 'nails' ? 'с ДНК из-под ногтей погибшей' : 'с ДНК со второй чашки'));
     const with_ = where.length ? where.join(' и ') : 'со следами с места';
     return p === this.k.killer
       ? { text: `Образец ДНК, ${p.name}: совпадает ${with_}. Вероятность случайного совпадения — меньше одной на миллиард.`, tags: [{ cat: 'phys', about: p.id }] }
       : { text: `Образец ДНК, ${p.name}: не совпадает ${with_}. Следы оставил другой человек.`, tags: [] };
+  }
+
+  // ---- the warrant ----
+
+  /** At the prosecutor's desk: hand over the case, or ask to search someone's home. */
+  private prosDesk() {
+    const ch: Choice[] = [{ text: 'Ходатайство об обыске', run: () => this.petition() }];
+    if (this.arrested && !this.closed) ch.unshift({ text: 'Передать дело', run: () => this.toPros() });
+    this.dlg.choose(this.prosecutor, 'Слушаю.', ch, () => this.dlg.close());
+  }
+  /** What a petition rests on, as the prosecutor counts it: a reason, a chance to, a refused swab. */
+  grounds(p: Person): string[] {
+    // Only notes that name him: a description or a face on a tape is not a name the prosecutor can sign.
+    const has = (cat: Cat) => this.notes.some((n) => n.who?.includes(p.id) && n.tags.some((t) => t.cat === cat && t.about === p.id));
+    const out: string[] = [];
+    if (has('motive')) out.push('мотив');
+    if (has('opp')) out.push('был рядом в то время');
+    if (this.refused.has(p.id)) out.push('отказ сдать образец');
+    return out;
+  }
+  private petition() {
+    const who = [...this.known].map((id) => this.h.city.people[id]).filter((p) => p !== this.k.victim && p.home !== null && !this.warrants.has(p.id));
+    if (!who.length) { this.dlg.show([{ who: this.prosecutor, text: 'На кого? Мне нужно имя.' }]); return; }
+    this.dlg.choose(this.prosecutor, 'Обыск у кого?', who.map((p) => ({ text: p.name, run: () => {
+      const g = this.grounds(p);
+      // One reason is not enough: half the town has no alibi, and a grudge is not a crime.
+      if (g.length >= 2) {
+        this.warrants.add(p.id);
+        this.note('paper', 'Прокурор', `Ордер на обыск жилья: ${p.name}. Основания: ${g.join(', ')}.`, [], `warrant:${p.id}`, [p]);
+        this.dlg.show([{ who: this.prosecutor, text: `${cap(g.join(', '))}. Достаточно. Подписываю: обыск жилья, ${p.name}. Изымайте одежду и обувь.` }]);
+      } else {
+        const lack = g.length ? `Есть только одно: ${g[0]}.` : 'У вас на этого человека ничего нет.';
+        this.dlg.show([{ who: this.prosecutor, text: `${lack} Нужно хотя бы два основания: мотив, что был рядом в то время, отказ сдать образец. Без них суд обыск не примет.` }]);
+      }
+      this.renderBoard();
+    } })), () => this.dlg.close(), 'Назад');
+  }
+  /** His home searched: the coat from the hall and, if there was a print, his shoes — to the lab. */
+  private search(p: Person) {
+    this.searched.add(p.id);
+    this.h.advance(1500);
+    const coat = p.coatName;
+    const taken: string[] = [];
+    const seize = (kind: 'coat' | 'shoes', name: string) => {
+      this.k.clues.push({ kind, b: -1, f: 0, x: 0, y: 0, name, seen: true, taken: true, takeable: false, sent: false, pid: p.id });
+      taken.push(name);
+    };
+    seize('coat', `${coat}: ${p.name}`);
+    if (this.k.clues.some((c) => c.kind === 'print')) seize('shoes', `ботинки: ${p.name}`);
+    this.note('scene', 'Обыск', `Обыск у ${p.name} по ордеру. Изъято: ${taken.join(', ')}. Сдать в лабораторию.`, [], `search:${p.id}`, [p]);
+    this.dlg.show([{ who: null, text: `Обыск. ${cap(coat)} — в прихожей, на вешалке${taken.length > 1 ? '; ботинки — под ней' : ''}. Изъято под опись: ${taken.join(', ')}.` }]);
+    this.renderBoard();
   }
 
   private sendLab() {
@@ -958,6 +1035,7 @@ export class CaseUI {
     if (p !== V && this.dnaTraces().length && !this.sampleOf(p) && this.arrested !== p) out.push({
       key: 'dna', text: 'Сдадите образец ДНК? Это мазок, минута.', ask: () => {
         const scared = new Rng(this.h.city.seed * 13 + p.id * 101 + k.n).next() < 0.15;
+        if (p === k.killer || scared) this.refused.add(p.id);
         if (p === k.killer) return { text: new Rng(p.id + k.n).next() < 0.5 ? 'С какой стати? Без адвоката ничего сдавать не буду.' : 'Нет. Меня ни в чём не обвиняют, это моё право.', tags: [] };
         if (scared) return { text: 'Нет. Не хочу, чтобы мои данные где-то лежали. Это моё право.', tags: [] };
         this.takeSample(p);
@@ -1256,7 +1334,7 @@ export class CaseUI {
       look: 'Приметы отмечай на доске, строка «Признаки» во вкладке «Подозреваемые». Кто не подходит — гаснет.',
       where: 'Спроси каждого, где был в то время. На слово не верь: камеры у домов — F у входной двери.',
       who: 'Подходит один — задерживай: F рядом с ним, «Задержать». Образец ДНК можно попросить и заранее: невиновный обычно не отказывает.',
-      proof: 'Найти мало — надо доказать. Возьми образец ДНК: в разговоре или у задержанного, F рядом. Сдай в лабораторию — совпадение со следом и есть улика.',
+      proof: 'Найти мало — надо доказать. Возьми образец ДНК: в разговоре или у задержанного, F рядом. Отказался — проси у прокурора ордер на обыск: пальто и обувь. Всё — в лабораторию: совпадение со следом и есть улика.',
       court: `Теперь к прокурору, в суд. Нужны мотив, возможность и экспертиза — по записи на каждое. Тогда ${he(V, 'его', 'её')} дело закроют.`,
     };
     const text = LINES[q.id.split(':')[0]];
