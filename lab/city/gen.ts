@@ -3715,42 +3715,58 @@ export function liveNight(city: City, day: number) {
       }
     }
 
-    // ---- after the night: the next day, to its bedtime ----
-    for (const hs of byUnit.values()) {
-      const inBed: Home[] = [];
-      const leave = new Map<Person, number | null>();
-      const post = new Map<Person, Stay[]>();
-      for (const h of hs) {
-        const p = h.p;
-        const last = p.stays[p.stays.length - 1];
-        const pl = last.place;
-        const j = jobOf(p);
-        if (pl.k === 'in' && pl.unit === h.unit.id && pl.act === 'sleep') {
-          last.until = TEND;
-          inBed.push(h);
-          const sh = shiftOf(p, 1);
-          leave.set(p, sh && j && sh[0] >= DAY + hm(5) && sh[0] <= DAY + hm(15) ? sh[0] - commute(j) : null);
-          continue;
+    // ---- after the night: the next day and the one after, each to its bedtime ----
+    for (const k of [1, 2]) {
+      const base = k * DAY;
+      const dawn = base + (TEND - DAY);
+      for (const hs of byUnit.values()) {
+        const inBed: Home[] = [];
+        const leave = new Map<Person, number | null>();
+        const post = new Map<Person, Stay[]>();
+        for (const h of hs) {
+          const p = h.p;
+          const last = p.stays[p.stays.length - 1];
+          const pl = last.place;
+          const j = jobOf(p);
+          if (pl.k === 'in' && pl.unit === h.unit.id && pl.act === 'sleep') {
+            last.until = dawn;
+            inBed.push(h);
+            const sh = shiftOf(p, k);
+            leave.set(p, sh && j && sh[0] >= base + hm(5) && sh[0] <= base + hm(15) ? sh[0] - commute(j) : null);
+            continue;
+          }
+          // On the night shift: to its real end, home, to bed, up in the afternoon, and on with his day.
+          const sh0 = shiftOf(p, k - 1);
+          if (sh0 && j && sh0[1] > dawn - 3600 && /^на работе/.test(pl.what)) {
+            last.until = sh0[1];
+            const st: Stay[] = [];
+            const up = sh0[1] + commute(j) + rng.int(6 * 60, 8 * 60) * 60;
+            st.push({ place: h.atHome('sleep', h.bed), until: up });
+            dayFrom(h, k, up, base + TEND, st);
+            post.set(p, st);
+          }
         }
-        // On the night shift: to its real end, home, to bed, up in the afternoon, and on with his day.
-        const sh0 = shiftOf(p, 0);
-        if (sh0 && j && sh0[1] > TEND - 3600 && /^на работе/.test(pl.what)) {
-          last.until = sh0[1];
-          const st: Stay[] = [];
-          const up = sh0[1] + commute(j) + rng.int(6 * 60, 8 * 60) * 60;
-          st.push({ place: h.atHome('sleep', h.bed), until: up });
-          dayFrom(h, 1, up, DAY + TEND, st);
-          post.set(p, st);
+        const ready = new Map<Person, number>();
+        morning(inBed, base, k, leave, post, ready);
+        for (const h of inBed) dayFrom(h, k, ready.get(h.p)!, base + TEND, post.get(h.p)!);
+        for (const [p, st] of post) {
+          const ok = st.filter((s, i, a) => i === 0 || s.until > a[i - 1].until);
+          if (!ok.length) continue;
+          ok[ok.length - 1] = { ...ok[ok.length - 1], until: Infinity };
+          p.stays = [...p.stays, ...ok];
         }
       }
-      const ready = new Map<Person, number>();
-      morning(inBed, DAY, 1, leave, post, ready);
-      for (const h of inBed) dayFrom(h, 1, ready.get(h.p)!, DAY + TEND, post.get(h.p)!);
-      for (const [p, st] of post) {
-        const ok = st.filter((s, i, a) => i === 0 || s.until > a[i - 1].until);
-        if (!ok.length) continue;
-        ok[ok.length - 1] = { ...ok[ok.length - 1], until: Infinity };
-        p.stays = [...p.stays, ...ok];
+      // Those from out of town with a job here: in for the shift, out again after it.
+      for (let i = 0; i < city.base; i++) {
+        const p = people[i];
+        if (p.resident || p.town || p.gone || homes.has(p)) continue;
+        const j = jobOf(p);
+        const sh = shiftOf(p, k);
+        if (!j || j.b === null || !sh) continue;
+        const last = p.stays[p.stays.length - 1];
+        if (!last || last.place.k !== 'edge') continue;
+        last.until = sh[0] - 600;
+        p.stays.push({ place: atWork(p), until: sh[1] }, { place: edge(), until: Infinity });
       }
     }
     // They are about all day now, not only from the evening. A meal at home is named by its hour.

@@ -1067,7 +1067,8 @@ export class CaseUI {
   private window(): [number, number] {
     const k = this.k;
     const examined = k.clues.find((c) => c.kind === 'body')!.seen;
-    return examined ? [k.win[0] - 1800, k.win[1] + 1800] : [T0, this.h.now()];
+    // Before the body is seen: the whole of last evening, to an hour after the call.
+    return examined ? [k.win[0] - 1800, k.win[1] + 1800] : [T0, Math.min(this.h.now(), k.call + 3600)];
   }
 
   private questions(p: Person): { key: string; text: string; ask: () => Answer }[] {
@@ -1076,7 +1077,9 @@ export class CaseUI {
     const city = this.h.city;
     const now = this.h.now();
     const [a, b] = this.window();
-    const span = a === T0 ? 'этим вечером' : `с ${hhmm(a)} до ${hhmm(b)}`;
+    // The night is behind: told as yesterday once the day has come.
+    const past = now >= 24 * 3600 + 5 * 3600;
+    const span = a === T0 ? (past ? 'вчера вечером' : 'этим вечером') : `${past && a < 24 * 3600 ? 'вчера ' : ''}с ${hhmm(a)} до ${hhmm(b)}`;
     const sus = k.suspects.find((s) => s.p === p);
     const out: { key: string; text: string; ask: () => Answer }[] = [];
     out.push(...(this.h.doorAsk?.(p) ?? []));
@@ -1385,7 +1388,7 @@ export class CaseUI {
     const k = this.k;
     const V = k.victim;
     const LINES: Record<string, string> = {
-      what: `Харрис. Убийство: ${k.address}. Патрульный ждёт на месте. Маршрут — на баннере вверху. Всё по делу — на доске, клавиша B.`,
+      what: `Харрис. ${k.call < 24 * 3600 ? 'Вчера вечером' : 'Ночью'}, в ${hhmm(k.call)}, — убийство: ${k.address}. Патрульный там с ночи, тело не трогали, ждут тебя. Маршрут — на баннере вверху. Всё по делу — на доске, клавиша B.`,
       door: `Тело осмотрено. Теперь ${k.house ? 'дом' : 'квартира'}: дверь, бумаги, телефон, посуда. Подходи и жми E.`,
       motive: 'Взлома нет — открыли сами. Ищи, с кем были ссоры: бумаги и телефон.',
       heard: `Это подозреваемые, но ещё не ответ. Поговори с ${he(k.caller, 'соседом', 'соседкой')}, ${he(k.caller, 'который', 'которая')} звонил${he(k.caller, '', 'а')}: соседи знают время.`,

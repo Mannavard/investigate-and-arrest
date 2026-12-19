@@ -322,7 +322,9 @@ const COP_LOOK: Look = { coat: '#1e2a4a', hair: '#2a1c14', skin: '#d8a888', hat:
 const PROS_LOOK: Look = { coat: '#3e2c44', hair: '#a8a8b0', skin: '#e0b898', hat: null, hatColor: '#000', umbrella: null };
 if (kase) {
   const k = kase.k;
-  if (!q.get('time')) gameT = k.call + 60;
+  // The murder was last night; the city lived it and the day before. He comes on shift in the morning,
+  // the scene kept by the patrol since the call.
+  if (!q.get('time')) gameT = 24 * 3600 + 8 * 3600;
   // The patrol left the street door and the flat's door open.
   for (const d of doors.values())
     if (d.b === k.b.id && (d.kind === 'front' || (d.kind === 'unit' && d.unit === k.unit.id))) { d.locked = false; d.open = true; }

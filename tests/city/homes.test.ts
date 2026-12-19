@@ -58,9 +58,18 @@ function daily(city: City) {
     if (pl.act === 'sleep') asleep++;
   }
   expect(asleep / home, 'asleep at 04:30').toBeGreaterThan(0.97);
-  // On shift, at work (or on the way): both days.
+  // The night after the next day too: in bed before dawn.
+  let home2 = 0, asleep2 = 0;
+  for (const p of res) {
+    const pl = locate(city, p, 2 * DAY + 4.5 * 3600).place;
+    if (pl?.k !== 'in' || pl.unit !== p.home) continue;
+    home2++;
+    if (pl.act === 'sleep') asleep2++;
+  }
+  expect(asleep2 / home2, 'asleep at 04:30 two days on').toBeGreaterThan(0.95);
+  // On shift, at work (or on the way): every day it lives.
   let due = 0, there = 0;
-  for (const t of [10 * 3600, 15 * 3600, DAY + 10 * 3600, DAY + 15 * 3600])
+  for (const t of [10 * 3600, 15 * 3600, DAY + 10 * 3600, DAY + 15 * 3600, 2 * DAY + 10 * 3600, 2 * DAY + 15 * 3600])
     for (const p of res) {
       if (!onShift(p, t) || p.hurt !== undefined || p.cell) continue;
       due++;
