@@ -12,7 +12,7 @@
  * of his night runs that much later. What happened before stays as it was.
  */
 import {
-  FT, GD, MW, SPEED, T, T0, crossingOf, litAt, nextWalk,
+  FT, GD, MW, SIM0, SPEED, T, T0, crossingOf, litAt, nextWalk,
   type Building, type City, type Person, type Place, type Pt, type Seg,
 } from './gen';
 
@@ -276,7 +276,7 @@ export function iwalk(b: Building, path: Int32Array, t0: number): Seg & { k: 'iw
 export function realize(city: City, p: Person): Seg[] {
   if (p.segs) return p.segs;
   const segs: Seg[] = [];
-  let t = T0;
+  let t = SIM0;
   const inside = (b: Building, from: Spot | 'door', to: Spot | 'door') => {
     const path = indoorPath(b, from, to);
     if (!path || path.length < 2) return;

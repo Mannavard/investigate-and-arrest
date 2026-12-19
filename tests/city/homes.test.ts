@@ -3,7 +3,7 @@ import type { City } from '../../lab/city/gen';
 
 // The lab reads its options from the address bar.
 (globalThis as { location?: unknown }).location ??= { search: '' };
-const { generateCity, sleepRoom, FT } = await import('../../lab/city/gen');
+const { generateCity, sleepRoom, onShift, FT } = await import('../../lab/city/gen');
 const { locate } = await import('../../lab/city/move');
 
 /** Night, when everyone is in bed: 4 a.m. of the lab's window. */
@@ -44,9 +44,46 @@ function tvAisles(city: City): { ok: number; bad: number } {
   return { ok, bad };
 }
 
+const DAY = 24 * 3600;
+
+/** The daily round: in bed before dawn, at work on shift, the bathroom one at a time of a morning. */
+function daily(city: City) {
+  const res = city.people.filter((p) => p.resident && p.home !== null && !p.gone);
+  // 04:30 of the day of the night: whoever is home is in bed, one to a spot.
+  let home = 0, asleep = 0;
+  for (const p of res) {
+    const pl = locate(city, p, 4.5 * 3600).place;
+    if (pl?.k !== 'in' || pl.unit !== p.home) continue;
+    home++;
+    if (pl.act === 'sleep') asleep++;
+  }
+  expect(asleep / home, 'asleep at 04:30').toBeGreaterThan(0.97);
+  // On shift, at work (or on the way): both days.
+  let due = 0, there = 0;
+  for (const t of [10 * 3600, 15 * 3600, DAY + 10 * 3600, DAY + 15 * 3600])
+    for (const p of res) {
+      if (!onShift(p, t) || p.hurt !== undefined || p.cell) continue;
+      due++;
+      const w = locate(city, p, t);
+      if (!w.place || /^на работе/.test(w.place.what)) there++;
+    }
+  expect(due, 'someone works by day').toBeGreaterThan(10);
+  expect(there / due, 'at work on shift').toBeGreaterThan(0.95);
+  // The bathroom of a home, of a morning: one at a time.
+  for (const u of city.units) {
+    if (u.residents.length < 2) continue;
+    for (const base of [0, DAY])
+      for (let t = base + 5 * 3600; t < base + 11 * 3600; t += 120) {
+        const n = u.residents.filter((id) => { const pl = locate(city, city.people[id], t).place; return pl?.k === 'in' && pl.unit === u.id && (pl.act === 'bath' || pl.act === 'toilet'); }).length;
+        expect(n, `home ${u.id} bathroom at ${t / 3600}`).toBeLessThanOrEqual(1);
+      }
+  }
+}
+
 describe('city homes', () => {
   for (const seed of [1, 7, 42, 1234]) {
     it(`seed ${seed}: no more residents than beds, never two to a spot`, () => check(generateCity(seed)));
     it(`seed ${seed}: every TV can be walked up to`, () => expect(tvAisles(generateCity(seed)).bad).toBe(0));
+    it(`seed ${seed}: a daily round — bed, work, the bathroom by turns`, () => daily(generateCity(seed)));
   }
 });

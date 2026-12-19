@@ -95,6 +95,14 @@ export const FT = { VOID: 0, WALL: 1, FLOOR: 2, DOOR: 3, WIN: 4, STAIRS: 5 } as 
 /** Night window: 20:00 → 06:00 next day, in game seconds since midnight. */
 export const T0 = 20 * 3600;
 export const TEND = 30 * 3600;
+/**
+ * The city lives longer than the night: from 04:00 of the day of the night (everyone in bed) through the
+ * next day to its night. The day before is lived before the player comes; cameras and alibis see it as it was.
+ */
+export const SIM0 = 4 * 3600;
+const DAY = 24 * 3600;
+/** The night liveNight last built (its day number): which days a rota works. */
+let simDay = 0;
 /** Walking speed, tiles per game second. */
 export const SPEED = 1.1;
 
@@ -2924,9 +2932,13 @@ const OUTSIDE: [string, string, string, [number, number][]][] = [
 
 interface Slot { he: string; she: string; where: string; b: number; from: number; to: number; taken: number | null }
 
-/** At work at `t` (window time): inside one of tonight's shifts. */
+/** At work at `t` (window time): inside one of his shifts of the day before, that day or the next, on a day he works. */
 export function onShift(p: Person, t: number): boolean {
-  return !!p.job && !p.off && shiftsTonight(p.job).some(([a, b]) => t >= a && t < b);
+  const j = p.job;
+  if (!j) return false;
+  const to = j.to <= j.from ? j.to + DAY : j.to;
+  for (const k of [-1, 0, 1]) if (t >= j.from + k * DAY && t < to + k * DAY && worksOn(p, j, simDay + k)) return true;
+  return false;
 }
 
 const ORANGE = { uniform: 'inmate' as const, cap: false };
@@ -3353,7 +3365,10 @@ export const WEEKDAYS = ['понедельник', 'вторник', 'среда
  * seven, each on his own rota. The market: every day but Monday.
  */
 function worksTonight(p: Person, day: number): boolean {
-  const j = p.job!;
+  return worksOn(p, p.job!, day);
+}
+/** Whether his shift that starts on `day` is one he works (`j`: his job, even when put by for a night off). */
+function worksOn(p: Person, j: Job, day: number): boolean {
   const wd = weekday(day);
   const B = j.b;
   // Day jobs (over by seven in the evening) are Monday to Friday; the night ones go by rota.
@@ -3375,6 +3390,7 @@ export function liveNight(city: City, day: number) {
   postTaken.clear(); deskTaken.clear(); seatCache.clear();
   const rng = new Rng(city.seed * 1_000_003 + day * 7919).fork('night');
   city.day = day;
+  simDay = day;
   const B = city.buildings;
   const people = city.people;
   people.length = city.base;
@@ -3470,6 +3486,294 @@ export function liveNight(city: City, day: number) {
     return inBiz(b, `на работе: ${b.name}`);
   };
 
+  /**
+   * The days either side of the night, home by home. The day of the night from 04:00, when everyone is in
+   * bed, up to the evening liveNight built; and after that night the next day, to its bedtime.
+   *
+   * A morning: whoever must be at work by a time gets up just early enough for it. The bathroom goes by
+   * turns: the first one up has it; the next one up, if he is in no hurry, lies a while longer, if he has
+   * time, goes to the kitchen first, else waits his turn and goes without breakfast. Those who can still
+   * make it sit down to breakfast together at the table (the first one ready makes it). Then work — at
+   * his post, all the shift — and after it home, or now and then supper at the restaurant or a drink at
+   * his bar. A free day: home, and an errand or two (the shop, the mall, the café, a walk in the park).
+   * Night shift: home after it and to bed, up in the afternoon.
+   */
+  function liveDays(homes: Map<Person, Home>) {
+    const jobOf = (p: Person): Job | null => p.job ?? kept.get(p) ?? null;
+    const commute = (j: Job) => (j.b === null ? rng.int(30, 45) : rng.int(8, 15)) * 60;
+    /** His shift that starts on day k (0: the day of the night), if it is one he works. */
+    const shiftOf = (p: Person, k: number): [number, number] | null => {
+      const j = jobOf(p);
+      if (!j || !worksOn(p, j, day + k)) return null;
+      const to = j.to <= j.from ? j.to + DAY : j.to;
+      return [j.from + k * DAY, to + k * DAY];
+    };
+    const atWork = (p: Person): Place => { const own = p.job; p.job = jobOf(p); const pl = workPlace(p); p.job = own; return pl; };
+    const openAt = (b: Building, t: number) => {
+      if (!b.open) return true;
+      const h = ((t % DAY) + DAY) % DAY;
+      return (h >= b.open[0] && h < b.open[1]) || (h + DAY >= b.open[0] && h + DAY < b.open[1]);
+    };
+    const restaurant = B.find((b) => b.kind === 'restaurant');
+    const cafe = B.find((b) => b.kind === 'cafe');
+    const weekend = (k: number) => weekday(day + k) >= 5;
+
+    /** One home's morning, for those of it who wake in their beds. `leave`: when each must be out (null: no hurry). */
+    const morning = (hs: Home[], base: number, k: number, leave: Map<Person, number | null>, into: Map<Person, Stay[]>, ready: Map<Person, number>) => {
+      const plan = hs.map((h) => {
+        const L = leave.get(h.p) ?? null;
+        const bath = rng.int(12, 24) * 60;
+        const eat = rng.int(12, 20) * 60;
+        const lazy = weekend(k) ? hm(8, 30) : hm(7, 15);
+        const wake = L !== null ? L - bath - eat - rng.int(5, 15) * 60 : base + (h.p.age > 62 ? hm(6, 30) : lazy) + rng.int(0, 120) * 60;
+        return { h, L, bath, eat, wake, bathAt: wake };
+      }).sort((a, b) => a.wake - b.wake);
+      let bt = -Infinity;
+      const unit = hs[0]?.unit.id ?? -1;
+      for (const m of plan) {
+        // Taken already (someone home from the night shift): after him.
+        while (!looFree(unit, Math.max(m.wake, bt), Math.max(m.wake, bt) + m.bath)) bt = Math.max(m.wake, bt) + 120;
+        if (m.wake < bt) {
+          // Someone is in the bathroom. No hurry: a while longer in bed. Time to spare: the kitchen first.
+          if (m.L === null) m.wake = bt;
+          m.bathAt = bt;
+        }
+        bt = m.bathAt + m.bath;
+        looBook(unit, m.bathAt, bt);
+      }
+      // Breakfast together: everyone who can still sit down before he must go.
+      let group = plan.filter((m) => m.L === null || m.bathAt + m.bath + m.eat <= m.L);
+      let S = 0;
+      while (group.length) {
+        S = Math.max(...group.map((m) => m.bathAt + m.bath));
+        const ok = group.filter((m) => m.L === null || S + m.eat <= m.L);
+        if (ok.length === group.length) break;
+        group = ok;
+      }
+      plan.forEach((m, i) => {
+        const st: Stay[] = [];
+        st.push({ place: m.h.atHome('sleep', m.h.bed), until: m.wake });
+        if (m.bathAt > m.wake + 60) st.push({ place: m.h.atHome('cook'), until: m.bathAt });
+        const loo = Math.min(m.bathAt + rng.int(3, 6) * 60, m.bathAt + m.bath - 60);
+        st.push({ place: m.h.atHome('toilet'), until: loo });
+        st.push({ place: m.h.atHome('bath'), until: m.bathAt + m.bath });
+        let t = m.bathAt + m.bath;
+        const g = group.indexOf(m);
+        if (g >= 0) {
+          // The first one ready lays the table; the others wait about the kitchen.
+          // A long wait for the others: something of his own first, the cooking at the end.
+          if (S > t + 25 * 60) { st.push({ place: m.h.atHome(m.h.p.habits[0] ?? 'tv'), until: S - 20 * 60 }); t = S - 20 * 60; }
+          if (S > t + 60) st.push({ place: m.h.atHome(g === 0 ? 'cook' : 'chores'), until: S });
+          t = Math.max(t, S) + m.eat;
+          st.push({ place: m.h.atHome('eat', g), until: t });
+        } else if (m.L === null || t + m.eat <= m.L) {
+          t += m.eat;
+          st.push({ place: m.h.atHome('eat', i), until: t });
+        }
+        into.set(m.h.p, st);
+        ready.set(m.h.p, t);
+      });
+    };
+
+    /** Supper was had at the restaurant (afterWork). */
+    let ateOut = false;
+    /** After work: home, or supper at the restaurant, or a drink at his bar. When he is back. */
+    const afterWork = (h: Home, end: number, st: Stay[]): number => {
+      ateOut = false;
+      const p = h.p;
+      const r = rng.next();
+      if (restaurant && r < 0.15 && openAt(restaurant, end + 600) && ((end % DAY) / 3600) < 21.5) {
+        const dur = rng.int(50, 90) * 60;
+        const seat = visit(rng, city, restaurant, restaurant.name, end + 600, end + 600 + dur);
+        if (seat) { st.push({ place: seat, until: end + 600 + dur }); ateOut = true; return end + 600 + dur + 900; }
+      }
+      if (p.haunt !== undefined && r > 0.85) {
+        const bar = B[p.haunt];
+        const dur = rng.int(40, 100) * 60;
+        if (openAt(bar, end + 600)) {
+          const seat = visit(rng, city, bar, bar.name, end + 600, end + 600 + dur);
+          if (seat) { st.push({ place: seat, until: end + 600 + dur }); return end + 600 + dur + 900; }
+        }
+      }
+      return end + 300;
+    };
+
+    /** A free stretch of the day at home, with an errand or two. */
+    const freeDay = (h: Home, a: number, b: number, st: Stay[], base: number) => {
+      const p = h.p;
+      const errands: { dep: number; place: Place; dur: number }[] = [];
+      const span = (lo: number, hi: number) => lo + rng.int(0, Math.max(0, Math.floor((hi - lo) / 60))) * 60;
+      const lo = Math.max(a + 1800, base + hm(9, 30));
+      const hi = Math.min(b, base + hm(19)) - 3600;
+      if (hi > lo) {
+        const n = rng.chance(0.25) ? 0 : rng.chance(0.6) ? 1 : 2;
+        for (let i = 0; i < n; i++) {
+          const dep = span(lo, hi);
+          const r = rng.next();
+          let place: Place | null = null;
+          let dur = 0;
+          if (r < 0.35) { dur = rng.int(5, 15) * 60; place = visit(rng, city, shop, 'магазин «24/7»', dep, dep + dur + 900); }
+          else if (r < 0.55 && mall && openAt(mall, dep + 600)) { dur = rng.int(30, 70) * 60; place = visit(rng, city, mall, mall.name, dep, dep + dur + 900); }
+          else if (r < 0.7 && cafe && openAt(cafe, dep + 600)) { dur = rng.int(25, 50) * 60; place = visit(rng, city, cafe, cafe.name, dep, dep + dur + 900); }
+          else if (r < 0.8 && rng.chance(0.4)) { dur = rng.int(30, 50) * 60; place = visit(rng, city, laundry, 'прачечная', dep, dep + dur + 900); }
+          else if (p.age > 62 && city.benches.length) { const bn = rng.pick(city.benches); dur = rng.int(20, 45) * 60; place = { k: 'out', x: bn.x / T, y: bn.y / T, what: 'сидит на скамейке', act: 'bench', pose: 'sit' }; }
+          else if (parkPts.length) { const q = rng.pick(parkPts); dur = rng.int(20, 40) * 60; place = { k: 'out', x: q.x + 0.5, y: q.y + 0.5, what: p.dog ? 'гуляет с собакой' : 'гуляет' }; }
+          if (place) errands.push({ dep, place, dur });
+        }
+      }
+      // The dog goes out in the morning and again later, whatever the day.
+      if (p.dog && parkPts.length && b - a > 3600) { const q = rng.pick(parkPts); errands.push({ dep: a + 600, place: { k: 'out', x: q.x + 0.5, y: q.y + 0.5, what: 'гуляет с собакой' }, dur: rng.int(15, 25) * 60 }); }
+      errands.sort((x, y) => x.dep - y.dep);
+      let t = a;
+      let first = true;
+      for (const e of errands) {
+        if (e.dep < t + 300 || e.dep + e.dur > b - 900) continue;
+        h.homeBlock(t, e.dep, !first, st, base, first ? true : undefined);
+        st.push({ place: e.place, until: e.dep + 300 + e.dur });
+        t = e.dep + 300 + e.dur + 600;
+        first = false;
+      }
+      h.homeBlock(t, b, !first, st, base, first ? true : undefined);
+    };
+
+    /**
+     * One person's day `k` (0, DAY) from `t` (up and dressed, at home) to `end`: work if he has it that day,
+     * else free; then the evening at home to bed. `until`: where the day must hand over (null: it runs on).
+     */
+    const dayFrom = (h: Home, k: number, t: number, end: number, st: Stay[]) => {
+      const base = k * DAY;
+      const p = h.p;
+      const sh = shiftOf(p, k);
+      const j = jobOf(p);
+      if (sh && j && sh[1] > t && sh[0] < end) {
+        const leave = Math.max(t, sh[0] - commute(j));
+        if (leave > t + 300) h.homeBlock(t, leave, false, st, base, true);
+        st.push({ place: atWork(p), until: sh[1] });
+        if (sh[1] >= end) return;
+        t = afterWork(h, sh[1], st);
+        h.homeBlock(t, end, true, st, base, ateOut || undefined);
+        return;
+      }
+      const upto = Math.min(end, base + hm(19, 30));
+      freeDay(h, t, upto, st, base);
+      if (upto < end) h.homeBlock(upto, end, false, st, base, false);
+    };
+
+    // By home: whoever lives there and has a home helper.
+    const byUnit = new Map<number, Home[]>();
+    for (const h of homes.values()) { const l = byUnit.get(h.unit.id) ?? []; l.push(h); byUnit.set(h.unit.id, l); }
+
+    // ---- the day of the night, 04:00 to the evening ----
+    for (const hs of byUnit.values()) {
+      const inBed: Home[] = [];
+      const leave = new Map<Person, number | null>();
+      const pre = new Map<Person, Stay[]>();
+      const handAt = new Map<Person, number>();
+      for (const h of hs) {
+        const p = h.p;
+        const first = p.stays[0];
+        // A placeholder evening start «по дороге домой»: the day itself says where he was.
+        if (first?.place.k === 'edge' && /по дороге домой/.test(first.place.what) && p.stays.length > 1) p.stays.shift();
+        const j = jobOf(p);
+        const sh0 = shiftOf(p, 0);
+        // At work since before the evening: the day ends when he leaves for it.
+        const fromWork = !!sh0 && sh0[0] < T0 && sh0[1] > T0 && !!j;
+        handAt.set(p, fromWork ? sh0![0] - commute(j!) : T0);
+        // Out all last night at work: home from it at dawn, to bed, up after noon.
+        const prev = shiftOf(p, -1);
+        if (prev && j && prev[0] <= SIM0 && prev[1] > SIM0) {
+          const st: Stay[] = [{ place: atWork(p), until: prev[1] }];
+          const up = prev[1] + commute(j) + rng.int(6 * 60, 8 * 60) * 60;
+          st.push({ place: h.atHome('sleep', h.bed), until: up });
+          const to = handAt.get(p)!;
+          if (to > up + 600) freeDay(h, up, to, st, 0);
+          pre.set(p, st);
+          continue;
+        }
+        inBed.push(h);
+        const L = sh0 && j && sh0[0] >= hm(5) && sh0[0] <= hm(15) ? sh0[0] - commute(j) : null;
+        leave.set(p, L);
+      }
+      const ready = new Map<Person, number>();
+      morning(inBed, 0, 0, leave, pre, ready);
+      for (const h of inBed) {
+        const st = pre.get(h.p)!;
+        const to = handAt.get(h.p)!;
+        const t = ready.get(h.p)!;
+        if (to > t) dayFrom(h, 0, t, to, st);
+        // Never past the hand-over: the evening takes it from there.
+        for (const s of st) s.until = Math.min(s.until, to);
+      }
+      for (const h of hs) {
+        const st = (pre.get(h.p) ?? []).filter((s, i, a) => i === 0 || s.until > a[i - 1].until);
+        if (!st.length) continue;
+        // Supper had before the evening: the evening does not cook it again.
+        let t0 = SIM0;
+        const supped = st.some((s) => { const a = t0; t0 = s.until; return (s.place.act === 'eat' || s.place.k === 'in' && /ресторан/.test(s.place.what)) && a >= hm(16); });
+        if (supped) h.p.stays = h.p.stays.map((s) => (s.until <= hm(21, 30) && s.place.k === 'in' && s.place.unit === h.unit.id && (s.place.act === 'eat' || s.place.act === 'cook') ? { ...s, place: h.atHome(h.p.habits[0] ?? 'tv') } : s));
+        h.p.stays = [...st, ...h.p.stays];
+      }
+    }
+
+    // ---- after the night: the next day, to its bedtime ----
+    for (const hs of byUnit.values()) {
+      const inBed: Home[] = [];
+      const leave = new Map<Person, number | null>();
+      const post = new Map<Person, Stay[]>();
+      for (const h of hs) {
+        const p = h.p;
+        const last = p.stays[p.stays.length - 1];
+        const pl = last.place;
+        const j = jobOf(p);
+        if (pl.k === 'in' && pl.unit === h.unit.id && pl.act === 'sleep') {
+          last.until = TEND;
+          inBed.push(h);
+          const sh = shiftOf(p, 1);
+          leave.set(p, sh && j && sh[0] >= DAY + hm(5) && sh[0] <= DAY + hm(15) ? sh[0] - commute(j) : null);
+          continue;
+        }
+        // On the night shift: to its real end, home, to bed, up in the afternoon, and on with his day.
+        const sh0 = shiftOf(p, 0);
+        if (sh0 && j && sh0[1] > TEND - 3600 && /^на работе/.test(pl.what)) {
+          last.until = sh0[1];
+          const st: Stay[] = [];
+          const up = sh0[1] + commute(j) + rng.int(6 * 60, 8 * 60) * 60;
+          st.push({ place: h.atHome('sleep', h.bed), until: up });
+          dayFrom(h, 1, up, DAY + TEND, st);
+          post.set(p, st);
+        }
+      }
+      const ready = new Map<Person, number>();
+      morning(inBed, DAY, 1, leave, post, ready);
+      for (const h of inBed) dayFrom(h, 1, ready.get(h.p)!, DAY + TEND, post.get(h.p)!);
+      for (const [p, st] of post) {
+        const ok = st.filter((s, i, a) => i === 0 || s.until > a[i - 1].until);
+        if (!ok.length) continue;
+        ok[ok.length - 1] = { ...ok[ok.length - 1], until: Infinity };
+        p.stays = [...p.stays, ...ok];
+      }
+    }
+    // They are about all day now, not only from the evening. A meal at home is named by its hour.
+    for (const h of homes.values()) {
+      h.p.appears = SIM0;
+      let t = SIM0;
+      h.p.stays = h.p.stays.map((s) => {
+        const a = t;
+        t = s.until;
+        if (s.place.k !== 'in' || s.place.act !== 'eat' || !/^дома/.test(s.place.what)) return s;
+        const hr = (a % DAY) / 3600;
+        return { ...s, place: { ...s.place, what: hr >= 4 && hr < 11 ? 'дома: завтракает' : hr >= 11 && hr < 16 ? 'дома: обедает' : 'дома: ужинает' } };
+      });
+    }
+  }
+
+  /** Each home's bathroom: when it is taken. One goes in only when it is free. */
+  const loo = new Map<number, [number, number][]>();
+  const looFree = (unit: number, a: number, b: number) => (loo.get(unit) ?? []).every(([x, y]) => b <= x || a >= y);
+  const looBook = (unit: number, a: number, b: number) => { const l = loo.get(unit) ?? []; l.push([a, b]); loo.set(unit, l); };
+  /** A resident's own helpers, for the days either side of the night (liveDays). */
+  interface Home { p: Person; unit: Unit; atHome: (act: Act, k?: number) => Place; homeBlock: (a: number, b: number, arrived: boolean, into?: Stay[], off?: number, ateYet?: boolean) => void; bed: number }
+  const homes = new Map<Person, Home>();
   // Whose bed is whose, home by home, from who lives there tonight.
   const bedMaps = new Map<number, Map<number, number>>();
   const bedOf = (unit: number, pid: number) => {
@@ -3492,27 +3796,37 @@ export function liveNight(city: City, day: number) {
     if (p.job && p.job.from < hm(7)) p.sleepAt = hm(21) + rng.int(0, 50) * 60;
     const stays: Stay[] = [];
 
-    /** At home from `a` to `b`, one pastime after another, then bed. */
-    const homeBlock = (a: number, b: number, arrived: boolean) => {
+    /**
+     * At home from `a` to `b`, one pastime after another, then bed. `off`: which day (0 the day of the
+     * night, DAY the next), so bedtime and supper fall on that day; `into`: the list it goes in.
+     */
+    const homeBlock = (a: number, b: number, arrived: boolean, into: Stay[] = stays, off = 0, ateYet?: boolean) => {
+      const sleepAt = p.sleepAt + off;
       let t = a;
-      let ate = t > hm(21, 30);
+      let ate = ateYet ?? t > hm(21, 30) + off;
       let lastAct: Act | null = null;
-      if (arrived && t >= p.sleepAt) { stays.push({ place: atHome('bath'), until: t + rng.int(8, 20) * 60 }); t += 15 * 60; }
+      const unit = homeUnit!.id;
+      if (arrived && t >= sleepAt && looFree(unit, t, t + 20 * 60)) { const e = t + rng.int(8, 20) * 60; looBook(unit, t, e); into.push({ place: atHome('bath'), until: e }); t = e; }
       while (t < b - 60) {
-        if (t >= p.sleepAt) { stays.push({ place: atHome('sleep', bedOf(homeUnit!.id, p.id)), until: b }); return; }
+        if (t >= sleepAt) { into.push({ place: atHome('sleep', bedOf(homeUnit!.id, p.id)), until: b }); return; }
         let act: Act;
         if (!ate) { act = rng.chance(0.5) ? 'cook' : 'eat'; ate = true; }
-        else if (t > p.sleepAt - 40 * 60 && lastAct !== 'bath' && rng.chance(0.6)) act = 'bath';
+        else if (t > sleepAt - 40 * 60 && lastAct !== 'bath' && rng.chance(0.6)) act = 'bath';
         else { const opts = p.habits.filter((h) => h !== lastAct); act = opts.length ? (rng.chance(0.65) ? opts[0] : rng.pick(opts)) : 'tv'; }
         const dur = act === 'bath' ? rng.int(10, 30) : act === 'cook' || act === 'eat' ? rng.int(20, 40) : rng.int(25, 100);
-        const end = Math.min(t + dur * 60, b, act === 'bath' ? b : Math.max(p.sleepAt, t + 600));
-        stays.push({ place: atHome(act, slotInFamily), until: end });
+        let end = Math.min(t + dur * 60, b, act === 'bath' ? b : Math.max(sleepAt, t + 600));
+        // Someone else is in the bathroom: something else for now.
+        if (act === 'bath' && !looFree(unit, t, end)) { act = p.habits[0] ?? 'tv'; end = Math.min(t + rng.int(20, 40) * 60, b); }
+        if (act === 'bath') looBook(unit, t, end);
+        into.push({ place: atHome(act, slotInFamily), until: end });
         lastAct = act;
         t = end;
         // Now and then, a few minutes in the bathroom between things.
-        if (t < b - 600 && t < p.sleepAt - 300 && act !== 'bath' && rng.chance(0.22)) {
+        if (t < b - 600 && t < sleepAt - 300 && act !== 'bath' && rng.chance(0.22)) {
           const e = t + rng.int(3, 8) * 60;
-          stays.push({ place: atHome('toilet'), until: e });
+          if (!looFree(unit, t, e)) continue;
+          looBook(unit, t, e);
+          into.push({ place: atHome('toilet'), until: e });
           t = e;
         }
       }
@@ -3620,7 +3934,9 @@ export function liveNight(city: City, day: number) {
       if (stays[0]?.place.k === 'edge') p.appears = stays[0].until - 60;
     }
     p.stays = stays.length ? stays : [{ place: edge(), until: Infinity }];
+    if (homeUnit && p.resident) homes.set(p, { p, unit: homeUnit, atHome, homeBlock, bed: bedOf(homeUnit.id, p.id) });
   }
+  liveDays(homes);
 
   // Those who spend the whole night in one place: patients in the wards, detainees in the station's cells.
   const lodged = (b: Building | undefined, n: number, kinds: string[], what: string, age: [number, number]) => {
@@ -3650,7 +3966,8 @@ export function liveNight(city: City, day: number) {
     const r = fl.rooms[fl.room[cell.y * jail.w + cell.x]];
     const tierAbove = r.y > 0 && fl.room[(r.y - 1) * jail.w + r.x] >= 0 && fl.rooms[fl.room[(r.y - 1) * jail.w + r.x]].type === 'tier';
     const sleep = hm(22, 30) + rng.int(0, 90) * 60;
-    const stays: Stay[] = [];
+    // Lights out till seven; the day in the cell.
+    const stays: Stay[] = [{ place: { ...cell, pose: 'lie', what: `спит в камере: ${jail.name}` }, until: hm(7) + rng.int(0, 40) * 60 }, { place: { ...cell, pose: 'sit', what: `в камере: ${jail.name}` }, until: hm(19) + rng.int(0, 90) * 60 }];
     if (rng.chance(0.4)) {
       const barsAt: InPlace = { k: 'in', b: jail.id, f: cell.f, x: r.x + 1, y: tierAbove ? r.y + 1 : r.y + r.h - 2, unit: cell.unit, what: `у решётки: ${jail.name}`, side: tierAbove ? 'N' : 'S' };
       stays.push({ place: barsAt, until: hm(21) + rng.int(0, 90) * 60 });

@@ -1659,7 +1659,7 @@ function streetName(): string {
 
 function hud() {
   // After midnight it is already the next day of the week.
-  clockEl.textContent = `${WD_SHORT[weekday(city.day + (gameT >= 24 * 3600 ? 1 : 0))]} ${hhmm(gameT)}  ×${speed / 2}`;
+  clockEl.textContent = `${WD_SHORT[weekday(city.day + Math.floor(gameT / (24 * 3600)))]} ${hhmm(gameT)}  ×${speed / 2}`;
   if (det.b < 0) { whereEl.textContent = streetName(); return; }
   const b = city.buildings[det.b];
   const fl = b.floors[det.f];
