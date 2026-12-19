@@ -36,6 +36,22 @@
         "--bypass-lock"
       ],
       "port": 5174
+    },
+    {
+      "name": "city-wt",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "--prefix",
+        "C:/Users/manna/WebstormProjects/DetectiveMisteryKillerHide/dev/city-branch",
+        "run",
+        "dev",
+        "--",
+        "--port",
+        "5175",
+        "--strictPort",
+        "--bypass-lock"
+      ],
+      "port": 5175
     }
   ]
 }
