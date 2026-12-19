@@ -323,9 +323,17 @@ const COP_LOOK: Look = { coat: '#1e2a4a', hair: '#2a1c14', skin: '#d8a888', hat:
 const PROS_LOOK: Look = { coat: '#3e2c44', hair: '#a8a8b0', skin: '#e0b898', hat: null, hatColor: '#000', umbrella: null };
 if (kase) {
   const k = kase.k;
-  // The murder was last night; the city lived it and the day before. He comes on shift in the morning,
-  // the scene kept by the patrol since the call.
-  if (!q.get('time')) gameT = 24 * 3600 + 8 * 3600;
+  // He is called at once: twenty minutes after the call he gets out at the victim's street door,
+  // the patrol already there. Only the climb to the flat is left.
+  if (!q.get('time')) gameT = k.call + 20 * 60;
+  if (!q.get('start') && !q.get('at')) {
+    const b = k.b, out = b.front === 'S' ? 1 : -1;
+    det.b = -1; det.f = 0; det.half = false;
+    det.dx = 0; det.dy = -out;
+    det.x = b.door.x + 0.5; det.y = b.door.y + out * 2 + 0.5;
+    // Two tiles out on the pavement; nearer if something stands there.
+    for (const step of [2, 1, 3]) if (walkTile(b.door.x, b.door.y + out * step)) { det.y = b.door.y + out * step + 0.5; break; }
+  }
   // The patrol left the street door and the flat's door open.
   for (const d of doors.values())
     if (d.b === k.b.id && (d.kind === 'front' || (d.kind === 'unit' && d.unit === k.unit.id))) { d.locked = false; d.open = true; }
