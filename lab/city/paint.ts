@@ -224,6 +224,19 @@ function groundTop(g: Ctx, city: City) {
       g.beginPath(); g.arc(d.x + 0.5, d.y + 8.5, 7, 0, Math.PI); g.stroke();
       rect(g, '#2a2a2e', d.x - 1, d.y - 14, 2, 3); rect(g, '#d8d8d0', d.x - 5, d.y - 11, 10, 1); rect(g, '#c05a2a', d.x - 2, d.y - 10, 4, 2);
     }
+    else if (d.kind === 'pool') {
+      // A garden pool, 6 × 3 m: a stone kerb round the water (in winter under its cover), the steps at one end.
+      const w = 60, h = 30, x = Math.round(d.x - w / 2), y = Math.round(d.y - h / 2);
+      rect(g, '#9a968c', x - 2, y - 2, w + 4, h + 4);
+      rect(g, '#c8c2b4', x - 1, y - 1, w + 2, 1);
+      if (WINTER) { rect(g, '#2e4256', x, y, w, h); for (let k = 6; k < w; k += 8) rect(g, '#26384a', x + k, y, 1, h); }
+      else {
+        rect(g, '#2a7aa8', x, y, w, h);
+        rect(g, '#3a96c4', x + 2, y + 2, w - 4, h - 6);
+        for (let k = 4; k < w - 6; k += 11) rect(g, '#7ac8e8', x + k, y + 5 + (k % 3) * 6, 6, 1);
+        for (let k = 0; k < 3; k++) rect(g, '#d8e8f0', x + 3, y + 6 + k * 6, 6, 1);
+      }
+    }
     else if (d.kind === 'dumpster') { rect(g, '#1a2a22', d.x - 11, d.y - 6, 22, 12); rect(g, '#2a4a36', d.x - 10, d.y - 5, 20, 10); rect(g, '#1f3a2a', d.x - 10, d.y - 1, 20, 1); cap(g, d.x - 9, d.y - 5, 18, 3); }
   }
   // Garden fences: boards with a post every tile; a white picket fence lower and lighter.

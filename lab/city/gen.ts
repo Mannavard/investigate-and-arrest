@@ -17,7 +17,7 @@ export const BW = 30;
 export const BH = 36;
 /** Blocks across and down; what each one is, the district plan below (PLAN). */
 export const NX = 6;
-export const NY = 4;
+export const NY = 5;
 /** The strip of neighbouring blocks shown around the district (not enterable). */
 export const O = 7;
 export const PX = ROAD + 2 * SW + BW;
@@ -55,19 +55,23 @@ export const GD = { ROAD: 0, PARK: 1, WALK: 2, CROSS: 3, YARD: 4, GRASS: 5, LOT:
  * avenues' corner, its car park, flats behind; civic: the hospital and the bus station on the avenue;
  * police, court; park; suburb: houses on their own lots; woods: a belt of trees; prison.
  */
-export type Role = 'core' | 'flats' | 'office' | 'mall' | 'civic' | 'police' | 'court' | 'park' | 'suburb' | 'woods' | 'prison';
+export type Role = 'core' | 'flats' | 'office' | 'mall' | 'civic' | 'police' | 'court' | 'park' | 'suburb' | 'woods' | 'prison'
+  // rich: mansions on wide lots; industry: warehouses in their yards; towers: tall blocks of flats round a court.
+  | 'rich' | 'industry' | 'towers';
 /**
  * The district plan, north row first. West of the north–south avenue the old town: its heart round two
  * streets, the flats on its western edge, the park, the mall at the avenues' corner. East of it the
  * civic spine on the avenue — police, court, hospital and bus station — the offices and more flats
- * behind, a corner of houses. South of the east–west avenue the houses; the prison far out in the
- * south-east corner behind a belt of woods.
+ * behind; in the north-east corner the rich, their mansions in big gardens behind hedges. West, past
+ * the old flats, the towers of the new estate. South of the east–west avenue the houses round a green;
+ * in the south-east the works and warehouses by the railway's yards, the prison beyond them.
  */
 const PLAN: Role[][] = [
-  ['flats', 'core', 'core', 'police', 'office', 'suburb'],
-  ['flats', 'core', 'core', 'court', 'office', 'suburb'],
-  ['flats', 'park', 'mall', 'civic', 'flats', 'woods'],
-  ['suburb', 'suburb', 'suburb', 'suburb', 'woods', 'prison'],
+  ['flats', 'core', 'core', 'police', 'office', 'rich'],
+  ['flats', 'core', 'core', 'court', 'office', 'rich'],
+  ['towers', 'park', 'mall', 'civic', 'flats', 'woods'],
+  ['towers', 'suburb', 'suburb', 'suburb', 'industry', 'industry'],
+  ['suburb', 'suburb', 'park', 'suburb', 'industry', 'prison'],
 ];
 export function blockRole(bx: number, by: number): Role { return PLAN[by][bx]; }
 /** A crossing with lights: wherever an avenue is one of its roads. Two streets meet at a stop sign each way. */
@@ -128,7 +132,7 @@ export function nextWalk(horiz: boolean, t: number): number {
 }
 
 export type Kind = 'flat' | 'office' | 'bar' | 'shop' | 'laundry' | 'cafe' | 'restaurant' | 'diner'
-  | 'mall' | 'market' | 'bus' | 'hospital' | 'police' | 'court' | 'house' | 'prison' | 'bank';
+  | 'mall' | 'market' | 'bus' | 'hospital' | 'police' | 'court' | 'house' | 'prison' | 'bank' | 'warehouse';
 export type RoomType =
   | 'living' | 'bedroom' | 'kitchen' | 'bathroom' | 'studio' | 'office' | 'hall' | 'storage'
   | 'bar' | 'shop' | 'laundry' | 'cafe' | 'restaurant' | 'diner'
@@ -332,7 +336,7 @@ export interface City {
   puddles: (Pt & { rx: number; ry: number })[];
   /** Low clipped hedges (the avenues' medians), world px rectangles. */
   hedges: { x0: number; y0: number; x1: number; y1: number }[];
-  decor: (Pt & { kind: 'hydrant' | 'bin' | 'dumpster' | 'manhole' | 'drain' | 'mailbox' | 'flag' | 'hoop' | 'shelter'; horiz?: boolean })[];
+  decor: (Pt & { kind: 'hydrant' | 'bin' | 'dumpster' | 'manhole' | 'drain' | 'mailbox' | 'flag' | 'hoop' | 'shelter' | 'pool'; horiz?: boolean })[];
   /** Garden fences, world px: a line of boards between two points. */
   fences: { x0: number; y0: number; x1: number; y1: number; kind: 'wood' | 'picket' | 'wire' }[];
   /** The jail's wall and its towers, tiles: drawn as low boxes. */
@@ -352,7 +356,7 @@ export const inMap = (x: number, y: number) => x >= 0 && y >= 0 && x < MW && y <
 const MALE = ['Даниэль', 'Эрик', 'Лукас', 'Виктор', 'Томас', 'Феликс', 'Оскар', 'Марко', 'Адам', 'Йонас', 'Артур', 'Леон', 'Самуэль', 'Генри', 'Матиас', 'Пол', 'Рафаэль', 'Иван', 'Кристиан', 'Нико', 'Бруно', 'Эмиль', 'Габриэль', 'Отто'];
 const FEMALE = ['Нора', 'Мира', 'Клара', 'Ева', 'Лина', 'Ирен', 'Софи', 'Хелена', 'Анна', 'Вера', 'Юлия', 'Марта', 'Ида', 'Элиза', 'Роза', 'Агата', 'Лея', 'Дана', 'Ингрид', 'Камила', 'Ольга', 'Тесса', 'Зоя', 'Петра'];
 const LAST = ['Вос', 'Ланге', 'Беллами', 'Кольт', 'Харт', 'Мельер', 'Брандт', 'Остин', 'Ферро', 'Рейес', 'Новак', 'Дюпре', 'Келлер', 'Сторм', 'Вейл', 'Морено', 'Шайн', 'Бергман', 'Лоран', 'Хольм', 'Фишер', 'Ковач', 'Делакруа', 'Росси', 'Линд', 'Эванс', 'Мартен', 'Краус', 'Сальва', 'Блейк', 'Вендт', 'Галло'];
-const STREETS_H = ['Портовая', 'Кленовый бульвар', 'Мельничная', 'Северная', 'Тополиная'];
+const STREETS_H = ['Портовая', 'Кленовый бульвар', 'Мельничная', 'Северная', 'Тополиная', 'Липовая'];
 const STREETS_V = ['Каштановая', 'Литейная', 'Часовая', 'Озёрный бульвар', 'Садовая', 'Вязовая', 'Дубовая'];
 const BARS = ['«Якорь»', '«Синяя сова»', '«Полночь»'];
 
@@ -419,7 +423,7 @@ function layGround(ground: Uint8Array) {
       const r = blockRect(bx, by);
       fill(ground, r.x - SW, r.y - SW, r.w + 2 * SW, r.h + 2 * SW, GD.WALK);
       const role = bx < 0 || by < 0 || bx >= NX || by >= NY ? null : blockRole(bx, by);
-      fill(ground, r.x, r.y, r.w, r.h, role === null ? GD.OUTER : role === 'suburb' || role === 'court' ? GD.LAWN : role === 'woods' ? GD.GRASS : GD.YARD);
+      fill(ground, r.x, r.y, r.w, r.h, role === null ? GD.OUTER : role === 'suburb' || role === 'rich' || role === 'court' || role === 'towers' ? GD.LAWN : role === 'woods' ? GD.GRASS : role === 'industry' ? GD.LOT : GD.YARD);
     }
   for (let i = 0; i <= NX; i++) fill(ground, roadX(i), 0, roadWX(i), MH, GD.ROAD);
   for (let j = 0; j <= NY; j++) fill(ground, 0, roadY(j), MW, roadWY(j), GD.ROAD);
@@ -453,7 +457,7 @@ function layGround(ground: Uint8Array) {
   // In the suburb a strip of lawn runs between the kerb and the pavement (the corners stay paved).
   for (let by = 0; by < NY; by++)
     for (let bx = 0; bx < NX; bx++) {
-      if (blockRole(bx, by) !== 'suburb') continue;
+      if (blockRole(bx, by) !== 'suburb' && blockRole(bx, by) !== 'rich') continue;
       const r = blockRect(bx, by);
       fill(ground, r.x, r.y - SW, r.w, 1, GD.LAWN);
       fill(ground, r.x, r.y + r.h + SW - 1, r.w, 1, GD.LAWN);
@@ -927,6 +931,8 @@ interface DeepLevel { hall: RoomType; left: RoomType; right: RoomType }
 const DEEP_SPEC: Partial<Record<Kind, { floors: [number, number]; levels: (DeepLevel | 'wards' | null)[] }>> = {
   mall: { floors: [2, 2], levels: [{ hall: 'mall', left: 'storage', right: 'storage' }, { hall: 'mall', left: 'storage', right: 'office' }] },
   market: { floors: [1, 1], levels: [{ hall: 'market', left: 'storage', right: 'storage' }] },
+  // A warehouse: one hall of racks under the roof, the office and a storeroom at the back.
+  warehouse: { floors: [1, 1], levels: [{ hall: 'storage', left: 'office', right: 'storage' }] },
   bus: { floors: [1, 1], levels: [{ hall: 'station', left: 'office', right: 'storage' }] },
   hospital: { floors: [3, 4], levels: [{ hall: 'reception', left: 'ward', right: 'storage' }, 'wards', 'wards', 'wards'] },
   police: { floors: [3, 3], levels: [{ hall: 'precinct', left: 'cells', right: 'interview' }, null, null] },
@@ -1542,7 +1548,7 @@ function restyle(f: Floor, w: number, kind: Kind) {
 
 /** `deep`: the whole depth of the block, street to street (a venue with its kitchen at the back). */
 /** `c`: where the corridor goes (a house's hall), when the lot decides it; `garage`: a house's built-in garage. */
-interface Lot extends Rect { front: 'N' | 'S'; touchL: boolean; touchR: boolean; bx: number; by: number; deep?: boolean; c?: number; garage?: { x0: number; x1: number } | null }
+interface Lot extends Rect { front: 'N' | 'S'; touchL: boolean; touchR: boolean; bx: number; by: number; deep?: boolean; c?: number; garage?: { x0: number; x1: number } | null; floors?: [number, number] }
 
 /** How deep a built-in garage is, in rows from the front wall: a car and the bench behind it. */
 const GARAGE_D = 7;
@@ -1573,6 +1579,20 @@ const SIGNS: Partial<Record<Kind, { text: string; color: string }>> = {
   prison: { text: 'COUNTY JAIL', color: '#d8d0b0' },
   bank: { text: 'BANK', color: '#e8c86a' },
 };
+/** The high street's shops, after the all-night one: name, and the sign over the window. */
+const SHOPS: { name: string; sign: { text: string; color: string } }[] = [
+  { name: 'аптека «Фиалка»', sign: { text: 'АПТЕКА', color: '#5aff8a' } },
+  { name: 'цветы «Флора»', sign: { text: 'ЦВЕТЫ', color: '#ff8ac8' } },
+  { name: 'книжный «Переплёт»', sign: { text: 'КНИГИ', color: '#ffd27a' } },
+  { name: 'пекарня «Колос»', sign: { text: 'ХЛЕБ', color: '#ffb04f' } },
+  { name: 'часовая мастерская', sign: { text: 'ЧАСЫ', color: '#a8d8ff' } },
+  { name: 'ломбард «Залог»', sign: { text: 'ЛОМБАРД', color: '#e8c86a' } },
+  { name: 'обувь «Шаг»', sign: { text: 'ОБУВЬ', color: '#c88aff' } },
+  { name: 'табак и газеты', sign: { text: 'ТАБАК', color: '#ff7a5a' } },
+  { name: 'хозяйственный', sign: { text: 'ВСЁ ДЛЯ ДОМА', color: '#7ad8ff' } },
+  { name: 'оптика «Линза»', sign: { text: 'ОПТИКА', color: '#5fb0ff' } },
+];
+const WAREHOUSES = ['склад «Норд-Транс»', 'склад «Меридиан»', 'склад «Балтик Карго»', 'склад «Атлас»', 'склад «Порт-Сервис»', 'склад «Вега»'];
 const ROOFS = ['#3a3842', '#403f48', '#36383f', '#433a38', '#3c3d38', '#3a3c46'];
 /** Shingles: a house's pitched roof. */
 const HOUSE_ROOFS = ['#4a3434', '#3a3e4c', '#4e4436', '#3a463c', '#46403e', '#3c3446'];
@@ -1580,11 +1600,11 @@ const HOUSE_ROOFS = ['#4a3434', '#3a3e4c', '#4e4436', '#3a463c', '#46403e', '#3c
 function makeBuilding(rng: Rng, city: City, lot: Lot, kind: Kind, id: number, num: { n: number }): Building {
   const { w, h } = lot;
   const spec = DEEP_SPEC[kind];
-  const floors = spec ? rng.int(...spec.floors) : kind === 'flat' ? rng.int(2, 5) : kind === 'office' ? rng.int(3, 6)
+  const floors = lot.floors ? rng.int(...lot.floors) : spec ? rng.int(...spec.floors) : kind === 'flat' ? rng.int(2, 5) : kind === 'office' ? rng.int(3, 6)
     : kind === 'house' ? (rng.chance(0.6) ? 2 : 1) : kind === 'prison' ? 2 : rng.int(1, 3);
   // Deep lots: the corridor placed so the toilets' side is 5 wide (men's and women's side by side).
   const c = kind === 'prison' ? (w >> 1) - 1 : kind === 'house' ? lot.c ?? (rng.chance(0.5) ? 1 : w - 3)
-    : lot.deep ? w - 9 : w >= 12 ? rng.int(5, w - 7) : 1;
+    : lot.c ?? (lot.deep ? w - 9 : w >= 12 ? rng.int(5, w - 7) : 1);
   const multi = floors > 1;
   const units: number[] = [];
   let flatNo = 0;
@@ -1658,7 +1678,10 @@ function makeBuilding(rng: Rng, city: City, lot: Lot, kind: Kind, id: number, nu
   num.n++;
   const address = `${street}, ${house}`;
   const barName = kind === 'bar' ? BARS[city.buildings.filter((b) => b.kind === 'bar').length % BARS.length] : '';
-  const name = kind === 'bar' ? `бар ${barName}` : kind === 'shop' ? 'магазин «24/7»' : kind === 'laundry' ? 'прачечная' : kind === 'cafe' ? 'кафе «Утро»'
+  // The first shop is the all-night one; the rest are the high street's own, shut for the night.
+  const shopNo = kind === 'shop' ? city.buildings.filter((b) => b.kind === 'shop').length : -1;
+  const own = shopNo > 0 ? SHOPS[(shopNo - 1) % SHOPS.length] : null;
+  const name = kind === 'bar' ? `бар ${barName}` : own ? own.name : kind === 'shop' ? 'магазин «24/7»' : kind === 'warehouse' ? WAREHOUSES[city.buildings.filter((b) => b.kind === 'warehouse').length % WAREHOUSES.length] : kind === 'laundry' ? 'прачечная' : kind === 'cafe' ? 'кафе «Утро»'
     : kind === 'restaurant' ? 'ресторан «Гавань»' : kind === 'diner' ? 'закусочная «Ночная смена»'
     : kind === 'mall' ? 'торговый центр «Пассаж»' : kind === 'market' ? 'крытый рынок' : kind === 'bus' ? 'автостанция'
     : kind === 'hospital' ? 'городская больница' : kind === 'police' ? 'полицейский участок' : kind === 'court' ? 'здание суда'
@@ -1670,9 +1693,9 @@ function makeBuilding(rng: Rng, city: City, lot: Lot, kind: Kind, id: number, nu
     stair: multi ? (lot.front === 'S'
       ? { a: c, b: c + 1, land: 1, rows: Array.from({ length: STAIR_ROWS }, (_, i) => 2 + i) }
       : { a: c, b: c + 1, land: h - 2, rows: Array.from({ length: STAIR_ROWS }, (_, i) => h - 3 - i) }) : null,
-    sign: kind === 'bar' && barName !== BARS[0] ? { text: 'PUB', color: '#ff7a3a' } : SIGNS[kind] ?? null,
+    sign: kind === 'bar' && barName !== BARS[0] ? { text: 'PUB', color: '#ff7a3a' } : own ? own.sign : SIGNS[kind] ?? null,
     roof: rng.pick(kind === 'house' ? HOUSE_ROOFS : ROOFS),
-    open: kind === 'bar' ? [18 * 3600, 26.5 * 3600] : kind === 'shop' ? [0, 48 * 3600] : kind === 'laundry' ? [7 * 3600, 23 * 3600] : kind === 'cafe' ? [7 * 3600, 21 * 3600]
+    open: kind === 'bar' ? [18 * 3600, 26.5 * 3600] : own ? [9 * 3600, 19 * 3600] : kind === 'shop' ? [0, 48 * 3600] : kind === 'laundry' ? [7 * 3600, 23 * 3600] : kind === 'cafe' ? [7 * 3600, 21 * 3600]
       : kind === 'restaurant' ? [18 * 3600, 24 * 3600] : kind === 'diner' ? [0, 48 * 3600]
       : kind === 'mall' ? [10 * 3600, 22 * 3600] : kind === 'market' ? [29 * 3600, 43 * 3600] : kind === 'court' || kind === 'bank' ? [9 * 3600, 18 * 3600]
       : kind === 'bus' || kind === 'hospital' || kind === 'police' || kind === 'prison' ? [0, 48 * 3600] : null,
@@ -1779,6 +1802,9 @@ export function generateCity(seed: number, day = 0, world?: (city: City) => void
       else if (role === 'court') layCourtBlock(brng, city, r, bx, by, fixed);
       else if (role === 'prison') layJailBlock(brng, city, r, bx, by, fixed);
       else if (role === 'suburb') laySuburb(brng, city, r, bx, by, fixed);
+      else if (role === 'rich') laySuburb(brng, city, r, bx, by, fixed, true);
+      else if (role === 'industry') layIndustry(brng, city, r, bx, by, fixed);
+      else if (role === 'towers') layTowers(brng, city, r, bx, by, fixed);
       else if (role === 'park') layPark(brng, city, r);
       else if (role === 'woods') layWoods(brng, city, r);
     }
@@ -1797,7 +1823,8 @@ export function generateCity(seed: number, day = 0, world?: (city: City) => void
     const first = sure.get(role)?.shift();
     const kind: Kind | 'lot' = first ?? (onAvenue(lots[li]) ? rng.pick<Kind>(['shop', 'cafe', 'office', 'office'])
       : role === 'office' ? (rng.chance(0.8) ? 'office' : 'flat')
-      : role === 'core' ? (rng.chance(0.75) ? 'flat' : 'office')
+      // The old town's streets are its high street: shops on the ground floor, flats over them.
+      : role === 'core' ? (rng.chance(0.55) ? 'shop' : rng.chance(0.7) ? 'flat' : 'office')
       : rng.chance(0.92) ? 'flat' : 'office');
     kinds.set(li, kind);
   }
@@ -1922,10 +1949,11 @@ function layJailBlock(rng: Rng, city: City, r: Rect, bx: number, by: number, out
  * front with the path to the door, the driveway beside the house (the car on it), the mailbox at the end
  * of the drive, the back garden fenced in. Trees on the lawns and along the kerb.
  */
-function laySuburb(rng: Rng, city: City, r: Rect, bx: number, by: number, out: Fixed) {
+function laySuburb(rng: Rng, city: City, r: Rect, bx: number, by: number, out: Fixed, rich = false) {
   const g = city.ground;
   const LD = r.h >> 1;
-  const HH = 12;
+  // A mansion is shallower for its width, to leave the garden behind it room for the pool.
+  const HH = rich ? 11 : 12;
   const fence = (x0: number, y0: number, x1: number, y1: number, kind: 'wood' | 'picket' = 'wood') => city.fences.push({ x0: x0 * T, y0: y0 * T, x1: x1 * T, y1: y1 * T, kind });
   fence(r.x, r.y + LD, r.x + r.w, r.y + LD);
   for (const front of ['N', 'S'] as const) {
@@ -1937,24 +1965,28 @@ function laySuburb(rng: Rng, city: City, r: Rect, bx: number, by: number, out: F
       else layBelt(rng, city, r, y0, LD);
       continue;
     }
-    const lawn = 3;
+    const lawn = rich ? 2 : 3;
     const hy = front === 'N' ? y0 + lawn : y0 + LD - lawn - HH;
     const strip = front === 'N' ? r.y - SW : r.y + r.h + SW - 1;
     const edgeY = front === 'N' ? y0 : y0 + LD;
     const back0 = front === 'N' ? hy + HH : y0;
     const backH = front === 'N' ? y0 + LD - back0 : hy - y0;
     const backLine = front === 'N' ? hy + HH : hy;
-    const lx = r.x;
-    const LW = r.w;
-    const driveLeft = rng.chance(0.5);
-    const hw = rng.int(20, 23);
-    const hx = driveLeft ? lx + 4 : lx + LW - 4 - hw;
-    // The hall from the front door to the stairs, off the middle (rooms either side).
-    const c = rng.int(Math.floor(hw * 0.35), Math.floor(hw * 0.55));
-    // Half the houses have the garage built in on the driveway's side, the drive running up to its door.
-    const garage = rng.chance(0.55) ? garageCols(hw, c, driveLeft ? 'L' : 'R') : null;
+    // A row of small houses, three to a half-block, each on its own narrow lot with its drive beside it, as
+    // a street of houses is built: some 10 m across a house, 12 m a lot. The hall runs along the drive's
+    // side, the rooms off it. No garage built in: the car stands on the drive.
+    // The rich: one mansion to the half-block, 25 m across, the garage built in for two cars.
+    const LOTS = rich ? 1 : 3;
+    const LW = Math.floor(r.w / LOTS);
+    for (let k = 0; k < LOTS; k++) {
+    const lx = r.x + k * LW;
+    const driveLeft = rich ? rng.chance(0.5) : (k + by + bx) % 2 === 0;
+    const hw = rich ? rng.int(20, 23) : LW - 2;
+    const hx = rich ? (driveLeft ? lx + 4 : lx + LW - 4 - hw) : driveLeft ? lx + 2 : lx;
+    const c = rich ? rng.int(Math.floor(hw * 0.35), Math.floor(hw * 0.55)) : driveLeft ? 1 : hw - 3;
+    const garage = rich ? garageCols(hw, c, driveLeft ? 'L' : 'R') : null;
     out.push({ lot: { x: hx, y: hy, w: hw, h: HH, front, touchL: false, touchR: false, bx, by, c, garage }, kind: 'house' });
-    const dx = garage ? hx + garage.x0 : driveLeft ? lx + 1 : lx + LW - 3;
+    const dx = garage ? hx + garage.x0 : rich ? (driveLeft ? lx + 1 : lx + LW - 3) : driveLeft ? lx : lx + LW - 2;
     const dw = garage ? garage.x1 - garage.x0 + 1 : 2;
     const dy0 = front === 'N' ? y0 : garage ? hy + HH : hy;
     const dy1 = front === 'N' ? (garage ? hy : hy + HH) : y0 + LD;
@@ -1964,16 +1996,25 @@ function laySuburb(rng: Rng, city: City, r: Rect, bx: number, by: number, out: F
     fill(g, doorX, front === 'N' ? y0 : hy + HH, 1, lawn, GD.DRIVE);
     fill(g, doorX, strip, 1, 1, GD.DRIVE);
     if (!garage) {
-      if (rng.chance(0.75)) city.parked.push({ x: (dx + 1) * T, y: (front === 'N' ? y0 + 5.5 : y0 + LD - 5.5) * T, horiz: false, color: rng.pick(OWN_CARS) });
+      if (rng.chance(0.75)) city.parked.push({ x: (dx + 1) * T, y: (front === 'N' ? y0 + 5.5 : y0 + LD - 5.5) * T, horiz: false, color: rng.pick(OWN_CARS), model: rich ? 'luxury' : undefined });
       if (rng.chance(0.3)) city.parked.push({ x: (dx + 1) * T, y: (front === 'N' ? y0 + 10.5 : y0 + LD - 10.5) * T, horiz: false, color: rng.pick(OWN_CARS) });
     }
     city.decor.push({ x: (driveLeft ? dx + dw : dx - 1) * T + T / 2, y: (front === 'N' ? y0 : y0 + LD - 1) * T + T / 2, kind: 'mailbox' });
     // The back garden: the block's sides, and across the side yards at the back of the house (a gate over the drive).
     fence(lx, back0, lx, back0 + backH);
-    fence(lx + LW, back0, lx + LW, back0 + backH);
+    if (k === LOTS - 1) fence(r.x + r.w, back0, r.x + r.w, back0 + backH);
     fence(lx, backLine, hx, backLine);
     fence(hx + hw, backLine, lx + LW, backLine);
-    if (rng.chance(0.35)) {
+    if (rich) {
+      // A clipped hedge along the front, open at the drive and the path; behind the house the pool.
+      const gaps = [[dx, dx + dw], [doorX, doorX + 1]].sort((a, b) => a[0] - b[0]);
+      const hy0 = (front === 'N' ? edgeY : edgeY - 1) * T + T / 2;
+      let x = lx;
+      for (const [a, b] of gaps) { if (a - x >= 1) city.hedges.push({ x0: x * T, y0: hy0 - 6, x1: a * T, y1: hy0 + 6 }); x = Math.max(x, b); }
+      if (lx + LW - x >= 1) city.hedges.push({ x0: x * T, y0: hy0 - 6, x1: (lx + LW) * T, y1: hy0 + 6 });
+      const px = driveLeft ? hx + hw - 6 : hx + 6;
+      city.decor.push({ x: px * T, y: (back0 + backH / 2) * T, kind: 'pool' });
+    } else if (rng.chance(0.35)) {
       const gaps = [[dx, dx + dw], [doorX, doorX + 1]].sort((a, b) => a[0] - b[0]);
       let x = lx;
       for (const [a, b] of gaps) { if (a > x) fence(x, edgeY, a, edgeY, 'picket'); x = Math.max(x, b); }
@@ -1982,13 +2023,80 @@ function laySuburb(rng: Rng, city: City, r: Rect, bx: number, by: number, out: F
     // Trees on the front lawn either side of the path, one or two in the back garden.
     const ty = (front === 'N' ? y0 + 1.5 : y0 + LD - 1.5) * T;
     for (const tx of [hx + 2, hx + hw - 3]) if (Math.abs(tx - doorX) > 2 && !(tx >= dx - 1 && tx <= dx + dw) && rng.chance(0.6)) city.trees.push({ x: tx * T + T / 2, y: ty, r: rng.int(9, 12) });
-    for (let k = rng.int(1, 2); k > 0; k--) {
-      let bt = lx + rng.int(4, LW - 4);
-      if (bt >= dx - 1 && bt <= dx + 2) bt = driveLeft ? lx + LW - 4 : lx + 4;
+    for (let n = rich ? -1 : rng.int(0, 1); n >= 0; n--) {
+      let bt = lx + rng.int(3, LW - 3);
+      if (bt >= dx - 1 && bt <= dx + 2) bt = driveLeft ? lx + LW - 3 : lx + 3;
       city.trees.push({ x: bt * T, y: (back0 + backH / 2) * T, r: rng.int(10, 14) });
+    }
     }
   }
   // The kerbside verges are planted with the street (dressStreets), on its rhythm.
+}
+
+/**
+ * The works: on each side of the block a warehouse at the back of its half, a concrete yard before it out
+ * to the street behind a wire fence, the gate wide enough for a lorry, lorries at the loading doors,
+ * skips and floodlights. Its long blank side is the street's.
+ */
+function layIndustry(rng: Rng, city: City, r: Rect, bx: number, by: number, out: Fixed) {
+  const g = city.ground;
+  const LD = r.h >> 1;
+  const fence = (x0: number, y0: number, x1: number, y1: number) => city.fences.push({ x0: x0 * T, y0: y0 * T, x1: x1 * T, y1: y1 * T, kind: 'wire' });
+  fence(r.x, r.y + LD, r.x + r.w, r.y + LD);
+  for (const front of ['N', 'S'] as const) {
+    const y0 = front === 'N' ? r.y : r.y + LD;
+    const HH = 12;
+    const ww = rng.int(20, 24);
+    const wx = rng.chance(0.5) ? r.x + 1 : r.x + r.w - 1 - ww;
+    // The warehouse against the block's middle, its door toward the street.
+    const wy = front === 'N' ? y0 + LD - HH - 1 : y0 + 1;
+    out.push({ lot: { x: wx, y: wy, w: ww, h: HH, front, touchL: false, touchR: false, bx, by, deep: true }, kind: 'warehouse' });
+    // The yard: concrete between the warehouse and the street, the fence along the street with the gate.
+    const yd0 = front === 'N' ? y0 : wy + HH;
+    const ydH = front === 'N' ? wy - y0 : y0 + LD - (wy + HH);
+    fill(g, r.x, yd0, r.w, ydH, GD.LOT);
+    const edge = front === 'N' ? y0 : y0 + LD;
+    const gate = wx + (ww >> 1) - 3;
+    fence(r.x, edge, gate, edge);
+    fence(gate + 6, edge, r.x + r.w, edge);
+    fence(r.x, front === 'N' ? y0 : y0 + LD, r.x, front === 'N' ? y0 + LD : y0);
+    fence(r.x + r.w, front === 'N' ? y0 : y0 + LD, r.x + r.w, front === 'N' ? y0 + LD : y0);
+    driveway(city, gate, 6, front === 'N' ? y0 : y0 + LD - 1, front);
+    // Lorries backed up to the loading doors, nose to the gate; a skip by the wall.
+    const ly = (front === 'N' ? wy - 3 : wy + HH + 3) * T;
+    for (const tx of [wx + 3, wx + ww - 4]) if (rng.chance(0.7)) city.parked.push({ x: tx * T, y: ly, horiz: false, color: rng.pick(['#6a6a62', '#3a4a6a', '#7a3a2a', '#d8d0c0']), model: 'truck', a: front === 'N' ? -Math.PI / 2 : Math.PI / 2 });
+    city.decor.push({ x: (wx + (ww >> 1)) * T + T, y: (front === 'N' ? wy - 1 : wy + HH + 1) * T + T / 2, kind: 'dumpster' });
+    for (const lx of [r.x + 2, r.x + r.w - 3]) city.lamps.push({ x: lx * T + T / 2, y: (front === 'N' ? y0 + 2 : y0 + LD - 3) * T + T / 2, mode: rng.chance(0.15) ? 'flicker' : 'ok' });
+  }
+}
+
+/**
+ * The new estate: two tall blocks of flats, one to each street, set back behind a lawn, and between them
+ * the court they share — grass, trees, benches and a half court for the boys.
+ */
+function layTowers(rng: Rng, city: City, r: Rect, bx: number, by: number, out: Fixed) {
+  const g = city.ground;
+  const HH = 11;
+  const set = 3;
+  for (const front of ['N', 'S'] as const) {
+    const hy = front === 'N' ? r.y + set : r.y + r.h - set - HH;
+    const ww = r.w - 4;
+    const c = rng.int(5, ww - 7);
+    out.push({ lot: { x: r.x + 2, y: hy, w: ww, h: HH, front, touchL: false, touchR: false, bx, by, c, floors: [6, 8] }, kind: 'flat' });
+    // The path from the street to the door, and one through to the court behind.
+    const doorX = r.x + 2 + c + 1;
+    fill(g, doorX - 1, front === 'N' ? r.y : hy + HH, 3, set, GD.DRIVE);
+    fill(g, r.x, front === 'N' ? hy + HH : hy - 1, r.w, 1, GD.DRIVE);
+  }
+  // The court: a path round it, the half court in the middle, benches and trees.
+  const cy0 = r.y + set + HH + 1, cy1 = r.y + r.h - set - HH - 1;
+  const mid = (cy0 + cy1) / 2;
+  city.decor.push({ x: (r.x + (r.w >> 1)) * T, y: (mid - 1) * T, kind: 'hoop' });
+  for (const dx of [4, r.w - 5]) {
+    city.benches.push({ x: (r.x + dx) * T + T / 2, y: mid * T, horiz: false });
+    city.trees.push({ x: (r.x + dx + (dx < 10 ? -2 : 2)) * T, y: (mid - 2) * T, r: rng.int(10, 13) });
+    city.trees.push({ x: (r.x + dx + (dx < 10 ? -2 : 2)) * T, y: (mid + 2) * T, r: rng.int(10, 13) });
+  }
 }
 
 /**
@@ -2167,8 +2275,11 @@ const median = (x: number, y: number) =>
 function spaceOut(city: City) {
   const lamps = city.lamps;
   const trees: City['trees'] = [];
+  // None left standing where a pocket or a drive was cut after it was planted.
+  const g = city.ground;
+  const offRoad = (t: { x: number; y: number }) => { const v = g[at(Math.floor(t.x / T), Math.floor(t.y / T))]; return v !== GD.PARK && v !== GD.ROAD && v !== GD.CROSS && v !== GD.INTER && v !== GD.DRIVE; };
   for (const t of city.trees)
-    if (!lamps.some((l) => Math.hypot(l.x - t.x, l.y - t.y) < 2 * T) && !trees.some((o) => Math.hypot(o.x - t.x, o.y - t.y) < 1.8 * T)) trees.push(t);
+    if (offRoad(t) && !lamps.some((l) => Math.hypot(l.x - t.x, l.y - t.y) < 2 * T) && !trees.some((o) => Math.hypot(o.x - t.x, o.y - t.y) < 1.8 * T)) trees.push(t);
   city.trees = trees;
   city.hedges = city.hedges.filter((h) => !lamps.some((l) => l.x > h.x0 - T && l.x < h.x1 + T && l.y > h.y0 - T && l.y < h.y1 + T));
   city.decor = city.decor.filter((d) => d.kind !== 'hydrant' || ![...lamps, ...trees].some((o) => Math.hypot(o.x - d.x, o.y - d.y) < 1.5 * T));
@@ -2203,11 +2314,12 @@ function dressStreets(rng: Rng, city: City) {
         else city.lamps.push({ x: left ? x * T + 2 : x * T + T - 2, y: y * T + T / 2, mode, kind: 'arm', ax: left ? -1 : 1, ay: 0 });
       } else if (median(x, y)) {
         // The avenue's median is planted on its own (below).
-      } else if ((up || down ? x : y) % LAMP_P === 5) {
-        // A tree in a pit at the kerb, where nothing else needs it (kept clear of the lamps after).
-        // Not in front of a door or across a drive.
-        const busy = [[-1, 0], [1, 0], [0, -1], [0, 1], [-2, 0], [2, 0], [0, -2], [0, 2]].some(([dx, dy]) => { const v = g[at(x + dx, y + dy)]; return v === GD.DRIVE || v === GD.BLD; });
-        if (!busy && (lawn || rng.chance(0.75))) city.trees.push({ x: x * T + T / 2, y: y * T + T / 2, r: lawn ? rng.int(9, 11) : rng.int(8, 10) });
+      } else if ((up || down || left || right) && (up || down ? x : y) % (2 * LAMP_P) === 5) {
+        // A tree in a pit right at the kerb (never out on the pavement), every other lamp's span, where
+        // nothing else needs it (kept clear of the lamps after). Not in front of a door, across a drive,
+        // nor by a pocket where cars pull in and people get out.
+        const busy = [[-1, 0], [1, 0], [0, -1], [0, 1], [-2, 0], [2, 0], [0, -2], [0, 2]].some(([dx, dy]) => { const v = g[at(x + dx, y + dy)]; return v === GD.DRIVE || v === GD.BLD || v === GD.LOT; });
+        if (!busy && (lawn || rng.chance(0.6))) city.trees.push({ x: x * T + T / 2, y: y * T + T / 2, r: lawn ? rng.int(9, 11) : rng.int(8, 10) });
       } else if (!lawn && (up || down || left || right) && (x * 7 + y * 13) % 41 === 0) {
         city.decor.push({ x: x * T + T / 2, y: y * T + T / 2, kind: 'hydrant' });
       }
@@ -2838,6 +2950,8 @@ function populate(rng: Rng, city: City) {
     for (let k = 0; k < 3; k++) slot('полицейский', 'полицейская', police.name, police.id, hm(19), hm(31));
   }
   if (court) slot('охранник', 'охранница', court.name, court.id, hm(20), hm(32));
+  // A warehouse at night: its watchman.
+  for (const w of B.filter((b) => b.kind === 'warehouse')) slot('сторож', 'сторож', w.name, w.id, hm(20), hm(32));
   const jail = one('prison');
   if (jail) {
     slot('дежурный', 'дежурная', jail.name, jail.id, hm(19), hm(31));
@@ -2997,7 +3111,7 @@ const GANGS: { name: string; cloth: number; jacket: string }[] = [
  */
 function makeGangs(rng: Rng, city: City, residents: Person[]) {
   const B = city.buildings;
-  const venues = B.filter((b) => ['bar', 'diner', 'shop', 'laundry', 'cafe'].includes(b.kind));
+  const venues = B.filter((b) => ['bar', 'diner', 'shop', 'laundry', 'cafe'].includes(b.kind) && !(b.kind === 'shop' && b.open && b.open[1] < 20 * 3600));
   if (venues.length < 2) return;
   const n = rng.chance(0.5) ? 3 : 2;
   const turfs: Building[] = [rng.pick(venues)];
