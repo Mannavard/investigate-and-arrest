@@ -30,7 +30,7 @@ export type ClueKind = 'patrol' | 'body' | 'door' | 'weapon' | 'phone' | 'papers
 export type Surface = 'desk' | 'coffee' | 'night' | 'kitchen' | 'shelf' | 'sideboard' | 'floor'
   | 'stove' | 'sink' | 'fridge' | 'bin' | 'bathtub' | 'shower' | 'basin' | 'toilet' | 'washer' | 'hamper'
   | 'bed' | 'wardrobe' | 'sofa' | 'armchair' | 'coats';
-export interface Surf { kind: Surface; x: number; y: number }
+export interface Surf { kind: Surface; x: number; y: number; /** Its close-up drawn mirrored (a nightstand with the bed on its right). */ flip?: boolean }
 export interface Clue {
   kind: ClueKind; b: number; f: number;
   /** Global tile coords of its middle. */
@@ -636,7 +636,7 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
     ['bathtub', ['bathtub']], ['shower', ['shower']], ['basin', ['basin']], ['toilet', ['toilet']], ['washer', ['washer']], ['hamper', ['hamper']],
     ['bed', ['bed']], ['wardrobe', ['wardrobe', 'closet']], ['sofa', ['sofa']], ['armchair', ['armchair']], ['coats', ['coats']]];
   const surfaces: Surf[] = [];
-  for (const [kind, kinds] of SURF) { const f = furn(kinds); if (f) surfaces.push({ kind, ...at(f, bodyT) }); }
+  for (const [kind, kinds] of SURF) { const f = furn(kinds); if (f) surfaces.push({ kind, ...at(f, bodyT), ...(f.flip ? { flip: true } : {}) }); }
   surfaces.push({ kind: 'floor', ...g(spare()) });
 
   const papers = suspects.map((s) => ({ ...MOTIVES[s.motive].paper(s.p, V), tags: [{ cat: 'motive' as const, about: s.p.id }] }));

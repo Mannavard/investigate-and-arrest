@@ -159,7 +159,11 @@ export interface Pt { x: number; y: number }
 export interface Rect { x: number; y: number; w: number; h: number }
 export interface Room extends Rect { type: RoomType; unit: number }
 /** `look`: how it is drawn where it stands (a restaurant's stove is a steel range), when not as `kind`. */
-export interface Furn extends Rect { kind: string; side: Side; blocks: boolean; look?: string }
+export interface Furn extends Rect {
+  kind: string; side: Side; blocks: boolean; look?: string;
+  /** A nightstand with its bed on the right as one faces the wall (its close-up is drawn mirrored). */
+  flip?: boolean;
+}
 export interface Floor { t: Uint8Array; room: Int16Array; rooms: Room[]; furn: Furn[]; solid: Uint8Array }
 /** `house`: a whole house, every floor of it (its rooms carry the unit's id on each floor). */
 export interface Unit { id: number; b: number; floor: number; label: string; kind: 'flat' | 'office' | 'biz' | 'house'; residents: number[] }
@@ -1142,6 +1146,22 @@ function furnish(rng: Rng, f: Floor, w: number, h: number) {
       const L = def.len;
       const D = def.depth;
       const cands: Furn[] = [];
+      const bed = placed.find((p) => p.kind === 'bed');
+      if (kind === 'nightstand') {
+        // A nightstand stands by the bed's head, against the same wall, on one side or the other; with no bed, nowhere.
+        if (!bed) continue;
+        const s = bed.side;
+        const along = s === 'N' || s === 'S';
+        const lo: Furn = along ? { kind, x: bed.x - 1, y: s === 'N' ? bed.y : bed.y + bed.h - 1, w: 1, h: 1, side: s, blocks: true }
+          : { kind, x: s === 'W' ? bed.x : bed.x + bed.w - 1, y: bed.y - 1, w: 1, h: 1, side: s, blocks: true };
+        const hi: Furn = along ? { ...lo, x: bed.x + bed.w } : { ...lo, y: bed.y + bed.h };
+        // Facing the wall, the bed lies left of the stand when the stand is on the viewer's right:
+        // east of it on a north wall, west on a south wall, north on a west wall, south on an east wall.
+        const right = s === 'N' || s === 'E' ? hi : lo;
+        for (const c of [lo, hi]) c.flip = c !== right;
+        for (const c of rng.shuffle([lo, hi])) if (tryGroup([c], [true])) break;
+        continue;
+      }
       if (center) {
         for (let y = r.y + 1; y + D <= r.y + r.h - 1; y++)
           for (let x = r.x + 1; x + L <= r.x + r.w - 1; x++) cands.push({ kind, look, x, y, w: L, h: D, side: 'N', blocks: kind !== 'rug' });

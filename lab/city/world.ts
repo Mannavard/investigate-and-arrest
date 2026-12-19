@@ -12,7 +12,7 @@ import { Rng } from '../../src/core/rng';
 import { liveDay } from './life';
 import { arcKey } from './story';
 
-export const GEN = 6;
+export const GEN = 7;
 
 /** Something that happened in the city: from the day after `day` on, it holds. */
 export type Ev =

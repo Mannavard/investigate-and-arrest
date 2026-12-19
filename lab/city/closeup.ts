@@ -8,7 +8,7 @@
  * what lies where, caseui.ts what reaches the board (`seen`).
  */
 
-import type { Bill, Chat, Doc, Ev, IdCard, Item, Mail, Pc, PcFile, Receipt, Things, WCard } from './devices';
+import { SURFACES, footprint, type Bill, type Chat, type Doc, type Ev, type IdCard, type Item, type Mail, type Pc, type PcFile, type Receipt, type Things, type WCard } from './devices';
 
 const ART = import.meta.glob('./closeup/*.png', { eager: true, import: 'default' }) as Record<string, string>;
 const IMG: Record<string, HTMLImageElement> = {};
@@ -61,6 +61,7 @@ type View =
   | { k: 'wallet'; card: boolean; c?: number | null }
   | { k: 'phone'; app: 'home' | 'chats' | 'calls' | 'photos'; chat: number | null; photo: number | null }
   | { k: 'pc' }
+  | { k: 'torn'; item: Item }
   | { k: 'thing'; i: number };
 
 const CSS = `
@@ -371,6 +372,10 @@ export class Closeup {
   private read = new Set<string>();
   private pc = { open: false, tries: 0, wins: [] as Win[], z: [] as string[] };
   private phoneOpen = false;
+  /** Spots whose lid is off (index in `t.spots`). */
+  private lids = new Set<number>();
+  /** Scraps of a torn paper where the player left them: offset and turn, and whether each is in place. */
+  private tears = new WeakMap<Item, { x: number; y: number; a: number; ok: boolean }[]>();
   /** The victim's face, for the ID photo (set by the case). */
   face: HTMLCanvasElement | null = null;
   /** A sound for what the hands do (set by the game). */
@@ -400,7 +405,7 @@ export class Closeup {
 
   private start(t: Things | null, now: string, seen: (ev: Ev) => void, v: View) {
     // Another case: its own laptop, locked again, and its own unread chats.
-    if (t && t !== this.t) { this.t = t; this.pc = { open: false, tries: 0, wins: [], z: [] }; this.read.clear(); this.phoneOpen = false; }
+    if (t && t !== this.t) { this.t = t; this.pc = { open: false, tries: 0, wins: [], z: [] }; this.read.clear(); this.phoneOpen = false; this.lids.clear(); }
     this.now = now;
     this.seen = seen;
     this.stack = [v];
@@ -469,6 +474,7 @@ export class Closeup {
     else if (v.k === 'wallet') this.drawWallet(v);
     else if (v.k === 'phone') this.drawPhone(v);
     else if (v.k === 'pc') this.drawPc();
+    else if (v.k === 'torn') this.drawTorn(v);
     else this.drawThing(v);
   }
 
@@ -498,44 +504,65 @@ export class Closeup {
 
   private drawSpot(v: Extract<View, { k: 'spot' }>) {
     const sp = this.t!.spots[v.i];
+    const lid = SURFACES[sp.surf].lid;
     const s = this.scale(W, H);
     const { stage, cv, g } = this.canvas(W, H, s);
     const tip = div('tip');
     tip.hidden = true;
     stage.append(tip);
-    const items = sp.items;
+    const off = () => this.lids.has(v.i);
+    // What can be seen: things inside the furniture only with its lid off.
+    const shown = () => sp.items.filter((d) => !d.inside || off());
+    /** -2: the lid under the cursor; -1: nothing; else the thing's index in shown(). */
+    let hot = -1;
     const paint = () => {
       g.clearRect(0, 0, W, H);
-      g.drawImage(IMG[sp.surf], 0, 0);
-      items.forEach((d, i) => {
-        const im = IMG[d.art];
-        // A paper between books casts no shadow on the desk below it.
-        if (sp.surf !== 'shelf') { g.globalAlpha = 0.35; g.filter = 'brightness(0)'; g.drawImage(im, d.x + 2, d.y + 2); g.globalAlpha = 1; }
-        g.filter = i === this.hover ? 'brightness(1.3)' : 'none';
+      const base = IMG[off() ? `${sp.surf}-open` : sp.surf];
+      if (sp.flip) { g.save(); g.translate(W, 0); g.scale(-1, 1); g.drawImage(base, 0, 0); g.restore(); } else g.drawImage(base, 0, 0);
+      shown().forEach((d, i) => {
+        const im = skin(d);
+        // A paper between books, or a bag in the water, casts no shadow below it.
+        if (sp.surf !== 'shelf' && !d.inside) { g.globalAlpha = 0.35; g.filter = 'brightness(0)'; g.drawImage(im, d.x + 2, d.y + 2); g.globalAlpha = 1; }
+        g.filter = i === hot ? 'brightness(1.3)' : 'none';
         g.drawImage(im, d.x, d.y);
         g.filter = 'none';
       });
+      if (hot === -2 && lid && !off()) {
+        // The lid lights up as a thing does.
+        g.save(); g.beginPath(); g.rect(lid[0], lid[1], lid[2] - lid[0], lid[3] - lid[1]); g.clip();
+        g.filter = 'brightness(1.3)'; g.drawImage(IMG[sp.surf], 0, 0); g.restore();
+      }
     };
+    const at = (e: MouseEvent) => { const r = cv.getBoundingClientRect(); return [Math.floor((e.clientX - r.left) / s), Math.floor((e.clientY - r.top) / s)]; };
     const hit = (e: MouseEvent) => {
-      const r = cv.getBoundingClientRect();
-      const x = Math.floor((e.clientX - r.left) / s), y = Math.floor((e.clientY - r.top) / s);
+      const [x, y] = at(e);
+      const items = shown();
       for (let i = items.length - 1; i >= 0; i--) {
         const d = items[i];
-        const a = alphaOf(d.art);
+        const a = alphaFor(d);
         if (!a || x < d.x || y < d.y || x >= d.x + a.width || y >= d.y + a.height) continue;
         if (a.data[((y - d.y) * a.width + (x - d.x)) * 4 + 3] > 20) return i;
       }
+      if (lid && x >= lid[0] && y >= lid[1] && x < lid[2] && y < lid[3]) return -2;
       return -1;
     };
     cv.addEventListener('mousemove', (e) => {
       const i = hit(e);
-      cv.style.cursor = i >= 0 ? 'pointer' : 'default';
-      if (i !== this.hover) { this.hover = i; paint(); }
-      tip.hidden = i < 0;
-      if (i >= 0) { const r = cv.getBoundingClientRect(); tip.textContent = items[i].name; tip.style.left = `${e.clientX - r.left}px`; tip.style.top = `${e.clientY - r.top}px`; }
+      cv.style.cursor = i !== -1 ? 'pointer' : 'default';
+      if (i !== hot) { hot = i; paint(); }
+      tip.hidden = i === -1;
+      if (i !== -1) {
+        const r = cv.getBoundingClientRect();
+        tip.textContent = i === -2 ? (off() ? 'Вернуть крышку' : 'Крышка бачка') : shown()[i].name;
+        tip.style.left = `${e.clientX - r.left}px`; tip.style.top = `${e.clientY - r.top}px`;
+      }
     });
-    cv.addEventListener('mouseleave', () => { this.hover = -1; tip.hidden = true; paint(); });
-    cv.addEventListener('click', (e) => { const i = hit(e); if (i >= 0) this.pick(items[i]); });
+    cv.addEventListener('mouseleave', () => { hot = -1; tip.hidden = true; paint(); });
+    cv.addEventListener('click', (e) => {
+      const i = hit(e);
+      if (i === -2) { if (off()) this.lids.delete(v.i); else this.lids.add(v.i); this.sfx('ui-click'); hot = -1; tip.hidden = true; paint(); return; }
+      if (i >= 0) this.pick(shown()[i]);
+    });
     paint();
     this.el.append(stage);
     this.bar();
@@ -546,8 +573,99 @@ export class Closeup {
     if (d.open === 'phone') { this.go({ k: 'phone', app: 'home', chat: null, photo: null }); return; }
     if (d.open === 'wallet') { this.go({ k: 'wallet', card: false }); return; }
     if (!d.doc) return;
+    if (d.torn && !d.solved) { this.go({ k: 'torn', item: d }); return; }
     if (d.ev) this.seen(d.ev);
     this.go({ k: 'doc', doc: d.doc, name: d.doc.bill ? `Счёт · ${d.doc.bill.firm}` : d.art === 'envelope' ? d.doc.head?.name ?? 'Письмо' : d.doc.title ?? d.name });
+  }
+
+  // ---- a torn paper: the scraps are laid back together on the table ----
+
+  private drawTorn(v: Extract<View, { k: 'torn' }>) {
+    const d = v.item;
+    const doc = d.doc!;
+    const im = IMG[doc.paper];
+    const w = im.naturalWidth || 63, h = im.naturalHeight || 90;
+    // The table round the sheet: room to spread the scraps on both sides.
+    const TW = Math.round(w * 2.6), TH = Math.round(h * 1.25);
+    const s = this.scale(TW, TH, 170);
+    const stage = div('stage');
+    Object.assign(stage.style, { width: `${TW * s}px`, height: `${TH * s}px`, background: '#121019', overflow: 'hidden' });
+    const hx = Math.round((TW - w) / 2) * s, hy = Math.round((TH - h) / 2) * s;
+    // Where the sheet goes: a faint pale patch on the table.
+    const home = div('');
+    Object.assign(home.style, { position: 'absolute', left: `${hx}px`, top: `${hy}px`, width: `${w * s}px`, height: `${h * s}px`, background: 'rgba(200,200,220,0.05)', boxShadow: 'inset 0 0 0 1px rgba(200,200,230,0.12)' });
+    stage.append(home);
+    // The whole sheet once, to fit its words; each scrap is a copy of it cut to its own outline.
+    const sheet = div('');
+    Object.assign(sheet.style, { position: 'absolute', left: '0', top: '0', width: `${w * s}px`, height: `${h * s}px`, visibility: 'hidden' });
+    const pc = document.createElement('canvas');
+    pc.width = w; pc.height = h;
+    Object.assign(pc.style, { width: `${w * s}px`, height: `${h * s}px`, imageRendering: 'pixelated', display: 'block' });
+    pc.getContext('2d')!.drawImage(im, 0, 0);
+    sheet.append(pc, docEl(doc, AREA[doc.paper], s));
+    stage.append(sheet);
+    this.el.append(stage);
+    this.bar();
+    fitAll(this.el);
+
+    const cuts = tearLines(d, w, h, doc.paper === 'note' ? 2 : 3, 3);
+    let st = this.tears.get(d);
+    if (!st) {
+      // Spread out to the sides of the sheet, turned every which way.
+      // Shuffled, then dealt into two columns either side of the sheet, one row each, turned every which way.
+      const order = cuts.map((_, i) => i).sort(() => Math.random() - 0.5);
+      const half = Math.ceil(cuts.length / 2);
+      st = cuts.map(() => ({ x: 0, y: 0, a: 0, ok: false }));
+      order.forEach((ci, n) => {
+        const c = cuts[ci];
+        const left = n < half, row = left ? n : n - half, rows = left ? half : cuts.length - half;
+        const cx = left ? hx / 2 : hx + w * s + (TW * s - hx - w * s) / 2;
+        const tx = cx + (Math.random() - 0.5) * (hx - w * s * 0.4) * 0.5, ty = ((row + 0.5) / rows) * TH * s + (Math.random() - 0.5) * s * 4;
+        st![ci] = { x: tx - c.cx * s, y: ty - c.cy * s, a: (Math.random() - 0.5) * 70, ok: false };
+      });
+      this.tears.set(d, st);
+    }
+    const state = st;
+    const els = cuts.map((c, i) => {
+      const p = sheet.cloneNode(true) as HTMLElement;
+      p.querySelector('canvas')!.getContext('2d')!.drawImage(pc, 0, 0);
+      Object.assign(p.style, {
+        visibility: 'visible', clipPath: `polygon(${c.pts.map(([x, y]) => `${x * s}px ${y * s}px`).join(',')})`,
+        transformOrigin: `${c.cx * s}px ${c.cy * s}px`, cursor: 'grab', filter: 'drop-shadow(0 3px 3px rgba(0,0,0,0.55))',
+      });
+      const put = () => { p.style.transform = `translate(${state[i].x}px, ${state[i].y}px) rotate(${state[i].a}deg)`; p.style.zIndex = state[i].ok ? '1' : '2'; if (state[i].ok) { p.style.cursor = 'default'; p.style.filter = 'none'; } };
+      put();
+      p.addEventListener('pointerdown', (e) => {
+        if (state[i].ok) return;
+        e.preventDefault();
+        p.setPointerCapture(e.pointerId);
+        p.style.zIndex = '3'; p.style.cursor = 'grabbing';
+        const sx = e.clientX - state[i].x, sy = e.clientY - state[i].y;
+        const move = (ev: PointerEvent) => { state[i].x = ev.clientX - sx; state[i].y = ev.clientY - sy; put(); p.style.zIndex = '3'; };
+        const up = () => {
+          p.removeEventListener('pointermove', move);
+          p.removeEventListener('pointerup', up);
+          p.style.cursor = 'grab';
+          // Near its place, it falls in straight.
+          if (Math.hypot(state[i].x - hx, state[i].y - hy) < Math.max(10, 4 * s)) {
+            state[i] = { x: hx, y: hy, a: 0, ok: true };
+            this.sfx('paper');
+          }
+          put();
+          if (state.every((q) => q.ok)) setTimeout(() => {
+            d.solved = true;
+            if (d.ev) this.seen(d.ev);
+            if (this.top === v) { this.stack[this.stack.length - 1] = { k: 'doc', doc, name: doc.title ?? d.name }; this.render(); }
+          }, 450);
+        };
+        p.addEventListener('pointermove', move);
+        p.addEventListener('pointerup', up);
+      });
+      stage.append(p);
+      return p;
+    });
+    // Turning a scrap: the wheel over it.
+    els.forEach((p, i) => p.addEventListener('wheel', (e) => { if (state[i].ok) return; e.preventDefault(); state[i].a += e.deltaY > 0 ? 15 : -15; p.style.transform = `translate(${state[i].x}px, ${state[i].y}px) rotate(${state[i].a}deg)`; }, { passive: false }));
   }
 
   // ---- the wallet ----
@@ -1162,3 +1280,122 @@ function pixelArrow(u: number) {
 }
 function div(cls: string, html = '') { const d = document.createElement('div'); if (cls) d.className = cls; d.innerHTML = html; return d; }
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+
+/** The scraps of a torn sheet (art px): each one's outline and its middle. The tears go jagged through a grid of nodes, shared by neighbours. */
+function tearLines(seedOf: Item, w: number, h: number, cols: number, rows: number) {
+  let n = (seedOf.name.length * 7919 + Math.round(w * 31 + h)) >>> 0;
+  const rnd = () => ((n = (n * 1103515245 + 12345) >>> 0) / 4294967296);
+  const node: [number, number][][] = [];
+  for (let i = 0; i <= cols; i++) {
+    node.push([]);
+    for (let j = 0; j <= rows; j++) {
+      const inX = i > 0 && i < cols, inY = j > 0 && j < rows;
+      node[i].push([(i * w) / cols + (inX ? (rnd() - 0.5) * w * 0.12 : 0), (j * h) / rows + (inY ? (rnd() - 0.5) * h * 0.1 : 0)]);
+    }
+  }
+  const edges = new Map<string, [number, number][]>();
+  /** The jagged line from node a to node b (inner points only), the same for both scraps beside it. */
+  const edge = (a: [number, number], b: [number, number], border: boolean) => {
+    const k = `${a}|${b}`, rk = `${b}|${a}`;
+    if (edges.has(k)) return edges.get(k)!;
+    if (edges.has(rk)) return [...edges.get(rk)!].reverse();
+    const pts: [number, number][] = [];
+    if (!border) {
+      const steps = 6, dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
+      for (let t = 1; t < steps; t++) { const j = (rnd() - 0.5) * 3.2; pts.push([a[0] + (dx * t) / steps - (dy / len) * j, a[1] + (dy * t) / steps + (dx / len) * j]); }
+    }
+    edges.set(k, pts);
+    return pts;
+  };
+  const out: { pts: [number, number][]; cx: number; cy: number }[] = [];
+  for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
+    const A = node[i][j], B = node[i + 1][j], C = node[i + 1][j + 1], D = node[i][j + 1];
+    const pts: [number, number][] = [A, ...edge(A, B, j === 0), B, ...edge(B, C, i + 1 === cols), C, ...edge(C, D, j + 1 === rows), D, ...edge(D, A, i === 0)];
+    out.push({ pts, cx: pts.reduce((a, p) => a + p[0], 0) / pts.length, cy: pts.reduce((a, p) => a + p[1], 0) / pts.length });
+  }
+  return out;
+}
+
+/** The picture a thing is drawn with on its furniture, at the furniture's scale and turned as it lies. A till receipt is drawn from its own print. */
+const SKINS = new WeakMap<Item, { c: HTMLCanvasElement; a: ImageData }>();
+function skinOf(d: Item) {
+  let got = SKINS.get(d);
+  if (got) return got;
+  const base: HTMLCanvasElement | HTMLImageElement = d.art === 'receipt' && d.doc?.rc ? receiptSprite(d.doc.rc) : IMG[d.art];
+  if (base instanceof HTMLImageElement && !(base.complete && base.naturalWidth)) return null;
+  const k = d.k ?? 1, rot = d.rot ?? 0;
+  const [w, h] = footprint(d.art, k, rot);
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const g = c.getContext('2d')!;
+  // Smaller and turned, then the edge made hard again, so it stays a pixel sprite and not a blur.
+  g.imageSmoothingEnabled = k !== 1 || rot !== 0;
+  g.imageSmoothingQuality = 'high';
+  g.translate(w / 2, h / 2);
+  g.rotate((rot * Math.PI) / 180);
+  g.scale(k, k);
+  g.drawImage(base, -base.width / 2, -base.height / 2);
+  const a = g.getImageData(0, 0, w, h);
+  for (let i = 3; i < a.data.length; i += 4) a.data[i] = a.data[i] > 110 ? 255 : 0;
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.putImageData(a, 0, 0);
+  got = { c, a };
+  SKINS.set(d, got);
+  return got;
+}
+export function skin(d: Item): CanvasImageSource { return skinOf(d)?.c ?? IMG[d.art]; }
+function alphaFor(d: Item) { return skinOf(d)?.a ?? null; }
+
+const RC_SPRITES = new WeakMap<Receipt, HTMLCanvasElement>();
+/**
+ * A till receipt lying on the furniture, 21×70 art px: the same strip as it opens — torn zigzag ends, the shop's name
+ * in bold, the address, dashed rules, one pair of lines per thing bought, the bold total, the thank-you line and the barcode.
+ */
+function receiptSprite(r: Receipt): HTMLCanvasElement {
+  let c = RC_SPRITES.get(r);
+  if (c) return c;
+  const w = 21, h = 70;
+  c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const g = c.getContext('2d')!;
+  const px = (x: number, y: number, col: string, n = 1) => { g.fillStyle = col; g.fillRect(x, y, n, 1); };
+  const LINE = '#232842', PAPER = '#c9d0de', SHADE = '#aab3c6', INK = '#4c536c', FAINT = '#8890a6';
+  // The strip with its zigzag torn ends, outlined.
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+    const top = y === 1 && x % 2 === 0, bot = y === h - 2 && x % 2 === 1;
+    if (top || bot) continue;
+    px(x, y, x === 1 || x === w - 2 || (y >= h - 4 && x > w - 6) ? SHADE : PAPER);
+  }
+  const id = g.getImageData(0, 0, w, h);
+  const on = (x: number, y: number) => x >= 0 && y >= 0 && x < w && y < h && id.data[(y * w + x) * 4 + 3] > 0;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (!on(x, y) && (on(x - 1, y) || on(x + 1, y) || on(x, y - 1) || on(x, y + 1))) px(x, y, LINE);
+  // The print, top to bottom.
+  const L = 3, Rr = w - 4;
+  let y = 4;
+  const centre = (len: number, col: string) => px(Math.round((w - len) / 2), y, col, len);
+  const rule = () => { for (let x = L; x <= Rr; x += 2) px(x, y, FAINT); y += 2; };
+  const pair = (a: number, b: number, col = INK) => { px(L, y, col, a); px(Rr - b + 1, y, col, b); };
+  centre(Math.min(13, Math.max(7, r.shop.length)), INK); y++; centre(Math.min(13, Math.max(7, r.shop.length)), INK); y += 2;
+  if (r.address) { centre(11, FAINT); y += 2; }
+  rule();
+  pair(6, 5); y += 2; pair(7, 5); y += 2;
+  rule();
+  const room = h - 22 - y; // what the goods may take: the total, thanks and barcode keep the foot
+  const per = Math.max(2, Math.min(4, Math.floor(room / Math.max(1, r.rows.length))));
+  for (const row of r.rows.slice(0, Math.floor(room / per))) {
+    pair(Math.min(12, Math.max(4, row.n.length)), 0); if (per >= 3) { y++; pair(4, 4, FAINT); }
+    y += per - (per >= 3 ? 1 : 0);
+  }
+  rule();
+  pair(6, 6); y++; pair(6, 6); y += 2;
+  pair(5, 4, FAINT); y += 2;
+  rule();
+  y = Math.max(y, h - 15);
+  centre(11, INK); y += 2;
+  // The barcode, from the same digits as the one that opens.
+  const digits = (r.reg + r.no).replace(/\D/g, '');
+  let x = 4;
+  for (let i = 0; x < w - 4; i++) { const k = +digits[i % digits.length]; if (k % 3 !== 0) for (let yy = y; yy < y + 6; yy++) px(x, yy, LINE); x += k % 2 ? 1 : 2; }
+  RC_SPRITES.set(r, c);
+  return c;
+}

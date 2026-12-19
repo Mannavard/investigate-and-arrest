@@ -58,16 +58,31 @@ export interface WCard { kind: 'bank' | 'gym' | 'shop'; name: string; sub: strin
 export interface Tx { date: string; time: string; what: string; sum: number }
 
 /** The pictures things are drawn with, lying on a surface. */
-export type ItemArt = 'a4' | 'a4stamp' | 'note' | 'sticky' | 'receipt' | 'envelope' | 'laptopc' | 'pcset' | 'phonelie' | 'wallet' | 'tuck';
+export type ItemArt = 'a4' | 'a4stamp' | 'note' | 'sticky' | 'receipt' | 'envelope' | 'laptopc' | 'pcset' | 'phonelie' | 'wallet' | 'tuck' | 'torn' | 'stash';
 /** Their size in art px (the cropped PNGs in closeup/): one scale for all, about 3 px to the cm. */
 export const SIZE: Record<ItemArt, [number, number]> = {
   a4: [63, 90], a4stamp: [63, 90], note: [32, 53], sticky: [16, 16], receipt: [21, 70], envelope: [62, 32],
-  laptopc: [93, 63], pcset: [130, 59], phonelie: [22, 46], wallet: [27, 25], tuck: [20, 33],
+  laptopc: [93, 63], pcset: [130, 59], phonelie: [22, 46], wallet: [27, 25], tuck: [20, 33], torn: [44, 45], stash: [28, 23],
 };
 /** A thing on a surface: a paper to read, or a device or the wallet to open. */
-export interface Item { art: ItemArt; name: string; x: number; y: number; doc?: Doc; open?: 'laptop' | 'pc' | 'phone' | 'wallet'; ev?: Ev }
+export interface Item {
+  art: ItemArt; name: string; x: number; y: number; doc?: Doc; open?: 'laptop' | 'pc' | 'phone' | 'wallet'; ev?: Ev;
+  /** Torn to scraps: the paper is pieced together before it can be read; `solved` once it is. */
+  torn?: boolean; solved?: boolean;
+  /** Hidden inside the furniture (the cistern): seen only once its lid is off. */
+  inside?: boolean;
+  /** How it lies: its size against the picture's scale (1 = the sprite's own ~3 px/cm), and its turn in degrees. */
+  k?: number; rot?: number;
+}
+
+/** The box a thing takes once scaled and turned (art px), for laying it out. */
+export function footprint(art: ItemArt, k = 1, rot = 0): [number, number] {
+  const [w, h] = SIZE[art];
+  const a = (rot * Math.PI) / 180, c = Math.abs(Math.cos(a)), s = Math.abs(Math.sin(a));
+  return [Math.ceil((w * c + h * s) * k), Math.ceil((w * s + h * c) * k)];
+}
 /** A surface with what lies on it; `i` is its index in the case's surfaces. */
-export interface Spot { surf: Surface; i: number; name: string; items: Item[] }
+export interface Spot { surf: Surface; i: number; name: string; items: Item[]; /** Its picture mirrored left to right. */ flip?: boolean }
 
 export interface Msg { out: boolean; day: string; time: string; text: string }
 export interface Chat { name: string; color: string; msgs: Msg[]; sms?: boolean; ev?: Ev[] }
@@ -127,34 +142,42 @@ const money = (n: number) => n.toFixed(2).replace('.', ',');
 const upFirst = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /** What each surface is called, and the part of its picture things can lie on (art px). */
-export const SURFACES: Record<Surface, { name: string; area: [number, number, number, number]; keep?: [number, number, number, number][] }> = {
+export const SURFACES: Record<Surface, {
+  name: string; area: [number, number, number, number]; keep?: [number, number, number, number][];
+  /** A lid to lift (art px): the place is always there to search, and `${surf}-open` is its picture with the lid off. */
+  lid?: [number, number, number, number];
+  /** Where a thing hidden inside lies, once the lid is off (top-left, art px). */
+  hidden?: [number, number];
+  /** The picture's own scale against the things' ~3 px per cm: a sofa seen whole is far smaller in px per cm than a desk. */
+  k?: number;
+}> = {
   desk: { name: 'Письменный стол', area: [8, 8, 248, 186], keep: [[0, 0, 64, 64], [184, 0, 256, 74]] },
   coffee: { name: 'Журнальный столик', area: [30, 18, 224, 126] },
   night: { name: 'Тумбочка', area: [98, 34, 186, 106] },
   kitchen: { name: 'Обеденный стол', area: [24, 52, 234, 146] },
   sideboard: { name: 'Комод', area: [56, 32, 212, 98] },
-  floor: { name: 'Пол у тела', area: [20, 20, 236, 172] },
+  floor: { name: 'Пол у тела', area: [20, 20, 236, 172], k: 0.7 },
   // Front view: a paper stands in a gap between the books, its foot on the shelf board.
   shelf: { name: 'Книжный шкаф', area: [0, 0, 256, 192] },
   // Kitchen: things lie on the counter round the hob or the sink, or inside.
-  stove: { name: 'Плита', area: [8, 8, 248, 186], keep: [[44, 4, 198, 188], [226, 0, 256, 42]] },
-  sink: { name: 'Мойка', area: [8, 8, 248, 160], keep: [[64, 0, 176, 132], [178, 36, 252, 124]] },
-  fridge: { name: 'Холодильник', area: [76, 24, 140, 104] },
-  bin: { name: 'Мусорное ведро', area: [86, 44, 170, 134] },
+  stove: { name: 'Плита', area: [8, 8, 248, 186], k: 0.8, keep: [[44, 4, 198, 188], [226, 0, 256, 42]] },
+  sink: { name: 'Мойка', area: [8, 8, 248, 160], k: 0.7, keep: [[64, 0, 176, 132], [178, 36, 252, 124]] },
+  fridge: { name: 'Холодильник', area: [76, 24, 140, 104], k: 0.35 },
+  bin: { name: 'Мусорное ведро', area: [86, 44, 170, 134], k: 1 },
   // Bathroom.
-  bathtub: { name: 'Ванна', area: [44, 40, 200, 130] },
-  shower: { name: 'Душ', area: [44, 28, 196, 166] },
-  basin: { name: 'Раковина', area: [8, 8, 248, 186], keep: [[56, 0, 176, 130], [24, 4, 72, 44], [136, 16, 184, 42]] },
-  toilet: { name: 'Унитаз', area: [8, 8, 248, 186], keep: [[74, 0, 170, 140], [176, 30, 214, 80]] },
-  washer: { name: 'Стиральная машина', area: [108, 76, 162, 132] },
-  hamper: { name: 'Корзина для белья', area: [66, 44, 156, 132] },
+  bathtub: { name: 'Ванна', area: [26, 36, 236, 136], k: 0.45, keep: [[218, 60, 256, 90], [200, 80, 232, 100]] },
+  shower: { name: 'Душ', area: [22, 16, 222, 184], k: 0.75, keep: [[150, 0, 232, 72], [16, 8, 50, 42], [96, 76, 136, 108]] },
+  basin: { name: 'Раковина', area: [8, 8, 248, 186], k: 0.65, keep: [[56, 0, 176, 130], [24, 4, 72, 44], [136, 16, 184, 42]] },
+  toilet: { name: 'Унитаз', area: [8, 8, 248, 186], k: 0.6, keep: [[74, 0, 170, 140], [176, 30, 214, 80]], lid: [76, 2, 166, 32], hidden: [124, 6] },
+  washer: { name: 'Стиральная машина', area: [108, 76, 162, 132], k: 0.65 },
+  hamper: { name: 'Корзина для белья', area: [66, 44, 156, 132], k: 0.7 },
   // Bedroom and living room.
-  bed: { name: 'Кровать', area: [36, 60, 216, 184] },
-  wardrobe: { name: 'Шкаф с одеждой', area: [36, 164, 220, 188] },
-  sofa: { name: 'Диван', area: [36, 16, 228, 91] },
-  armchair: { name: 'Кресло', area: [80, 36, 164, 106] },
+  bed: { name: 'Кровать', area: [36, 60, 216, 184], k: 0.4 },
+  wardrobe: { name: 'Шкаф с одеждой', area: [36, 164, 220, 188], k: 0.5 },
+  sofa: { name: 'Диван', area: [36, 16, 228, 91], k: 0.32 },
+  armchair: { name: 'Кресло', area: [80, 36, 164, 106], k: 0.6 },
   // The hall: what she dropped coming in lies by the shoe rack.
-  coats: { name: 'Вешалка в прихожей', area: [40, 148, 216, 190] },
+  coats: { name: 'Вешалка в прихожей', area: [40, 148, 216, 190], k: 0.5 },
 };
 /** Where a paper can stand on the bookshelf: gaps between the books (top-left of the tucked sprite). */
 const SHELF_GAPS: [number, number][] = [[112, 27], [189, 27], [124, 89], [142, 149]];
@@ -174,7 +197,7 @@ export function things(k: Case, city: City): Things {
   const killerMotive = k.suspects.find((s) => s.killer)?.motive;
 
   // ---- the furniture: one spot per surface the flat has ----
-  const spots: Spot[] = k.surfaces.map((s, i) => ({ surf: s.kind, i, name: SURFACES[s.kind].name, items: [] }));
+  const spots: Spot[] = k.surfaces.map((s, i) => ({ surf: s.kind, i, name: SURFACES[s.kind].name, items: [], ...(s.flip ? { flip: true } : {}) }));
   const has = (s: Surface) => spots.some((x) => x.surf === s);
   /** Lay a thing on the first of these surfaces it fits on, the floor if none; null — nowhere. */
   const put = (it: Omit<Item, 'x' | 'y'>, prefs: Surface[]): Spot | null => {
@@ -195,6 +218,20 @@ export function things(k: Case, city: City): Things {
       if (placeOn(rng, sp, item)) return sp;
     }
     return null;
+  };
+  /** Tear a paper to scraps and throw them in the bin, by this chance, if there is a bin with room. */
+  const tear = (it: Omit<Item, 'x' | 'y' | 'art'>, chance: number) => {
+    const sp = spots.find((x) => x.surf === 'bin');
+    if (!sp || sp.items.some((o) => o.torn) || !rng.chance(chance)) return false;
+    return placeOn(rng, sp, { ...it, art: 'torn', torn: true, x: 0, y: 0 });
+  };
+  /** Hide a thing inside a piece of furniture with a lid, by this chance. */
+  const hide = (it: Omit<Item, 'x' | 'y'>, surf: Surface, chance: number) => {
+    const sp = spots.find((x) => x.surf === surf);
+    const at = SURFACES[surf].hidden;
+    if (!sp || !at || sp.items.some((o) => o.inside) || !rng.chance(chance)) return false;
+    sp.items.push({ ...it, x: at[0], y: at[1] } as Item);
+    return true;
   };
 
   const files: PcFile[] = [];
@@ -218,9 +255,11 @@ export function things(k: Case, city: City): Things {
     const quote = (text.match(/«(.+)»/)?.[1] ?? text).replace(/([^.!?…])$/, '$1.');
     const m: Motive = s.motive;
     if (m === 'debt') {
-      put({ art: 'note', name: 'Листок из блокнота', ev, doc: {
-        paper: 'note', hand: true, title: 'Расписка',
-        body: `Я, ${p.name}, ${he(p, 'получил', 'получила')} в долг 9 000 долларов. Обязуюсь вернуть до 1 ноября.`, sign: last(p) } }, ['desk', 'night', 'kitchen', 'sideboard', 'shelf', 'coffee']);
+      const iou: Doc = { paper: 'note', hand: true, title: 'Расписка',
+        body: `Я, ${p.name}, ${he(p, 'получил', 'получила')} в долг 9 000 долларов. Обязуюсь вернуть до 1 ноября.`, sign: last(p) };
+      // Afraid of the one who owes her, she may have hidden it with her cash in a bag in the cistern.
+      if (!hide({ art: 'stash', name: 'Пакет в бачке', ev, doc: iou, inside: true }, 'toilet', 0.5))
+        put({ art: 'note', name: 'Листок из блокнота', ev, doc: iou }, ['desk', 'night', 'kitchen', 'sideboard', 'shelf', 'coffee']);
     } else if (m === 'work') {
       const where = V.job?.where ?? 'работа';
       const body = `Добрый день.\n\nПри проверке на складе выявлена недостача. Ответственный за участок — ${p.name}. Прошу провести служебную проверку.\n\n${V.name}\n${where}`;
@@ -252,10 +291,13 @@ export function things(k: Case, city: City): Things {
       const officer = people.find((q) => /участков/.test(q.job?.title ?? ''));
       const doc: Doc = { paper: 'a4', meta: [`Участковому уполномоченному${officer ? ` ${officer.name}` : ''}`, `Заявитель: ${V.name}`], title: 'Заявление', body };
       if (computer) files.push({ name: 'Заявление_участковому.docx', size: '24 КБ', date: date(7), ev, doc });
-      // A draft she gave up on may have gone into the bin.
-      else put({ art: 'a4', name: 'Черновик заявления', ev, doc: { ...doc, hand: true } }, rng.chance(0.35) ? ['bin', 'kitchen'] : ['kitchen', 'desk', 'coffee', 'sideboard', 'shelf']);
+      // A draft she gave up on may have been torn up and thrown in the bin.
+      else if (!tear({ name: 'Обрывки бумаги', ev, doc: { ...doc, hand: true } }, 0.45))
+        put({ art: 'a4', name: 'Черновик заявления', ev, doc: { ...doc, hand: true } }, ['kitchen', 'desk', 'coffee', 'sideboard', 'shelf']);
     } else if (m === 'jealous') {
-      put({ art: 'note', name: 'Листок из блокнота', ev, doc: { paper: 'note', hand: true, body: quote } }, ['night', 'coffee', 'desk', 'kitchen', 'sideboard']);
+      // A note from the jealous one: kept, or torn up in anger and thrown away.
+      if (!tear({ name: 'Обрывки бумаги', ev, doc: { paper: 'note', hand: true, body: quote } }, 0.35))
+        put({ art: 'note', name: 'Листок из блокнота', ev, doc: { paper: 'note', hand: true, body: quote } }, ['night', 'coffee', 'desk', 'kitchen', 'sideboard']);
     } else if (m === 'gang') {
       // Pushed under the door, or found and dropped: it lies on the floor.
       put({ art: 'note', name: 'Листок', ev, doc: { paper: 'note', hand: true, caps: true, body: quote } }, ['floor', 'sideboard', 'kitchen']);
@@ -306,7 +348,7 @@ export function things(k: Case, city: City): Things {
       shop, address: shopB ? shopB.address : '', reg: `${rng.int(1000, 9999)}-${rng.int(100000, 999999)}`, till: rng.int(1, 4), no: rng.int(1200, 9800),
       cashier: rng.pick(['Анна', 'Марк', 'Ли', 'Ольга', 'Пол', 'Ирма']), date: rcDate, time: rcTime, rows: bought,
       card: byCard ? last4 : null, auth: String(rng.int(100000, 999999)), club: rng.chance(0.6) ? cards[1].no : null,
-    } } }, rng.chance(0.3) ? ['bin'] : rng.shuffle(['kitchen', 'desk', 'coffee', 'sideboard'] as Surface[]));
+    } } }, rng.shuffle(['kitchen', 'desk', 'coffee', 'sideboard'] as Surface[]));
   // The password on a sticky by the computer; without one, a note to self.
   if (pcAt) put({ art: 'sticky', name: 'Стикер', doc: { paper: 'sticky', hand: true, body: rng.chance(0.5) ? `${pcKind === 'pc' ? 'комп' : 'ноут'}\n${pw}` : `пароль\n${pw}` } }, [pcAt.surf, 'desk', 'sideboard']);
   else if (rng.chance(0.6)) put({ art: 'sticky', name: 'Стикер', doc: { paper: 'sticky', hand: true, body: rng.pick(['хлеб\nмолоко', 'стоматолог\nпт 10:00', 'позвонить\nмаме']) } }, ['kitchen', 'desk', 'sideboard', 'night']);
@@ -425,7 +467,7 @@ export function things(k: Case, city: City): Things {
   }
 
   const ident: Ev = { key: 'ident', title: 'Личность', text: `${V.name}, ${V.age}. ${k.address}.`, tags: [] };
-  return { spots: spots.filter((s) => s.items.length), pc, phone, wallet, ident, bank: { name: F.bank, mark: F.bankMark, color: '#1f5f7b', last4, statement, balance } };
+  return { spots: spots.filter((s) => s.items.length || SURFACES[s.surf].lid), pc, phone, wallet, ident, bank: { name: F.bank, mark: F.bankMark, color: '#1f5f7b', last4, statement, balance } };
 }
 
 /**
@@ -433,8 +475,14 @@ export function things(k: Case, city: City): Things {
  * overlap is fine: papers lie on papers). False: it does not fit.
  */
 function placeOn(rng: Rng, sp: Spot, item: Item): boolean {
-  const { area, keep = [] } = SURFACES[sp.surf];
-  const [w, h] = SIZE[item.art];
+  const S = SURFACES[sp.surf];
+  // A mirrored picture has its free part mirrored too.
+  const mx = (b: [number, number, number, number]): [number, number, number, number] => (sp.flip ? [256 - b[2], b[1], 256 - b[0], b[3]] : b);
+  const area = mx(S.area), keep = (S.keep ?? []).map(mx), k = S.k ?? 1;
+  // Things are never laid square: each lies a little turned, its own way.
+  item.k = k;
+  item.rot = rng.int(-22, 22);
+  const [w, h] = footprint(item.art, k, item.rot);
   const [x0, y0, x1, y1] = area;
   if (x1 - x0 < w || y1 - y0 < h) return false;
   const over = (ax: number, ay: number, aw: number, ah: number, b: [number, number, number, number]) =>
@@ -444,7 +492,7 @@ function placeOn(rng: Rng, sp: Spot, item: Item): boolean {
   for (let t = 0; t < 60; t++) {
     const x = rng.int(x0, x1 - w), y = rng.int(y0, y1 - h);
     if (keep.some((k) => over(x, y, w, h, k) > 0)) continue;
-    const cost = sp.items.reduce((a, o) => { const [ow, oh] = SIZE[o.art]; return a + over(x, y, w, h, [o.x, o.y, o.x + ow, o.y + oh]); }, 0);
+    const cost = sp.items.reduce((a, o) => { const [ow, oh] = footprint(o.art, o.k, o.rot); return a + over(x, y, w, h, [o.x, o.y, o.x + ow, o.y + oh]); }, 0);
     if (cost < bestCost) { bestCost = cost; best = [x, y]; }
     if (cost === 0) break;
   }
