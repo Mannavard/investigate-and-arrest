@@ -272,11 +272,12 @@ export class CaseUI {
     for (const j of this.lab.slice()) {
       if (now < j.ready) continue;
       this.lab.splice(this.lab.indexOf(j), 1);
-      this.note('lab', 'Лаборатория', j.c.lab!.text, j.c.lab!.tags, `lab:${j.c.kind}`);
+      if (j.c.kind === 'sample') j.c.lab = this.compare(j.c);
+      this.note('lab', 'Лаборатория', j.c.lab!.text, j.c.lab!.tags, j.c.kind === 'sample' ? `lab:sample:${j.c.pid}` : `lab:${j.c.kind}`, j.c.kind === 'sample' ? [this.h.city.people[j.c.pid!]] : []);
       // The lab's paper marks the strip itself: the fibres' colour, the DNA's sex.
       const K = this.k.killer;
       if (j.c.kind === 'weapon') { this.signs.colour = fibreColour(K); this.colourWord = K.coatName.split(' ')[0]; this.locked.add('colour'); }
-      if (j.c.kind === 'cups') { this.signs.sex = K.sex; this.locked.add('sex'); }
+      if (j.c.kind === 'cups' || j.c.kind === 'nails') { this.signs.sex = K.sex; this.locked.add('sex'); }
       this.calls.push({ who: this.labMan, text: `Готово. ${j.c.lab!.text}` });
       this.renderBoard();
     }
@@ -340,7 +341,11 @@ export class CaseUI {
       const p = t.p;
       const items: MenuItem[] = [{ text: 'Поговорить', ok: true, run: () => this.openTalk(p) }];
       if (this.known.has(p.id)) {
-        if (this.arrested === p) items.push({ text: 'Отпустить', ok: true, run: () => this.release() });
+        if (this.arrested === p) {
+          // In custody a swab needs no consent.
+          if (this.dnaTraces().length) items.push({ text: 'Взять образец ДНК', ok: !this.sampleOf(p) && !this.chase && !this.standoff && !this.struggle, note: this.sampleOf(p) ? 'взят' : undefined, run: () => this.takeSample(p) });
+          items.push({ text: 'Отпустить', ok: true, run: () => this.release() });
+        }
         else items.push({ text: 'Задержать', ok: !this.arrested && !this.closed, note: this.arrested ? 'уже есть задержанный' : undefined, run: () => this.arrest(p) });
       }
       return items;
@@ -424,6 +429,16 @@ export class CaseUI {
         break;
       case 'phone':
         for (const m of k.phone) seen('Телефон', m.text, `phone:${m.text}`, { name: 'Телефон', sub: 'сообщения' }, m.tags);
+        // The victim fought: skin under the nails, a DNA trace the examiner sends to the lab herself.
+        if (!k.clues.some((x) => x.kind === 'nails')) {
+          const K = k.killer;
+          const nails: Clue = { kind: 'nails', b: -1, f: 0, x: 0, y: 0, name: 'соскоб из-под ногтей', seen: true, taken: true, takeable: false, sent: true,
+            lab: { text: `Соскоб из-под ногтей погибше${he(V, 'го', 'й')}: чужая кожа. ДНК — ${he(K, 'мужчина', 'женщина')}, в базе не числится. Пригодна для сравнения с образцом.`, tags: [] } };
+          k.clues.push(nails);
+          this.lab.push({ c: nails, ready: this.h.now() + LAB_MIN[meta.lab] * 60 });
+          this.note('scene', 'Судмедэксперт', `Под ногтями — чужая кожа: ${he(V, 'он', 'она')} сопротивлял${he(V, 'ся', 'ась')}. Соскоб отправлен в лабораторию на ДНК.`, [], 'nails');
+          pages.push({ who: this.medic, text: `Под ногтями — чужая кожа: ${he(V, 'он', 'она')} сопротивлял${he(V, 'ся', 'ась')}. Соскоб отправлю в лабораторию сама. Будет ДНК — найдите, с кем сравнить.` });
+        }
         break;
     }
     this.renderBanner();
@@ -464,6 +479,28 @@ export class CaseUI {
     for (const cam of this.h.city.cams) {
       const rows = footage(this.h.city, cam, T0, now);
       const old = this.tapes.find((t) => t.cam === cam);
+  // ---- samples ----
+
+  /** The DNA traces from the scene the lab can compare a sample with. */
+  private dnaTraces() { return this.k.clues.filter((c) => (c.kind === 'nails' || c.kind === 'cups') && c.taken); }
+  sampleOf(p: Person) { return this.k.clues.find((c) => c.kind === 'sample' && c.pid === p.id) ?? null; }
+  /** A swab taken from him: into the bag, for the lab at the office. */
+  private takeSample(p: Person) {
+    if (this.sampleOf(p)) return;
+    this.k.clues.push({ kind: 'sample', b: -1, f: 0, x: 0, y: 0, name: `образец ДНК: ${p.name}`, seen: true, taken: true, takeable: false, sent: false, pid: p.id });
+    this.h.say(`Образец ДНК: ${p.name}. Сдать в лабораторию.`);
+    this.renderBoard();
+  }
+  /** The lab's word on a sample: it matches a trace from the scene, or it does not. Only a match is proof. */
+  private compare(c: Clue): { text: string; tags: Tag[] } {
+    const p = this.h.city.people[c.pid!];
+    const where = this.dnaTraces().map((t) => (t.kind === 'nails' ? 'с ДНК из-под ногтей погибшей' : 'с ДНК со второй чашки'));
+    const with_ = where.length ? where.join(' и ') : 'со следами с места';
+    return p === this.k.killer
+      ? { text: `Образец ДНК, ${p.name}: совпадает ${with_}. Вероятность случайного совпадения — меньше одной на миллиард.`, tags: [{ cat: 'phys', about: p.id }] }
+      : { text: `Образец ДНК, ${p.name}: не совпадает ${with_}. Следы оставил другой человек.`, tags: [] };
+  }
+
       if (old) { old.rows = rows; old.t1 = now; } else this.tapes.push({ cam, t1: now, rows });
     }
     this.tab = 'cams';
@@ -917,6 +954,16 @@ export class CaseUI {
     });
     if (this.asked.has(`${p.id}:where:${a}`)) out.push({
       key: `alibi:${a}`, text: 'Кто может это подтвердить?', ask: () => {
+    // Once there is a DNA trace to compare with: a swab, by consent. Whoever did it will not give one.
+    if (p !== V && this.dnaTraces().length && !this.sampleOf(p) && this.arrested !== p) out.push({
+      key: 'dna', text: 'Сдадите образец ДНК? Это мазок, минута.', ask: () => {
+        const scared = new Rng(this.h.city.seed * 13 + p.id * 101 + k.n).next() < 0.15;
+        if (p === k.killer) return { text: new Rng(p.id + k.n).next() < 0.5 ? 'С какой стати? Без адвоката ничего сдавать не буду.' : 'Нет. Меня ни в чём не обвиняют, это моё право.', tags: [] };
+        if (scared) return { text: 'Нет. Не хочу, чтобы мои данные где-то лежали. Это моё право.', tags: [] };
+        this.takeSample(p);
+        return { text: 'Берите. Мне скрывать нечего.', tags: [] };
+      },
+    });
         const ws = witnessesFor(city, p, a, b, now, p === k.killer ? k.claim : undefined).filter((q) => q !== V);
         if (!ws.length) return { text: `Никто. Я ${he(p, 'был один', 'была одна')}.`, tags: [] };
         return { text: `${ws.map((q) => q.name + (q.job?.b != null && q.home !== p.home ? ` (${q.job.title})` : '')).join(', ')}.`, tags: [], who: ws };
@@ -1018,7 +1065,7 @@ export class CaseUI {
   private court() {
     const k = this.k;
     const acc = this.arrested!;
-    const cats: [Cat, string][] = [['motive', 'Мотив'], ['opp', 'Возможность'], ['phys', 'Улика']];
+    const cats: [Cat, string][] = [['motive', 'Мотив'], ['opp', 'Возможность'], ['phys', 'Экспертиза']];
     const res = cats.map(([cat, name]) => {
       const n = this.notes.find((x) => x.id === this.charge[cat]);
       const ok = !!n && n.tags.some((t) => t.cat === cat && t.about === acc.id);
@@ -1179,11 +1226,12 @@ export class CaseUI {
       door: `Тело осмотрено. Теперь ${k.house ? 'дом' : 'квартира'}: дверь, бумаги, телефон, посуда. Подходи и жми E.`,
       motive: 'Взлома нет — открыли сами. Ищи, с кем были ссоры: бумаги и телефон.',
       heard: `Это подозреваемые, но ещё не ответ. Поговори с ${he(k.caller, 'соседом', 'соседкой')}, ${he(k.caller, 'который', 'которая')} звонил${he(k.caller, '', 'а')}: соседи знают время.`,
-      lab: 'Орудие и посуду изыми — F рядом с вещью. Сдай в лабораторию в Отделе: F внутри.',
+      lab: 'Орудие и посуду изыми — F рядом с вещью. Сдай в лабораторию в Отделе: F внутри. Лаборатория скажет, какой он, но не кто он: для суда нужно совпадение с образцом.',
       look: 'Приметы отмечай на доске, строка «Признаки» во вкладке «Подозреваемые». Кто не подходит — гаснет.',
       where: 'Спроси каждого, где был в то время. На слово не верь: камеры у домов — F у входной двери.',
-      who: 'Подходит один — задерживай: F рядом с ним, «Задержать».',
-      court: `Теперь к прокурору, в суд. Нужны мотив, возможность и улика — по записи на каждое. Тогда ${he(V, 'его', 'её')} дело закроют.`,
+      who: 'Подходит один — задерживай: F рядом с ним, «Задержать». Образец ДНК можно попросить и заранее: невиновный обычно не отказывает.',
+      proof: 'Найти мало — надо доказать. Возьми образец ДНК: в разговоре или у задержанного, F рядом. Сдай в лабораторию — совпадение со следом и есть улика.',
+      court: `Теперь к прокурору, в суд. Нужны мотив, возможность и экспертиза — по записи на каждое. Тогда ${he(V, 'его', 'её')} дело закроют.`,
     };
     const text = LINES[q.id.split(':')[0]];
     // Only the latest: a line about a question already answered is dropped unsaid.
@@ -1323,7 +1371,7 @@ export class CaseUI {
     const who = el('div', 'who');
     who.append(this.boardFace(acc), el('div', '', `<span class="nm">${esc(acc.name)}</span>, ${acc.age}<br><span class="dim">${esc(this.whereHeld(acc))}</span>`));
     body.append(who);
-    const cats: [Cat, string][] = [['motive', 'Мотив'], ['opp', 'Возможность'], ['phys', 'Улика']];
+    const cats: [Cat, string][] = [['motive', 'Мотив'], ['opp', 'Возможность'], ['phys', 'Экспертиза']];
     for (const [cat, name] of cats) {
       body.append(el('h3', '', name));
       const sel = el('select');

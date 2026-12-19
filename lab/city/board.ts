@@ -73,7 +73,7 @@ export function questions(ui: CaseUI): Question[] {
   out.push({ id: 'motive', q: 'У кого был повод?', a: motiveIds.length ? motiveIds.map((id) => P[id].name).join(', ') + '.' : papersDone ? 'Ни в бумагах, ни в телефоне — никого.' : null });
   const heard = ui.notes.find((n) => n.kind === 'talk' && k.heard.has(talkOf(n).pid) && talkOf(n).key === 'saw');
   out.push({ id: 'heard', q: 'Что слышали соседи?', a: heard ? `${heard.src}: ${shortT(after(heard.text), 110)}` : null });
-  const takeable = k.clues.filter((c) => c.takeable && c.seen);
+  const takeable = k.clues.filter((c) => (c.takeable || c.kind === 'nails') && c.seen);
   if (takeable.length) {
     const done = takeable.every((c) => ui.notes.some((n) => n.key === `lab:${c.kind}`));
     const sent = takeable.filter((c) => c.sent).length;
@@ -95,9 +95,19 @@ export function questions(ui: CaseUI): Question[] {
     id: 'who', q: 'Кто это сделал?', a: ui.arrested ? `Задержан${he(ui.arrested, '', 'а')}: ${ui.arrested.name}.` : null,
     hint: marked.length ? `под приметы подходит: ${fit.length} из ${people(ui).length}` : undefined,
   });
+  // What will stand in court: a sample that matches a trace from the scene.
+  const match = ui.notes.find((n) => n.kind === 'lab' && n.tags.some((t) => t.cat === 'phys'));
+  const samples = k.clues.filter((c) => c.kind === 'sample');
+  if (match || samples.length || ui.arrested || k.clues.some((c) => c.kind === 'nails')) {
+    out.push({
+      id: 'proof', q: 'Чем это доказать?', a: match ? shortT(match.text, 110) : null,
+      hint: samples.some((c) => c.sent && !ui.notes.some((n) => n.key === `lab:sample:${c.pid}`)) ? 'образец в лаборатории'
+        : samples.some((c) => !c.sent) ? 'образец с собой — сдать в Отделе' : 'нужен образец ДНК для сравнения',
+    });
+  }
   if (ui.arrested || ui.closed) {
     const picked = Object.values(ui.charge).filter(Boolean).length;
-    out.push({ id: 'court', q: 'Что передать прокурору?', a: ui.closed ? 'Дело в суде.' : null, hint: `мотив, возможность, улика: ${picked} из 3` });
+    out.push({ id: 'court', q: 'Что передать прокурору?', a: ui.closed ? 'Дело в суде.' : null, hint: `мотив, возможность, экспертиза: ${picked} из 3` });
   }
   return out;
 }
@@ -109,7 +119,7 @@ export function currentQ(ui: CaseUI): Question | null {
   const qs = questions(ui);
   let last = -1;
   qs.forEach((q, i) => { if (q.a !== null) last = i; });
-  return qs.slice(last + 1).find((q) => q.a === null) ?? qs.find((q) => q.a === null) ?? null;
+  return qs.slice(last + 1).find((q) => q.a === null) ?? qs.find((q) => q.id === 'who' && q.a === null) ?? qs.find((q) => q.a === null) ?? null;
 }
 
 // ---- the board ----------------------------------------------------------------------------------------

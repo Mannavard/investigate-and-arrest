@@ -21,13 +21,16 @@ export type Motive = 'debt' | 'work' | 'ex' | 'heir' | 'partner' | 'grudge' | 'j
 export type Cat = 'motive' | 'opp' | 'phys';
 export interface Tag { cat: Cat; about: number }
 export interface Note { id: number; t: number; src: string; text: string; tags: Tag[]; kind: 'scene' | 'paper' | 'talk' | 'lab' | 'cam'; key: string; /** The people it names (never read from the text: many share a name). */ who?: number[] }
-export type ClueKind = 'patrol' | 'body' | 'door' | 'weapon' | 'phone' | 'papers' | 'cups' | 'print';
+/** nails: what the examiner takes from under her nails; sample: a person's DNA swab, to compare with the traces. */
+export type ClueKind = 'patrol' | 'body' | 'door' | 'weapon' | 'phone' | 'papers' | 'cups' | 'print' | 'nails' | 'sample';
 export interface Clue {
   kind: ClueKind; b: number; f: number;
   /** Global tile coords of its middle. */
   x: number; y: number;
   name: string; seen: boolean; taken: boolean; takeable: boolean; sent: boolean;
   lab?: { text: string; tags: Tag[] };
+  /** A sample: whose. */
+  pid?: number;
 }
 export interface Suspect { p: Person; motive: Motive; killer: boolean }
 export interface Fact { about: number; text: string; tags: Tag[] }
@@ -609,13 +612,13 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
       ? clue('print', g(tiles.filter((q) => !taken.has(`${q.x},${q.y}`)).sort((a, c) => Math.hypot(a.x - door.ix, a.y - door.iy) - Math.hypot(c.x - door.ix, c.y - door.iy))[0] ?? spare()), 'След ботинка', true)
       : clue('cups', at(furn(['table', 'counter']), tiles[tiles.length - 1]), 'Две чашки', true),
   ];
-  clues.find((c) => c.kind === 'weapon')!.lab = { text: `${cap(weapon.name)}: отпечатков нет — вытерт. Волокна шерсти, ${fibreColour(K)} — как от пальто.`, tags: [{ cat: 'phys', about: K.id }] };
+  clues.find((c) => c.kind === 'weapon')!.lab = { text: `${cap(weapon.name)}: отпечатков нет — вытерт. Волокна шерсти, ${fibreColour(K)} — как от пальто. Для сравнения нужна его одежда.`, tags: [] };
   const cups = clues.find((c) => c.kind === 'cups');
-  if (cups) cups.lab = { text: `Вторая чашка: следы слюны. ДНК — ${he(K, 'мужчина', 'женщина')}, в базе не числится.`, tags: [{ cat: 'phys', about: K.id }] };
+  if (cups) cups.lab = { text: `Вторая чашка: следы слюны. ДНК — ${he(K, 'мужчина', 'женщина')}, в базе не числится. Пригодна для сравнения с образцом.`, tags: [] };
   const print = clues.find((c) => c.kind === 'print');
   if (print) {
     const size = shoeSize(K);
-    print.lab = { text: `След подошвы: ${he(K, 'мужской', 'женский')} ботинок, размер ${size}, протектор «ёлочкой», стёрт с внешней стороны пятки. Песок и соль с тротуара.`, tags: [{ cat: 'phys', about: K.id }] };
+    print.lab = { text: `След подошвы: ${he(K, 'мужской', 'женский')} ботинок, размер ${size}, протектор «ёлочкой», стёрт с внешней стороны пятки. Песок и соль с тротуара. Для сравнения нужна его обувь.`, tags: [] };
   }
 
   const papers = suspects.map((s) => ({ ...MOTIVES[s.motive].paper(s.p, V), tags: [{ cat: 'motive' as const, about: s.p.id }] }));
