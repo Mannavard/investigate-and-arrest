@@ -2,7 +2,7 @@
 
 Field recordings from [Freesound](https://freesound.org), all under **CC0** (public domain): free to use,
 change and ship, no attribution required — credited here anyway. Cut from the Freesound previews,
-levelled and looped with ffmpeg (pass-bys put their loudest moment at 2.5 s; loops are seamless wav).
+levelled and looped with ffmpeg (loops are seamless wav).
 
 | File | Freesound | Author | What |
 |---|---|---|---|
@@ -15,12 +15,10 @@ levelled and looped with ffmpeg (pass-bys put their loudest moment at 2.5 s; loo
 | bed-wind | [117513](https://freesound.org/s/117513/) | klangfabrik | winter wind |
 | bed-birds | [563547](https://freesound.org/s/563547/) | ValentinPetiteau | European city park, morning birds |
 | room | [641306](https://freesound.org/s/641306/) | aleclubin | house room tone |
-| pass-dry-1 | [3179](https://freesound.org/s/3179/) | Pingel | passing car |
-| pass-dry-2 | [171447](https://freesound.org/s/171447/) | hinzebeat | passing car |
-| pass-dry-3..5 | [441881](https://freesound.org/s/441881/) | brunobegot | cars passing by |
-| pass-wet-1 | [462862](https://freesound.org/s/462862/) | Breviceps | passing car, wet road |
-| pass-wet-2..5 | [648786](https://freesound.org/s/648786/) | klau78 | cars and trucks on a wet road |
-| idle | [269771](https://freesound.org/s/269771/) | seth-m | car engine idle (loop) |
+| engine-out | [369054](https://freesound.org/s/369054/) | AndrewAlexander | Honda CR-V idle, from outside (loop) — every car's engine |
+| tyres-out | [839067](https://freesound.org/s/839067/) | Jupo_22 | car rolling slowly on a paved lot (loop) — every car's tyres |
+| engine-cabin | [748027](https://freesound.org/s/748027/) | Dmitry_mansurev64 | sedan engine (loop) — his car |
+| cabin-drive | [237374](https://freesound.org/s/237374/) | squareal | inside a VW Tiguan driving (loop) — his car on the road |
 | siren-police | [52906](https://freesound.org/s/52906/) | vlammenos | police siren (loop) |
 | siren-ambulance | [184623](https://freesound.org/s/184623/) | LanDub | ambulance siren (loop) |
 | horn-1 | [182474](https://freesound.org/s/182474/) | keweldog | car horn in traffic |

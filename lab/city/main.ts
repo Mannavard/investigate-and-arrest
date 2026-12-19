@@ -28,14 +28,14 @@ import { BEAST, CAR_L, Layer, WALKER } from './core/bodies';
 import { Traffic, type Car, type Lane } from './core/traffic';
 import { Taxi } from './game/taxi';
 import { Garage } from './game/garage';
-import { MODELS } from './core/models';
+import { MODELS, type ModelId } from './core/models';
 import { CityMap } from './map';
 import { buildCity, openGame, openWorld, saveWorld, setWorld, world as theWorld } from './world';
 import { lifeOf } from './story';
 import { hasDos, type DosLine } from './dossier';
 import { dkey, drawFloorDoors, makeDoors, stepDoorSwing, type Door } from './doors';
 import { WEATHER, WINTER } from './season';
-import { CitySound } from './sound';
+import { CitySound, type HeardCar } from './sound';
 import { Lights, Plows, SnowField, Snowfall, Tractors, beaconOn, drawFir, drawSnowman, snowfall } from './winter';
 
 const q = new URLSearchParams(location.search);
@@ -1411,12 +1411,13 @@ const sound = new CitySound();
 const heardShots = new WeakSet<object>();
 const heardBarks = new WeakSet<object>();
 function listen(dt: number) {
-  const cars: { id: object; x: number; y: number; siren: boolean; police: boolean }[] = [];
+  const cars: HeardCar[] = [];
+  const kind = (m: ModelId | undefined) => ({ loud: MODELS[m ?? 'sedan'].loud, heavy: m === 'van' || m === 'truck' || m === 'plow' });
   for (const lane of lanes) for (const car of lane.cars) {
     const { x, y } = carXY(lane, car);
-    cars.push({ id: car, x: x / T, y: y / T, siren: !!car.siren, police: car.model === 'police' });
+    cars.push({ id: car, x: x / T, y: y / T, siren: !!car.siren, police: car.model === 'police', ...kind(car.model) });
   }
-  if (kase) for (const u of kase.squad.units) if (u.shown) cars.push({ id: u, x: u.x / T, y: u.y / T, siren: u.lit(gameT), police: u.model === 'police' });
+  if (kase) for (const u of kase.squad.units) if (u.shown) cars.push({ id: u, x: u.x / T, y: u.y / T, siren: u.lit(gameT), police: u.model === 'police', ...kind(u.model) });
   const barks: { x: number; y: number }[] = [];
   for (const a of animals) for (const p of a.pops) if (p.s === 'гав' && !heardBarks.has(p)) { heardBarks.add(p); barks.push({ x: a.x, y: a.y }); }
   const shots: { x: number; y: number }[] = [];
@@ -1424,7 +1425,8 @@ function listen(dt: number) {
   sound.tick(dt, {
     x: det.x, y: det.y, inside: det.b >= 0, floor: det.f, hour: (gameT / 3600) % 24, pace: skip > 0 ? 600 : speed,
     moving: det.moving, running: who().running, phase: det.phase,
-    driving: garage.driving, carSpeed: garage.speed, riding: taxi.holds,
+    snow: snow && det.b < 0 ? snow.depth[Math.floor(det.y) * MW + Math.floor(det.x)] ?? 0 : 0,
+    driving: garage.driving, riding: taxi.holds, carSpeed: garage.driving ? garage.speed : taxi.holds ? taxi.cab.v : 0,
     cars, barks, shots,
   });
 }
