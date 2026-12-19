@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Лаборатория: кнопка «назад» в осмотре</title>
+<link rel="stylesheet" href="/src/styles/fonts.css">
+<style>
+  html, body { margin: 0; background: #07061a; color: #ebe6f6; font: 13px/1.5 'Segoe UI', system-ui, sans-serif; }
+  .grid { display: flex; flex-wrap: wrap; gap: 36px 28px; padding: 28px 40px 60px; justify-content: center; }
+  .cell h2 { font: 16px/1.8 'Head', monospace; letter-spacing: 1px; color: #c8a060; margin: 0 0 2px; font-weight: normal; }
+  .cell p { margin: 0 0 14px; color: #9a94b8; max-width: 720px; }
+  /* the dark room of the close-up around the picture */
+  .room { position: relative; width: 768px; height: 576px; padding: 34px; background: rgba(4,4,10,0.95); }
+  .stage { position: relative; width: 768px; height: 576px; box-shadow: 0 10px 40px rgba(0,0,0,0.6); }
+  .stage canvas { display: block; width: 768px; height: 576px; image-rendering: pixelated; }
+  button { font: inherit; cursor: pointer; padding: 0; border: 0; background: none; color: inherit; }
+  svg { display: block; shape-rendering: crispEdges; }
+
+  /* A — a pixel arrow on the picture itself, on a patch of shadow */
+  .a { position: absolute; left: 0; top: 0; width: 108px; height: 92px; display: flex; align-items: center; justify-content: center;
+       background: radial-gradient(closest-side, rgba(0,0,0,0.75), rgba(0,0,0,0)); }
+  .a svg { transition: transform .12s; filter: drop-shadow(0 3px 0 rgba(0,0,0,0.6)); }
+  .a:hover svg { transform: translateX(-5px); }
+  .a:hover svg .f { fill: #ffe7a8; }
+
+  /* B — a brass plate across the corner, engraved */
+  .b { position: absolute; left: -14px; top: 16px; height: 54px; padding: 0 22px 0 16px; display: flex; align-items: center; gap: 12px;
+       background: linear-gradient(180deg, #e2bf78 0%, #c8a060 45%, #96702e 100%); color: #2a1a08;
+       box-shadow: 0 0 0 2px #1a1006, inset 0 2px 0 #f6dca0, inset 0 -3px 0 #6e4e1c, 0 8px 18px rgba(0,0,0,0.6); }
+  .b span { font: 22px/1.7 'Head', monospace; letter-spacing: 2px; padding-top: 3px; }
+  .b:hover { filter: brightness(1.12); }
+  .b i { position: absolute; width: 5px; height: 5px; background: #5a3e14; box-shadow: inset 1px 1px 0 #2a1a08; top: 8px; }
+  .b i.l { left: 6px; } .b i.r { right: 6px; }
+
+  /* C — a keyboard key: Esc, with the arrow on its face */
+  .c { position: absolute; left: 18px; top: 18px; width: 78px; height: 74px; }
+  .c .cap { position: absolute; inset: 0 0 8px 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+            background: #2c2840; border: 3px solid #0a0812; box-shadow: inset 0 3px 0 #4a4466, inset 0 -3px 0 #1e1a2e; transition: transform .06s; }
+  .c .base { position: absolute; left: 0; right: 0; bottom: 0; height: 14px; background: #120f1e; border: 3px solid #0a0812; border-top: 0; }
+  .c .cap span { font: 14px/1.7 'Head', monospace; letter-spacing: 2px; color: #c8a060; }
+  .c:hover .cap { background: #3a3454; }
+  .c:active .cap { transform: translateY(6px); }
+
+  /* D — a velvet tab hanging off the picture's left edge */
+  .d { position: absolute; left: -64px; top: 18px; width: 66px; height: 78px; display: flex; align-items: center; justify-content: center;
+       background: #3a1a2e; border: 3px solid #c8a060; border-right: 0; box-shadow: -6px 8px 18px rgba(0,0,0,0.6), inset 0 3px 0 #5a2a46; transition: left .12s; }
+  .d:hover { left: -72px; background: #4a2240; }
+
+  /* E — a round brass button, half off the corner */
+  .e { position: absolute; left: -30px; top: -30px; width: 84px; height: 84px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+       background: radial-gradient(circle at 40% 35%, #3a3048, #1a1424 70%); border: 4px solid #c8a060;
+       box-shadow: 0 0 0 3px #0a0812, inset 0 0 0 3px #5e4a26, 0 8px 22px rgba(0,0,0,0.7); transition: box-shadow .15s; }
+  .e:hover { box-shadow: 0 0 0 3px #0a0812, inset 0 0 0 3px #5e4a26, 0 0 24px rgba(236,200,136,0.55), 0 8px 22px rgba(0,0,0,0.7); }
+</style>
+</head>
+<body>
+<div class="grid" id="grid"></div>
+<script type="module">
+/** A pixel arrow pointing left: '#' fill, drawn with a one-pixel dark outline around it. */
+const ARROW = [
+  '.....##.....',
+  '....###.....',
+  '...####.....',
+  '..##########',
+  '.###########',
+  '############',
+  '.###########',
+  '..##########',
+  '...####.....',
+  '....###.....',
+  '.....##.....',
+];
+function pixelArrow(u, fill = '#f2d48a', shade = '#b8893e') {
+  const h = ARROW.length, w = ARROW[0].length, W = (w + 2) * u, H = (h + 2) * u;
+  let out = '', ink = '';
+  const on = (x, y) => ARROW[y]?.[x] === '#';
+  for (let y = -1; y <= h; y++) for (let x = -1; x <= w; x++) {
+    if (on(x, y)) continue;
+    if (on(x - 1, y) || on(x + 1, y) || on(x, y - 1) || on(x, y + 1)) ink += `<rect x="${(x + 1) * u}" y="${(y + 1) * u}" width="${u}" height="${u}"/>`;
+  }
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (on(x, y)) {
+    const dark = y >= h / 2 + 1 && !(on(x, y + 1) === false && false);
+    out += `<rect class="${dark ? 's' : 'f'}" x="${(x + 1) * u}" y="${(y + 1) * u}" width="${u}" height="${u}" fill="${dark ? shade : fill}"/>`;
+  }
+  return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"><g fill="#0a0612">${ink}</g>${out}</svg>`;
+}
+
+const VARIANTS = [
+  { cls: 'a', name: 'A · Пиксельная стрелка', text: 'Только крупная нарисованная стрелка на самой картинке, на пятне тени. Никакой рамки — как часть арта. При наведении светлеет и чуть уходит влево.', html: () => pixelArrow(5) },
+  { cls: 'b', name: 'B · Латунная табличка', text: 'Табличка через угол, выходит за край картинки. Стрелка и слово «Назад» игровым шрифтом. Самый явный вариант со словом.', html: () => `<i class="l"></i>${pixelArrow(3, '#2a1a08', '#2a1a08').replace('fill="#0a0612"', 'fill="none"')}<span>НАЗАД</span><i class="r"></i>` },
+  { cls: 'c', name: 'C · Клавиша Esc', text: 'Нарисованная клавиша: стрелка и Esc на ней. Сразу говорит и что нажать мышью, и какая клавиша. При нажатии клавиша проседает.', html: () => `<div class="base"></div><div class="cap">${pixelArrow(2)}<span>ESC</span></div>` },
+  { cls: 'd', name: 'D · Язычок слева', text: 'Бархатный язычок, висит снаружи у левого края картинки — как закладка. Картинка остаётся чистой, кнопку видно на тёмном фоне.', html: () => pixelArrow(4) },
+  { cls: 'e', name: 'E · Круглая кнопка в углу', text: 'Латунная круглая кнопка, наполовину за углом картинки. Классическая «назад» из игр; при наведении светится.', html: () => pixelArrow(4) },
+];
+
+async function walletPicture() {
+  const load = (n) => new Promise((r) => { const i = new Image(); i.onload = () => r(i); i.src = `/lab/city/closeup/${n}.png`; });
+  const parts = await Promise.all(['walletbare', 'wallet-cash', 'wallet-bank', 'wallet-shop', 'wallet-gym'].map(load));
+  return (cv) => { const g = cv.getContext('2d'); g.imageSmoothingEnabled = false; parts.forEach((p) => g.drawImage(p, 0, 0)); };
+}
+
+const paint = await walletPicture();
+const grid = document.getElementById('grid');
+for (const v of VARIANTS) {
+  const cell = document.createElement('div');
+  cell.className = 'cell';
+  cell.innerHTML = `<h2>${v.name}</h2><p>${v.text}</p>`;
+  const room = document.createElement('div'); room.className = 'room';
+  const stage = document.createElement('div'); stage.className = 'stage';
+  const cv = document.createElement('canvas'); cv.width = 256; cv.height = 192; paint(cv);
+  const b = document.createElement('button'); b.className = v.cls; b.setAttribute('aria-label', 'Назад'); b.innerHTML = v.html();
+  stage.append(cv, b); room.append(stage); cell.append(room); grid.append(cell);
+}
+</script>
+</body>
+</html>

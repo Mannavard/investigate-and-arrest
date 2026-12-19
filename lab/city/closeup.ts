@@ -30,12 +30,12 @@ function alphaOf(name: string) {
 }
 
 /** A thing or a spot looked at closely, and what the eye makes of it. */
-export interface ThingShot { art: 'knife' | 'knifeblock' | 'statue' | 'ashtray' | 'cups' | 'print' | 'door'; name: string; text: string }
+export interface ThingShot { art: 'knife' | 'knifeblock' | 'statue' | 'cups' | 'print' | 'door'; name: string; text: string }
 
 /** The stage of every close-up, in art px. */
 const W = 256, H = 192;
 /** What each thing is laid on; null — a whole picture of its own. */
-const UNDER: Record<ThingShot['art'], 'floor' | 'table' | null> = { knifeblock: null, knife: 'floor', statue: 'floor', ashtray: 'floor', cups: 'table', print: null, door: null };
+const UNDER: Record<ThingShot['art'], 'floor' | 'table' | null> = { knifeblock: null, knife: 'floor', statue: 'floor', cups: 'table', print: null, door: null };
 /** Where the words go on each paper, in its own px (left, top, right, bottom). */
 const AREA: Record<Doc['paper'], [number, number, number, number]> = {
   a4: [6, 6, 57, 85], a4stamp: [6, 6, 57, 60], note: [8, 3, 28, 51], sticky: [2, 2, 14, 13], receipt: [3, 5, 19, 66],
@@ -74,9 +74,13 @@ const CSS = `
 #closeup .cap { max-width: 760px; color: #e8e6ef; text-align: center; padding: 0 16px; }
 #closeup .tip { position: absolute; pointer-events: none; transform: translate(-50%, -130%); background: rgba(10,10,18,0.92); color: #f2efe6; padding: 2px 8px; border: 1px solid #3a3850; white-space: nowrap; font-size: 12px; }
 #closeup .tip[hidden] { display: none; }
-#closeup .tl { position: fixed; left: 18px; top: 16px; z-index: 2; display: inline-flex; align-items: center; justify-content: center; gap: 10px; height: 40px; padding: 0 18px 0 14px; font: 600 15px/1 'Segoe UI', system-ui, sans-serif; color: #f2efe6; background: rgba(20,18,32,0.95); border: 1px solid #c8a060; box-shadow: 0 0 0 1px #000, 0 4px 14px rgba(0,0,0,0.5); cursor: pointer; }
-#closeup .tl:hover { background: #2e2840; color: #fff; }
-#closeup .tl svg { width: 11px; height: 15px; }
+#closeup .tl { position: absolute; left: -46px; top: -46px; z-index: 2; width: 92px; height: 92px; padding: 0; border-radius: 50%; display: flex; align-items: center; justify-content: center; cursor: pointer;
+  background: radial-gradient(circle at 40% 35%, #3a3048, #1a1424 70%); border: 4px solid #c8a060; box-shadow: 0 0 0 3px #0a0812, inset 0 0 0 3px #5e4a26, 0 8px 22px rgba(0,0,0,0.7); transition: box-shadow .15s; }
+#closeup .tl:hover { box-shadow: 0 0 0 3px #0a0812, inset 0 0 0 3px #5e4a26, 0 0 26px rgba(236,200,136,0.55), 0 8px 22px rgba(0,0,0,0.7); }
+#closeup .tl:hover .f { fill: #ffe7a8; }
+#closeup .tl svg { display: block; shape-rendering: crispEdges; }
+#closeup .tl.free { position: fixed; left: 24px; top: 24px; }
+#closeup .cnt { color: #8a86a0; font-size: 12px; }
 #closeup .ib { font: inherit; color: #e8e6ef; background: transparent; border: 1px solid #3a3850; width: 30px; height: 26px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; padding: 0; }
 #closeup .ib:hover { background: #24223a; }
 #closeup .ib svg { display: block; }
@@ -468,17 +472,17 @@ export class Closeup {
     else this.drawThing(v);
   }
 
-  private bar(name: string, more = '') {
-    const bar = div('bar');
-    // Back is where the eye looks for it: top left, always — on the first level it closes.
+  /** The way back, where the eye looks for it: a round brass button on the picture's top-left corner, half off it.
+   *  It puts away what is on top — the ID back into the wallet, the wallet back onto the desk, the desk away. */
+  private bar() {
     const tl = document.createElement('button');
     tl.className = 'tl';
-    tl.innerHTML = `${SVG.back}<span>Назад</span>`;
+    tl.innerHTML = pixelArrow(4);
+    tl.setAttribute('aria-label', 'Назад');
     tl.addEventListener('click', () => this.back());
-    this.el.append(tl);
-    bar.append(div('nm', esc(name) + more));
-    bar.append(btn(SVG.close, () => this.close()));
-    this.el.append(bar);
+    const stage = this.el.querySelector('.stage');
+    if (stage) stage.append(tl);
+    else { tl.classList.add('free'); this.el.append(tl); }
   }
 
   private canvas(w: number, h: number, s: number) {
@@ -534,7 +538,7 @@ export class Closeup {
     cv.addEventListener('click', (e) => { const i = hit(e); if (i >= 0) this.pick(items[i]); });
     paint();
     this.el.append(stage);
-    this.bar(sp.name);
+    this.bar();
   }
 
   private pick(d: Item) {
@@ -555,18 +559,18 @@ export class Closeup {
     const tip = div('tip');
     tip.hidden = true;
     stage.append(tip);
-    const back = IMG[w.cash ? 'walletfull' : 'walletempty'];
     const inBox = (x: number, y: number, b: number[]) => x >= b[0] && x < b[2] && y >= b[1] && y < b[3];
     let hot = false;
     let hotSlot = -1;
     const out = v.card || v.c != null;
     const paint = () => {
       g.filter = out ? 'brightness(0.45)' : 'none';
-      g.drawImage(back, 0, 0);
-      // The bank card taken: its slot shows the pocket's lining.
-      if (w.bankGone) { const [l, t, r, b] = SLOTS[0]; g.fillStyle = '#2a170d'; g.fillRect(l, t + 1, r - l, b - t); g.fillStyle = '#4a2a16'; g.fillRect(l, t + 1, r - l, 1); }
+      // The bare wallet from Pixellab, and over it only what is really in it: the notes, each card in its slot.
+      g.drawImage(IMG.walletbare, 0, 0);
+      if (w.cash) g.drawImage(IMG['wallet-cash'], 0, 0);
+      w.cards.forEach((c, i) => { if (!(i === 0 && w.bankGone)) g.drawImage(IMG[`wallet-${c.kind}`], 0, 0); });
       g.filter = 'none';
-      if (hotSlot >= 0 && !out) { const [l, t, r, b] = SLOTS[hotSlot]; g.fillStyle = 'rgba(255,240,200,0.2)'; g.fillRect(l, t, r - l, b - t); }
+      if (hotSlot >= 0 && !out) { g.filter = 'brightness(1.35)'; g.drawImage(IMG[`wallet-${w.cards[hotSlot].kind}`], 0, 0); g.filter = 'none'; }
       if (hot && !out) { g.fillStyle = 'rgba(255,240,200,0.18)'; g.fillRect(ID_CORNER[0], ID_CORNER[1], ID_CORNER[2] - ID_CORNER[0], ID_CORNER[3] - ID_CORNER[1]); }
     };
     if (!out) {
@@ -601,7 +605,7 @@ export class Closeup {
     if (v.card) stage.append(this.idCard(w.id, s));
     else if (v.c != null) stage.append(this.wcard(w.cards[v.c], s));
     this.el.append(stage);
-    this.bar(v.card ? 'Удостоверение личности' : v.c != null ? w.cards[v.c].name : 'Кошелёк');
+    this.bar();
   }
 
   /** Which card's edge is under (x, y): -1 none (and none for the bank card that is gone). */
@@ -641,17 +645,21 @@ export class Closeup {
     const g = cv.getContext('2d')!;
     g.imageSmoothingEnabled = false;
     g.drawImage(im, 0, 0);
+    box.append(cv);
     if (this.face) {
+      // The photo keeps the face's own pixels (64 px), laid over the card's photo box: squeezed into
+      // the card's 34 px it lost half its detail. Cut from the middle, a little faded, as a passport photo.
       const [l, t, r, b] = ID_PHOTO;
       const f = this.face;
-      // The face fills the box, cut from its middle: a passport photo, flat and a little faded.
-      const sc = Math.max((r - l) / f.width, (b - t) / f.height);
-      const fw = (r - l) / sc, fh = (b - t) / sc;
-      g.filter = 'saturate(0.6) contrast(1.05)';
-      g.drawImage(f, (f.width - fw) / 2, (f.height - fh) / 2, fw, fh, l, t, r - l, b - t);
-      g.filter = 'none';
+      const fh = f.height, fw = Math.min(f.width, Math.round((fh * (r - l)) / (b - t)));
+      const ph = document.createElement('canvas');
+      ph.width = fw; ph.height = fh;
+      const pg = ph.getContext('2d')!;
+      pg.filter = 'saturate(0.7) contrast(1.04)';
+      pg.drawImage(f, Math.floor((f.width - fw) / 2), 0, fw, fh, 0, 0, fw, fh);
+      Object.assign(ph.style, { position: 'absolute', left: `${l * k}px`, top: `${t * k}px`, width: `${(r - l) * k}px`, height: `${(b - t) * k}px` });
+      box.append(ph);
     }
-    box.append(cv);
     const [l, t, r, b] = ID_TEXT;
     const tx = div('idt', `<div class="h">УДОСТОВЕРЕНИЕ ЛИЧНОСТИ</div>
       <div class="f"><span>Фамилия</span>${esc(id.last)}</div><div class="f"><span>Имя</span>${esc(id.first)}</div>
@@ -674,7 +682,7 @@ export class Closeup {
       this.el.append(wrap);
       // Fit the screen, never above life size.
       requestAnimationFrame(() => { const k = Math.min(1.25, (innerHeight - 110) / el.offsetHeight, (innerWidth - 60) / el.offsetWidth); el.style.zoom = String(k); });
-      this.bar(v.name);
+      this.bar();
       return;
     }
     const im = IMG[v.doc.paper];
@@ -684,7 +692,7 @@ export class Closeup {
     g.drawImage(im, 0, 0);
     stage.append(docEl(v.doc, AREA[v.doc.paper], s));
     this.el.append(stage);
-    this.bar(v.name);
+    this.bar();
     fitAll(this.el);
   }
 
@@ -783,7 +791,7 @@ export class Closeup {
     ph.append(div('home'));
     stage.append(ph);
     this.el.append(stage);
-    this.bar('Телефон');
+    this.bar();
   }
 
   /** An app's title with the way back to the home screen. */
@@ -819,7 +827,7 @@ export class Closeup {
     Object.assign(os.style, { left: `${(l * s) / z}px`, top: `${(tp * s) / z}px`, width: `${sw}px`, height: `${sh}px`, zoom: String(z) });
     stage.append(os);
     this.el.append(stage);
-    this.bar(pcKind === 'pc' ? 'Компьютер' : 'Ноутбук');
+    this.bar();
     if (!this.pc.open) this.lockScreen(os); else this.desktop(os, sw, sh);
   }
 
@@ -1018,8 +1026,9 @@ export class Closeup {
     this.el.append(stage);
     const cap = div('cap');
     cap.textContent = shot.text;
+    if (this.shots.length > 1) cap.append(div('cnt', `${v.i + 1} / ${this.shots.length}`));
     this.el.append(cap);
-    this.bar(shot.name, this.shots.length > 1 ? ` <span style="color:#8a86a0">· ${v.i + 1}/${this.shots.length}</span>` : '');
+    this.bar();
   }
 }
 
@@ -1138,12 +1147,18 @@ const ext = (name: string) => name.split('.').pop() ?? '';
 const winTitle = (w: Win) => (w.kind === 'mail' ? 'Почта' : w.kind === 'web' ? 'Круг — Браузер' : w.kind === 'view' ? w.file!.name : w.folder ?? 'Проводник');
 const appName = (w: Win) => (w.kind === 'mail' ? 'Почта' : w.kind === 'web' ? 'Браузер' : w.kind === 'view' ? 'Просмотр' : 'Документы');
 const winIcon = (w: Win) => (w.kind === 'mail' ? SVG.mail(16) : w.kind === 'web' ? SVG.web(16) : w.kind === 'view' ? SVG.file(ext(w.file!.name), 14) : SVG.folder(16));
-function btn(icon: string, run: () => void) {
-  const b = document.createElement('button');
-  b.className = 'ib';
-  b.innerHTML = icon;
-  b.addEventListener('click', (e) => { e.stopPropagation(); run(); });
-  return b;
+/** A pixel arrow pointing left, `u` screen px to its pixel, outlined dark; the lower half a shade darker. */
+const ARROW = ['.....##.....', '....###.....', '...####.....', '..##########', '.###########', '############', '.###########', '..##########', '...####.....', '....###.....', '.....##.....'];
+function pixelArrow(u: number) {
+  const h = ARROW.length, w = ARROW[0].length, W = (w + 2) * u, H = (h + 2) * u;
+  const on = (x: number, y: number) => ARROW[y]?.[x] === '#';
+  let ink = '', fill = '';
+  for (let y = -1; y <= h; y++) for (let x = -1; x <= w; x++) {
+    const r = `x="${(x + 1) * u}" y="${(y + 1) * u}" width="${u}" height="${u}"`;
+    if (on(x, y)) fill += y > h / 2 ? `<rect ${r} fill="#b8893e"/>` : `<rect class="f" ${r} fill="#f2d48a"/>`;
+    else if (on(x - 1, y) || on(x + 1, y) || on(x, y - 1) || on(x, y + 1)) ink += `<rect ${r}/>`;
+  }
+  return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"><g fill="#0a0612">${ink}</g>${fill}</svg>`;
 }
 function div(cls: string, html = '') { const d = document.createElement('div'); if (cls) d.className = cls; d.innerHTML = html; return d; }
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);

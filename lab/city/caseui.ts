@@ -505,7 +505,7 @@ export class CaseUI {
         break;
       case 'weapon':
         seen(cap(c.name), `${cap(c.name)} у тела, в крови. Своя вещь: ${c.name === 'кухонный нож' ? 'в подставке на кухне одного не хватает' : 'стояла в комнате'}.`, 'weapon');
-        shots.push({ art: c.name === 'кухонный нож' ? 'knife' : c.name === 'бронзовая статуэтка' ? 'statue' : 'ashtray', name: cap(c.name), text: `${cap(c.name)} у тела, в крови.` });
+        shots.push({ art: c.name === 'кухонный нож' ? 'knife' : 'statue', name: cap(c.name), text: `${cap(c.name)} у тела, в крови.` });
         // Shown, not told: the block on the kitchen counter with a slot empty.
         if (c.name === 'кухонный нож') shots.push({ art: 'knifeblock', name: 'Подставка для ножей', text: 'На кухне.' });
         break;
@@ -1718,8 +1718,7 @@ function drawThing(S: Ctx, c: Clue, px: number, py: number, weapon: string) {
   switch (c.kind) {
     case 'weapon':
       if (weapon === 'кухонный нож') { r('#c8ccd4', -3, 0, 5, 1); r('#3a2414', 2, -1, 3, 2); r('#6a0c10', -1, 1, 2, 1); }
-      else if (weapon === 'бронзовая статуэтка') { r('#8a6a2a', -1, -3, 3, 6); r('#c8a050', 0, -3, 1, 5); r('#6a0c10', 1, 2, 2, 1); }
-      else { r('#5a5a62', -2, -2, 5, 4); r('#2a2a30', -1, -1, 3, 2); r('#6a0c10', 2, 1, 2, 1); }
+      else { r('#8a6a2a', -1, -3, 3, 6); r('#c8a050', 0, -3, 1, 5); r('#6a0c10', 1, 2, 2, 1); }
       break;
     case 'phone': r('#101018', -1, -2, 3, 5); r('#4a78c8', 0, -1, 1, 2); break;
     // On furniture the furniture is the mark; on the floor, the thing itself.

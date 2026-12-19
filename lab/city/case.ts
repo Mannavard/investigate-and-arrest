@@ -316,7 +316,6 @@ const MOTIVES: Record<Motive, MotiveText> = {
 const WEAPONS: { name: string; cause: string; kind: 'knife' | 'blunt' }[] = [
   { name: 'кухонный нож', cause: 'Ножевое ранение в грудь', kind: 'knife' },
   { name: 'бронзовая статуэтка', cause: 'Удар тяжёлым предметом по голове', kind: 'blunt' },
-  { name: 'тяжёлая пепельница', cause: 'Удар тяжёлым предметом по голове', kind: 'blunt' },
 ];
 
 // ---- making the case -----------------------------------------------------------------------------------
