@@ -1,9 +1,9 @@
 /**
  * Lab (dev only): the town in winter, for the New Year.
- *  - SnowField: the snow on every paved tile (pavements, yards, drives, lots, the roads) as the services left
- *    it; it lies still. Drawn tile by tile between the ground and what stands on it.
- *  - Tractors: little sidewalk plows going round the blocks, a beacon on the cab.
- *  - Plows: a few of the street's own cars turned into plow trucks, handed from lane to lane off screen.
+ *  - SnowField: the snow on every paved tile; it keeps falling in drifts, and only a blade moves it.
+ *    Drawn tile by tile between the ground and what stands on it.
+ *  - Tractors: little sidewalk plows going round the blocks, scraping the pavements to the kerb.
+ *  - Plows: a few of the street's cars turned plow trucks, scraping their lanes; handed lane to lane off screen.
  *  - Lights: the New Year strings — houses' eaves, their paths and fences, a fir and a snowman in front;
  *    the town's buildings along their parapets, over the shop fronts and round tenants' windows;
  *    fairy lights in the kerb trees, the big tree in the park.
@@ -16,6 +16,8 @@ import { TREE_TRUNK, lift } from './props';
 import { FH, FH0, heightOf, type View } from './relief';
 import { SNOW, SNOW_HI, SNOW_LO, SNOW_SH, snowRect } from './season';
 import { MODELS, type ModelId } from './core/models';
+import { Layer, MACHINE_STOPS_FOR, TRACTOR } from './core/bodies';
+import type { Body, World } from './engine/world';
 import type { Car, Lane } from './core/traffic';
 
 type Ctx = CanvasRenderingContext2D;
@@ -36,19 +38,43 @@ const K_ROAD = 2;
 const L1 = 0.1, L2 = 0.3, L3 = 0.62;
 const levelOf = (d: number) => (d < L1 ? 0 : d < L2 ? 1 : d < L3 ? 2 : 3);
 
+/** At full fall bare paving turns fresh white in about half an hour of game time. */
+const FALL = 0.00045;
+
 /**
- * The snow as the town's services left it before the night: it lies still, nobody's feet or wheels move
- * it. Pavements cleared down the middle with a bank thrown to the kerb, the crossings and the doorsteps
- * swept, yards trodden, drives shovelled, the roads slush in the lanes and banked along the parking strip.
+ * The snow on the ground. It starts as the services left it (pavements cleared with a bank at the kerb,
+ * crossings and doorsteps swept, the roads slush in the lanes) and keeps falling on everything alike, a
+ * thin veil thickening: each look fades in over the one before, never tile by tile. Feet and ordinary wheels leave it be; only a blade moves
+ * it — the plows on the roads, the tractors on the pavements, each throwing it to the kerb.
  */
 export class SnowField {
   readonly depth = new Float32Array(MW * MH);
   readonly kind = new Uint8Array(MW * MH);
+  /** How deep it can get on each tile: the salted lanes stay slush, the rest fills right up. */
+  private top = new Float32Array(MW * MH);
   private atlas: HTMLCanvasElement;
 
   constructor(private city: City) {
     this.atlas = paintAtlas();
     this.lay();
+  }
+
+  /** It keeps settling while it falls, the same everywhere; on the salted lanes it never gets past slush. */
+  tick(dtG: number, gameT: number) {
+    const add = FALL * snowfall(gameT) * Math.min(dtG, 600);
+    const d = this.depth, k = this.kind, top = this.top;
+    for (let i = 0; i < d.length; i++) if (k[i] && d[i] < top[i]) d[i] = Math.min(top[i], d[i] + add);
+  }
+
+  /** A blade over world px (x, y): scraped down to the paving. */
+  scrape(x: number, y: number) {
+    const i = this.at(Math.floor(x / T), Math.floor(y / T));
+    if (i >= 0 && this.kind[i]) this.depth[i] = 0;
+  }
+  /** Snow thrown off a blade onto world px (x, y), if that tile is one of `onto` (ground kinds). */
+  heap(x: number, y: number, amt: number, onto: number[]) {
+    const tx = Math.floor(x / T), ty = Math.floor(y / T), i = this.at(tx, ty);
+    if (i >= 0 && this.kind[i] && onto.includes(this.city.ground[i])) this.depth[i] = Math.min(1, this.depth[i] + amt);
   }
 
   private lay() {
@@ -60,13 +86,15 @@ export class SnowField {
       const x = i % MW, y = (i / MW) | 0;
       if (v === GD.WALK || v === GD.YARD || v === GD.LOT || v === GD.DRIVE) {
         this.kind[i] = K_WALK;
+        this.top[i] = 1;
         if (v === GD.WALK) this.depth[i] = near(x, y, GD.ROAD, GD.PARK) && !near(x, y, GD.CROSS) ? 0.9 : 0.2;
         else if (v === GD.YARD) this.depth[i] = 0.45;
         else if (v === GD.LOT) this.depth[i] = near(x, y, GD.BLD, GD.LAWN, GD.GRASS, GD.WALL) ? 0.9 : 0.45;
         else this.depth[i] = 0.15;
       } else if (v === GD.ROAD || v === GD.INTER || v === GD.CROSS || v === GD.PARK) {
         this.kind[i] = K_ROAD;
-        this.depth[i] = v === GD.PARK ? 0.9 : v === GD.CROSS ? 0.2 : 0.45;
+        this.depth[i] = v === GD.PARK ? 0.9 : v === GD.CROSS ? 0.2 : 0.34;
+        this.top[i] = v === GD.PARK ? 1 : 0.4;
       }
     }
     // Doorsteps swept: the tiles in front of every door.
@@ -93,10 +121,17 @@ export class SnowField {
         const i = ty * MW + tx;
         if (!k[i]) continue;
         const l = levelOf(d[i]);
-        if (!l) continue;
         const px = tx * T - vx, py = ty * T - vy;
         const v = hash(tx, ty) & 3;
-        S.drawImage(this.atlas, v * T, ((k[i] - 1) * 3 + l - 1) * T, T, T, px, py, T, T);
+        // The look it has, and the next one dusting in over it as the depth climbs toward it.
+        const lo = [0, L1, L2, L3][l], hi = [L1, L2, L3, 1][l];
+        const f = l < 3 ? Math.min(1, Math.max(0, (d[i] - lo) / (hi - lo))) : 0;
+        if (l) S.drawImage(this.atlas, v * T, ((k[i] - 1) * 3 + l - 1) * T, T, T, px, py, T, T);
+        if (f > 0.02) {
+          S.globalAlpha = f * f * (3 - 2 * f);
+          S.drawImage(this.atlas, v * T, ((k[i] - 1) * 3 + l) * T, T, T, px, py, T, T);
+          S.globalAlpha = 1;
+        }
         if (l < 3) continue;
         // The edge of a bank against a cleared strip: lit toward the moon, in shade away from it.
         if (lv(this.at(tx, ty - 1)) <= 1) rect(S, SNOW_HI, px, py, T, 1);
@@ -140,7 +175,7 @@ function paintAtlas(): HTMLCanvasElement {
 
 // ---- the sidewalk tractors -------------------------------------------------------------------------
 
-interface Tractor { pts: [number, number][]; seg: number; s: number; x: number; y: number; dx: number; dy: number; laps: number; ph: number }
+interface Tractor { pts: [number, number][]; seg: number; s: number; x: number; y: number; dx: number; dy: number; laps: number; ph: number; bx: number; by: number }
 
 const blockRect = (bx: number, by: number) => ({ x: roadX(bx) + roadWX(bx) + SW, y: roadY(by) + roadWY(by) + SW, w: BW, h: BH });
 /** A block's pavement ring, along its middle line, clockwise from the north-west corner (world px). */
@@ -152,49 +187,83 @@ function ring(bx: number, by: number): [number, number][] {
 /** Slower than a walker (13 px a game second). */
 const TRACTOR_V = 9;
 
+/**
+ * The sidewalk tractors: one to a block, never two on the same one. Each is a body in the shared world
+ * (layer MACHINE): it stops for whatever stands in front of it — a walker, an animal, a car, another
+ * machine — and cars brake for it in turn.
+ */
 export class Tractors {
   readonly all: Tractor[] = [];
-  constructor(n = 8) {
-    for (let k = 0; k < n; k++) {
-      const t: Tractor = { pts: [], seg: 0, s: 0, x: 0, y: 0, dx: 1, dy: 0, laps: 0, ph: k * 0.37 };
-      this.place(t, k * 5 + 3);
+  private bodies = new Map<Tractor, Body>();
+
+  constructor(private snow: SnowField, private world: World, n = 6) {
+    const free = this.freeBlocks(0);
+    for (let k = 0; k < n && free.length; k++) {
+      const t: Tractor = { pts: [], seg: 0, s: 0, x: 0, y: 0, dx: 1, dy: 0, laps: 0, ph: k * 0.37, bx: -1, by: -1 };
+      const [bx, by] = free.splice(hash(k, 7) % free.length, 1)[0];
+      this.place(t, bx, by, k * 5 + 3);
       // Start part way round the block.
       t.seg = k % 4;
+      [t.x, t.y] = t.pts[t.seg];
       this.all.push(t);
+      this.bodies.set(t, world.add(Layer.MACHINE, TRACTOR, t.x, t.y, 0, t));
     }
   }
 
-  private place(t: Tractor, n: number) {
-    const bx = hash(n, 1) % NX, by = hash(n, 2) % NY;
+  /** The blocks with no tractor on them, in a shuffled order (by `salt`). */
+  private freeBlocks(salt: number): [number, number][] {
+    const out: [number, number][] = [];
+    for (let by = 0; by < NY; by++) for (let bx = 0; bx < NX; bx++) if (!this.all.some((t) => t.bx === bx && t.by === by)) out.push([bx, by]);
+    return out.sort((a, b) => hash(a[0], a[1], salt) - hash(b[0], b[1], salt));
+  }
+
+  private place(t: Tractor, bx: number, by: number, n: number) {
+    t.bx = bx; t.by = by;
     t.pts = ring(bx, by);
     t.seg = 0; t.s = 0;
     [t.x, t.y] = t.pts[0];
     t.laps = 1 + (hash(n, 3) % 2);
   }
 
-  /** `seen`: is world px (x, y) on screen (a tractor moves on to another block only out of sight); `blocked`: someone in its way. */
-  tick(dtG: number, seen: (x: number, y: number) => boolean, blocked: (x: number, y: number) => boolean, gameT: number) {
+  /** `seen`: is world px (x, y) on screen (a tractor moves on to another block only out of sight). */
+  tick(dtG: number, seen: (x: number, y: number) => boolean, gameT: number) {
     for (const t of this.all) {
+      const body = this.bodies.get(t)!;
       let go = TRACTOR_V * Math.min(dtG, 120);
-      // A walker just ahead: it waits for him to pass.
-      if (dtG < 3 && blocked(t.x + t.dx * 14, t.y + t.dy * 14)) go = 0;
       while (go > 0) {
         const [ax, ay] = t.pts[t.seg], [bx, by] = t.pts[t.seg + 1];
         const len = Math.hypot(bx - ax, by - ay);
         t.dx = (bx - ax) / len; t.dy = (by - ay) / len;
         const st = Math.min(go, len - t.s, 4);
+        // Something in the way just ahead: it waits (off screen, where nobody sees, it goes on regardless).
+        if (seen(t.x, t.y) && this.world.any(TRACTOR, { x: t.x + t.dx * st, y: t.y + t.dy * st, a: Math.atan2(t.dy, t.dx) }, MACHINE_STOPS_FOR, body, 2)) break;
         t.s += st; go -= st;
         t.x = ax + t.dx * t.s; t.y = ay + t.dy * t.s;
+        this.clear(t);
         if (t.s >= len - 1e-6) {
           t.s = 0; t.seg++;
           if (t.seg >= t.pts.length - 1) {
             t.seg = 0;
-            // Round enough times: on to another block, if no one is looking.
-            if (--t.laps <= 0 && !seen(t.x, t.y)) { this.place(t, Math.floor(gameT / 60) + Math.round(t.ph * 100)); break; }
+            // Round enough times: on to a block no other tractor works, if no one is looking.
+            if (--t.laps <= 0 && !seen(t.x, t.y)) {
+              const free = this.freeBlocks(Math.floor(gameT / 60) + Math.round(t.ph * 100));
+              if (free.length) { const [nbx, nby] = free[0]; this.place(t, nbx, nby, Math.floor(gameT / 60)); }
+              else t.laps = 1;
+              break;
+            }
           }
         }
       }
+      this.world.move(body, t.x, t.y, Math.atan2(t.dy, t.dx));
     }
+  }
+
+  /** The blade a pavement wide: the middle and the house side scraped, the snow thrown onto the kerb bank. */
+  private clear(t: Tractor) {
+    const ox = t.dy, oy = -t.dx; // toward the kerb (it goes clockwise)
+    this.snow.scrape(t.x, t.y);
+    this.snow.scrape(t.x - ox * T, t.y - oy * T);
+    this.snow.heap(t.x + ox * T, t.y + oy * T, 0.05, [GD.WALK]);
   }
 
   draw(S: Ctx, vx: number, vy: number, sw: number, sh: number) {
@@ -245,6 +314,7 @@ interface Was { model?: ModelId; color: string; vmax: number }
 export class Plows {
   private was = new Map<Car, Was>();
   private swapT = 30;
+  private last = new Map<Car, [number, number]>();
 
   constructor(private lanes: Lane[], private xy: (lane: Lane, car: Car) => { x: number; y: number }, n = 7) {
     // Every few lanes, its first car that is no service car.
@@ -266,12 +336,30 @@ export class Plows {
     const w = this.was.get(car)!;
     car.model = w.model; car.color = w.color; car.vmax = w.vmax;
     this.was.delete(car);
+    this.last.delete(car);
   }
 
   isPlow(car: Car) { return this.was.has(car); }
 
-  /** Now and then a plow hands its job to a car in another lane (the snow itself stays as it lies). */
-  tick(dtG: number, seen: (x: number, y: number) => boolean) {
+  /** Each plow scrapes its lane to the asphalt and throws the snow onto the kerbside strip; other cars leave it be. */
+  tick(snow: SnowField, dtG: number, seen: (x: number, y: number) => boolean) {
+    for (const lane of this.lanes)
+      for (const car of lane.cars) {
+        if (!this.was.has(car)) continue;
+        const { x, y } = this.xy(lane, car);
+        const ux = lane.horiz ? lane.dir : 0, uy = lane.horiz ? 0 : lane.dir;
+        const prev = this.last.get(car);
+        this.last.set(car, [x, y]);
+        // Along the way it came since last frame (it drives on off screen too); a wrap round the map is no way.
+        let [px, py] = prev ?? [x, y];
+        if (Math.hypot(x - px, y - py) > 400) [px, py] = [x, y];
+        const n = Math.max(1, Math.ceil(Math.hypot(x - px, y - py) / 6));
+        for (let s = 0; s <= n; s++) {
+          const cx = px + ((x - px) * s) / n, cy = py + ((y - py) * s) / n;
+          for (const o of [-10, -4, 4, 10]) snow.scrape(cx - uy * o, cy + ux * o);
+          snow.heap(cx - uy * 22, cy + ux * 22, 0.06, [GD.PARK]);
+        }
+      }
     // Now and then a plow hands its job to a car in another lane: never where anyone can see it happen.
     this.swapT -= dtG;
     if (this.swapT > 0) return;

@@ -1156,7 +1156,11 @@ function umbrellaImg(color: string): HTMLCanvasElement {
       const panel = Math.floor((a + Math.PI * 2) / (Math.PI / 4)) % 2;
       // Dome: lit toward the upper left, darker toward the rim.
       const lightK = (-(dx + dy) / (UMB_R * 2)) * 0.25 - (r / UMB_R) * 0.18 + (panel ? 0.06 : -0.06);
-      g.fillStyle = r > rim - 1 ? shade(color, -0.35) : shade(color, lightK);
+      // The edge: wet and catching the light on the lit side, in shade on the far one; a dark canopy
+      // gets a brighter glint so it never melts into a dark wall or slush.
+      const n = parseInt(color.slice(1), 16), lum = (((n >> 16) & 255) * 0.3 + ((n >> 8) & 255) * 0.59 + (n & 255) * 0.11) / 255;
+      const edge = dx + dy < 0 ? shade(color, lum < 0.35 ? 0.55 : 0.3) : shade(color, lum < 0.35 ? 0.25 : -0.35);
+      g.fillStyle = r > rim - 1 ? edge : shade(color, lightK);
       g.fillRect(x, y, 1, 1);
     }
   g.fillStyle = '#cfcab8';

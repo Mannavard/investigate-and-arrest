@@ -17,8 +17,9 @@ import {
 import { locate, realize, stairStep, stairZone, stayAt } from './move';
 import { Squad } from './game/squad';
 import { canvas, corners, drawBusy, drawCarAt, drawFlash, figurePass, headingOf, drawCar, drawDog, drawLying, drawPerson, paintFloor, SHADOW_ALPHA, paintGround, paintOverlay, paintRoofs, shade, signAt, type Look } from './paint';
+import { drawMark } from './mark';
 import { actionsFor, drawAnimals, nearest, pet, spawnAnimals, stepAnimals, type Animal } from './animals';
-import { LAMP_ARM, drawCorner, drawLamp, drawParkLamp, drawTree, lift, type Glint, type Ped, type Signal } from './props';
+import { LAMP_ARM, drawCorner, drawHedge, drawLamp, drawParkLamp, drawTree, lift, type Glint, type Ped, type Signal } from './props';
 import { drawSlab, facadeSig, paintFacade, specFor, type Env, type Face, type Facade, type Lit, type Shape, type Slab, type Spot } from './relief';
 import { startCase, type CaseUI, type MenuItem, type Target } from './caseui';
 import { World, type Body } from './engine/world';
@@ -197,7 +198,7 @@ function walkTile(tx: number, ty: number): boolean {
 /** Cars are solid: parked ones and those on the move. Tile coords in, px compared. */
 function carAt(x: number, y: number): boolean {
   if (det.b >= 0) return false;
-  return world.any(TOUCH, { x: x * T, y: y * T, a: 0 }, Layer.CAR | Layer.PARKED);
+  return world.any(TOUCH, { x: x * T, y: y * T, a: 0 }, Layer.CAR | Layer.PARKED | Layer.MACHINE);
 }
 /** A point with a little margin: where a step would put his feet. */
 const TOUCH = circle(3);
@@ -596,7 +597,7 @@ const lanes: Lane[] = traffic.lanes;
 let realT = 0;
 // Winter: the snow on the ground, the tractors on the pavements, the plows in the traffic, the lights, the flakes.
 const snow = WINTER ? new SnowField(city) : null;
-const tractors = snow ? new Tractors() : null;
+const tractors = snow ? new Tractors(snow, world) : null;
 const plows = snow ? new Plows(lanes, (l, c) => traffic.xy(l, c)) : null;
 const xmas = WINTER ? new Lights(city) : null;
 const flakes = WINTER ? new Snowfall() : null;
@@ -1414,7 +1415,7 @@ function step(dt: number) {
   // While he drives, the clock keeps the street's own pace.
   if (garage.holds) speed = 2;
   tickDoors(dt);
-  stepAnimals(city, animals, who(), dt, world.bodies(Layer.CAR).filter((b) => !b.off).map((b) => { const [x0, y0, x1, y1] = aabb(b.shape, b); return { x: b.x / T, y: b.y / T, hw: (x1 - x0) / 2 / T, hh: (y1 - y0) / 2 / T }; }));
+  stepAnimals(city, animals, who(), dt, world.bodies(Layer.CAR | Layer.MACHINE).filter((b) => !b.off).map((b) => { const [x0, y0, x1, y1] = aabb(b.shape, b); return { x: b.x / T, y: b.y / T, hw: (x1 - x0) / 2 / T, hh: (y1 - y0) / 2 / T }; }));
   // Traffic keeps pace with the clock (small steps so the cars still brake in time).
   let left = Math.min((dt * speed + ff) / 2, 3);
   syncBodies();
@@ -1422,9 +1423,9 @@ function step(dt: number) {
   if (snow) {
     const dtG = dt * speed + ff;
     const seenW = (x: number, y: number) => inView(x - 40, y - 40, 80, 80);
-    const inWay = (x: number, y: number) => (det.b < 0 && Math.hypot(det.x * T - x, det.y * T - y) < 10) || drawn.some((d) => !d.inside && Math.hypot(d.x * T - x, d.y * T - y) < 9);
-    plows!.tick(dtG, seenW);
-    tractors!.tick(dtG, seenW, inWay, gameT);
+    snow.tick(dtG, gameT);
+    plows!.tick(snow, dtG, seenW);
+    tractors!.tick(dtG, seenW, gameT);
   }
 
   const ahead = garage.lookAhead();
@@ -1516,6 +1517,7 @@ function step(dt: number) {
     const at = (x: number, y: number) => Math.hypot(x - wx, y - wy);
     for (const s of slabs) if (!s.b || (det.b !== s.b.id && !xray)) items.push({ d: dist(s), draw: () => drawSlab(S, s, v, (face) => facadeOf(s, face), roofsRelief!, spots, shapes) });
     for (const t of city.trees) if (near(t.x, t.y, 60)) items.push({ d: at(t.x, t.y), draw: () => drawTree(S, v, t) });
+    for (const h of city.hedges) if (near((h.x0 + h.x1) / 2, (h.y0 + h.y1) / 2, 40)) items.push({ d: at((h.x0 + h.x1) / 2, (h.y0 + h.y1) / 2), draw: () => drawHedge(S, v, h, !!snow) });
     if (xmas) {
       for (const f of xmas.firs) if (near(f.x, f.y, 90)) items.push({ d: at(f.x, f.y), draw: () => drawFir(S, v, f) });
       for (const m of xmas.snowmen) if (near(m.x, m.y, 40)) items.push({ d: at(m.x, m.y), draw: () => drawSnowman(S, v, m) });
@@ -1541,12 +1543,24 @@ function step(dt: number) {
       for (const f of xmas.firs) if (inView(f.x - 40, f.y - 40, 80, 80)) drawFir(S, flat, f);
       for (const m of xmas.snowmen) if (inView(m.x - 20, m.y - 20, 40, 40)) drawSnowman(S, flat, m);
     }
+    for (const h of city.hedges) if (inView(h.x0 - 10, h.y0 - 10, h.x1 - h.x0 + 20, h.y1 - h.y0 + 20)) drawHedge(S, flat, h, !!snow);
     for (const l of city.lamps) if (inView(l.x - 20, l.y - 20, 40, 40)) drawAnyLamp(flat, l);
     for (const c of signalCorners()) if (inView(c.px - 60, c.py - 60, 120, 120)) drawCorner(S, flat, c.px, c.py, c.ax, c.ay, c.fx, c.fy, c.sig, c.ped, realT, glints);
   }
   lighting(interiors);
   emissive();
   kase?.overlay(S, vx, vy, realT, caseTarget);
+  // One mark over whatever E acts on now, in the order E takes them.
+  {
+    const a = nearest(animals, who());
+    const m = kase?.markAt(caseTarget);
+    const car = garage.target();
+    const d = !a && !m && !car ? doorInReach() : null;
+    if (a) drawMark(S, a.x * T - vx, a.y * T - vy - 8, realT);
+    else if (m) drawMark(S, m.x * T - vx, m.y * T - vy - m.up, realT);
+    else if (car) drawMark(S, car.x - vx, car.y - vy - 12, realT);
+    else if (d) drawMark(S, (d.gx + 0.5) * T - vx, (d.gy + 0.5) * T - vy - 8, realT);
+  }
   if (flakes) flakes.draw(S, dt, vx, vy, sw, sh, snowfall(gameT), sky.dark, insideCurrent);
   else if (WEATHER === 'rain') rain(dt);
 
@@ -1649,3 +1663,4 @@ Object.defineProperty(window, 'drawnNow', { get: () => drawn });
 /** Runs n frames by hand (a hidden tab gets no animation frames). */
 Object.assign(window, { tick: (n = 1, dt = 1 / 30) => { for (let i = 0; i < n; i++) step(dt); } });
 Object.assign(window, { openCard, animals, doors, kit, kase, taxi, world, traffic, garage, snow, tractors, plows, xmas });
+

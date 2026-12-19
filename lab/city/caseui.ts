@@ -1432,13 +1432,12 @@ export class CaseUI {
       S.arc(rx * T + T / 2 - vx, ry * T + T / 2 - vy, pulse + 3, 0, Math.PI * 2);
       S.stroke();
     }
-    if (target && !this.busy) {
-      const [x, y] = target.k === 'clue' ? [target.c.x, target.c.y] : [target.x, target.y];
-      const px = Math.round(x * T - vx);
-      const py = Math.round(y * T - vy) - (target.k === 'clue' ? 9 : 17) - Math.round(Math.sin(realT * 5));
-      S.fillStyle = '#ffe2a8';
-      S.fillRect(px - 2, py, 5, 1); S.fillRect(px - 1, py + 1, 3, 1); S.fillRect(px, py + 2, 1, 1);
-    }
+  }
+  /** Where the mark goes over the target in reach (world tiles, its tip), or null. */
+  markAt(target: Target | null): { x: number; y: number; up: number } | null {
+    if (!target || this.busy) return null;
+    const [x, y] = target.k === 'clue' ? [target.c.x, target.c.y] : [target.x, target.y];
+    return { x, y, up: target.k === 'clue' ? 5 : 14 };
   }
   /** A body on the floor, lying across: arms flung out, a dark pool spreading from the head. */
   drawCorpse(g: Ctx, px: number, py: number, p: Person) {

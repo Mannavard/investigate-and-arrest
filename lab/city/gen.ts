@@ -325,6 +325,8 @@ export interface City {
   /** Every step of every story so far, in order (the log's 'step' events). */
   steps: import('./story').Step[];
   puddles: (Pt & { rx: number; ry: number })[];
+  /** Low clipped hedges (the avenues' medians), world px rectangles. */
+  hedges: { x0: number; y0: number; x1: number; y1: number }[];
   decor: (Pt & { kind: 'hydrant' | 'bin' | 'dumpster' | 'manhole' | 'drain' | 'mailbox' | 'flag' | 'hoop' | 'shelter'; horiz?: boolean })[];
   /** Garden fences, world px: a line of boards between two points. */
   fences: { x0: number; y0: number; x1: number; y1: number; kind: 'wood' | 'picket' | 'wire' }[];
@@ -1700,7 +1702,7 @@ export function generateCity(seed: number, day = 0, world?: (city: City) => void
   const ground = new Uint8Array(MW * MH);
   layGround(ground);
   const city: City = {
-    seed, ground, bidx: new Int16Array(MW * MH).fill(-1), buildings: [], units: [], outer: [], lamps: [], trees: [], benches: [],
+    seed, ground, bidx: new Int16Array(MW * MH).fill(-1), buildings: [], units: [], outer: [], lamps: [], trees: [], hedges: [], benches: [],
     parked: [], stripes: [], dealer: null, puddles: [], decor: [], fences: [], walls: [], cams: [], people: [], base: 0, day: 0, gangs: [], feud: {}, arcs: {}, steps: [], exits: [], streetsH: STREETS_H, streetsV: STREETS_V,
   };
 
@@ -1981,9 +1983,7 @@ function laySuburb(rng: Rng, city: City, r: Rect, bx: number, by: number, out: F
       city.trees.push({ x: bt * T, y: (back0 + backH / 2) * T, r: rng.int(10, 14) });
     }
   }
-  const kerb = (x: number, y: number, i: number) => { if (g[at(x, y)] === GD.LAWN && i % 6 === 3) city.trees.push({ x: x * T + T / 2, y: y * T + T / 2, r: rng.int(8, 11) }); };
-  for (let i = 0; i < r.w; i++) { kerb(r.x + i, r.y - SW, i); kerb(r.x + i, r.y + r.h + SW - 1, i); }
-  for (let i = 0; i < r.h; i++) { kerb(r.x - SW, r.y + i, i); kerb(r.x + r.w + SW - 1, r.y + i, i); }
+  // The kerbside verges are planted with the street (dressStreets), on its rhythm.
 }
 
 /**
@@ -2152,6 +2152,23 @@ function layPark(rng: Rng, city: City, r: Rect) {
   for (const [dx, dy] of [[-8, -2], [8, -2], [-2, -8], [-2, 8], [-3, -3], [4, 4]]) city.lamps.push({ x: (cx + 1 + dx) * T, y: (cy + 1 + dy) * T, mode: 'ok' });
 }
 
+/** The kerb trees' rhythm: one every LAMP_P tiles. */
+const LAMP_P = 10;
+/** On an avenue's planted median (its two middle tiles). */
+const median = (x: number, y: number) =>
+  AVE_X.some((i) => x === roadX(i) + 6 || x === roadX(i) + 7) || AVE_Y.some((j) => y === roadY(j) + 6 || y === roadY(j) + 7);
+
+/** Nothing stuck on anything else: a tree or a hedge keeps clear of the lamps, a hydrant of both. */
+function spaceOut(city: City) {
+  const lamps = city.lamps;
+  const trees: City['trees'] = [];
+  for (const t of city.trees)
+    if (!lamps.some((l) => Math.hypot(l.x - t.x, l.y - t.y) < 2 * T) && !trees.some((o) => Math.hypot(o.x - t.x, o.y - t.y) < 1.8 * T)) trees.push(t);
+  city.trees = trees;
+  city.hedges = city.hedges.filter((h) => !lamps.some((l) => l.x > h.x0 - T && l.x < h.x1 + T && l.y > h.y0 - T && l.y < h.y1 + T));
+  city.decor = city.decor.filter((d) => d.kind !== 'hydrant' || ![...lamps, ...trees].some((o) => Math.hypot(o.x - d.x, o.y - d.y) < 1.5 * T));
+}
+
 function dressStreets(rng: Rng, city: City) {
   const g = city.ground;
   const kerb = (x: number, y: number) => {
@@ -2172,6 +2189,13 @@ function dressStreets(rng: Rng, city: City) {
       } else if ((left || right) && y % 9 === 4) {
         const r = rng.next();
         city.lamps.push({ x: left ? x * T + 2 : x * T + T - 2, y: y * T + T / 2, mode: r < 0.04 ? 'dead' : r < 0.08 ? 'flicker' : 'ok' });
+      } else if (median(x, y)) {
+        // The avenue's median is planted on its own (below).
+      } else if ((up || down ? x : y) % LAMP_P === 5) {
+        // A tree in a pit at the kerb, where nothing else needs it (kept clear of the lamps after).
+        // Not in front of a door or across a drive.
+        const busy = [[-1, 0], [1, 0], [0, -1], [0, 1], [-2, 0], [2, 0], [0, -2], [0, 2]].some(([dx, dy]) => { const v = g[at(x + dx, y + dy)]; return v === GD.DRIVE || v === GD.BLD; });
+        if (!busy && (lawn || rng.chance(0.75))) city.trees.push({ x: x * T + T / 2, y: y * T + T / 2, r: lawn ? rng.int(9, 11) : rng.int(8, 10) });
       } else if (!lawn && (up || down || left || right) && (x * 7 + y * 13) % 41 === 0) {
         city.decor.push({ x: x * T + T / 2, y: y * T + T / 2, kind: 'hydrant' });
       }
@@ -2183,9 +2207,19 @@ function dressStreets(rng: Rng, city: City) {
     if (g[at(b.x + 2, by)] === GD.YARD && rng.chance(0.35)) city.decor.push({ x: (b.x + 2) * T + T, y: by * T + T / 2, kind: 'dumpster' });
   }
   layPockets(city);
-  // The avenues' medians: a tree every few tiles, none by the crossings.
-  for (let i = 0; i <= NX; i++) if (aveX(i)) for (let y = 0; y < MH; y++) if (g[at(roadX(i) + 6, y)] === GD.LAWN && g[at(roadX(i) + 6, y - 2)] === GD.LAWN && g[at(roadX(i) + 6, y + 2)] === GD.LAWN && y % 4 === 1) city.trees.push({ x: (roadX(i) + 7) * T, y: y * T + T / 2, r: rng.int(9, 12) });
-  for (let j = 0; j <= NY; j++) if (aveY(j)) for (let x = 0; x < MW; x++) if (g[at(x, roadY(j) + 6)] === GD.LAWN && g[at(x - 2, roadY(j) + 6)] === GD.LAWN && g[at(x + 2, roadY(j) + 6)] === GD.LAWN && x % 4 === 1) city.trees.push({ x: x * T + T / 2, y: (roadY(j) + 7) * T, r: rng.int(9, 12) });
+  // The avenues' medians: a tree every LAMP_P tiles, a low clipped hedge in the gaps; nothing within reach
+  // of a crossing (the lamps stand on the median's kerbs, laid above).
+  const clear = (x: number, y: number) => { for (let d = -3; d <= 3; d++) for (const [a, b] of [[x + d, y], [x, y + d]]) { const v = g[at(a, b)]; if (v === GD.CROSS || v === GD.INTER) return false; } return true; };
+  const plant = (cx: number, cy: number, horiz: boolean, k: number) => {
+    const m = k % LAMP_P;
+    const tx = Math.floor(cx / T), ty = Math.floor(cy / T);
+    if (!clear(tx, ty)) return;
+    if (m === 7) city.trees.push({ x: cx, y: cy, r: rng.int(10, 12) });
+    else if (m === 4 || m === 9) city.hedges.push(horiz ? { x0: cx - T / 2, y0: cy - 7, x1: cx + T * 1.5, y1: cy + 7 } : { x0: cx - 7, y0: cy - T / 2, x1: cx + 7, y1: cy + T * 1.5 });
+  };
+  for (let i = 0; i <= NX; i++) if (aveX(i)) for (let y = 0; y < MH; y++) if (g[at(roadX(i) + 6, y)] === GD.LAWN) plant((roadX(i) + 7) * T, y * T + T / 2, false, y);
+  for (let j = 0; j <= NY; j++) if (aveY(j)) for (let x = 0; x < MW; x++) if (g[at(x, roadY(j) + 6)] === GD.LAWN) plant(x * T + T / 2, (roadY(j) + 7) * T, true, x);
+  spaceOut(city);
   // Parked cars along the kerbs — never across a driveway: the kerb beside the bay, a tile either side, has no drive on it.
   const drive = (x: number, y: number) => x >= 0 && y >= 0 && x < MW && y < MH && g[at(x, y)] === GD.DRIVE;
   for (let i = 0; i <= NX; i++)

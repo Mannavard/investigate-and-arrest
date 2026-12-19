@@ -88,6 +88,38 @@ export function drawLamp(S: Ctx, v: View, x: number, y: number, ax: number, ay: 
   }
 }
 
+/**
+ * A low clipped hedge (a box of box-shrub, knee high): its flat top lit from the upper left, the leaf
+ * texture in small clumps, the side that faces the camera in shade; in winter a cap of snow on top.
+ */
+export function drawHedge(S: Ctx, v: View, h: { x0: number; y0: number; x1: number; y1: number }, snow: boolean) {
+  const Z = 5;
+  const [ax, ay] = lift(v, h.x0, h.y0, 0), [bx, by] = lift(v, h.x1, h.y1, 0);
+  const [tx, ty] = lift(v, h.x0, h.y0, Z), [ux, uy] = lift(v, h.x1, h.y1, Z);
+  // The sides: the box from its foot to its top.
+  S.fillStyle = '#1c3020';
+  const x0 = Math.round(Math.min(ax, tx)), y0 = Math.round(Math.min(ay, ty)), x1 = Math.round(Math.max(bx, ux)), y1 = Math.round(Math.max(by, uy));
+  S.fillRect(x0, y0, x1 - x0, y1 - y0);
+  // The top.
+  const X = Math.round(tx), Y = Math.round(ty), W = Math.round(ux - tx), H = Math.round(uy - ty);
+  S.fillStyle = '#2e4a30';
+  S.fillRect(X, Y, W, H);
+  for (let k = 0; k < (W * H) / 6; k++) {
+    const q = ((X * 31 + Y * 17 + k * 2654435761) >>> 0);
+    S.fillStyle = q % 3 ? '#3a5c3a' : '#23392a';
+    S.fillRect(X + (q % W), Y + ((q >>> 8) % H), 2, 1);
+  }
+  S.fillStyle = '#4a6e48';
+  S.fillRect(X, Y, W, 1);
+  S.fillRect(X, Y, 1, H);
+  if (snow) {
+    S.fillStyle = 'rgba(232,236,246,0.92)';
+    S.fillRect(X + 1, Y + 1, W - 2, H - 2);
+    S.fillStyle = 'rgba(200,206,222,0.9)';
+    S.fillRect(X + 1, Y + H - 2, W - 2, 1);
+  }
+}
+
 export const PARK_Z = 18;
 /**
  * A park lamp: a slim post with one lantern on top under a round cap. From above only the dark cap

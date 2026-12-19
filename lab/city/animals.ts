@@ -112,7 +112,7 @@ export function spawnAnimals(city: City, seed: number, near: { x: number; y: num
 /** The detective as the animals see him. */
 export interface Who { x: number; y: number; outside: boolean; running: boolean }
 
-function pop(a: Animal, s: string, c: string) { a.pops.push({ s, t: 1.4, c }); if (a.pops.length > 3) a.pops.shift(); }
+function pop(a: Animal, s: string, c: string) { if (a.pops.some((p) => p.s === s && p.t > 1)) return; a.pops.push({ s, t: 1.4, c }); if (a.pops.length > 3) a.pops.shift(); }
 const idle = (a: Animal) => !['flee', 'hop', 'shooed'].includes(a.mode);
 
 export function nearest(animals: Animal[], who: Who, reach = 1.5): Animal | null {
@@ -465,6 +465,51 @@ function drawDog(g: CanvasRenderingContext2D, X: number, Y: number, a: Animal, t
   }
 }
 
+let rimBuf: [HTMLCanvasElement, CanvasRenderingContext2D] | null = null;
+/**
+ * A small figure drawn with a thin pale edge round its solid silhouette (not its soft shadow), so a dark
+ * cat or dog stays readable against a dark wall or slush; on snow the edge simply vanishes.
+ */
+function rimmed(g: CanvasRenderingContext2D, X: number, Y: number, draw: (h: CanvasRenderingContext2D, x: number, y: number) => void) {
+  const N = 32, C = 16;
+  if (!rimBuf) { const c = document.createElement('canvas'); c.width = c.height = N; rimBuf = [c, c.getContext('2d', { willReadFrequently: true })!]; }
+  const [sc, sg] = rimBuf;
+  sg.clearRect(0, 0, N, N);
+  draw(sg, C, C);
+  const im = sg.getImageData(0, 0, N, N), d = im.data;
+  const solid = (x: number, y: number) => x >= 0 && y >= 0 && x < N && y < N && d[(y * N + x) * 4 + 3] > 160;
+  const out = new Uint8Array(N * N);
+  for (let y = 0; y < N; y++)
+    for (let x = 0; x < N; x++)
+      if (d[(y * N + x) * 4 + 3] < 100 && (solid(x + 1, y) || solid(x - 1, y) || solid(x, y + 1) || solid(x, y - 1))) out[y * N + x] = 1;
+  for (let i = 0; i < N * N; i++)
+    if (out[i]) { const j = i * 4, k = d[j + 3] / 255; d[j] = 232 * 0.65 + d[j] * k * 0.35; d[j + 1] = 228 * 0.65 + d[j + 1] * k * 0.35; d[j + 2] = 214 * 0.65 + d[j + 2] * k * 0.35; d[j + 3] = Math.max(d[j + 3], 150); }
+  sg.putImageData(im, 0, 0);
+  g.drawImage(sc, X - C, Y - C);
+}
+
+/** Pixel icons, 7 × 6: o = fill, x = dark edge. */
+const ICONS: Record<string, { rows: string[]; c: string }> = {
+  heart: { c: '#ff5a7a', rows: ['.xx.xx.', 'xooxoox', 'xoooooх', '.xooox.', '..xox..', '...x...'] },
+  bowl: { c: '#c8a060', rows: ['.o.o.o.', 'xxxxxxx', 'xoooooх', '.xooox.', '..xxx..', '.......'] },
+  angry: { c: '#ff4a3a', rows: ['x.....x', 'ox...xo', '.ox.xo.', '.......', '.xxxxx.', 'x.....x'] },
+  dots: { c: '#c8c4d8', rows: ['.......', '.......', 'xx.xx.xx', 'oo.oo.oo', '.......', '.......'] },
+  voice: { c: '#ffe2a8', rows: ['..xx...', '..xox..', '..x.ox.', '..x..x.', 'xxx....', 'oox....'] },
+};
+const ICON_OF: Record<string, keyof typeof ICONS> = { '♥': 'heart', 'ням': 'bowl', 'р-р': 'angry', 'ш-ш': 'angry', '…': 'dots', 'гав': 'voice', 'мрр': 'voice' };
+function drawIcon(g: CanvasRenderingContext2D, cx: number, y: number, s: string) {
+  const ic = ICONS[ICON_OF[s] ?? 'voice'];
+  const X = Math.round(cx) - 3, Y = Math.round(y);
+  ic.rows.forEach((row, ry) => [...row.replace(/х/g, 'x')].forEach((c, rx) => {
+    if (c === '.') return;
+    g.fillStyle = c === 'x' ? '#1a0e10' : ic.c;
+    g.fillRect(X + rx, Y + ry, 1, 1);
+  }));
+  // A light glint on the fill, so it reads on dark ground too.
+  g.fillStyle = 'rgba(255,255,255,0.55)';
+  g.fillRect(X + 1, Y + 1, 1, 1);
+}
+
 export function drawAnimals(g: CanvasRenderingContext2D, animals: Animal[], vx: number, vy: number, sw: number, sh: number, t: number, focus: Animal | null) {
   for (const a of animals) {
     const X = Math.round(a.x * T - vx);
@@ -476,17 +521,13 @@ export function drawAnimals(g: CanvasRenderingContext2D, animals: Animal[], vx: 
       else if (a.hop.k > 0.5 && a.hop.then === 'underCar') continue;
     }
     if (a.mode === 'onCar') Y -= 2; // sits up on the roof
-    if (a === focus) { g.strokeStyle = 'rgba(255,226,168,0.35)'; g.strokeRect(X - 6.5, Y - 6.5, 13, 13); }
-    if (a.kind === 'cat') drawCat(g, X, Y, a, t);
-    else drawDog(g, X, Y, a, t);
-    let k = 0;
-    for (const p of a.pops) {
-      g.globalAlpha = Math.min(1, p.t);
-      g.fillStyle = p.c;
-      g.font = '6px monospace';
-      g.fillText(p.s, X - 4 + k * 5, Y - 7 - (1.4 - p.t) * 8);
+    rimmed(g, X, Y, (h, x, y) => (a.kind === 'cat' ? drawCat(h, x, y, a, t) : drawDog(h, x, y, a, t)));
+    // What it feels, in big pixel icons rising over it and fading: side by side when there are several.
+    a.pops.forEach((p, k) => {
+      const f = 1 - p.t / 1.4;
+      g.globalAlpha = Math.min(1, p.t * 1.5);
+      drawIcon(g, X - (a.pops.length * 9) / 2 + k * 9 + 4, Y - 12 - Math.round(f * 10), p.s);
       g.globalAlpha = 1;
-      k++;
-    }
+    });
   }
 }

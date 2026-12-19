@@ -15,6 +15,8 @@ export const Layer = {
   CAR: 8,
   /** Cars parked at the kerb and in the lots. */
   PARKED: 16,
+  /** Service machines on the pavements (the snow tractors). */
+  MACHINE: 32,
 } as const;
 
 export const CAR_L = 44;
@@ -28,7 +30,12 @@ export const KEEP = 2;
 export const WALKER = circle(0.28 * T);
 export const BEAST = circle(0.22 * T);
 
+/** A sidewalk tractor with its blade, nose along +x. */
+export const TRACTOR = box(12, 8);
+
 /** What a car brakes for. */
-export const BRAKES_FOR = Layer.PLAYER | Layer.PERSON | Layer.ANIMAL | Layer.CAR;
+export const BRAKES_FOR = Layer.PLAYER | Layer.PERSON | Layer.ANIMAL | Layer.CAR | Layer.MACHINE;
+/** What a machine on the pavement stops for. */
+export const MACHINE_STOPS_FOR = Layer.PLAYER | Layer.PERSON | Layer.ANIMAL | Layer.CAR | Layer.PARKED | Layer.MACHINE;
 /** What a walker can't walk through. */
 export const SOLID_FOR_WALKER = Layer.CAR | Layer.PARKED;

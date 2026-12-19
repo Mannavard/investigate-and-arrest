@@ -158,6 +158,8 @@ export class Garage {
     }
     return best;
   }
+  /** The car in reach, for the mark over it (world px). */
+  target(): { x: number; y: number } | null { const e = this.reach(); return e ? { x: e.x, y: e.y } : null; }
   private isOwn(e: Parked) { return !!this.own && this.own.entry === e; }
   private open() { const t = this.h.now() % 86400; return t >= OPEN[0] && t < OPEN[1]; }
   private partEx() { return this.own ? Math.round((this.own.model.price * PART_EX) / 100) * 100 : 0; }
