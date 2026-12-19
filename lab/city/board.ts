@@ -155,7 +155,7 @@ body.board-open #hud, body.board-open #bannerWrap, body.board-open #keys, body.b
 #board .chip.yes { border-color: #a8d67c; color: #a8d67c; }
 #board .chip.lock { border-color: #f0c050; color: #f0c050; cursor: default; }
 #board .chip.no { color: #5a5478; border-color: #24203e; }
-#board .cork { min-height: 0; overflow: auto; background: #b07948 url(${artUrl('cork')}) 0 0 / ${160 * PX}px ${160 * PX}px; image-rendering: pixelated; border: 12px solid #6b4426; border-color: #7a4e2c #5a361c #4a2c16 #6b4426; box-shadow: 0 0 0 2px #24140a, inset 0 0 0 2px #3a2212, inset 0 0 60px rgba(20,10,4,.45); padding: 20px 18px; box-sizing: border-box; }
+#board .cork { min-height: 0; overflow: auto; background: #be8067 url(${artUrl('cork')}) 0 0 / 256px 256px; border: 12px solid #5b4026; border-color: #654730 #4f3720 #463019 #5b4026; box-shadow: 0 0 0 1px #2a1c10, inset 0 0 0 1px #2e1f12, inset 0 2px 10px rgba(0,0,0,.35), inset 0 0 90px rgba(30,14,8,.3); padding: 20px 18px; box-sizing: border-box; }
 #board .prow { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-height: 0; }
 #board .prow > .cork { min-height: 0; }
 #board .prow.withfile { grid-template-columns: minmax(0, 1fr) 380px; }
