@@ -155,7 +155,7 @@ body.board-open #hud, body.board-open #bannerWrap, body.board-open #keys, body.b
 #board .chip.yes { border-color: #a8d67c; color: #a8d67c; }
 #board .chip.lock { border-color: #f0c050; color: #f0c050; cursor: default; }
 #board .chip.no { color: #5a5478; border-color: #24203e; }
-#board .cork { min-height: 0; overflow: auto; background: #3a2616 url(${artUrl('cork')}) 0 0 / ${128 * PX}px ${128 * PX}px; image-rendering: pixelated; border: 3px solid #4a3828; box-shadow: inset 0 0 40px #000; padding: 20px 18px; box-sizing: border-box; }
+#board .cork { min-height: 0; overflow: auto; background: #b07948 url(${artUrl('cork')}) 0 0 / ${160 * PX}px ${160 * PX}px; image-rendering: pixelated; border: 12px solid #6b4426; border-color: #7a4e2c #5a361c #4a2c16 #6b4426; box-shadow: 0 0 0 2px #24140a, inset 0 0 0 2px #3a2212, inset 0 0 60px rgba(20,10,4,.45); padding: 20px 18px; box-sizing: border-box; }
 #board .prow { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-height: 0; }
 #board .prow > .cork { min-height: 0; }
 #board .prow.withfile { grid-template-columns: minmax(0, 1fr) 380px; }
