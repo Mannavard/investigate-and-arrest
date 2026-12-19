@@ -168,7 +168,7 @@ body.board-open #hud, body.board-open #bannerWrap, body.board-open #keys, body.b
 #board .card.struck { --f: brightness(.42); }
 #board .card.sel { outline: 3px solid #f0c050; outline-offset: 3px; z-index: 2; }
 #board .card.sel .pin { background-image: url(${artUrl('pin-brass')}); }
-#board .pin { position: absolute; top: -14px; left: 50%; width: 24px; height: 30px; margin-left: -12px; background: url(${artUrl('pin-red')}) 0 0 / 24px 30px no-repeat; image-rendering: pixelated; z-index: 1; }
+#board .pin { position: absolute; top: -18px; left: 50%; width: 28px; height: 34px; margin-left: -14px; background: url(${artUrl('pin-red')}) 0 0 / 28px 34px no-repeat; image-rendering: pixelated; z-index: 1; filter: drop-shadow(-3px 3px 1px rgba(0,0,0,.5)); transform: rotate(var(--pt, -6deg)); }
 #board .tr { color: #3a3448; }
 #board .tr.ok { color: #2d6a1a; font-weight: 600; }
 #board .tr.bad { color: #a01020; text-decoration: line-through; }
@@ -256,7 +256,7 @@ body.board-open #hud, body.board-open #bannerWrap, body.board-open #keys, body.b
 #board .wall > .wp.victim .stamp { top: auto; bottom: 3px; right: 50%; margin-right: -32px; transform: rotate(-7deg); }
 #board .wall > .pol.struck { --f: brightness(.5); }
 #board .wall > .lift { cursor: grabbing; box-shadow: 8px 12px 10px rgba(0,0,0,.55); }
-#board .wall .pin { cursor: crosshair; }
+#board .wall > .pin { cursor: crosshair; background: none; margin: 0; z-index: 3; box-shadow: none; }
 #board .wall .pin:hover { filter: brightness(1.35); }
 #board .threads { position: absolute; left: 0; top: 0; pointer-events: none; }
 #board .threads .th { fill: none; stroke: #c4182c; stroke-width: 2.2; }
@@ -310,7 +310,9 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', html = ''):
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
 /** A slight tilt per card, the same every time it is drawn. */
 const tilt = (e: HTMLElement, seed: number) => e.style.setProperty('--tilt', `${(((seed * 7919) % 9) - 4) * 0.35}deg`);
-const pin = () => el('span', 'pin');
+/** A push pin, each at its own small angle. */
+let pinN = 0;
+const pin = () => { const p = el('span', 'pin'); p.style.setProperty('--pt', `${((pinN++ * 37) % 25) - 12}deg`); return p; };
 
 /** The board, drawn whole into `root` from the case's state. */
 export function drawBoard(ui: CaseUI, root: HTMLElement) {
@@ -737,10 +739,6 @@ function drawWall(ui: CaseUI, root: HTMLElement) {
     const node = all.get(k)!();
     node.dataset.key = k;
     tilt(node, hash(k));
-    const pn = el('img', 'pin');
-    pn.src = artUrl(k === 'v' ? 'pin-brass' : 'pin-red');
-    pn.draggable = false;
-    node.prepend(pn);
     if (k !== 'v') {
       const un = el('span', 'un', '✕');
       un.title = 'снять';
@@ -757,6 +755,17 @@ function drawWall(ui: CaseUI, root: HTMLElement) {
   const svg = document.createElementNS(SVGNS, 'svg');
   svg.classList.add('threads');
   wall.append(svg);
+  // The pins sit over the thread (it is wound under their heads), so they are a layer of their own, above it.
+  const pins = new Map<string, HTMLImageElement>();
+  for (const k of keys) {
+    const pn = el('img', 'pin');
+    pn.src = artUrl(k === 'v' ? 'pin-brass' : 'pin-red');
+    pn.draggable = false;
+    pn.dataset.key = k;
+    pn.style.setProperty('--pt', `${(hash(k) % 25) - 12}deg`);
+    wall.append(pn);
+    pins.set(k, pn);
+  }
   const box = (k: string) => { const q = pos.get(k)!; const n = nodes.get(k)!; return { x: q.x, y: q.y, r: q.x + n.offsetWidth, b: q.y + n.offsetHeight }; };
   const grow = () => {
     let w = cork.clientWidth, h = cork.clientHeight;
@@ -768,13 +777,14 @@ function drawWall(ui: CaseUI, root: HTMLElement) {
   };
 
   // The threads: from pin head to pin head, sagging a little under their own weight.
-  const pinAt = (k: string) => { const q = pos.get(k)!; return { x: q.x + nodes.get(k)!.offsetWidth / 2, y: q.y - 4 }; };
+  const pinAt = (k: string) => { const q = pos.get(k)!; return { x: q.x + nodes.get(k)!.offsetWidth / 2, y: q.y - 6 }; };
   const path = (a: { x: number; y: number }, b: { x: number; y: number }) => {
     const sag = Math.min(60, Math.hypot(b.x - a.x, b.y - a.y) * 0.1);
     return `M${a.x},${a.y} Q${(a.x + b.x) / 2},${(a.y + b.y) / 2 + sag} ${b.x},${b.y}`;
   };
   const mk = (tag: string, at: Record<string, string>) => { const e = document.createElementNS(SVGNS, tag); for (const [k, v] of Object.entries(at)) e.setAttribute(k, v); svg.append(e); return e; };
   const threads = () => {
+    for (const [k, pn] of pins) { const a = pinAt(k); pn.style.left = `${a.x - 14}px`; pn.style.top = `${a.y - 12}px`; }
     svg.innerHTML = '';
     ui.threads = ui.threads.filter((t) => nodes.has(t.a) && nodes.has(t.b));
     for (const t of ui.threads) {
@@ -816,7 +826,7 @@ function drawWall(ui: CaseUI, root: HTMLElement) {
     } else {
       const q = pos.get(key)!;
       drag = { kind: 'card', key, sx: e.clientX, sy: e.clientY, ox: q.x, oy: q.y };
-      // On top of the others: last in the wall, under the threads.
+      // On top of the others: last of the cards, under the threads and the pins.
       wall.insertBefore(card, svg);
       card.classList.add('lift');
     }
