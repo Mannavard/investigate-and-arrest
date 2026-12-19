@@ -1224,32 +1224,80 @@ function emissive() {
   if (xmas) {
     xmas.draw(S, rv, vx, vy, sw, sh, realT, sky.dark, (id) => det.b === id || xray);
     for (const b of beacons()) {
-      if (!inView(b.x - 10, b.y - 10, 20, 20)) continue;
+      if (!inView(b.x - 10, b.y - 10, 20, 20) || covered(b.x - vx, b.y - vy)) continue;
       const on = beaconOn(realT, b.ph);
       S.fillStyle = on ? '#ffb030' : '#7a4a10';
       S.fillRect(Math.round(b.x - vx) - 1, Math.round(b.y - vy) - 1, 2, 2);
       if (on) { S.globalCompositeOperation = 'lighter'; glow(S, b.x - vx, b.y - vy, 8, '255,170,50', 0.6); S.globalCompositeOperation = 'source-over'; }
     }
   }
+  // The cones go on a layer of their own, the buildings drawn over the street cut out of it.
+  if (showCams) {
+    if (coneLayer.width !== sw || coneLayer.height !== sh) { coneLayer.width = sw; coneLayer.height = sh; }
+    CL.setTransform(1, 0, 0, 1, 0, 0);
+    CL.clearRect(0, 0, sw, sh);
+  }
   for (const cam of city.cams) {
     const x = cam.x * T - vx;
     const y = cam.y * T - vy;
     if (x < -20 || y < -20 || x > sw + 20 || y > sh + 20) continue;
+    if (showCams) {
+      CL.fillStyle = 'rgba(255,70,70,0.07)';
+      CL.strokeStyle = 'rgba(255,90,90,0.3)';
+      CL.beginPath();
+      cam.poly.forEach((p, k) => (k ? CL.lineTo(p.x * T - vx, p.y * T - vy) : CL.moveTo(p.x * T - vx, p.y * T - vy)));
+      CL.closePath();
+      CL.fill();
+      CL.stroke();
+    }
+    if (covered(x, y)) continue;
     S.fillStyle = '#18181e';
     S.fillRect(Math.round(x) - 2, Math.round(y) - 2, 4, 4);
     S.fillStyle = '#4a4a52';
     S.fillRect(Math.round(x + Math.cos(cam.dir) * 2) - 1, Math.round(y + Math.sin(cam.dir) * 2) - 1, 2, 2);
     if (Math.floor(realT * 1.5 + cam.id) % 2) { S.fillStyle = '#ff2a2a'; S.fillRect(Math.round(x) - 1, Math.round(y) - 1, 1, 1); }
-    if (showCams) {
-      S.fillStyle = 'rgba(255,70,70,0.07)';
-      S.strokeStyle = 'rgba(255,90,90,0.3)';
-      S.beginPath();
-      cam.poly.forEach((p, k) => (k ? S.lineTo(p.x * T - vx, p.y * T - vy) : S.moveTo(p.x * T - vx, p.y * T - vy)));
-      S.closePath();
-      S.fill();
-      S.stroke();
-    }
   }
+  if (showCams) { cutCovered(CL); S.drawImage(coneLayer, 0, 0); }
+}
+
+const coneLayer = document.createElement('canvas');
+const CL = coneLayer.getContext('2d')!;
+/** Inside the four corners p (x0, y0 … x3, y3)? */
+function inQuad(p: number[], x: number, y: number) {
+  let inside = false;
+  for (let i = 0, j = 6; i < 8; j = i, i += 2) {
+    const [xi, yi, xj, yj] = [p[i], p[i + 1], p[j], p[j + 1]];
+    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+/**
+ * Is this screen point under a building — a wall or a roof drawn over the street in relief, a roof seen
+ * flat? Things down on the street there (a beacon, a camera) are out of sight.
+ */
+function covered(sx: number, sy: number): boolean {
+  if (rv) return shapes.some((s) => (s.k === 'roof' ? sx >= s.x && sx < s.x + s.w && sy >= s.y && sy < s.y + s.h : inQuad(s.p, sx, sy)));
+  if (xray) return false;
+  const wx = (sx + vx) / T, wy = (sy + vy) / T;
+  return city.buildings.some((b) => b.id !== det.b && wx >= b.x && wx < b.x + b.w && wy >= b.y && wy < b.y + b.h);
+}
+/** Clears from a screen-sized layer whatever the buildings cover (see covered). */
+function cutCovered(g: CanvasRenderingContext2D) {
+  g.save();
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.globalCompositeOperation = 'destination-out';
+  g.fillStyle = '#000';
+  if (rv) {
+    for (const s of shapes) {
+      g.beginPath();
+      if (s.k === 'roof') g.rect(s.x, s.y, s.w, s.h);
+      else for (let i = 0; i < 8; i += 2) (i ? g.lineTo(s.p[i], s.p[i + 1]) : g.moveTo(s.p[i], s.p[i + 1]));
+      g.fill();
+    }
+  } else if (!xray) {
+    for (const b of city.buildings) if (b.id !== det.b) g.fillRect(b.x * T - vx, b.y * T - vy, b.w * T, b.h * T);
+  }
+  g.restore();
 }
 
 /** Where the amber beacons are: one on each plow's cab (two lamps, taking turns), one on each tractor. */
