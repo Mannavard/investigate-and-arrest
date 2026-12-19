@@ -28,6 +28,10 @@ export interface Host {
   advance(sec: number): void;
   det: { x: number; y: number; b: number; f: number; half: boolean };
   say(text: string): void;
+  /** A sound of the hands: a click, a paper. */
+  sfx?(n: 'ui-click' | 'paper'): void;
+  /** Questions for whoever stands in his own doorway: to come in, to call another of the family. */
+  doorAsk?(p: Person): { key: string; text: string; ask: () => { text: string; tags: Tag[] } }[];
 }
 export type Target = { k: 'clue'; c: Clue; d: number } | { k: 'person'; p: Person; d: number; x: number; y: number }
   /** The prosecutor on duty, at his desk in the court. */
@@ -170,6 +174,8 @@ export class CaseUI {
   talking: Person | null = null;
   private asked = new Set<string>();
   tab: BoardTab = 'case';
+  /** The question the player chose to work on (the banner shows it); null — the next open one. */
+  focusQ: string | null = null;
   fresh = new Set<string>();
   closed = false;
   home: { b: Building; unit: number } | null = null;
@@ -198,6 +204,7 @@ export class CaseUI {
   constructor(host: Host, kase: Case) {
     this.h = host;
     this.k = kase;
+    this.eyeOn.sfx = (n) => host.sfx?.(n);
     this.police = host.city.buildings.find((b) => b.kind === 'police')!;
     this.courthouse = host.city.buildings.find((b) => b.kind === 'court') ?? this.police;
     this.pros = prosSpot(this.courthouse);
@@ -219,6 +226,10 @@ export class CaseUI {
     if (log) log.style.display = 'none';
     const keys = document.getElementById('keys');
     if (keys) keys.style.right = '14px';
+    // The places to search are there from the start: the furniture things lie on.
+    this.things();
+    const body = kase.clues.find((c) => c.kind === 'body');
+    if (body) body.name = 'тело';
     this.renderBanner();
     this.renderBoard();
   }
@@ -404,13 +415,46 @@ export class CaseUI {
 
   // ---- the scene ----
 
+  /**
+   * What the victim left about the flat, made once per case: each piece of furniture with something
+   * on it becomes a place to look at (a clue of kind 'spot').
+   */
   private things() {
-    if (this.stuff?.k !== this.k) this.stuff = { k: this.k, t: things(this.k) };
+    if (this.stuff?.k !== this.k) {
+      const k = this.k;
+      const t = things(k, this.h.city);
+      this.stuff = { k, t };
+      k.clues = k.clues.filter((c) => c.kind !== 'spot');
+      t.spots.forEach((sp, i) => {
+        const at = k.surfaces[sp.i];
+        const lone = sp.surf === 'floor' ? sp.items.find((x) => x.open === 'phone' || x.open === 'wallet') ?? sp.items[0] : null;
+        const name = lone ? (sp.items.length > 1 ? 'Вещи на полу' : `${lone.name} на полу`) : sp.name;
+        k.clues.push({ kind: 'spot', b: k.b.id, f: k.unit.floor, x: at.x, y: at.y, name, seen: false, taken: false, takeable: false, sent: false, spot: i });
+      });
+      // The face on the ID card is the one on the floor.
+      this.eyeOn.face = faceCanvas(faceAt(k.victim, this.h.now()), '#c9d1dc', true);
+    }
     return this.stuff.t;
+  }
+
+  /** Whether the dead have a name yet: from the ID in the wallet, or her own page on the computer. */
+  identified = false;
+  private identify(web: boolean) {
+    if (this.identified) return;
+    this.identified = true;
+    const k = this.k, V = k.victim;
+    this.meet(V, false, web ? 'страница в соцсети' : 'удостоверение личности');
+    const body = k.clues.find((c) => c.kind === 'body');
+    if (body) body.name = V.name;
+    const job = cap(V.job ? `${V.job.title}, ${V.job.where}` : V.status);
+    if (web) { learnField(world(), V.id, 'work', { text: job, src: 'страница в соцсети', n: k.n }); saveWorld(world()); }
+    this.note('scene', 'Личность', `${V.name}, ${V.age}.${web ? ` ${job}.` : ''} ${k.address}.`, [], 'ident');
+    this.renderBanner();
   }
 
   /** A paper, a file, a letter or a chat read in the close-up: it goes to the board. */
   private read(ev: Ev) {
+    if (ev.key.startsWith('ident')) { this.identify(ev.key === 'ident:web'); this.renderBoard(); return; }
     this.note('paper', ev.title, ev.text, ev.tags, ev.key);
     this.renderBoard();
   }
@@ -431,16 +475,13 @@ export class CaseUI {
     };
     switch (c.kind) {
       case 'patrol':
-        this.meet(V, false, 'на месте');
-        seen('Патрульный', `Вызов в ${hhmm(k.call)}. Звонил${he(k.caller, '', 'а')} ${k.caller.name}, ${k.house ? `${he(k.caller, 'сосед', 'соседка')}, ${homeAddress(this.h.city, this.h.city.units[k.caller.home!])}` : this.h.city.units[k.caller.home!].label}: слышал${he(k.caller, '', 'а')} шум. Дверь была не заперта. В ${k.house ? 'доме' : 'квартире'} ${he(V, 'хозяин', 'хозяйка')} — ${V.name}, ${V.age}, ${he(V, 'жил один', 'жила одна')}. Ничего не трогали.`, 'patrol', this.cop, [], [k.caller]);
+        seen('Патрульный', `Вызов в ${hhmm(k.call)}. Звонил${he(k.caller, '', 'а')} ${k.caller.name}, ${k.house ? `${he(k.caller, 'сосед', 'соседка')}, ${homeAddress(this.h.city, this.h.city.units[k.caller.home!])}` : this.h.city.units[k.caller.home!].label}: слышал${he(k.caller, '', 'а')} шум. Дверь была не заперта. В ${k.house ? 'доме' : 'квартире'} — ${he(V, 'мёртвый мужчина', 'мёртвая женщина')}. Документов при ${he(V, 'нём', 'ней')} нет, кто ${he(V, 'он', 'она')} — неизвестно. Ничего не трогали.`, 'patrol', this.cop, [], [k.caller]);
         break;
       case 'body': {
-        this.meet(V, false, 'на месте');
-        const job = cap(V.job ? `${V.job.title}, ${V.job.where}` : V.status);
-        learnField(world(), V.id, 'work', { text: job, src: 'документы при теле', n: k.n });
-        saveWorld(world());
-        this.note('scene', 'Тело', `${V.name}, ${V.age}. ${job}. ${k.cause}. Судмедэксперт: смерть наступила между ${hhmm(k.win[0])} и ${hhmm(k.win[1])}.`, [], 'body');
-        pages.push({ who: eye, text: `${V.name}, ${V.age}. ${job}. ${k.cause}.` });
+        // Who it is comes from the wallet or the computer; the body itself shows only so much.
+        const looks = this.identified ? `${V.name}, ${V.age}` : `${he(V, 'Мужчина', 'Женщина')}, на вид около ${Math.round(V.age / 5) * 5}`;
+        this.note('scene', 'Тело', `${looks}. ${k.cause}. Судмедэксперт: смерть наступила между ${hhmm(k.win[0])} и ${hhmm(k.win[1])}.`, [], 'body');
+        pages.push({ who: eye, text: `${looks}. ${k.cause}.` });
         pages.push({ who: this.medic, text: `Смерть наступила между ${hhmm(k.win[0])} и ${hhmm(k.win[1])}.` });
         // The victim fought: skin under the nails, a DNA trace the examiner sends to the lab herself.
         if (!k.clues.some((x) => x.kind === 'nails')) {
@@ -459,8 +500,10 @@ export class CaseUI {
         shots.push({ art: 'door', name: 'Дверь', text: pages[pages.length - 1].text });
         break;
       case 'weapon':
-        seen(cap(c.name), `${cap(c.name)} у тела, в крови. Своя вещь: ${c.name === 'кухонный нож' ? 'из набора на кухне' : 'стояла в комнате'}.`, 'weapon');
-        shots.push({ art: c.name === 'кухонный нож' ? 'knife' : c.name === 'бронзовая статуэтка' ? 'statue' : 'ashtray', name: cap(c.name), text: pages[pages.length - 1].text });
+        seen(cap(c.name), `${cap(c.name)} у тела, в крови. Своя вещь: ${c.name === 'кухонный нож' ? 'в подставке на кухне одного не хватает' : 'стояла в комнате'}.`, 'weapon');
+        shots.push({ art: c.name === 'кухонный нож' ? 'knife' : c.name === 'бронзовая статуэтка' ? 'statue' : 'ashtray', name: cap(c.name), text: `${cap(c.name)} у тела, в крови.` });
+        // Shown, not told: the block on the kitchen counter with a slot empty.
+        if (c.name === 'кухонный нож') shots.push({ art: 'knifeblock', name: 'Подставка для ножей', text: 'На кухне.' });
         break;
       case 'cups':
         seen('Чашки', 'Две чашки на столе. Из обеих пили — был гость.', 'cups');
@@ -470,12 +513,9 @@ export class CaseUI {
         seen('След ботинка', `У порога — мокрый след ботинка, носком в ${k.house ? 'дом' : 'квартиру'}. Обуви такого размера в прихожей нет. Дальше прихожей гостя не звали.`, 'print');
         shots.push({ art: 'print', name: 'След ботинка', text: pages[pages.length - 1].text });
         break;
-      case 'papers':
+      case 'spot':
         // Nothing reaches the board until it is picked up and read.
-        this.eyeOn.desk(this.things(), hhmm(this.h.now()), (ev) => this.read(ev));
-        break;
-      case 'phone':
-        this.eyeOn.phone(this.things(), hhmm(this.h.now()), (ev) => this.read(ev));
+        this.eyeOn.spot(this.things(), c.spot!, hhmm(this.h.now()), (ev) => this.read(ev));
         break;
     }
     this.renderBanner();
@@ -1031,6 +1071,7 @@ export class CaseUI {
     const span = a === T0 ? 'этим вечером' : `с ${hhmm(a)} до ${hhmm(b)}`;
     const sus = k.suspects.find((s) => s.p === p);
     const out: { key: string; text: string; ask: () => Answer }[] = [];
+    out.push(...(this.h.doorAsk?.(p) ?? []));
     // Once there is a DNA trace to compare with: a swab, by consent. Whoever did it will not give one.
     if (p !== V && this.dnaTraces().length && !this.sampleOf(p) && this.arrested !== p) out.push({
       key: 'dna', text: 'Сдадите образец ДНК? Это мазок, минута.', ask: () => {
@@ -1070,6 +1111,15 @@ export class CaseUI {
         const ws = witnessesFor(city, p, a, b, now, p === k.killer ? k.claim : undefined).filter((q) => q !== V);
         if (!ws.length) return { text: `Никто. Я ${he(p, 'был один', 'была одна')}.`, tags: [] };
         return { text: `${ws.map((q) => q.name + (q.job?.b != null && q.home !== p.home ? ` (${q.job.title})` : '')).join(', ')}.`, tags: [], who: ws };
+      },
+    });
+    // The district officer: complaints that came to him from her, and what he did with them.
+    if (/участков/.test(p.job?.title ?? '') && this.known.has(V.id)) out.push({
+      key: 'complaint', text: `Поступали от ${V.name} заявления?`, ask: () => {
+        const i = k.suspects.findIndex((x) => x.motive === 'grudge');
+        if (i < 0) return { text: `Нет. От ${he(V, 'него', 'неё')} ко мне ничего не поступало.`, tags: [] };
+        const g = k.suspects[i].p;
+        return { text: `Было. ${he(V, 'Жаловался', 'Жаловалась')} на ${g.name}: угрозы, крики на весь подъезд. Я ${he(p, 'ходил', 'ходила')} к ${he(g, 'нему', 'ней')}, ${he(g, 'он', 'она')} всё ${he(g, 'отрицал', 'отрицала')}. Дальше беседы не пошло.`, tags: k.papers[i].tags, who: [g] };
       },
     });
     out.push({
@@ -1366,7 +1416,7 @@ export class CaseUI {
       const f = this.boardFace(V);
       who.append(f, el('div', '', `<span class="nm">${esc(V.name)}</span>, ${V.age}<br><span class="dim">${esc(V.job ? `${V.job.title}, ${V.job.where}` : V.status)}</span>`));
       body.append(who);
-    } else body.append(el('div', 'row dim', 'Личность — на месте.'));
+    } else body.append(el('div', 'row dim', 'Личность не установлена.'));
     const bodyClue = k.clues.find((c) => c.kind === 'body')!;
     if (bodyClue.seen) body.append(el('div', 'row', `${esc(k.cause)}. Смерть: <span class="t">${hhmm(k.win[0])}–${hhmm(k.win[1])}</span>`));
     body.append(el('h3', '', 'Места'));
@@ -1375,6 +1425,25 @@ export class CaseUI {
     this.placeRow(body, 'Прокурор', this.courthouse, 'pros', this.courthouse.name);
     if (this.home) this.placeRow(body, 'Дом', this.home.b, 'home', homeAddress(this.h.city, this.h.city.units[this.home.unit]));
     if (this.jailed) this.placeRow(body, 'Осуждённый', this.jailed.b, 'jail', `${this.jailed.p.name}, ${this.jailed.b.name}`);
+    // Her name known (or her bank card found): the department asks her bank for the account (it takes a while).
+    if (this.identified || this.notes.some((n) => n.key === 'card:bank')) {
+      const bk = this.things().bank;
+      const got = this.notes.some((n) => n.key === 'bank:statement');
+      const row = el('div', 'row', `${esc(bk.name)} <span class="dim">карта *${bk.last4}</span> `);
+      const r = el('span', 'btn', got ? 'выписка' : 'запросить выписку');
+      r.addEventListener('click', () => {
+        if (!got) {
+          this.h.advance(1800);
+          const lines = bk.statement.map((t) => `${t.date} ${t.time} — ${t.what}${t.sum ? `: ${t.sum > 0 ? '+' : ''}${t.sum.toFixed(2).replace('.', ',')} $` : ''}`);
+          this.note('paper', `Выписка · ${bk.name}`, `${lines.join('\n')}\nОстаток: ${bk.balance.toFixed(2).replace('.', ',')} $`, [], 'bank:statement');
+          this.h.say('Банк прислал выписку по счёту.');
+        }
+        this.eyeOn.statement(bk, this.k.victim.name);
+        this.renderBoard();
+      });
+      row.append(r);
+      body.append(row);
+    }
     // The district's earlier cases: whom it lost, and where the ones put away sit now. A lost case names no one.
     const city = this.h.city;
     const past = world().cases.filter((e) => e.n < k.n && e.verdict);
@@ -1649,6 +1718,13 @@ function drawThing(S: Ctx, c: Clue, px: number, py: number, weapon: string) {
       else { r('#5a5a62', -2, -2, 5, 4); r('#2a2a30', -1, -1, 3, 2); r('#6a0c10', 2, 1, 2, 1); }
       break;
     case 'phone': r('#101018', -1, -2, 3, 5); r('#4a78c8', 0, -1, 1, 2); break;
+    // On furniture the furniture is the mark; on the floor, the thing itself.
+    case 'spot':
+      if (c.name.startsWith('Телефон')) { r('#101018', -1, -2, 3, 5); r('#4a78c8', 0, -1, 1, 2); }
+      else if (c.name.startsWith('Кошел')) { r('#5a3418', -2, -1, 4, 3); r('#8a5a30', -1, -1, 2, 1); }
+      else if (c.name.startsWith('Вещи')) { r('#101018', -3, -2, 2, 4); r('#5a3418', 1, -1, 3, 3); }
+      else if (c.name.endsWith('на полу')) { r('#e8e4d8', -2, -2, 4, 5); r('#8a8478', -1, 0, 2, 1); }
+      break;
     case 'papers': r('#d8d2c0', -3, -2, 5, 4); r('#ebe6d8', -1, -1, 5, 4); r('#8a8478', 0, 0, 3, 1); r('#8a8478', 0, 2, 2, 1); break;
     case 'cups': r('#e8e4dc', -3, -1, 2, 2); r('#e8e4dc', 1, 0, 2, 2); r('#5a3a1a', 2, 0, 1, 1); break;
     // A wet sole on the floor: the tread in short bars, the heel apart.

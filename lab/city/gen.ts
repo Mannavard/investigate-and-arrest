@@ -287,6 +287,8 @@ export interface Person {
   sleepAt: number;
   stays: Stay[];
   segs: Seg[] | null;
+  /** Called to his own door: the plan he goes back to after (see toDoor, fromDoor in move.ts). */
+  away?: Seg[];
   /** Stopped by the detective since this time (talking): stays where he is until let go. */
   held?: number;
   /** Before this time he is off the map: no need to work out his walks yet. */
@@ -880,14 +882,14 @@ function flipFloor(f: Floor, w: number, h: number): Floor {
  */
 const LISTS: Record<RoomType, string[]> = {
   living: ['sofa', 'tv', 'armchair', 'bookshelf|sideboard', 'plant', 'lamp', 'rug*|rug*|rug=rug22*|rug=rugbig*|rug=roundrug*', 'coffee*',
-    'sideboard?', 'stereo?', 'phonetable?', 'fireplace?', 'piano?', 'aquarium?', 'clock?', 'cat?', 'radiator?', 'plant?', 'table=dining*?'],
+    'sideboard?', 'stereo?', 'phonetable?', 'fireplace?', 'piano?', 'aquarium?', 'clock?', 'cat?', 'radiator?', 'plant?', 'table=dining*?', 'desk?'],
   bedroom: ['bed|bed|bed=single', 'nightstand', 'wardrobe|closet', 'dresser|dresser|vanitytable', 'lamp', 'rug=rug22*?|rug=roundrug*?|rug=runner*?',
     'mirror?', 'chest?', 'hamper?', 'ironing?', 'crib?', 'toys?', 'cat?', 'radiator?', 'plant?'],
   kitchen: ['counter', 'stove', 'sink', 'fridge', 'table*|table=dining*', 'counter=micro?', 'counter=kettle?',
     'dishwasher?', 'bin', 'jars?', 'radiator?', 'plant?'],
   bathroom: ['toilet', 'basin', 'shower|shower|bathtub', 'washer', 'towels?', 'cabinet?', 'hamper?', 'bucket?', 'mirror?'],
   studio: ['bed|bed=single', 'sofa', 'counter', 'stove', 'fridge', 'tv', 'table*', 'counter=kettle?', 'armchair?', 'lamp?',
-    'stereo?', 'plant?', 'bin?', 'cat?', 'bookshelf?', 'rug*?|rug=rug22*?|rug=roundrug*?'],
+    'stereo?', 'plant?', 'bin?', 'cat?', 'bookshelf?', 'rug*?|rug=rug22*?|rug=roundrug*?', 'desk?'],
   office: ['desk', 'desk', 'rug=rugbig*?', 'bookshelf', 'plant', 'chair*', 'printer?', 'water?', 'coffeept?', 'board?', 'table=meeting*?', 'safe?', 'lockers?', 'coatstand?', 'plant?'],
   hall: ['rug=runner*?', 'plant', 'coats?', 'shoes?', 'umbrella?', 'hallbench?', 'mirror?', 'bike?'],
   storage: ['boxes', 'boxes', 'pipes', 'boiler', 'toolbench?', 'ladder?', 'bucket?', 'bike?', 'jars?'],
@@ -2947,7 +2949,9 @@ function populate(rng: Rng, city: City) {
   }
   if (police) {
     for (let k = 0; k < 2; k++) slot('дежурный', 'дежурная', police.name, police.id, hm(19), hm(31));
-    for (let k = 0; k < 3; k++) slot('полицейский', 'полицейская', police.name, police.id, hm(19), hm(31));
+    // One of the three is the district's own officer: complaints from the residents come to him.
+    slot('участковый', 'участковая', police.name, police.id, hm(19), hm(31));
+    for (let k = 0; k < 2; k++) slot('полицейский', 'полицейская', police.name, police.id, hm(19), hm(31));
   }
   if (court) slot('охранник', 'охранница', court.name, court.id, hm(20), hm(32));
   // A warehouse at night: its watchman.

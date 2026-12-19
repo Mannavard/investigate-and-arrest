@@ -25,7 +25,10 @@ export interface Note { id: number; t: number; src: string; text: string; tags: 
  * nails: what the examiner takes from under her nails; sample: a person's DNA swab; coat, shoes: seized at
  * his home under a warrant — each compared with the traces from the scene.
  */
-export type ClueKind = 'patrol' | 'body' | 'door' | 'weapon' | 'phone' | 'papers' | 'cups' | 'print' | 'nails' | 'sample' | 'coat' | 'shoes';
+export type ClueKind = 'patrol' | 'body' | 'door' | 'weapon' | 'phone' | 'papers' | 'cups' | 'print' | 'nails' | 'sample' | 'coat' | 'shoes' | 'spot';
+/** A piece of the victim's furniture things can lie on, looked at close (devices.ts says what lies there). */
+export type Surface = 'desk' | 'coffee' | 'night' | 'kitchen' | 'shelf' | 'sideboard' | 'floor';
+export interface Surf { kind: Surface; x: number; y: number }
 export interface Clue {
   kind: ClueKind; b: number; f: number;
   /** Global tile coords of its middle. */
@@ -34,6 +37,8 @@ export interface Clue {
   lab?: { text: string; tags: Tag[] };
   /** A sample: whose. */
   pid?: number;
+  /** A spot: which of the case's surfaces. */
+  spot?: number;
 }
 export interface Suspect { p: Person; motive: Motive; killer: boolean }
 export interface Fact { about: number; text: string; tags: Tag[] }
@@ -52,6 +57,8 @@ export interface Case {
   tk: number; dep: number; arr: number; leave: number; back: number;
   /** The examiner's window round the death. */
   win: [number, number];
+  /** The victim's furniture that things could lie on, and the floor by the body (global tile middles). */
+  surfaces: Surf[];
   call: number; caller: Person;
   /** Neighbours awake at the time: what they heard. */
   heard: Map<number, string>;
@@ -608,8 +615,6 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
     clue('body', g(bodyT), V.name),
     clue('door', g({ x: door.x, y: door.y }), isHouse ? 'Входная дверь' : 'Дверь квартиры'),
     clue('weapon', g(spare()), weapon.name, true),
-    clue('phone', g(spare()), 'Телефон'),
-    clue('papers', at(furn(['desk', 'shelf', 'bookshelf']), tiles[0]), 'Бумаги'),
     // Someone she knew sat down for a cup; a stranger was never asked in that far — he left a wet print.
     stranger
       ? clue('print', g(tiles.filter((q) => !taken.has(`${q.x},${q.y}`)).sort((a, c) => Math.hypot(a.x - door.ix, a.y - door.iy) - Math.hypot(c.x - door.ix, c.y - door.iy))[0] ?? spare()), 'След ботинка', true)
@@ -624,6 +629,12 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
     print.lab = { text: `След подошвы: ${he(K, 'мужской', 'женский')} ботинок, размер ${size}, протектор «ёлочкой», стёрт с внешней стороны пятки. Песок и соль с тротуара. Для сравнения нужна его обувь.`, tags: [] };
   }
 
+  // What the phone, the papers and the wallet can lie on: each piece of furniture once, and the floor.
+  const SURF: [Surface, string[]][] = [['desk', ['desk']], ['coffee', ['coffee']], ['night', ['nightstand']], ['kitchen', ['table']], ['shelf', ['bookshelf', 'shelf']], ['sideboard', ['sideboard', 'dresser']]];
+  const surfaces: Surf[] = [];
+  for (const [kind, kinds] of SURF) { const f = furn(kinds); if (f) surfaces.push({ kind, ...at(f, bodyT) }); }
+  surfaces.push({ kind: 'floor', ...g(spare()) });
+
   const papers = suspects.map((s) => ({ ...MOTIVES[s.motive].paper(s.p, V), tags: [{ cat: 'motive' as const, about: s.p.id }] }));
   const phone = rng.shuffle(suspects.map((s) => ({ text: MOTIVES[s.motive].phone(s.p, V), tags: [{ cat: 'motive' as const, about: s.p.id }] })));
 
@@ -632,7 +643,7 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
   const claimStays = saved.k;
   return {
     n, victim: V, killer: K, suspects, unit: u, b, address: homeAddress(city, u), house: isHouse, stranger,
-    tk, dep, arr, leave, back, win, call, caller, heard, saw, gossip, claim: claimStays, clues,
+    tk, dep, arr, leave, back, win, surfaces, call, caller, heard, saw, gossip, claim: claimStays, clues,
     weapon: weapon.name, cause: weapon.cause, body: { x: bodyT.x, y: bodyT.y, side }, papers, phone,
   };
 }

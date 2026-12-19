@@ -78,18 +78,23 @@ class Bed {
     this.schedule(Math.random() * Math.max(0, buf.duration - xf * 2 - 1));
   }
   private schedule(offset = 0) {
-    const { ac, buf, xf } = this;
-    const t = this.next;
+    const { ac, buf } = this;
+    // After a pause (a hidden tab, a long close-up) the queue may lie in the past: start from now.
+    const t = Math.max(this.next, ac.currentTime + 0.05);
     const src = ac.createBufferSource();
     src.buffer = buf;
     const g = ac.createGain();
     const len = buf.duration - offset;
+    // A short recording gets a short overlap, so the fade in and the fade out never meet.
+    const xf = Math.min(this.xf, len / 3);
     // Equal power in and out over the overlap.
     const IN = new Float32Array(16).map((_, i) => Math.sin(((i / 15) * Math.PI) / 2));
     const OUT = new Float32Array(16).map((_, i) => Math.cos(((i / 15) * Math.PI) / 2));
-    g.gain.setValueAtTime(0, t);
-    g.gain.setValueCurveAtTime(IN, t, xf);
-    g.gain.setValueCurveAtTime(OUT, t + len - xf, xf);
+    try {
+      g.gain.setValueAtTime(0, t);
+      g.gain.setValueCurveAtTime(IN, t, xf);
+      g.gain.setValueCurveAtTime(OUT, t + len - xf - 0.01, xf);
+    } catch { g.gain.value = 1; }
     src.connect(g).connect(this.gain);
     src.start(t, offset);
     src.stop(t + len + 0.05);
@@ -202,6 +207,17 @@ export class CitySound {
       const src = this.play(this.bufs.get(n), s, 0, 1, true);
       if (src) this.inCar.set(n, { gain: s.gain, src });
     }
+  }
+
+  /**
+   * A sound of his own hands or near him: a door he or someone in sight opens or shuts, a paper picked up,
+   * a click of a phone. `d` — how far off, in tiles (duller and quieter further away).
+   */
+  fx(name: 'door-open' | 'door-close' | 'paper' | 'ui-click', d = 0, vol = 0.5) {
+    if (!this.ac || !this.on) return;
+    const n = name === 'paper' ? pick(['paper-1', 'paper-2']) : name;
+    if (d > 14) return;
+    this.once(this.bufs.get(n), null, d, vol / (1 + d * 0.25), 0.96 + Math.random() * 0.08, this.master);
   }
 
   private bufsOf(prefix: string) { return [...this.bufs.entries()].filter(([k]) => k.startsWith(prefix)).map(([, b]) => b); }

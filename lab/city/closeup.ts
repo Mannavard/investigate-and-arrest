@@ -8,7 +8,7 @@
  * what lies where, caseui.ts what reaches the board (`seen`).
  */
 
-import type { Chat, DeskItem, Doc, Ev, Mail, PcFile, Things } from './devices';
+import type { Bill, Chat, Doc, Ev, IdCard, Item, Mail, Pc, PcFile, Receipt, Things, WCard } from './devices';
 
 const ART = import.meta.glob('./closeup/*.png', { eager: true, import: 'default' }) as Record<string, string>;
 const IMG: Record<string, HTMLImageElement> = {};
@@ -30,26 +30,36 @@ function alphaOf(name: string) {
 }
 
 /** A thing or a spot looked at closely, and what the eye makes of it. */
-export interface ThingShot { art: 'knife' | 'statue' | 'ashtray' | 'cups' | 'print' | 'door'; name: string; text: string }
+export interface ThingShot { art: 'knife' | 'knifeblock' | 'statue' | 'ashtray' | 'cups' | 'print' | 'door'; name: string; text: string }
 
 /** The stage of every close-up, in art px. */
 const W = 256, H = 192;
 /** What each thing is laid on; null — a whole picture of its own. */
-const UNDER: Record<ThingShot['art'], 'floor' | 'table' | null> = { knife: 'floor', statue: 'floor', ashtray: 'floor', cups: 'table', print: null, door: null };
+const UNDER: Record<ThingShot['art'], 'floor' | 'table' | null> = { knifeblock: null, knife: 'floor', statue: 'floor', ashtray: 'floor', cups: 'table', print: null, door: null };
 /** Where the words go on each paper, in its own px (left, top, right, bottom). */
 const AREA: Record<Doc['paper'], [number, number, number, number]> = {
   a4: [6, 6, 57, 85], a4stamp: [6, 6, 57, 60], note: [8, 3, 28, 51], sticky: [2, 2, 14, 13], receipt: [3, 5, 19, 66],
 };
 /** Base type size per paper, in px per art px of scale. */
 const TYPE: Record<Doc['paper'], number> = { a4: 1.55, a4stamp: 1.55, note: 1.5, sticky: 1.6, receipt: 1.05 };
-/** The phone's and the laptop's screens, in their own px. */
+/** The phone's, the laptop's and the monitor's screens, in their own px. */
 const PHONE_SCREEN: [number, number, number, number] = [5, 5, 81, 177];
 const LAPTOP_SCREEN: [number, number, number, number] = [30, 30, 219, 149];
+const MONITOR_SCREEN: [number, number, number, number] = [41, 22, 212, 117];
+/** In the open wallet: the ID's corner in the side pocket, and the main pocket (art px). */
+const ID_CORNER: [number, number, number, number] = [44, 66, 103, 90];
+const CASH: [number, number, number, number] = [62, 42, 190, 66];
+/** On the ID card (its own px): the photo box, and where the lines go. */
+const ID_PHOTO: [number, number, number, number] = [7, 17, 41, 60];
+const ID_TEXT: [number, number, number, number] = [46, 5, 124, 70];
+/** The wallet's right pocket: the three cards' visible edges, top to bottom (bank, shop, gym or library). */
+const SLOTS: [number, number, number, number][] = [[134, 66, 200, 79], [135, 80, 200, 91], [136, 92, 202, 104]];
 
 type View =
-  | { k: 'desk' }
+  | { k: 'spot'; i: number }
   | { k: 'doc'; doc: Doc; name: string }
-  | { k: 'phone'; chat: number | null }
+  | { k: 'wallet'; card: boolean; c?: number | null }
+  | { k: 'phone'; app: 'home' | 'chats' | 'calls' | 'photos'; chat: number | null; photo: number | null }
   | { k: 'pc' }
   | { k: 'thing'; i: number };
 
@@ -64,6 +74,9 @@ const CSS = `
 #closeup .cap { max-width: 760px; color: #e8e6ef; text-align: center; padding: 0 16px; }
 #closeup .tip { position: absolute; pointer-events: none; transform: translate(-50%, -130%); background: rgba(10,10,18,0.92); color: #f2efe6; padding: 2px 8px; border: 1px solid #3a3850; white-space: nowrap; font-size: 12px; }
 #closeup .tip[hidden] { display: none; }
+#closeup .tl { position: fixed; left: 18px; top: 16px; z-index: 2; display: inline-flex; align-items: center; justify-content: center; gap: 10px; height: 40px; padding: 0 18px 0 14px; font: 600 15px/1 'Segoe UI', system-ui, sans-serif; color: #f2efe6; background: rgba(20,18,32,0.95); border: 1px solid #c8a060; box-shadow: 0 0 0 1px #000, 0 4px 14px rgba(0,0,0,0.5); cursor: pointer; }
+#closeup .tl:hover { background: #2e2840; color: #fff; }
+#closeup .tl svg { width: 11px; height: 15px; }
 #closeup .ib { font: inherit; color: #e8e6ef; background: transparent; border: 1px solid #3a3850; width: 30px; height: 26px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; padding: 0; }
 #closeup .ib:hover { background: #24223a; }
 #closeup .ib svg { display: block; }
@@ -88,6 +101,47 @@ const CSS = `
 #closeup .doc.rc .rows { width: 100%; margin: 0.6em 0; border-top: 1px dashed #555; border-bottom: 1px dashed #555; padding: 0.3em 0; }
 #closeup .doc.rc .row { display: flex; justify-content: space-between; text-align: left; gap: 0.5em; }
 #closeup .doc.rc .row.tot { font-weight: 700; border-top: 1px dashed #555; margin-top: 0.3em; padding-top: 0.3em; }
+
+/* ---- a till receipt on thermal paper ---- */
+#closeup .rcp { width: 330px; background: #f4f2ec; color: #26262a; font: 14px/1.35 Consolas, 'Courier New', monospace; padding: 22px 20px 26px; box-shadow: 0 14px 40px rgba(0,0,0,0.65);
+  clip-path: polygon(0 6px, 4% 0, 8% 6px, 12% 0, 16% 6px, 20% 0, 24% 6px, 28% 0, 32% 6px, 36% 0, 40% 6px, 44% 0, 48% 6px, 52% 0, 56% 6px, 60% 0, 64% 6px, 68% 0, 72% 6px, 76% 0, 80% 6px, 84% 0, 88% 6px, 92% 0, 96% 6px, 100% 0, 100% calc(100% - 6px), 96% 100%, 92% calc(100% - 6px), 88% 100%, 84% calc(100% - 6px), 80% 100%, 76% calc(100% - 6px), 72% 100%, 68% calc(100% - 6px), 64% 100%, 60% calc(100% - 6px), 56% 100%, 52% calc(100% - 6px), 48% 100%, 44% calc(100% - 6px), 40% 100%, 36% calc(100% - 6px), 32% 100%, 28% calc(100% - 6px), 24% 100%, 20% calc(100% - 6px), 16% 100%, 12% calc(100% - 6px), 8% 100%, 4% calc(100% - 6px), 0 100%);
+  background-image: linear-gradient(90deg, rgba(0,0,0,0.025), transparent 20%, transparent 80%, rgba(0,0,0,0.03)); transform: rotate(-0.6deg); }
+#closeup .rcp .c { text-align: center; }
+#closeup .rcp .big { font-weight: 700; font-size: 17px; letter-spacing: 0.04em; }
+#closeup .rcp .sm { font-size: 12px; color: #55555c; }
+#closeup .rcp hr { border: none; border-top: 1px dashed #77777c; margin: 8px 0; }
+#closeup .rcp .r { display: flex; justify-content: space-between; gap: 8px; }
+#closeup .rcp .q { padding-left: 2ch; color: #55555c; }
+#closeup .rcp .tot { font-weight: 700; font-size: 18px; margin: 2px 0; }
+#closeup .rcp .bc { display: flex; justify-content: center; height: 44px; margin-top: 10px; }
+#closeup .rcp .bc i { display: block; background: #26262a; }
+/* ---- a utility bill ---- */
+#closeup .bil { width: 600px; background: #f7f6f1; color: #1f2226; font: 13px/1.4 'Segoe UI', Arial, sans-serif; padding: 26px 30px 0; box-shadow: 0 14px 40px rgba(0,0,0,0.65); position: relative; }
+#closeup .bil .top { display: flex; align-items: center; gap: 12px; border-bottom: 3px solid var(--c); padding-bottom: 10px; }
+#closeup .bil .lg { width: 42px; height: 42px; background: var(--c); color: #fff; font-weight: 800; display: flex; align-items: center; justify-content: center; font-size: 18px; border-radius: 50%; }
+#closeup .bil .fn { font-weight: 700; font-size: 18px; }
+#closeup .bil .fs { font-size: 11px; color: #666; }
+#closeup .bil .meta { margin-left: auto; text-align: right; font-size: 12px; }
+#closeup .bil .who { display: flex; justify-content: space-between; margin: 14px 0 6px; }
+#closeup .bil h2 { font-size: 15px; margin: 12px 0 6px; letter-spacing: 0.06em; }
+#closeup .bil table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+#closeup .bil th { text-align: left; font-weight: 600; background: #e6e4dc; padding: 4px 6px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.03em; }
+#closeup .bil td { padding: 5px 6px; border-bottom: 1px solid #dcdad2; }
+#closeup .bil td.n, #closeup .bil th.n { text-align: right; }
+#closeup .bil .sum { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; margin: 10px 0 14px; }
+#closeup .bil .sum .due { font-size: 17px; font-weight: 700; }
+#closeup .bil .debt { color: #a3202a; font-weight: 600; }
+#closeup .bil .warn { position: absolute; left: 60px; bottom: 82px; border: 3px solid #b02a30; color: #b02a30; font-weight: 800; padding: 4px 12px; transform: rotate(-8deg); letter-spacing: 0.08em; opacity: 0.85; font-size: 15px; text-align: center; line-height: 1.2; }
+#closeup .bil .slip { border-top: 2px dashed #9a988f; margin: 0 -30px; padding: 12px 30px 18px; display: flex; justify-content: space-between; font-size: 12px; background: #efede6; }
+/* ---- a card out of the wallet ---- */
+#closeup .wc { position: absolute; border-radius: 16px; box-shadow: 0 18px 40px rgba(0,0,0,0.7); overflow: hidden; font-family: 'Segoe UI', Arial, sans-serif; padding: 24px 28px; box-sizing: border-box; display: flex; flex-direction: column; }
+#closeup .wc .nm { font-weight: 700; font-size: 22px; letter-spacing: 0.02em; }
+#closeup .wc .sb { font-size: 13px; opacity: 0.75; }
+#closeup .wc .chip { width: 52px; height: 40px; border-radius: 7px; background: linear-gradient(135deg, #e8cf8a, #b8944a); margin: 22px 0 14px; box-shadow: inset 0 0 0 1px rgba(0,0,0,0.25); }
+#closeup .wc .no { font: 600 25px/1 Consolas, monospace; letter-spacing: 0.08em; margin-top: auto; }
+#closeup .wc .hl { display: flex; justify-content: space-between; margin-top: 12px; font-size: 14px; letter-spacing: 0.08em; }
+#closeup .wc .bc { margin-top: auto; height: 54px; background: #fff; border-radius: 4px; display: flex; justify-content: center; align-items: center; padding: 6px; }
+#closeup .wc .bc i { display: block; height: 100%; background: #111; }
 
 /* ---- phone ---- */
 #closeup .ph { position: absolute; overflow: hidden; background: #0e0f13; color: #eceef3; display: flex; flex-direction: column; font: 14px/1.35 'Segoe UI', system-ui, sans-serif; }
@@ -118,7 +172,103 @@ const CSS = `
 #closeup .ph .bu .tm { display: block; text-align: right; font-size: 10px; opacity: 0.6; margin-top: 1px; }
 #closeup .ph .inp { display: flex; gap: 8px; align-items: center; padding: 8px 10px 4px; flex: none; }
 #closeup .ph .inp .f { flex: 1; border: 1px solid #2a2d36; border-radius: 18px; padding: 6px 12px; color: #6d717c; font-size: 13px; }
+#closeup .ph .hd .bk { color: #3d7bf5; font-size: 26px; font-weight: 400; cursor: pointer; padding-right: 8px; }
+#closeup .ph .nav { display: flex; justify-content: space-around; align-items: center; height: 34px; flex: none; color: #c9ccd4; }
+#closeup .ph .nav span { width: 60px; height: 30px; display: flex; align-items: center; justify-content: center; cursor: pointer; border-radius: 15px; }
+#closeup .ph .nav span:hover { background: rgba(255,255,255,0.08); }
 #closeup .ph .home { width: 120px; height: 4px; border-radius: 2px; background: #d8dae0; align-self: center; margin: 6px 0; opacity: 0.8; flex: none; }
+
+/* ---- the ID ---- */
+#closeup .idc { position: absolute; box-shadow: 0 18px 40px rgba(0,0,0,0.7); }
+#closeup .idc canvas { image-rendering: pixelated; }
+#closeup .idt { position: absolute; color: #1d2a44; font-family: 'Segoe UI', Arial, sans-serif; line-height: 1.15; display: flex; flex-direction: column; gap: 0.35em; }
+#closeup .idt .h { font-weight: 700; letter-spacing: 0.12em; font-size: 0.95em; color: #2c4c86; margin-bottom: 0.2em; }
+#closeup .idt .f { font-weight: 600; font-size: 1.05em; }
+#closeup .idt .f span { display: block; font-weight: 400; font-size: 0.62em; color: #5a6a86; letter-spacing: 0.04em; text-transform: uppercase; }
+#closeup .idt .r { display: flex; gap: 1.4em; }
+#closeup .idt .no { margin-top: auto; font-family: Consolas, monospace; font-size: 0.85em; color: #3a4a66; }
+
+/* ---- phone: lock, home, calls, photos ---- */
+#closeup .ph .lk { flex: 1; display: flex; flex-direction: column; align-items: center; padding: 18px 12px 10px; gap: 8px; background: radial-gradient(120% 70% at 50% 0%, #2a3554 0%, #0e0f13 70%); }
+#closeup .ph .lk .clk { font-size: 64px; font-weight: 300; line-height: 1; }
+#closeup .ph .lk .dt { font-size: 14px; opacity: 0.8; margin-bottom: 10px; }
+#closeup .ph .lk .nt { align-self: stretch; background: rgba(255,255,255,0.1); border-radius: 14px; padding: 8px 12px; }
+#closeup .ph .lk .nt .a { font-size: 11px; opacity: 0.6; }
+#closeup .ph .lk .nt .n { font-weight: 600; font-size: 13px; }
+#closeup .ph .lk .nt .p { font-size: 13px; opacity: 0.9; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#closeup .ph .lk .fp { margin-top: auto; display: flex; flex-direction: column; align-items: center; gap: 6px; cursor: pointer; font-size: 12px; opacity: 0.85; }
+#closeup .ph .lk .fp:hover { opacity: 1; }
+#closeup .ph .wall { flex: 1; background: radial-gradient(90% 60% at 30% 20%, #3b4f7c 0%, #1c2033 55%, #0e0f13 100%); }
+#closeup .ph .wid { position: absolute; left: 0; right: 0; top: 46px; text-align: center; }
+#closeup .ph .wid .c { font-size: 58px; font-weight: 200; line-height: 1; }
+#closeup .ph .wid .d { font-size: 13px; opacity: 0.75; }
+#closeup .ph .apps { position: absolute; left: 0; right: 0; top: 170px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px 0; padding: 0 10px; }
+#closeup .ph .apps .ap { display: flex; flex-direction: column; align-items: center; gap: 5px; font-size: 11px; cursor: pointer; }
+#closeup .ph .apps .ic { position: relative; width: 54px; height: 54px; border-radius: 14px; display: flex; align-items: center; justify-content: center; }
+#closeup .ph .apps .ic b { position: absolute; top: -5px; right: -5px; min-width: 20px; height: 20px; border-radius: 10px; background: #ff3b30; color: #fff; font-size: 12px; display: flex; align-items: center; justify-content: center; padding: 0 5px; box-sizing: border-box; }
+#closeup .ph .cl { display: flex; gap: 10px; align-items: center; padding: 8px 14px; border-bottom: 1px solid #1c1e25; }
+#closeup .ph .cl .ar { width: 18px; color: #8d919c; font-size: 15px; text-align: center; }
+#closeup .ph .cl .mid { flex: 1; min-width: 0; }
+#closeup .ph .cl .n { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#closeup .ph .cl .ms { color: #ff453a; }
+#closeup .ph .cl .pv { color: #8d919c; font-size: 12px; }
+#closeup .ph .cl .tm { color: #7c808c; font-size: 12px; }
+#closeup .ph .ph3 { flex: 1; display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; overflow: auto; align-content: start; }
+#closeup .ph .ph3 img, #closeup .ph .pbig img { width: 100%; image-rendering: pixelated; display: block; cursor: pointer; }
+#closeup .ph .pbig { flex: 1; display: flex; align-items: center; background: #000; }
+
+/* ---- «Груша» (the laptop) and «Форточка» (the PC) ---- */
+#closeup .os .area { position: absolute; left: 0; right: 0; }
+#closeup .os.gr { background: radial-gradient(110% 90% at 20% 0%, #6b5a8c 0%, #34365e 40%, #141626 100%); font-family: 'Segoe UI', system-ui, sans-serif; }
+#closeup .os.gr .lock { justify-content: flex-start; padding-top: 40px; background: rgba(10,10,25,0.25); }
+#closeup .os.gr .lock .lg { opacity: 0.9; margin-bottom: 4px; }
+#closeup .os.gr .lock .clk { font-size: 72px; font-weight: 600; letter-spacing: -0.02em; }
+#closeup .os.gr .lock .dt { margin-bottom: auto; }
+#closeup .os.gr .lock .av { margin-top: 30px; }
+#closeup .os.gr .lock input { border-radius: 14px 0 0 14px; background: rgba(255,255,255,0.18); border-color: rgba(255,255,255,0.25); }
+#closeup .os.gr .lock button { border-radius: 0 14px 14px 0; border-color: rgba(255,255,255,0.25); }
+#closeup .os.gr .lock .err { min-height: 3.6em; }
+#closeup .os .mb { position: absolute; left: 0; right: 0; top: 0; height: 26px; background: rgba(20,18,34,0.55); backdrop-filter: blur(8px); display: flex; align-items: center; gap: 16px; padding: 0 14px; font-size: 13px; }
+#closeup .os .mb .lg { display: flex; }
+#closeup .os .mb .r { margin-left: auto; display: flex; gap: 14px; align-items: center; }
+#closeup .os .dock { position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%); display: flex; gap: 10px; padding: 8px 12px 10px; background: rgba(255,255,255,0.16); border: 1px solid rgba(255,255,255,0.22); border-radius: 18px; backdrop-filter: blur(10px); }
+#closeup .os .dock .di { position: relative; cursor: pointer; display: flex; flex-direction: column; align-items: center; }
+#closeup .os .dock .ic { width: 46px; height: 46px; border-radius: 11px; background: rgba(255,255,255,0.9); display: flex; align-items: center; justify-content: center; box-shadow: 0 2px 6px rgba(0,0,0,0.35); transition: transform 0.12s; }
+#closeup .os .dock .di:hover .ic { transform: translateY(-4px) scale(1.06); }
+#closeup .os .dock .di.on::after { content: ''; position: absolute; bottom: -7px; width: 4px; height: 4px; border-radius: 50%; background: #fff; }
+#closeup .os .dock .tip2 { position: absolute; bottom: 58px; background: rgba(30,30,40,0.9); padding: 2px 8px; border-radius: 6px; white-space: nowrap; display: none; font-size: 12px; }
+#closeup .os .dock .di:hover .tip2 { display: block; }
+#closeup .os.gr .win { border-radius: 10px; overflow: hidden; border-color: rgba(0,0,0,0.35); }
+#closeup .os.gr .tt { justify-content: center; position: relative; background: #ececf0; padding: 0; }
+#closeup .os.gr .win.blur .tt { background: #f4f4f6; color: #999; }
+#closeup .os.gr .tt .pill { position: absolute; left: 8px; top: 6px; display: flex; height: 16px; border-radius: 8px; background: #d5d6dc; overflow: hidden; }
+#closeup .os.gr .tt .pill > span { width: 22px; height: 16px; display: flex; align-items: center; justify-content: center; font-size: 12px; line-height: 1; color: #555; margin: 0; }
+#closeup .os.gr .tt .pill > span + span { border-left: 1px solid #c2c3ca; }
+#closeup .os.gr .tt .pill svg { width: 8px; height: 8px; }
+#closeup .os.gr .tt .pill .x:hover { background: #8c2f3c; color: #fff; }
+#closeup .os.gr .tt .ti { font-weight: 600; font-size: 12px; }
+#closeup .os.fw { background: radial-gradient(120% 90% at 70% 10%, #2f5a7a 0%, #173048 45%, #0a1322 100%); }
+
+/* ---- the browser ---- */
+#closeup .os .web { flex: 1; display: flex; flex-direction: column; min-width: 0; background: #eef0f4; }
+#closeup .os .web .url { flex: none; margin: 6px 8px; background: #fff; border: 1px solid #d5d9e2; border-radius: 14px; padding: 3px 12px; color: #444; font-size: 12px; }
+#closeup .os .web .lk { font-size: 10px; }
+#closeup .os .pg2 { flex: 1; overflow: auto; }
+#closeup .os .pg2 .brand { background: #1f2a44; color: #e8ecf5; padding: 6px 16px; font-size: 16px; letter-spacing: 0.05em; }
+#closeup .os .pg2 .cov { display: flex; gap: 16px; align-items: flex-end; padding: 46px 20px 12px; background: linear-gradient(180deg, #4a6390 0%, #4a6390 45%, #fff 45%); }
+#closeup .os .pg2 .pav { width: 96px; height: 96px; border-radius: 50%; border: 4px solid #fff; overflow: hidden; background: #2a2440; flex: none; }
+#closeup .os .pg2 .pav canvas { width: 100%; height: 100%; image-rendering: pixelated; }
+#closeup .os .pg2 .nm { font-size: 20px; font-weight: 700; color: #1e2026; }
+#closeup .os .pg2 .ab { color: #555; font-size: 12px; }
+#closeup .os .pg2 .cols { display: flex; gap: 12px; padding: 12px 20px 20px; align-items: flex-start; }
+#closeup .os .pg2 .fr { width: 200px; flex: none; background: #fff; border-radius: 6px; padding: 10px 12px; }
+#closeup .os .pg2 .fr .t { font-weight: 600; margin-bottom: 6px; }
+#closeup .os .pg2 .fr .f { padding: 2px 0; color: #2f4f86; }
+#closeup .os .pg2 .fr .none { color: #999; }
+#closeup .os .pg2 .feed { flex: 1; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+#closeup .os .pg2 .post { background: #fff; border-radius: 6px; padding: 10px 12px; }
+#closeup .os .pg2 .post .d { color: #777; font-size: 11px; margin-bottom: 4px; }
+#closeup .os .pg2 .post img { width: 220px; image-rendering: pixelated; margin-top: 8px; display: block; }
 
 /* ---- laptop ---- */
 #closeup .os { position: absolute; overflow: hidden; color: #e9ebf0; font: 12px/1.4 'Segoe UI', system-ui, sans-serif; user-select: none; background: radial-gradient(120% 90% at 70% 10%, #3a4f7a 0%, #1d2440 45%, #0d0f1c 100%); }
@@ -189,14 +339,21 @@ const SVG = {
   mail: (s = 34) => `<svg width="${s}" height="${s * 0.8}" viewBox="0 0 34 27"><rect x="1" y="2" width="32" height="23" rx="3" fill="#3d7bf5"/><path d="M2 4l15 11L32 4" stroke="#fff" stroke-width="2" fill="none"/></svg>`,
   bin: (s = 34) => `<svg width="${s * 0.8}" height="${s * 0.8}" viewBox="0 0 27 27"><path d="M5 7h17l-2 18H7z" fill="#c9ced8"/><rect x="3" y="3" width="21" height="4" rx="1" fill="#e3e7ee"/></svg>`,
   file: (ext: string, s = 16) => { const c = ext === 'pdf' ? '#d9453b' : ext === 'docx' ? '#2f6fd8' : '#7d8594'; return `<svg width="${s * 0.8}" height="${s}" viewBox="0 0 13 16"><path d="M1 1h7l4 4v10H1z" fill="#fff" stroke="#9aa1ad"/><rect x="0" y="9" width="13" height="5" fill="${c}"/></svg>`; },
-  // The OS is our own: a brass ring with a dot, not anyone's logo.
-  start: '<svg width="18" height="18" viewBox="0 0 18 18"><circle cx="9" cy="9" r="7" stroke="#d9a441" stroke-width="2" fill="none"/><circle cx="9" cy="9" r="2.6" fill="#d9a441"/></svg>',
+  // Our own systems, nobody's logos: «Форточка» on the PC (a window with its small pane swung open),
+  // «Груша» on the laptop (a pear with a leaf).
+  start: '<svg width="18" height="18" viewBox="0 0 18 18"><rect x="2.5" y="2.5" width="13" height="13" fill="none" stroke="#6ea4e6" stroke-width="1.6"/><path d="M9 2.5v13M2.5 9h13" stroke="#6ea4e6" stroke-width="1.2"/><path d="M2.5 2.5L0.5 5.5v5L2.5 9z" fill="#6ea4e6"/></svg>',
+  pear: (s = 14, c = 'currentColor') => `<svg width="${s}" height="${s}" viewBox="0 0 24 26"><path d="M12 7C9 7 8 10 8.6 12.4 6 14 5 17 6 20s4 4.6 6 4.6 5-1.6 6-4.6-0-6-2.6-7.6C16 10 15 7 12 7z" fill="${c}"/><path d="M12 7.2l.6-3.6" stroke="${c}" stroke-width="1.4"/><path d="M12.7 4.6c1.8-1.6 4-1.3 4.8-.2-2 1.4-3.6 1.3-4.8.2z" fill="${c}"/></svg>`,
+  web: (s = 34) => `<svg width="${s}" height="${s}" viewBox="0 0 34 34"><circle cx="17" cy="17" r="15" fill="#2f6fd8"/><path d="M2 17h30M17 2c-6 8-6 22 0 30M17 2c6 8 6 22 0 30" stroke="#cfe0ff" stroke-width="1.6" fill="none"/></svg>`,
+  finger: '<svg width="46" height="46" viewBox="0 0 46 46"><circle cx="23" cy="23" r="22" fill="rgba(255,255,255,0.08)" stroke="rgba(255,255,255,0.35)"/><path d="M14 26c0-6 4-11 9-11s9 5 9 11M17 30c0-5 2-9 6-9s6 4 6 9M20 33c0-4 1-7 3-7s3 3 3 7M23 26v9" stroke="#e8ecf5" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg>',
+  bubble: '<svg width="30" height="30" viewBox="0 0 30 30"><path d="M15 6c-6 0-10 3.6-10 8 0 2.6 1.4 4.8 3.6 6.2L8 25l4.6-2.6c.8.2 1.6.2 2.4.2 6 0 10-3.6 10-8s-4-8.6-10-8.6z" fill="#fff"/></svg>',
+  handset: '<svg width="30" height="30" viewBox="0 0 30 30"><path d="M9 6l4 4-2 3c1.4 2.8 3.2 4.6 6 6l3-2 4 4-3 3c-7 0-15-8-15-15z" fill="#fff"/></svg>',
+  flower: '<svg width="30" height="30" viewBox="0 0 30 30"><circle cx="15" cy="9" r="4.5" fill="#f9b233"/><circle cx="21" cy="15" r="4.5" fill="#e94b3c"/><circle cx="15" cy="21" r="4.5" fill="#6b4fbb"/><circle cx="9" cy="15" r="4.5" fill="#34a853"/></svg>',
   wifi: '<svg width="14" height="11" viewBox="0 0 14 11"><path d="M1 4a9 9 0 0112 0M3 6.5a6 6 0 018 0M5 9a3 3 0 014 0" stroke="currentColor" stroke-width="1.4" fill="none"/></svg>',
   signal: '<svg width="16" height="10" viewBox="0 0 16 10"><rect x="0" y="7" width="3" height="3" fill="currentColor"/><rect x="4" y="5" width="3" height="5" fill="currentColor"/><rect x="8" y="3" width="3" height="7" fill="currentColor"/><rect x="12" y="0" width="3" height="10" fill="currentColor" opacity="0.35"/></svg>',
   batt: (p: number) => `<svg width="24" height="11" viewBox="0 0 24 11"><rect x="0.5" y="0.5" width="20" height="10" rx="2.5" stroke="currentColor" fill="none" opacity="0.6"/><rect x="2" y="2" width="${Math.max(1, (17 * p) / 100)}" height="7" rx="1.2" fill="${p < 20 ? '#ff453a' : 'currentColor'}"/><rect x="21.5" y="3.5" width="2" height="4" rx="1" fill="currentColor" opacity="0.6"/></svg>`,
 };
 
-interface Win { id: string; kind: 'files' | 'mail' | 'view'; x: number; y: number; w: number; h: number; file?: PcFile; folder?: string; box?: Mail['box']; open?: Mail | null }
+interface Win { id: string; kind: 'files' | 'mail' | 'view' | 'web'; x: number; y: number; w: number; h: number; file?: PcFile; folder?: string; box?: Mail['box']; open?: Mail | null }
 
 export class Closeup {
   private el = document.createElement('div');
@@ -209,6 +366,11 @@ export class Closeup {
   /** Chats opened at least once: the blue dot goes. */
   private read = new Set<string>();
   private pc = { open: false, tries: 0, wins: [] as Win[], z: [] as string[] };
+  private phoneOpen = false;
+  /** The victim's face, for the ID photo (set by the case). */
+  face: HTMLCanvasElement | null = null;
+  /** A sound for what the hands do (set by the game). */
+  sfx: (n: 'ui-click' | 'paper') => void = () => {};
 
   constructor() {
     const style = document.createElement('style');
@@ -223,21 +385,24 @@ export class Closeup {
 
   get open() { return !this.el.hidden; }
 
-  /** The victim's desk: everything on it, the laptop among it. `now` — the clock on the screens. */
-  desk(t: Things, now: string, seen: (ev: Ev) => void) { this.start(t, now, seen, { k: 'desk' }); }
-  /** The victim's phone, at its messenger. */
-  phone(t: Things, now: string, seen: (ev: Ev) => void) { this.start(t, now, seen, { k: 'phone', chat: null }); }
+  /** A piece of the victim's furniture and what lies on it (`i` — in `t.spots`). `now` — the clock on the screens. */
+  spot(t: Things, i: number, now: string, seen: (ev: Ev) => void) { this.start(t, now, seen, { k: 'spot', i }); }
+  /** The bank's statement of her account, as the department got it. */
+  statement(bk: Things['bank'], holder: string) {
+    this.start(this.t, this.now, () => {}, { k: 'doc', name: `Выписка · ${bk.name}`, doc: { paper: 'a4', body: '', st: { ...bk, holder } } });
+  }
   /** Things at the scene, one after another (E goes on). */
   look(shots: ThingShot[]) { this.shots = shots; this.start(null, this.now, () => {}, { k: 'thing', i: 0 }); }
 
   private start(t: Things | null, now: string, seen: (ev: Ev) => void, v: View) {
     // Another case: its own laptop, locked again, and its own unread chats.
-    if (t && t !== this.t) { this.t = t; this.pc = { open: false, tries: 0, wins: [], z: [] }; this.read.clear(); }
+    if (t && t !== this.t) { this.t = t; this.pc = { open: false, tries: 0, wins: [], z: [] }; this.read.clear(); this.phoneOpen = false; }
     this.now = now;
     this.seen = seen;
     this.stack = [v];
     this.hover = -1;
     this.el.hidden = false;
+    this.sfx('ui-click');
     document.body.classList.add('closeup-open');
     const wait = Object.values(IMG).filter((im) => !im.complete);
     if (wait.length) Promise.all(wait.map((im) => im.decode().catch(() => {}))).then(() => { if (this.open) this.render(); });
@@ -245,20 +410,31 @@ export class Closeup {
   }
 
   close() {
+    if (this.open) this.sfx('ui-click');
     this.el.hidden = true;
     this.stack = [];
     document.body.classList.remove('closeup-open');
   }
 
-  private go(v: View) { this.stack.push(v); this.hover = -1; this.render(); }
+  private go(v: View) { this.sfx(v.k === 'doc' ? 'paper' : 'ui-click'); this.stack.push(v); this.hover = -1; this.render(); }
   private back() {
     const v = this.top;
-    if (v?.k === 'phone' && v.chat !== null) { v.chat = null; this.render(); return; }
+    this.sfx(v?.k === 'doc' ? 'paper' : 'ui-click');
+    if (this.inner(v)) {
+      if (v.k === 'wallet') { v.card = false; v.c = null; }
+      else if (v.k === 'phone') { if (v.chat !== null) v.chat = null; else if (v.photo !== null) v.photo = null; else v.app = 'home'; }
+      this.render();
+      return;
+    }
     this.stack.pop();
     if (!this.stack.length) this.close();
     else this.render();
   }
   private get top() { return this.stack[this.stack.length - 1]; }
+  /** A view with a step back inside it: a chat, a photo, an app, the ID out of the wallet. */
+  private inner(v: View | undefined) {
+    return (v?.k === 'wallet' && (v.card || v.c != null)) || (v?.k === 'phone' && (v.chat !== null || v.photo !== null || v.app !== 'home'));
+  }
 
   /** Keys while open. True: taken. */
   key(code: string): boolean {
@@ -284,8 +460,9 @@ export class Closeup {
     const v = this.top;
     if (!v) return;
     this.el.innerHTML = '';
-    if (v.k === 'desk') this.drawDesk();
+    if (v.k === 'spot') this.drawSpot(v);
     else if (v.k === 'doc') this.drawDoc(v);
+    else if (v.k === 'wallet') this.drawWallet(v);
     else if (v.k === 'phone') this.drawPhone(v);
     else if (v.k === 'pc') this.drawPc();
     else this.drawThing(v);
@@ -293,7 +470,12 @@ export class Closeup {
 
   private bar(name: string, more = '') {
     const bar = div('bar');
-    if (this.stack.length > 1 || (this.top.k === 'phone' && this.top.chat !== null)) bar.append(btn(SVG.back, () => this.back()));
+    // Back is where the eye looks for it: top left, always — on the first level it closes.
+    const tl = document.createElement('button');
+    tl.className = 'tl';
+    tl.innerHTML = `${SVG.back}<span>Назад</span>`;
+    tl.addEventListener('click', () => this.back());
+    this.el.append(tl);
     bar.append(div('nm', esc(name) + more));
     bar.append(btn(SVG.close, () => this.close()));
     this.el.append(bar);
@@ -310,21 +492,22 @@ export class Closeup {
     return { stage, cv, g };
   }
 
-  private drawDesk() {
-    const t = this.t!;
+  private drawSpot(v: Extract<View, { k: 'spot' }>) {
+    const sp = this.t!.spots[v.i];
     const s = this.scale(W, H);
     const { stage, cv, g } = this.canvas(W, H, s);
     const tip = div('tip');
     tip.hidden = true;
     stage.append(tip);
+    const items = sp.items;
     const paint = () => {
       g.clearRect(0, 0, W, H);
-      g.drawImage(IMG.desk, 0, 0);
-      t.desk.forEach((d, i) => {
+      g.drawImage(IMG[sp.surf], 0, 0);
+      items.forEach((d, i) => {
         const im = IMG[d.art];
-        g.fillStyle = 'rgba(0,0,0,0.35)';
-        g.fillRect(d.x + 2, d.y + 2, im.naturalWidth, im.naturalHeight);
-        g.filter = i === this.hover ? 'brightness(1.25)' : 'none';
+        // A paper between books casts no shadow on the desk below it.
+        if (sp.surf !== 'shelf') { g.globalAlpha = 0.35; g.filter = 'brightness(0)'; g.drawImage(im, d.x + 2, d.y + 2); g.globalAlpha = 1; }
+        g.filter = i === this.hover ? 'brightness(1.3)' : 'none';
         g.drawImage(im, d.x, d.y);
         g.filter = 'none';
       });
@@ -332,8 +515,8 @@ export class Closeup {
     const hit = (e: MouseEvent) => {
       const r = cv.getBoundingClientRect();
       const x = Math.floor((e.clientX - r.left) / s), y = Math.floor((e.clientY - r.top) / s);
-      for (let i = t.desk.length - 1; i >= 0; i--) {
-        const d = t.desk[i];
+      for (let i = items.length - 1; i >= 0; i--) {
+        const d = items[i];
         const a = alphaOf(d.art);
         if (!a || x < d.x || y < d.y || x >= d.x + a.width || y >= d.y + a.height) continue;
         if (a.data[((y - d.y) * a.width + (x - d.x)) * 4 + 3] > 20) return i;
@@ -345,23 +528,155 @@ export class Closeup {
       cv.style.cursor = i >= 0 ? 'pointer' : 'default';
       if (i !== this.hover) { this.hover = i; paint(); }
       tip.hidden = i < 0;
-      if (i >= 0) { const r = cv.getBoundingClientRect(); tip.textContent = t.desk[i].name; tip.style.left = `${e.clientX - r.left}px`; tip.style.top = `${e.clientY - r.top}px`; }
+      if (i >= 0) { const r = cv.getBoundingClientRect(); tip.textContent = items[i].name; tip.style.left = `${e.clientX - r.left}px`; tip.style.top = `${e.clientY - r.top}px`; }
     });
     cv.addEventListener('mouseleave', () => { this.hover = -1; tip.hidden = true; paint(); });
-    cv.addEventListener('click', (e) => { const i = hit(e); if (i >= 0) this.pick(t.desk[i]); });
+    cv.addEventListener('click', (e) => { const i = hit(e); if (i >= 0) this.pick(items[i]); });
     paint();
     this.el.append(stage);
-    this.bar('Рабочий стол');
+    this.bar(sp.name);
   }
 
-  private pick(d: DeskItem) {
-    if (d.laptop) { this.go({ k: 'pc' }); return; }
+  private pick(d: Item) {
+    if (d.open === 'laptop' || d.open === 'pc') { this.go({ k: 'pc' }); return; }
+    if (d.open === 'phone') { this.go({ k: 'phone', app: 'home', chat: null, photo: null }); return; }
+    if (d.open === 'wallet') { this.go({ k: 'wallet', card: false }); return; }
     if (!d.doc) return;
     if (d.ev) this.seen(d.ev);
-    this.go({ k: 'doc', doc: d.doc, name: d.art === 'envelope' ? d.doc.head?.name ?? 'Письмо' : d.doc.title ?? d.name });
+    this.go({ k: 'doc', doc: d.doc, name: d.doc.bill ? `Счёт · ${d.doc.bill.firm}` : d.art === 'envelope' ? d.doc.head?.name ?? 'Письмо' : d.doc.title ?? d.name });
+  }
+
+  // ---- the wallet ----
+
+  private drawWallet(v: Extract<View, { k: 'wallet' }>) {
+    const w = this.t!.wallet!;
+    const s = this.scale(W, H);
+    const { stage, cv, g } = this.canvas(W, H, s);
+    const tip = div('tip');
+    tip.hidden = true;
+    stage.append(tip);
+    const back = IMG[w.cash ? 'walletfull' : 'walletempty'];
+    const inBox = (x: number, y: number, b: number[]) => x >= b[0] && x < b[2] && y >= b[1] && y < b[3];
+    let hot = false;
+    let hotSlot = -1;
+    const out = v.card || v.c != null;
+    const paint = () => {
+      g.filter = out ? 'brightness(0.45)' : 'none';
+      g.drawImage(back, 0, 0);
+      // The bank card taken: its slot shows the pocket's lining.
+      if (w.bankGone) { const [l, t, r, b] = SLOTS[0]; g.fillStyle = '#2a170d'; g.fillRect(l, t + 1, r - l, b - t); g.fillStyle = '#4a2a16'; g.fillRect(l, t + 1, r - l, 1); }
+      g.filter = 'none';
+      if (hotSlot >= 0 && !out) { const [l, t, r, b] = SLOTS[hotSlot]; g.fillStyle = 'rgba(255,240,200,0.2)'; g.fillRect(l, t, r - l, b - t); }
+      if (hot && !out) { g.fillStyle = 'rgba(255,240,200,0.18)'; g.fillRect(ID_CORNER[0], ID_CORNER[1], ID_CORNER[2] - ID_CORNER[0], ID_CORNER[3] - ID_CORNER[1]); }
+    };
+    if (!out) {
+      cv.addEventListener('mousemove', (e) => {
+        const r = cv.getBoundingClientRect();
+        const x = (e.clientX - r.left) / s, y = (e.clientY - r.top) / s;
+        const onId = inBox(x, y, ID_CORNER), onCash = w.cash && inBox(x, y, CASH);
+        const slot = this.slotAt(x, y);
+        const h = onId ? -1 : slot;
+        if (onId !== hot || h !== hotSlot) { hot = onId; hotSlot = h; paint(); }
+        cv.style.cursor = onId || slot >= 0 ? 'pointer' : 'default';
+        tip.hidden = !onId && !onCash && slot < 0;
+        tip.textContent = onId ? 'Удостоверение' : slot >= 0 ? w.cards[slot].name : 'Купюры';
+        tip.style.left = `${e.clientX - r.left}px`; tip.style.top = `${e.clientY - r.top}px`;
+      });
+      cv.addEventListener('mouseleave', () => { hot = false; hotSlot = -1; tip.hidden = true; paint(); });
+      cv.addEventListener('click', (e) => {
+        const r = cv.getBoundingClientRect();
+        const x = (e.clientX - r.left) / s, y = (e.clientY - r.top) / s;
+        if (inBox(x, y, ID_CORNER)) { v.card = true; this.sfx('ui-click'); this.seen(this.t!.ident); this.render(); return; }
+        const slot = this.slotAt(x, y);
+        if (slot < 0) return;
+        v.c = slot;
+        this.sfx('ui-click');
+        const c = w.cards[slot];
+        if (c.kind === 'bank') this.seen({ key: 'card:bank', title: 'Банковская карта', text: `${c.name}, карта ${c.no.replace(/•/g, '*').replace(/\s+/g, ' ')}, на имя ${c.holder}.`, tags: [] });
+        if (c.kind === 'gym') this.seen({ key: 'card:gym', title: 'Абонемент', text: `${c.name}, абонемент ${c.no}. Там её могли знать.`, tags: [] });
+        this.render();
+      });
+    }
+    paint();
+    if (v.card) stage.append(this.idCard(w.id, s));
+    else if (v.c != null) stage.append(this.wcard(w.cards[v.c], s));
+    this.el.append(stage);
+    this.bar(v.card ? 'Удостоверение личности' : v.c != null ? w.cards[v.c].name : 'Кошелёк');
+  }
+
+  /** Which card's edge is under (x, y): -1 none (and none for the bank card that is gone). */
+  private slotAt(x: number, y: number) {
+    const w = this.t!.wallet!;
+    const i = SLOTS.findIndex(([l, t, r, b]) => x >= l && x < r && y >= t && y < b);
+    if (i < 0 || i >= w.cards.length || (i === 0 && w.bankGone)) return -1;
+    return i;
+  }
+
+  /** A card pulled out of the wallet, as big as the ID: the bank's, the shop's club card, the gym's. */
+  private wcard(c: WCard, s: number): HTMLElement {
+    const cw = W * s * 0.62, ch = cw / 1.586;
+    const box = div('wc');
+    Object.assign(box.style, { width: `${cw}px`, height: `${ch}px`, left: `${(W * s - cw) / 2}px`, top: `${(H * s - ch) / 2}px`, color: c.ink,
+      background: c.kind === 'bank' ? `radial-gradient(120% 120% at 90% 0%, #3d6aa8 0%, ${c.color} 55%, #0f2240 100%)` : c.kind === 'gym' ? `linear-gradient(160deg, #2a2a30, ${c.color})` : `linear-gradient(135deg, #e07a3a, ${c.color})`,
+      fontSize: `${Math.max(10, s * 3.4)}px` });
+    if (c.kind === 'bank') {
+      box.innerHTML = `<div class="nm">${esc(c.name)}</div><div class="sb">${esc(c.sub)}</div><div class="chip"></div><div class="no">${esc(c.no)}</div><div class="hl"><span>${esc(c.holder)}</span><span>${esc(c.until ?? '')}</span></div>`;
+    } else {
+      const bars = barcode(c.no, 40);
+      box.innerHTML = `<div class="nm">${esc(c.name)}</div><div class="sb">${esc(c.sub)}${c.holder ? ` · ${esc(c.holder)}` : ''}</div><div style="flex:1"></div><div class="bc">${bars}</div><div class="hl"><span>${esc(c.no)}</span></div>`;
+    }
+    return box;
+  }
+
+  /** The ID pulled out of the wallet, held up big over it. */
+  private idCard(id: IdCard, s: number): HTMLElement {
+    const im = IMG.idcard;
+    const cw = im.naturalWidth || 130, ch = im.naturalHeight || 84;
+    const k = Math.max(2, Math.floor(Math.min((W * s * 0.86) / cw, (H * s * 0.86) / ch)));
+    const box = div('idc');
+    Object.assign(box.style, { width: `${cw * k}px`, height: `${ch * k}px`, left: `${(W * s - cw * k) / 2}px`, top: `${(H * s - ch * k) / 2}px` });
+    const cv = document.createElement('canvas');
+    cv.width = cw; cv.height = ch;
+    Object.assign(cv.style, { width: '100%', height: '100%' });
+    const g = cv.getContext('2d')!;
+    g.imageSmoothingEnabled = false;
+    g.drawImage(im, 0, 0);
+    if (this.face) {
+      const [l, t, r, b] = ID_PHOTO;
+      const f = this.face;
+      // The face fills the box, cut from its middle: a passport photo, flat and a little faded.
+      const sc = Math.max((r - l) / f.width, (b - t) / f.height);
+      const fw = (r - l) / sc, fh = (b - t) / sc;
+      g.filter = 'saturate(0.6) contrast(1.05)';
+      g.drawImage(f, (f.width - fw) / 2, (f.height - fh) / 2, fw, fh, l, t, r - l, b - t);
+      g.filter = 'none';
+    }
+    box.append(cv);
+    const [l, t, r, b] = ID_TEXT;
+    const tx = div('idt', `<div class="h">УДОСТОВЕРЕНИЕ ЛИЧНОСТИ</div>
+      <div class="f"><span>Фамилия</span>${esc(id.last)}</div><div class="f"><span>Имя</span>${esc(id.first)}</div>
+      <div class="r"><div class="f"><span>Пол</span>${id.sex}</div><div class="f"><span>Дата рождения</span>${id.born}</div></div>
+      <div class="f"><span>Адрес</span>${esc(id.address)}</div>
+      <div class="r"><div class="f"><span>Выдано</span>${id.issued}</div><div class="f"><span>Действительно до</span>${id.until}</div></div>
+      <div class="no">№ ${id.no}</div>`);
+    Object.assign(tx.style, { left: `${l * k}px`, top: `${t * k}px`, width: `${(r - l) * k}px`, height: `${(b - t) * k}px`, fontSize: `${Math.round(k * 3.1)}px` });
+    box.append(tx);
+    return box;
   }
 
   private drawDoc(v: Extract<View, { k: 'doc' }>) {
+    if (v.doc.rc || v.doc.bill || v.doc.st) {
+      // Printed papers are read as they are: a till roll, an invoice — clean print, not a drawing of one.
+      const el = v.doc.rc ? receiptEl(v.doc.rc) : v.doc.bill ? billEl(v.doc.bill) : statementEl(v.doc.st!);
+      const wrap = div('stage');
+      wrap.style.boxShadow = 'none';
+      wrap.append(el);
+      this.el.append(wrap);
+      // Fit the screen, never above life size.
+      requestAnimationFrame(() => { const k = Math.min(1.25, (innerHeight - 110) / el.offsetHeight, (innerWidth - 60) / el.offsetWidth); el.style.zoom = String(k); });
+      this.bar(v.name);
+      return;
+    }
     const im = IMG[v.doc.paper];
     const w = im.naturalWidth || 63, h = im.naturalHeight || 90;
     const s = this.scale(w + 8, h + 4);
@@ -376,7 +691,7 @@ export class Closeup {
   // ---- the phone ----
 
   private drawPhone(v: Extract<View, { k: 'phone' }>) {
-    const t = this.t!;
+    const t = this.t!.phone!;
     const im = IMG.phone;
     const w = im.naturalWidth || 86, h = im.naturalHeight || 182;
     const s = this.scale(w, h, 90);
@@ -387,9 +702,31 @@ export class Closeup {
     // The screen is laid out as a real phone's (~320 px wide) and zoomed to the picture.
     const z = ((r - l) * s) / 320;
     Object.assign(ph.style, { left: `${(l * s) / z}px`, top: `${(tp * s) / z}px`, width: '320px', height: `${((b - tp) * s) / z}px`, borderRadius: `${(5 * s) / z}px`, zoom: String(z) });
-    ph.append(div('sb', `<span>${esc(this.now)}</span><span class="r">${SVG.signal}<span>LTE</span>${SVG.batt(t.battery)}<span>${t.battery}%</span></span>`));
-    if (v.chat === null) {
-      ph.append(div('hd', 'Сообщения'), div('srch', 'Поиск'));
+    ph.append(div('sb', `<span>${this.phoneOpen ? esc(this.now) : ''}</span><span class="r">${SVG.signal}<span>LTE</span>${SVG.batt(t.battery)}<span>${t.battery}%</span></span>`));
+    const unread = t.chats.filter((c) => c.ev && !this.read.has(c.name)).length;
+    const missed = t.calls.filter((c) => c.missed).length;
+    if (!this.phoneOpen) {
+      // Locked: the time, what came in, and the fingerprint pad — the hand is right here.
+      const lock = div('lk', `<div class="clk">${esc(this.now)}</div><div class="dt">пятница</div>`);
+      const last = t.chats.filter((c) => !c.msgs[c.msgs.length - 1].out).slice(0, 3);
+      for (const c of last) { const m = c.msgs[c.msgs.length - 1]; lock.append(div('nt', `<div class="a">${c.sms ? 'SMS' : 'Сообщения'} · ${m.time}</div><div class="n">${esc(c.name)}</div><div class="p">${esc(m.text)}</div>`)); }
+      const fp = div('fp', `${SVG.finger}<span>Приложить палец ${this.t!.wallet?.id.sex === 'Ж' ? 'погибшей' : 'погибшего'}</span>`);
+      fp.addEventListener('click', () => { this.sfx('ui-click'); this.phoneOpen = true; this.render(); });
+      lock.append(fp);
+      ph.append(lock);
+    } else if (v.app === 'home') {
+      const grid = div('apps');
+      const app = (name: string, color: string, icon: string, badge: number, go: 'chats' | 'calls' | 'photos') => {
+        const a = div('ap', `<span class="ic" style="background:${color}">${icon}${badge ? `<b>${badge}</b>` : ''}</span><span>${name}</span>`);
+        a.addEventListener('click', () => { this.sfx('ui-click'); v.app = go; this.render(); });
+        grid.append(a);
+      };
+      app('Сообщения', '#34c759', SVG.bubble, unread, 'chats');
+      app('Телефон', '#30a14e', SVG.handset, missed, 'calls');
+      app('Фото', '#f2f2f7', SVG.flower, 0, 'photos');
+      ph.append(div('wall'), div('wid', `<div class="c">${esc(this.now)}</div><div class="d">пятница</div>`), grid);
+    } else if (v.app === 'chats' && v.chat === null) {
+      ph.append(this.phHead('Сообщения'), div('srch', 'Поиск'));
       const list = div('list');
       t.chats.forEach((c, i) => {
         const lastM = c.msgs[c.msgs.length - 1];
@@ -398,8 +735,8 @@ export class Closeup {
         list.append(row);
       });
       ph.append(list);
-    } else {
-      const c = t.chats[v.chat];
+    } else if (v.app === 'chats') {
+      const c = t.chats[v.chat!];
       const hd = div('ch', `<span class="bk">‹</span>${avatar(c)}<div><div class="n">${esc(c.name)}</div><div class="s">${c.sms ? 'SMS' : 'в сети недавно'}</div></div>`);
       hd.querySelector('.bk')!.addEventListener('click', () => this.back());
       const msgs = div('msgs');
@@ -410,6 +747,38 @@ export class Closeup {
       }
       ph.append(hd, msgs, div('inp', `<span class="f">${c.sms ? 'Текстовое сообщение' : 'Сообщение'}</span>`));
       requestAnimationFrame(() => { msgs.scrollTop = msgs.scrollHeight; });
+    } else if (v.app === 'calls') {
+      ph.append(this.phHead('Недавние'));
+      const list = div('list');
+      for (const c of t.calls) {
+        list.append(div('cl', `<span class="ar ${c.missed ? 'ms' : ''}">${c.out ? '↗' : '↙'}</span><div class="mid"><div class="n${c.missed ? ' ms' : ''}">${esc(c.name)}</div><div class="pv">${c.out ? 'исходящий' : c.missed ? 'пропущенный' : 'входящий'}</div></div><span class="tm">${c.day === 'Сегодня' ? c.time : c.day}</span>`));
+      }
+      ph.append(list);
+    } else if (v.photo === null) {
+      ph.append(this.phHead('Фото'));
+      const grid = div('ph3');
+      t.photos.forEach((p, i) => {
+        const img = document.createElement('img');
+        img.src = IMG[p].src;
+        img.addEventListener('click', () => { this.sfx('ui-click'); v.photo = i; this.render(); });
+        grid.append(img);
+      });
+      ph.append(grid);
+    } else {
+      const big = div('pbig');
+      const img = document.createElement('img');
+      img.src = IMG[t.photos[v.photo]].src;
+      big.append(img);
+      ph.append(big);
+    }
+    if (this.phoneOpen) {
+      // The phone's own buttons: back, home, and the bar under them.
+      const nav = div('nav');
+      const bk = div('', '<span>‹</span>'); bk.firstElementChild!.addEventListener('click', () => this.back());
+      const hm = div('', '<span>○</span>'); hm.firstElementChild!.addEventListener('click', () => { this.sfx('ui-click'); v.app = 'home'; v.chat = null; v.photo = null; this.render(); });
+      nav.append(bk.firstElementChild!, hm.firstElementChild!);
+      nav.firstElementChild!.setAttribute('style', 'font-size:26px'); nav.lastElementChild!.setAttribute('style', 'font-size:18px');
+      ph.append(nav);
     }
     ph.append(div('home'));
     stage.append(ph);
@@ -417,13 +786,21 @@ export class Closeup {
     this.bar('Телефон');
   }
 
+  /** An app's title with the way back to the home screen. */
+  private phHead(t: string) {
+    const h = div('hd', `<span class="bk">‹</span>${esc(t)}`);
+    h.querySelector('.bk')!.addEventListener('click', () => this.back());
+    return h;
+  }
+
   private openChat(i: number) {
     const v = this.top;
     if (v.k !== 'phone') return;
-    const c = this.t!.chats[i];
+    const c = this.t!.phone!.chats[i];
     this.read.add(c.name);
     for (const e of c.ev ?? []) this.seen(e);
     v.chat = i;
+    this.sfx('ui-click');
     this.render();
   }
 
@@ -432,22 +809,24 @@ export class Closeup {
   private drawPc() {
     const s = this.scale(W, H);
     const { stage, g } = this.canvas(W, H, s);
-    g.drawImage(IMG.laptop, 0, 0);
-    const [l, tp, r, b] = LAPTOP_SCREEN;
-    const os = div('os');
+    const pcKind = this.t!.pc!.kind;
+    g.drawImage(IMG[pcKind === 'pc' ? 'monitor' : 'laptop'], 0, 0);
+    const [l, tp, r, b] = pcKind === 'pc' ? MONITOR_SCREEN : LAPTOP_SCREEN;
+    const os = div(`os ${pcKind === 'pc' ? 'fw' : 'gr'}`);
     // Laid out as a 900 px wide screen, zoomed to the picture.
     const z = ((r - l) * s) / 900;
     const sw = 900, sh = ((b - tp) * s) / z;
     Object.assign(os.style, { left: `${(l * s) / z}px`, top: `${(tp * s) / z}px`, width: `${sw}px`, height: `${sh}px`, zoom: String(z) });
     stage.append(os);
     this.el.append(stage);
-    this.bar('Ноутбук');
-    if (!this.pc.open) this.lockScreen(os); else this.desktop(os, sw, sh - 30);
+    this.bar(pcKind === 'pc' ? 'Компьютер' : 'Ноутбук');
+    if (!this.pc.open) this.lockScreen(os); else this.desktop(os, sw, sh);
   }
 
   private lockScreen(os: HTMLElement) {
-    const pc = this.t!.pc;
-    const lock = div('lock', `<div class="clk">${esc(this.now)}</div><div class="dt">пятница</div>
+    const pc = this.t!.pc!;
+    const pear = pc.kind === 'laptop';
+    const lock = div('lock', `${pear ? `<div class="lg">${SVG.pear(26, '#fff')}</div>` : ''}<div class="clk">${esc(this.now)}</div><div class="dt">пятница</div>
       <div class="av">${initials(pc.user)}</div><div class="un">${esc(pc.user)}</div>
       <form><input type="password" placeholder="Пароль" autocomplete="off"><button type="submit">→</button></form>
       <div class="err"></div>`);
@@ -468,23 +847,50 @@ export class Closeup {
     requestAnimationFrame(() => input.focus());
   }
 
-  private desktop(os: HTMLElement, W0: number, H0: number) {
-    const pc = this.t!.pc;
-    const icons = div('icons');
-    const icon = (svg: string, name: string, run: () => void) => { const i = div('icn', `${svg}<span>${esc(name)}</span>`); i.addEventListener('click', run); icons.append(i); };
-    icon(SVG.folder(), 'Документы', () => this.openWin({ id: 'files', kind: 'files', folder: 'Документы', x: 100, y: 20, w: 600, h: 340 }));
-    icon(SVG.mail(), 'Почта', () => this.openWin({ id: 'mail', kind: 'mail', box: 'in', open: null, x: 110, y: 16, w: 740, h: 420 }));
-    icon(SVG.bin(), 'Корзина', () => this.openWin({ id: 'bin', kind: 'files', folder: 'Корзина', x: 160, y: 60, w: 520, h: 300 }));
-    os.append(icons);
-    for (const id of this.pc.z) os.append(this.winEl(this.pc.wins.find((x) => x.id === id)!, pc, W0, H0));
-    const tb = div('tb', `<span class="st">${SVG.start}</span>`);
-    for (const w of this.pc.wins) {
-      const a = div('ap', `${winIcon(w)}<span>${esc(winTitle(w))}</span>`);
-      a.addEventListener('click', () => this.focusWin(w.id));
-      tb.append(a);
+  private desktop(os: HTMLElement, sw: number, sh: number) {
+    const pc = this.t!.pc!;
+    const pear = pc.kind === 'laptop';
+    const apps: [string, string, () => void][] = [
+      [SVG.folder(), 'Документы', () => this.openWin({ id: 'files', kind: 'files', folder: 'Документы', x: 100, y: 20, w: 600, h: 340 })],
+      [SVG.mail(), 'Почта', () => this.openWin({ id: 'mail', kind: 'mail', box: 'in', open: null, x: 60, y: 12, w: 740, h: 400 })],
+      [SVG.web(), 'Браузер', () => { this.openWin({ id: 'web', kind: 'web', x: 80, y: 8, w: 760, h: 420 }); this.seen({ ...this.t!.ident, key: 'ident:web' }); }],
+      [SVG.bin(), 'Корзина', () => this.openWin({ id: 'bin', kind: 'files', folder: 'Корзина', x: 160, y: 60, w: 520, h: 300 })],
+    ];
+    const ids = ['files', 'mail', 'web', 'bin'];
+    // Where windows live: under the menu bar and above the dock, or above the taskbar.
+    const top = pear ? 26 : 0, bottom = pear ? 76 : 30;
+    const area = div('area');
+    Object.assign(area.style, { top: `${top}px`, bottom: `${bottom}px` });
+    const W0 = sw, H0 = sh - top - bottom;
+    if (!pear) {
+      const icons = div('icons');
+      for (const [svg, name, run] of apps) { const i = div('icn', `${svg}<span>${esc(name)}</span>`); i.addEventListener('click', run); icons.append(i); }
+      area.append(icons);
     }
-    tb.append(div('tray', `${SVG.wifi}<span>${esc(this.now)}<br>пт</span>`));
-    os.append(tb);
+    for (const id of this.pc.z) area.append(this.winEl(this.pc.wins.find((x) => x.id === id)!, pc, W0, H0));
+    os.append(area);
+    if (pear) {
+      const front = this.pc.z.length ? this.pc.wins.find((x) => x.id === this.pc.z[this.pc.z.length - 1])! : null;
+      os.append(div('mb', `<span class="lg">${SVG.pear(15)}</span><b>${esc(front ? appName(front) : 'Обзор')}</b><span>Файл</span><span>Правка</span><span>Вид</span><span>Окно</span><span>Справка</span>
+        <span class="r">${SVG.wifi}<span>${this.t!.phone?.battery ?? 64}%</span><span>Пт ${esc(this.now)}</span></span>`));
+      const dock = div('dock');
+      apps.forEach(([svg, name, run], k) => {
+        const open = this.pc.wins.some((w) => w.id === ids[k] || (ids[k] === 'files' && w.kind === 'view'));
+        const d = div(`di${open ? ' on' : ''}`, `<span class="ic">${svg}</span><span class="tip2">${esc(name)}</span>`);
+        d.addEventListener('click', run);
+        dock.append(d);
+      });
+      os.append(dock);
+    } else {
+      const tb = div('tb', `<span class="st">${SVG.start}</span>`);
+      for (const w of this.pc.wins) {
+        const a = div('ap', `${winIcon(w)}<span>${esc(winTitle(w))}</span>`);
+        a.addEventListener('click', () => this.focusWin(w.id));
+        tb.append(a);
+      }
+      tb.append(div('tray', `${SVG.wifi}<span>${esc(this.now)}<br>пт</span>`));
+      os.append(tb);
+    }
   }
 
   private openWin(w: Win) {
@@ -494,13 +900,15 @@ export class Closeup {
   private focusWin(id: string) { this.pc.z = [...this.pc.z.filter((x) => x !== id), id]; this.render(); }
   private closeWin(id: string) { this.pc.wins = this.pc.wins.filter((x) => x.id !== id); this.pc.z = this.pc.z.filter((x) => x !== id); this.render(); }
 
-  private winEl(w: Win, pc: Things['pc'], W0: number, H0: number): HTMLElement {
+  private winEl(w: Win, pc: Pc, W0: number, H0: number): HTMLElement {
     w.w = Math.min(w.w, W0 - 10); w.h = Math.min(w.h, H0 - 10);
     w.x = Math.max(0, Math.min(w.x, W0 - w.w)); w.y = Math.max(0, Math.min(w.y, H0 - w.h));
     const top = this.pc.z[this.pc.z.length - 1] === w.id;
     const el = div(`win${top ? '' : ' blur'}`);
     Object.assign(el.style, { left: `${w.x}px`, top: `${w.y}px`, width: `${w.w}px`, height: `${w.h}px` });
-    const tt = div('tt', `${winIcon(w)}<span>${esc(winTitle(w))}</span><span class="sp"></span><span class="g">—</span><span class="g">▢</span><span class="x">${SVG.close}</span>`);
+    const tt = this.t!.pc!.kind === 'laptop'
+      ? div('tt', `<span class="pill"><span class="x">${SVG.close}</span><span class="g">–</span><span class="g">+</span></span><span class="ti">${esc(winTitle(w))}</span>`)
+      : div('tt', `${winIcon(w)}<span>${esc(winTitle(w))}</span><span class="sp"></span><span class="g">—</span><span class="g">▢</span><span class="x">${SVG.close}</span>`);
     tt.querySelector('.x')!.addEventListener('click', (e) => { e.stopPropagation(); this.closeWin(w.id); });
     // Drag by the title bar.
     tt.addEventListener('mousedown', (e) => {
@@ -516,12 +924,34 @@ export class Closeup {
     const body = div('wb');
     if (w.kind === 'files') body.append(...this.filesBody(w, pc));
     else if (w.kind === 'mail') body.append(...this.mailBody(w, pc));
+    else if (w.kind === 'web') body.append(this.webBody(pc));
     else body.append(viewBody(w.file!));
     el.append(body);
     return el;
   }
 
-  private filesBody(w: Win, pc: Things['pc']): HTMLElement[] {
+  /** The browser, open at her page on «Круг», the social network. */
+  private webBody(pc: Pc): HTMLElement {
+    const so = pc.social;
+    const wrap = div('web');
+    wrap.append(div('url', '<span class="lk">🔒</span> krug.social/' + esc(so.name.toLowerCase().replace(/\s+/g, '.'))));
+    const page = div('pg2');
+    const head = div('cov');
+    const av = div('pav');
+    if (this.face) { const c = document.createElement('canvas'); c.width = this.face.width; c.height = this.face.height; c.getContext('2d')!.drawImage(this.face, 0, 0); av.append(c); }
+    head.append(av, div('pn', `<div class="nm">${esc(so.name)}</div>${so.about.map((a) => `<div class="ab">${esc(a)}</div>`).join('')}`));
+    page.append(div('brand', '<b>круг</b>'), head);
+    const cols = div('cols');
+    cols.append(div('fr', `<div class="t">Друзья · ${so.friends.length}</div>${so.friends.map((f) => `<div class="f">${esc(f)}</div>`).join('') || '<div class="f none">Пока никого</div>'}`));
+    const feed = div('feed');
+    for (const p of so.posts) feed.append(div('post', `<div class="d">${esc(so.name)} · ${p.date}</div><div class="x">${esc(p.text)}</div>${p.photo ? `<img src="${IMG[p.photo].src}">` : ''}`));
+    cols.append(feed);
+    page.append(cols);
+    wrap.append(page);
+    return wrap;
+  }
+
+  private filesBody(w: Win, pc: Pc): HTMLElement[] {
     const side = div('side');
     for (const f of ['Рабочий стол', 'Документы', 'Загрузки', 'Корзина']) {
       const it = div(`it${w.folder === f ? ' on' : ''}`, `${SVG.folder(16)}<span>${f}</span>`);
@@ -551,7 +981,7 @@ export class Closeup {
     this.openWin({ id: `v:${f.name}`, kind: 'view', file: f, x: 200 + n * 18, y: 10 + n * 12, w: 560, h: 420 });
   }
 
-  private mailBody(w: Win, pc: Things['pc']): HTMLElement[] {
+  private mailBody(w: Win, pc: Pc): HTMLElement[] {
     const side = div('side');
     for (const [box, name] of [['in', 'Входящие'], ['sent', 'Отправленные']] as const) {
       const n = pc.mail.filter((m) => m.box === box).length;
@@ -591,6 +1021,71 @@ export class Closeup {
     this.el.append(cap);
     this.bar(shot.name, this.shots.length > 1 ? ` <span style="color:#8a86a0">· ${v.i + 1}/${this.shots.length}</span>` : '');
   }
+}
+
+const money = (n: number) => n.toFixed(2).replace('.', ',');
+/** Bars of a barcode drawn from a number: thin and thick, always the same for the same number. */
+function barcode(seed: string, n: number) {
+  let h = 0;
+  for (const ch of seed) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  let out = '';
+  for (let i = 0; i < n; i++) { h = (h * 1103515245 + 12345) >>> 0; const w = 1 + (h >>> 29) % 3; const gap = 1 + (h >>> 26) % 2; out += `<i style="width:${w}px;margin-right:${gap}px"></i>`; }
+  return out;
+}
+
+/** A till receipt as printed: the shop, its address and registration, the till, the goods, payment. */
+function receiptEl(r: Receipt): HTMLElement {
+  const total = r.rows.reduce((a, x) => a + x.q * x.p, 0);
+  const vat = total - total / 1.1;
+  const rows = r.rows.map((x) => `<div>${esc(x.n)}</div><div class="r q"><span>${x.q} x ${money(x.p)}</span><span>${money(x.q * x.p)}</span></div>`).join('');
+  return div('rcp', `<div class="c big">${esc(r.shop.toUpperCase())}</div>
+    ${r.address ? `<div class="c sm">${esc(r.address)}</div>` : ''}<div class="c sm">Рег. № ${r.reg}</div><hr>
+    <div class="r"><span>Чек № ${r.no}</span><span>Касса ${r.till}</span></div>
+    <div class="r"><span>${r.date} ${r.time}</span><span>Кассир: ${esc(r.cashier)}</span></div><hr>
+    ${rows}<hr>
+    <div class="r tot"><span>ИТОГО</span><span>${money(total)}</span></div>
+    <div class="r sm"><span>в т.ч. НДС 10%</span><span>${money(vat)}</span></div>
+    <div class="r"><span>${r.card ? 'КАРТА' : 'НАЛИЧНЫЕ'}</span><span>${money(r.card ? total : Math.ceil(total / 5) * 5)}</span></div>
+    ${r.card ? `<div class="sm">**** **** **** ${r.card}<br>Код авторизации ${r.auth}</div>` : `<div class="r sm"><span>Сдача</span><span>${money(Math.ceil(total / 5) * 5 - total)}</span></div>`}
+    ${r.club ? `<hr><div class="sm">Карта покупателя ${r.club}<br>Начислено баллов: ${Math.floor(total)}</div>` : ''}<hr>
+    <div class="c">СПАСИБО ЗА ПОКУПКУ!</div><div class="bc">${barcode(r.reg + r.no, 46)}</div><div class="c sm">${r.reg.replace('-', '')}${r.no}</div>`);
+}
+
+/** A utility bill: the firm, the account, the meters, the tariff, what is due and what is owed from before. */
+function billEl(b: Bill): HTMLElement {
+  const mark = b.firm.split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
+  const lines = b.rows.map((r) => ({ ...r, use: r.cur - r.prev, sum: (r.cur - r.prev) * r.tariff }));
+  const month = lines.reduce((a, r) => a + r.sum, 0);
+  const due = month + b.debt;
+  const el = div('bil', `<div class="top"><div class="lg">${mark}</div><div><div class="fn">${esc(b.firm)}</div><div class="fs">электроэнергия · водоснабжение</div></div>
+      <div class="meta">Лицевой счёт <b>${b.account}</b><br>Выставлен ${b.issued}</div></div>
+    <div class="who"><div>Плательщик: <b>${esc(b.to)}</b><br>${esc(b.address)}</div><div style="text-align:right">Период: ${esc(b.period)}<br>Оплатить до <b>${b.due}</b></div></div>
+    <h2>СЧЁТ ЗА УСЛУГИ</h2>
+    <table><tr><th>Услуга</th><th class="n">Пред. показ.</th><th class="n">Тек. показ.</th><th class="n">Расход</th><th class="n">Тариф</th><th class="n">Сумма, $</th></tr>
+      ${lines.map((r) => `<tr><td>${esc(r.svc)}</td><td class="n">${r.prev}</td><td class="n">${r.cur}</td><td class="n">${r.use} ${r.unit}</td><td class="n">${money(r.tariff)}</td><td class="n">${money(r.sum)}</td></tr>`).join('')}
+    </table>
+    <div class="sum"><div>Начислено за период: ${money(month)} $</div>
+      ${b.debt ? `<div class="debt">Задолженность за ${b.months} ${b.months === 1 ? 'месяц' : 'месяца'}: ${money(b.debt)} $</div>` : '<div>Задолженность: нет</div>'}
+      <div class="due">К оплате: ${money(due)} $</div></div>
+    ${b.debt ? `<div class="warn">${b.months >= 2 ? 'ПОСЛЕДНЕЕ<br>ПРЕДУПРЕЖДЕНИЕ' : 'ПРОСРОЧЕНО'}</div>` : ''}
+    <div class="slip"><span>Квитанция · л/с ${b.account}<br>${esc(b.to)}</span><span style="text-align:right">К оплате: <b>${money(due)} $</b><br>${b.debt ? 'При неоплате — отключение' : 'Спасибо, что платите вовремя'}</span></div>`);
+  el.style.setProperty('--c', '#2c6e49');
+  return el;
+}
+
+/** The bank's statement: the account, each movement of money, what is left. */
+function statementEl(st: NonNullable<Doc['st']>): HTMLElement {
+  const el = div('bil', `<div class="top"><div class="lg">${esc(st.mark)}</div><div><div class="fn">${esc(st.name)}</div><div class="fs">по запросу полиции</div></div>
+      <div class="meta">Карта <b>*${st.last4}</b></div></div>
+    <div class="who"><div>Владелец счёта: <b>${esc(st.holder)}</b></div></div>
+    <h2>ВЫПИСКА ПО СЧЁТУ</h2>
+    <table><tr><th>Дата</th><th>Время</th><th>Операция</th><th class="n">Сумма, $</th></tr>
+      ${st.statement.map((t) => `<tr><td>${t.date}</td><td>${t.time}</td><td${t.what.includes('отклон') ? ' class="debt"' : ''}>${esc(t.what)}</td><td class="n">${t.sum ? `${t.sum > 0 ? '+' : ''}${money(t.sum)}` : '—'}</td></tr>`).join('')}
+    </table>
+    <div class="sum"><div class="due">Остаток: ${money(st.balance)} $</div></div>`);
+  el.style.setProperty('--c', st.color);
+  el.style.paddingBottom = '16px';
+  return el;
 }
 
 /** A file opened on the laptop: a white page in the viewer. */
@@ -640,8 +1135,9 @@ function avatar(c: Chat) {
   return `<span class="av" style="background:${c.color}">${esc(inner)}</span>`;
 }
 const ext = (name: string) => name.split('.').pop() ?? '';
-const winTitle = (w: Win) => (w.kind === 'mail' ? 'Почта' : w.kind === 'view' ? w.file!.name : w.folder ?? 'Проводник');
-const winIcon = (w: Win) => (w.kind === 'mail' ? SVG.mail(16) : w.kind === 'view' ? SVG.file(ext(w.file!.name), 14) : SVG.folder(16));
+const winTitle = (w: Win) => (w.kind === 'mail' ? 'Почта' : w.kind === 'web' ? 'Круг — Браузер' : w.kind === 'view' ? w.file!.name : w.folder ?? 'Проводник');
+const appName = (w: Win) => (w.kind === 'mail' ? 'Почта' : w.kind === 'web' ? 'Браузер' : w.kind === 'view' ? 'Просмотр' : 'Документы');
+const winIcon = (w: Win) => (w.kind === 'mail' ? SVG.mail(16) : w.kind === 'web' ? SVG.web(16) : w.kind === 'view' ? SVG.file(ext(w.file!.name), 14) : SVG.folder(16));
 function btn(icon: string, run: () => void) {
   const b = document.createElement('button');
   b.className = 'ib';

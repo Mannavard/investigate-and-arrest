@@ -72,7 +72,7 @@ export function questions(ui: CaseUI): Question[] {
   out.push({ id: 'door', q: 'Как убийца попал внутрь?', a: seen('door') ? 'Без взлома: дверь открыли сами.' : null });
   // Who had a reason: whoever a note names with one.
   const motiveIds = [...new Set(ui.notes.flatMap((n) => n.tags.filter((t) => t.cat === 'motive').map((t) => t.about)))].filter((id) => id !== k.victim.id);
-  const papersDone = seen('papers') && seen('phone');
+  const papersDone = k.clues.filter((c) => c.kind === 'spot').every((c) => c.seen);
   out.push({ id: 'motive', q: 'У кого был повод?', a: motiveIds.length ? motiveIds.map((id) => P[id].name).join(', ') + '.' : papersDone ? 'Ни в бумагах, ни в телефоне — никого.' : null });
   const heard = ui.notes.find((n) => n.kind === 'talk' && k.heard.has(talkOf(n).pid) && talkOf(n).key === 'saw');
   out.push({ id: 'heard', q: 'Что слышали соседи?', a: heard ? `${heard.src}: ${shortT(after(heard.text), 110)}` : null });
@@ -122,6 +122,8 @@ export function questions(ui: CaseUI): Question[] {
  */
 export function currentQ(ui: CaseUI): Question | null {
   const qs = questions(ui);
+  const chosen = qs.find((q) => q.id === ui.focusQ && q.a === null);
+  if (chosen) return chosen;
   let last = -1;
   qs.forEach((q, i) => { if (q.a !== null) last = i; });
   return qs.slice(last + 1).find((q) => q.a === null) ?? qs.find((q) => q.id === 'who' && q.a === null) ?? qs.find((q) => q.a === null) ?? null;
@@ -179,13 +181,13 @@ body.board-open #hud, body.board-open #bannerWrap, body.board-open #keys, body.b
 #board .col { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 24px; }
 #board .col > h4 { font: 12px/1.7 'Head', monospace; color: #e6dfcc; margin: 0 0 -8px; letter-spacing: 1px; font-weight: normal; text-shadow: 1px 1px 0 #000; }
 #board .col > h4 .n { color: #8e88b2; }
-#board .pp { position: relative; background: #e6dfcc; color: #15121c; box-shadow: 3px 4px 0 rgba(0,0,0,.6); padding: 12px 12px 10px; transform: rotate(var(--tilt, 0deg)); }
+#board .pp { position: relative; background: #e6dfcc; color: #0e0c14; font-size: 14px; line-height: 1.45; box-shadow: 3px 4px 0 rgba(0,0,0,.6); padding: 12px 12px 10px; transform: rotate(var(--tilt, 0deg)); }
 #board .pp.y { background: #f2e3a6; }
-#board .pp .hd { font: 10px/1.7 'Head', monospace; letter-spacing: 1px; padding-top: 3px; display: flex; gap: 6px; align-items: baseline; }
+#board .pp .hd { font: 12px/1.7 'Head', monospace; letter-spacing: 1px; padding-top: 3px; display: flex; gap: 6px; align-items: baseline; }
 #board .pp .hd i { display: inline-block; width: 9px; height: 9px; flex: none; }
 #board .pp .hd .tm { margin-left: auto; color: #6a6478; font: 11px 'IBM Plex Mono', monospace; }
 #board .pp .tx { margin-top: 2px; }
-#board .pp h3 { font: 11px/1.7 'Head', monospace; color: #a01020; margin: 10px 0 0; font-weight: normal; letter-spacing: 1px; }
+#board .pp h3 { font: 13px/1.7 'Head', monospace; color: #a01020; margin: 10px 0 0; font-weight: normal; letter-spacing: 1px; }
 #board .pp h3:first-child { margin-top: 0; }
 #board .pp .row { padding: 4px 0; border-bottom: 1px solid #cfc6ad; color: #15121c; }
 #board .pp .row:last-child { border-bottom: 0; }
@@ -197,6 +199,14 @@ body.board-open #hud, body.board-open #bannerWrap, body.board-open #keys, body.b
 #board .pp .btn { color: #1d3f8a; border: 1px solid #8a90b0; background: #efe9d8; padding: 0 6px; cursor: pointer; white-space: nowrap; }
 #board .pp .btn:hover { background: #fff; }
 #board .pp .btn.on { color: #8a5a00; border-color: #c08000; }
+#board .qs { padding: 16px 16px 10px; }
+#board .qs .q { position: relative; display: grid; grid-template-columns: 22px 1fr; column-gap: 6px; padding: 7px 6px; border-bottom: 1px solid #cfc6ad; cursor: pointer; }
+#board .qs .q:last-child { border-bottom: 0; }
+#board .qs .q.done { cursor: default; }
+#board .qs .q:not(.done):hover { background: rgba(240,192,80,.18); }
+#board .qs .q .mk { grid-row: span 2; font: 15px/1.4 'Head', monospace; }
+#board .qs .q .qa, #board .qs .q .qh { grid-column: 2; }
+#board .qs .q.now { background: rgba(240,192,80,.28); outline: 2px solid #c08000; outline-offset: -2px; }
 #board .q { position: relative; }
 #board .q .qq { font-weight: 600; }
 #board .q .qa { color: #2d4a1a; margin-top: 2px; }
@@ -204,8 +214,7 @@ body.board-open #hud, body.board-open #bannerWrap, body.board-open #keys, body.b
 #board .q.done { --f: brightness(.8); }
 #board .q.done .qa { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 #board .q.done .qq { color: #5a5468; }
-#board .q.now { outline: 3px solid #f0c050; outline-offset: 2px; }
-#board .q .mk { position: absolute; right: 8px; top: 6px; font: 15px/1.7 'Head', monospace; }
+
 #board .q.done .mk { color: #2d6a1a; }
 #board .q.now .mk { color: #c08000; }
 #board .file { min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 8px; background: rgba(20,17,43,.98); border: 2px solid #f0c050; padding: 12px 14px; box-sizing: border-box; }
@@ -247,7 +256,7 @@ body.board-open #hud, body.board-open #bannerWrap, body.board-open #keys, body.b
 #board .wallc { padding: 0; position: relative; }
 #board .wall { position: relative; min-width: 100%; min-height: 100%; }
 #board .wall > [data-key] { position: absolute; cursor: grab; user-select: none; box-shadow: 3px 4px 0 rgba(0,0,0,.55); }
-#board .wall > .wc { width: 212px; box-sizing: border-box; font-size: 12px; line-height: 1.38; }
+#board .wall > .wc { width: 232px; box-sizing: border-box; font-size: 13px; line-height: 1.4; }
 #board .wall > .wc.photo { background: #d9d4c8; border: 6px solid #f2efe6; border-bottom-width: 14px; }
 #board .wall > .wp { width: 122px; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; text-align: center; padding: 12px 6px 7px; background: #e6dfcc; color: #15121c; font-size: 12px; line-height: 1.25; transform: rotate(var(--tilt, 0deg)); }
 #board .wall > .wp img { width: 48px; height: 48px; image-rendering: pixelated; background: #2a2440; margin-bottom: 3px; }
@@ -267,8 +276,8 @@ body.board-open #hud, body.board-open #bannerWrap, body.board-open #keys, body.b
 #board .threads .pn { fill: #ff3d55; stroke: #000; stroke-width: 1; }
 #board .paper { background-color: transparent !important; box-shadow: none !important; background-repeat: no-repeat; image-rendering: pixelated; filter: var(--f, brightness(1)) drop-shadow(3px 4px 0 rgba(0,0,0,.5)); box-sizing: border-box; }
 #board .paper .tx, #board .paper .qq, #board .paper .qa, #board .paper .qh, #board .paper .row { image-rendering: auto; }
-#board .wc { width: 216px; font-size: 12px; line-height: 1.38; color: #15121c; position: relative; transform: rotate(var(--tilt, 0deg)); }
-#board .wc .hd { font: 10px/1.7 'Head', monospace; letter-spacing: 1px; display: flex; gap: 6px; align-items: baseline; color: #3a3448; }
+#board .wc { width: 238px; font-size: 13.5px; line-height: 1.42; color: #0e0c14; position: relative; transform: rotate(var(--tilt, 0deg)); }
+#board .wc .hd { font: 12px/1.7 'Head', monospace; letter-spacing: 1px; display: flex; gap: 6px; align-items: baseline; color: #3a3448; }
 #board .wc .hd .tm { margin-left: auto; color: #6a6478; font: 11px 'IBM Plex Mono', monospace; }
 #board .pol { position: relative; width: ${32 * PX}px; height: ${41 * PX}px; background: url(${artUrl('polaroid')}) 0 0 / 100% 100% no-repeat; image-rendering: pixelated; color: #15121c; text-align: center; transform: rotate(var(--tilt, 0deg)); filter: var(--f, brightness(1)) drop-shadow(3px 4px 0 rgba(0,0,0,.5)); }
 #board .pol .ph { position: absolute; left: ${3 * PX}px; top: ${3 * PX}px; width: ${25 * PX}px; height: ${26 * PX}px; object-fit: cover; image-rendering: pixelated; filter: sepia(.18) contrast(1.05); }
@@ -311,8 +320,8 @@ const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
 /** A slight tilt per card, the same every time it is drawn. */
 const tilt = (e: HTMLElement, seed: number) => e.style.setProperty('--tilt', `${(((seed * 7919) % 9) - 4) * 0.35}deg`);
 /** A push pin, each at its own small angle. */
-let pinN = 0;
-const pin = () => { const p = el('span', 'pin'); p.style.setProperty('--pt', `${((pinN++ * 37) % 25) - 12}deg`); return p; };
+/** A pin, turned its own way: by what it holds, so a redraw leaves every pin as it was. */
+const pin = (seed: number) => { const p = el('span', 'pin'); p.style.setProperty('--pt', `${(((seed + 3) * 37) % 25) - 12}deg`); return p; };
 
 /** The board, drawn whole into `root` from the case's state. */
 export function drawBoard(ui: CaseUI, root: HTMLElement) {
@@ -387,7 +396,7 @@ function drawCase(ui: CaseUI, root: HTMLElement) {
   const pp = el('div', 'pp');
   pp.dataset.paper = 'legal';
   tilt(pp, 3);
-  pp.append(pin());
+  pp.append(pin(3));
   ui.boardCase(pp);
   left.append(pp);
   const mid = el('div', 'col');
@@ -395,15 +404,20 @@ function drawCase(ui: CaseUI, root: HTMLElement) {
   const cur = currentQ(ui);
   const now = qs.find((q) => q.id === cur?.id);
   mid.append(el('h4', '', `ВОПРОСЫ <span class="n">· открыто ${qs.filter((q) => q.a === null).length}</span>`));
-  qs.forEach((q, i) => {
-    const c = el('div', `pp q${q.a !== null ? ' done' : ''}${q === now ? ' now' : ''}`);
-    c.dataset.paper = 'card';
-    tilt(c, i + 5);
-    c.append(pin(), el('span', 'mk', q.a !== null ? '✓' : '?'), el('div', 'qq', esc(q.q)));
+  // One sheet, a line a question: the one he works on now is ringed, and he picks another by clicking it.
+  const sheet = el('div', 'pp qs');
+  sheet.dataset.paper = 'legal';
+  tilt(sheet, 5);
+  sheet.append(pin(5));
+  for (const q of qs) {
+    const c = el('div', `q${q.a !== null ? ' done' : ''}${q === now ? ' now' : ''}`);
+    c.append(el('span', 'mk', q.a !== null ? '✓' : q === now ? '▸' : '○'), el('div', 'qq', esc(q.q)));
     if (q.a !== null) c.append(el('div', 'qa', esc(q.a)));
-    else if (q.hint) c.append(el('div', 'qh', esc(q.hint)));
-    mid.append(c);
-  });
+    else if (q.hint && q === now) c.append(el('div', 'qh', esc(q.hint)));
+    if (q.a === null) c.addEventListener('click', () => { ui.focusQ = q.id; ui.renderBoard(); ui.renderBanner(); });
+    sheet.append(c);
+  }
+  mid.append(sheet);
   cols.append(left, mid);
   cork.append(cols);
   root.append(cork);
@@ -423,7 +437,7 @@ function drawPeople(ui: CaseUI, root: HTMLElement) {
     const c = el('div', `card${struck(ui, p) ? ' struck' : ''}${sel === p ? ' sel' : ''}`);
     c.dataset.paper = 'card';
     tilt(c, p.id);
-    c.append(pin(), ui.boardFace(p));
+    c.append(pin(p.id), ui.boardFace(p));
     c.append(el('b', '', esc(p.name)));
     const l = V.links.find((x) => x.to === p.id);
     c.append(el('small', '', esc(l ? l.kind : p.job ? p.job.title : p.status)));
@@ -522,7 +536,7 @@ function personPin(ui: CaseUI, p: Person, victim: boolean): HTMLElement {
   const c = el('div', `pol${!victim && struck(ui, p) ? ' struck' : ''}${victim ? ' victim' : ''}`);
   const f = ui.boardFace(p);
   f.className = 'ph';
-  c.append(f, el('b', '', esc(p.name)));
+  c.append(f, el('b', '', esc(victim && !ui.identified ? he(p, 'Неизвестный', 'Неизвестная') : p.name)));
   const l = ui.k.victim.links.find((x) => x.to === p.id);
   c.append(el('small', '', esc(victim ? he(p, 'погибший', 'погибшая') : l ? l.kind : p.job ? p.job.title : p.status)));
   if (victim) c.append(el('span', 'stamp', 'ЖЕРТВА'));
@@ -550,7 +564,7 @@ function drawRecords(ui: CaseUI, root: HTMLElement) {
     for (const n of list) {
       const c = notePin(n);
       tilt(c, n.id);
-      c.prepend(pin());
+      c.prepend(pin(n.id));
       const key = `n${n.id}`;
       const on = ui.wall.has(key);
       const b = el('span', `pinit${on ? ' on' : ''}`, on ? 'НА ВЕРСИИ ✓' : '+ НА ВЕРСИЮ');

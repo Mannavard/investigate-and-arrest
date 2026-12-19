@@ -445,6 +445,44 @@ function shiftBy(s: Seg, d: number): Seg {
   return { ...s, t0: s.t0 + d, t1: s.t1 + d, at: s.at.map((v) => v + d), go: s.go.map((v) => v + d) };
 }
 
+// ---- a knock: he comes to his door, then goes back to what he was doing ---------------------------
+
+/** From where he is at t0, through the flat to `at` (inside, by his door): he stands there till fromDoor. */
+export function toDoor(city: City, p: Person, t0: number, b: Building, at: Spot, unit: number) {
+  const segs = realize(city, p);
+  if (!p.away) p.away = segs;
+  const w = locate(city, p, t0);
+  const out = cutAt(segs, t0);
+  let t = t0;
+  if (w.b === b.id) {
+    const ip = indoorPath(b, { f: w.f, x: Math.floor(w.x) - b.x, y: Math.floor(w.y) - b.y }, at);
+    if (ip && ip.length > 1) { const s = iwalk(b, ip, t); out.push(s); t = s.t1; }
+  }
+  out.push({ k: 'stay', place: { k: 'in', b: b.id, f: at.f, x: at.x, y: at.y, unit, what: 'у двери' }, t0: t, t1: Infinity });
+  p.segs = out;
+}
+
+/** Back from the door at t0 to where his evening has him, and on with it from there. */
+export function fromDoor(city: City, p: Person, t0: number) {
+  const plan = p.away;
+  if (!plan) return;
+  p.away = undefined;
+  const here = locate(city, p, t0);
+  const now = p.segs!;
+  p.segs = plan;
+  const there = locate(city, p, t0);
+  const out = cutAt(now, t0);
+  let t = t0;
+  if (here.b >= 0 && here.b === there.b) {
+    const B = city.buildings[here.b];
+    const ip = indoorPath(B, { f: here.f, x: Math.floor(here.x) - B.x, y: Math.floor(here.y) - B.y }, { f: there.f, x: Math.floor(there.x) - B.x, y: Math.floor(there.y) - B.y });
+    if (ip && ip.length > 1) { const s = iwalk(B, ip, t); out.push(s); t = s.t1; }
+  }
+  const rest = plan.filter((s) => s.t1 > t);
+  if (rest.length && rest[0].k === 'stay' && rest[0].t0 < t) rest[0] = { ...rest[0], t0: t };
+  p.segs = [...out, ...rest];
+}
+
 // ---- the patrol: walked out to its car, walked in from it ------------------------------------------
 
 /**
