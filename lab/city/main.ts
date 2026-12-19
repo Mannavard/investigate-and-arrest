@@ -9,6 +9,7 @@
 import '@fontsource/ibm-plex-mono/400.css';
 import { faceCanvas } from '../../src/render/faceGen';
 import { pixelText } from './font';
+import { Rng } from '../../src/core/rng';
 import {
   ACT_TEXT, FT, GD, weekday, MH, MW, NX, NY, T, T0, blocksSight, homeAddress, inMap, litAt, aveX, aveY, roadWX, roadWY, roadX, roadY, streetLabel, streetNear,
   type Building, type Cam, type Person, type Place,
@@ -359,6 +360,14 @@ function action(): boolean {
   return true;
 }
 
+/**
+ * A chance that hangs on the city's seed and the case, not on the moment: the same game played the same
+ * way comes out the same. `salt`: what is being decided (a door, a person, the how-many-th try).
+ */
+const roll = (...salt: number[]) => new Rng(salt.reduce((h, n) => (Math.imul(h, 31) + n) | 0, city.seed * 7 + caseN)).next();
+const idOf = (s: string) => [...s].reduce((h, c) => (Math.imul(h, 33) + c.charCodeAt(0)) | 0, 5381);
+/** Shoulders put to each door so far: every try its own roll. */
+const kicks = new Map<string, number>();
 /** A slow job on a door: picking its lock or putting a shoulder to it. Moving off cancels. */
 let busy: { d: Door; kind: 'pick' | 'kick'; t: number; dur: number } | null = null;
 
@@ -367,7 +376,9 @@ function finishBusy() {
   busy = null;
   if (kind === 'pick') { d.hours = false; d.locked = false; say('Замок поддался.'); return; }
   const chance = d.lock === 2 ? 0.18 : d.lock === 1 ? 0.4 : 0.6;
-  if (Math.random() < chance) { d.broken = true; d.open = true; d.hours = false; d.locked = false; say('Дверь распахнулась, косяк в щепках.'); }
+  const n = (kicks.get(d.id) ?? 0) + 1;
+  kicks.set(d.id, n);
+  if (roll(1, idOf(d.id), n) < chance) { d.broken = true; d.open = true; d.hours = false; d.locked = false; say('Дверь распахнулась, косяк в щепках.'); }
   else say('Дверь выдержала. Грохот на весь этаж.');
 }
 
@@ -548,9 +559,12 @@ function doorAsk(p: Person) {
     });
   }
   // Asked about and not the one at the door: is he in, can he come?
-  for (const x of home.filter((q) => a.asked.has(q.id) && q !== p)) {
+  const callable = home.filter((q) => a.asked.has(q.id) && q !== p);
+  for (const x of callable) {
+    // More than one of them asked about: by name, so the questions differ.
+    const who = callable.length > 1 ? x.name.split(' ')[0] : g(x, 'Он', 'Она');
     out.push({
-      key: `call:${a.unit}:${x.id}`, text: `${g(x, 'Он', 'Она')} дома? Можно с ${g(x, 'ним', 'ней')} поговорить?`,
+      key: `call:${a.unit}:${x.id}`, text: `${who} дома? Можно с ${g(x, 'ним', 'ней')} поговорить?`,
       ask: () => {
         const pl = stayAt(city, x, gameT);
         const w = locate(city, x, gameT);
@@ -586,7 +600,7 @@ function doorAsk(p: Person) {
     key: `in:${a.unit}`, text: 'Можно войти, осмотреться?', ask: () => {
       // Whoever has something to hide keeps the door; some people just do.
       const guilty = kase?.k.killer === p;
-      const no = guilty ? Math.random() < 0.7 : Math.random() < 0.15;
+      const no = roll(2, p.id) < (guilty ? 0.7 : 0.15);
       if (no) return { text: guilty ? 'Нет. Без ордера — нет.' : 'Извините, не сейчас. Говорите здесь.', tags: [] };
       a.let = true;
       return { text: 'Проходите.', tags: [] };
@@ -618,7 +632,8 @@ function knock(d: Door) {
       // Someone comes to the door: an adult if there is one awake; he opens, and stands in the doorway.
       const up = there.filter((p) => !sleeping(p));
       const pool = (up.length ? up : there).filter((p) => p.age >= 16);
-      const p = (pool.length ? pool : there)[Math.floor(Math.random() * (pool.length || there.length))];
+      const from = pool.length ? pool : there;
+      const p = from[Math.floor(roll(3, own, Math.floor(gameT / 3600)) * from.length)];
       callToDoor(d, p, own);
       // The knock woke the house: the others get up too.
       rouse(d, own, p);
