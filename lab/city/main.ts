@@ -1435,7 +1435,8 @@ function frame(now: number) {
   last = now;
   // The whole map open: the town stands still behind it.
   if (cityMap.open) cityMap.drawBig(now / 1000);
-  else step(dt);
+  // The case's board open: the same, the town waits.
+  else if (!kase?.boardOpen) step(dt);
   requestAnimationFrame(frame);
 }
 

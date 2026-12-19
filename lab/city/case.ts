@@ -20,7 +20,7 @@ import { arcKey, stepsBetween, stepTold } from './story';
 export type Motive = 'debt' | 'work' | 'ex' | 'heir' | 'partner' | 'grudge' | 'jealous' | 'gang';
 export type Cat = 'motive' | 'opp' | 'phys';
 export interface Tag { cat: Cat; about: number }
-export interface Note { id: number; t: number; src: string; text: string; tags: Tag[]; kind: 'scene' | 'paper' | 'talk' | 'lab' | 'cam'; key: string }
+export interface Note { id: number; t: number; src: string; text: string; tags: Tag[]; kind: 'scene' | 'paper' | 'talk' | 'lab' | 'cam'; key: string; /** The people it names (never read from the text: many share a name). */ who?: number[] }
 export type ClueKind = 'patrol' | 'body' | 'door' | 'weapon' | 'phone' | 'papers' | 'cups' | 'print';
 export interface Clue {
   kind: ClueKind; b: number; f: number;
@@ -74,11 +74,11 @@ const first = (p: Person) => p.name.split(' ')[0];
 /** «бордовое пальто» → «в бордовом пальто». */
 export const inCoat = (p: Person) => 'в ' + p.coatName.replace(/ое(?= |$)/g, 'ом').replace(/ее(?= |$)/g, 'ем');
 /** «бордовое пальто» → «бордовые». */
-const fibreColour = (p: Person) => p.coatName.split(' ')[0].replace(/ое$/, 'ые').replace(/ее$/, 'ие');
+export const fibreColour = (p: Person) => p.coatName.split(' ')[0].replace(/ое$/, 'ые').replace(/ее$/, 'ие');
 /** What a witness saw on his head, dressed for the weather (an umbrella in the rain, a knitted cap in the snow). */
 export const headWear = (p0: Person) => { const p = dressed(p0); return p.umbrella ? `под ${p.umbrellaName.split(' ')[0].replace(/ый$/, 'ым').replace(/ий$/, 'им')} зонтом` : p.hat === 'hood' ? 'в капюшоне' : p.hat === 'hat' ? 'в шляпе' : p.hat === 'cap' ? 'в кепке' : p.hat === 'beanie' ? 'в вязаной шапке' : 'без шапки'; };
-const lightCoat = (p: Person) => { const n = parseInt(p.coat.slice(1), 16); return ((n >> 16) & 255) * 0.3 + ((n >> 8) & 255) * 0.59 + (n & 255) * 0.11 > 110; };
-const tallWord = (h: number, f: boolean) => (h >= 183 ? (f ? 'высокая' : 'высокий') : h <= 168 ? (f ? 'невысокая' : 'невысокий') : 'среднего роста');
+export const lightCoat = (p: Person) => { const n = parseInt(p.coat.slice(1), 16); return ((n >> 16) & 255) * 0.3 + ((n >> 8) & 255) * 0.59 + (n & 255) * 0.11 > 110; };
+export const tallWord = (h: number, f: boolean) => (h >= 183 ? (f ? 'высокая' : 'высокий') : h <= 168 ? (f ? 'невысокая' : 'невысокий') : 'среднего роста');
 const way = (dx: number, dy: number) => (Math.abs(dy) >= Math.abs(dx) ? (dy < 0 ? 'на север' : 'на юг') : dx < 0 ? 'на запад' : 'на восток');
 
 export const streetAt = (city: City, x: number, y: number) => streetNear(city, x, y);

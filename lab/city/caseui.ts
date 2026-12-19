@@ -11,8 +11,9 @@ import type { Squad, Unit } from './game/squad';
 import { cotOf, gapAfter, newGame, saveWorld, world } from './world';
 import { hasDos, learnField, learnLink, learnTold } from './dossier';
 import { shade } from './paint';
+import { BOARD_CSS, currentQ, drawBoard, type BoardTab, type SignId, type Signs } from './board';
 import {
-  footage, he, hhmm, makeCase, motiveSays, nowOf, sawOf, tellEvening, unitDoor, witnessesFor,
+  fibreColour, footage, he, hhmm, makeCase, motiveSays, nowOf, sawOf, tellEvening, unitDoor, witnessesFor,
   type Case, type Cat, type Clue, type CamRow, type Motive, type Note, type Tag,
 } from './case';
 
@@ -48,43 +49,19 @@ const UPGRADES: { id: string; name: string; what: string; cost: number; has: () 
 // ---- styles & DOM -------------------------------------------------------------------------------------
 
 const CSS = `
-#bannerWrap { position: fixed; left: 290px; right: 344px; top: 10px; display: flex; justify-content: center; pointer-events: none; }
-#banner { pointer-events: auto; background: rgba(24,8,14,0.92); border: 1px solid #7a2a34; padding: 6px 14px; display: flex; flex-wrap: wrap; justify-content: center; column-gap: 14px; align-items: baseline; }
+#bannerWrap { position: fixed; left: 290px; right: 290px; top: 10px; display: flex; justify-content: center; pointer-events: none; }
+#banner { pointer-events: auto; max-width: 640px; background: rgba(24,8,14,0.92); border: 1px solid #7a2a34; padding: 6px 14px; display: flex; flex-wrap: wrap; justify-content: center; column-gap: 14px; align-items: baseline; }
 #banner > * { white-space: nowrap; }
 #banner[hidden] { display: none; }
 #banner .red { color: #ff6a6a; letter-spacing: 2px; }
 #banner .addr { color: #ffe2a8; }
-#banner .dim, #board .dim, #verdict .dim, #shop .dim { color: #8a86a0; }
+#banner .dim, #verdict .dim, #shop .dim { color: #8a86a0; }
 #banner.small { padding: 3px 10px; opacity: 0.85; }
 .btn { color: #8fb8ff; cursor: pointer; border: 1px solid #2f3a5a; padding: 0 6px; background: rgba(20,24,44,0.8); font: inherit; }
 .btn:hover { background: #2a2f52; }
 .btn.on { color: #ffe2a8; border-color: #6a5a30; }
 .btn.off { color: #5a5874; border-color: #24223a; cursor: default; }
-#board { position: fixed; right: 0; top: 0; bottom: 0; width: 330px; background: rgba(10,9,22,0.9); border-left: 1px solid #2a2740; box-sizing: border-box; display: flex; flex-direction: column; }
-#board[hidden] { display: none; }
-#board .tabs { display: flex; border-bottom: 1px solid #2a2740; }
-#board .tab { flex: 1; text-align: center; padding: 6px 0; cursor: pointer; color: #8a86a0; }
-#board .tab.on { color: #ffe2a8; background: #16142a; }
-#board .tab .dot { color: #ff8a8a; }
-#board .body { flex: 1; overflow: auto; padding: 10px 12px; }
-#board h3 { margin: 10px 0 4px; font-weight: normal; color: #ff8a8a; letter-spacing: 1px; font-size: 12px; }
-#board h3:first-child { margin-top: 0; }
-#board .row { padding: 5px 0; border-bottom: 1px solid #1e1c30; color: #cfcae0; }
-#board .t { color: #ffe2a8; }
-#board .src { color: #8fb8ff; }
-#board .who { display: flex; gap: 8px; align-items: flex-start; }
-#board .who canvas, #board .who img { width: 40px; height: 40px; flex: none; }
-#board .who .nm { color: #ffe2a8; }
-#board .marks { display: flex; gap: 4px; margin-top: 3px; flex-wrap: wrap; }
-#board .mark { cursor: pointer; border: 1px solid #2f2b48; padding: 0 5px; color: #8a86a0; }
-#board .mark.yes { color: #9ee69e; border-color: #3a6a3a; }
-#board .mark.no { color: #ff8a8a; border-color: #6a2a34; }
-#board .cam { cursor: pointer; }
-#board .cam:hover { background: #16142a; }
-#board .cam.pin { color: #ffe2a8; }
-#board select { width: 100%; background: #14122a; color: #ebe6f6; border: 1px solid #2f2b48; font: inherit; margin: 2px 0 8px; }
-#board input[type=time] { background: #14122a; color: #ebe6f6; border: 1px solid #2f2b48; font: inherit; }
-#verdict, #shop { position: fixed; inset: 0; background: rgba(6,5,14,0.82); display: flex; align-items: center; justify-content: center; }
+#verdict, #shop { position: fixed; inset: 0; z-index: 40; background: rgba(6,5,14,0.82); display: flex; align-items: center; justify-content: center; }
 #verdict[hidden], #shop[hidden] { display: none; }
 #verdict .paper, #shop .paper { width: 520px; background: #14122a; border: 1px solid #4a4260; padding: 18px 22px; position: relative; }
 #verdict h2, #shop h2 { font-weight: normal; color: #ffe2a8; letter-spacing: 2px; margin: 0 0 10px; font-size: 16px; }
@@ -142,11 +119,20 @@ interface Answer { text: string; tags: Tag[]; who?: Person[]; link?: { a: Person
 
 export class CaseUI {
   readonly k: Case;
-  private h: Host;
+  h: Host;
   notes: Note[] = [];
   private nid = 1;
   known = new Set<number>();
-  private marks = new Map<number, { m: number; a: number }>();
+  marks = new Map<number, { m: number; a: number }>();
+  /** The signs strip: what the player has marked of the killer; `locked`: what the lab's paper says. */
+  signs: Signs = { sex: null, tall: null, tone: null, colour: null };
+  locked = new Set<SignId>();
+  /** The coat's word for the fibres the lab found (the chip's name). */
+  colourWord: string | null = null;
+  /** The person whose file is open beside the cards. */
+  sel: number | null = null;
+  /** The questions Harris has already spoken to (the first case only). */
+  private coached = new Set<string>();
   private lab: { c: Clue; ready: number }[] = [];
   private tapes: Tape[] = [];
   private pinned = new Map<string, number>();
@@ -169,13 +155,13 @@ export class CaseUI {
   private struggle: { p: Person; t1: number; loose: boolean } | null = null;
   /** After a guilty verdict: his cell in the county jail, and where to stand on the tier to talk to him. */
   jailed: { p: Person; b: Building; place: Place & { k: 'in' }; tier: Spot } | null = null;
-  private charge: Record<Cat, number> = { motive: 0, opp: 0, phys: 0 };
+  charge: Record<Cat, number> = { motive: 0, opp: 0, phys: 0 };
   /** Where the dots lead: a street door (x, y global), and inside that house, a spot on a floor. */
   route: { x: number; y: number; label: string; path: Int32Array | null; inner: Int32Array | null; at: number; spot: (Spot & { b: number }) | null } | null = null;
   talking: Person | null = null;
   private asked = new Set<string>();
-  private tab: 'case' | 'people' | 'notes' | 'cams' | 'charge' = 'case';
-  private fresh = new Set<string>();
+  tab: BoardTab = 'case';
+  fresh = new Set<string>();
   closed = false;
   home: { b: Building; unit: number } | null = null;
   readonly police: Building;
@@ -186,11 +172,12 @@ export class CaseUI {
   private withPros = false;
 
   private banner = el('div');
-  private board = el('div');
+  board = el('div');
   /** Everything said and seen comes up here, at the bottom; the board on the right is the log. */
   private dlg = new Dialogue();
   /** Calls waiting for the box to be free (the lab ringing back). */
   private calls: Page[] = [];
+  private get harris() { return this.staff('harris', 'Полковник Харрис', 'по рации', 'm', 2, { clothes: 'tie', cloth: 2 }); }
   private faces = new Map<number, Speaker>();
   private verdictEl = el('div');
   private shopEl = el('div');
@@ -202,10 +189,11 @@ export class CaseUI {
     this.courthouse = host.city.buildings.find((b) => b.kind === 'court') ?? this.police;
     this.pros = prosSpot(this.courthouse);
     const style = el('style');
-    style.textContent = CSS;
+    style.textContent = CSS + BOARD_CSS;
     document.head.append(style);
     this.banner.id = 'banner';
     this.board.id = 'board';
+    this.board.hidden = true;
     this.verdictEl.id = 'verdict';
     this.verdictEl.hidden = true;
     this.shopEl.id = 'shop';
@@ -217,7 +205,7 @@ export class CaseUI {
     const log = document.getElementById('log');
     if (log) log.style.display = 'none';
     const keys = document.getElementById('keys');
-    if (keys) keys.style.right = '344px';
+    if (keys) keys.style.right = '14px';
     this.renderBanner();
     this.renderBoard();
   }
@@ -230,10 +218,11 @@ export class CaseUI {
    */
   private note(kind: Note['kind'], src: string, text: string, tags: Tag[], key: string, who: Person[] = []): Note | null {
     if (this.notes.some((x) => x.key === key)) return null;
-    const n: Note = { id: this.nid++, t: this.h.now(), src, text, tags, kind, key };
+    const P = this.h.city.people;
+    const named = [...who, ...tags.filter((t) => t.cat === 'motive').map((t) => P[t.about])].filter((p) => p !== this.k.victim);
+    const n: Note = { id: this.nid++, t: this.h.now(), src, text, tags, kind, key, who: [...new Set(named.map((p) => p.id))] };
     this.notes.push(n);
     this.fresh.add('notes');
-    const P = this.h.city.people;
     for (const p of [...who, ...tags.filter((t) => t.cat === 'motive').map((t) => P[t.about])]) if (p !== this.k.victim) this.meet(p, true, kind === 'talk' ? `со слов: ${src}` : src);
     return n;
   }
@@ -281,6 +270,10 @@ export class CaseUI {
       if (now < j.ready) continue;
       this.lab.splice(this.lab.indexOf(j), 1);
       this.note('lab', 'Лаборатория', j.c.lab!.text, j.c.lab!.tags, `lab:${j.c.kind}`);
+      // The lab's paper marks the strip itself: the fibres' colour, the DNA's sex.
+      const K = this.k.killer;
+      if (j.c.kind === 'weapon') { this.signs.colour = fibreColour(K); this.colourWord = K.coatName.split(' ')[0]; this.locked.add('colour'); }
+      if (j.c.kind === 'cups') { this.signs.sex = K.sex; this.locked.add('sex'); }
       this.calls.push({ who: this.labMan, text: `Готово. ${j.c.lab!.text}` });
       this.renderBoard();
     }
@@ -979,18 +972,20 @@ export class CaseUI {
       if (code === 'Escape') { this.verdictEl.hidden = true; this.shopEl.hidden = true; }
       return true;
     }
-    if (code === 'KeyB') { this.board.hidden = !this.board.hidden; this.dlg.wide = this.board.hidden === true; return true; }
+    if (code === 'KeyB' && !this.dlg.open) { this.toggleBoard(); return true; }
+    // The board open: Esc closes it, nothing walks.
+    if (!this.board.hidden) { if (code === 'Escape' || code === 'KeyB') this.toggleBoard(false); return true; }
     return this.dlg.key(code);
   }
-  get busy() { return this.dlg.open || !this.verdictEl.hidden || !this.shopEl.hidden; }
-  /** Screen px the board takes on the right. */
-  get panel() { return this.board.hidden ? 0 : 330; }
+  get busy() { return this.dlg.open || !this.verdictEl.hidden || !this.shopEl.hidden || !this.board.hidden; }
+  /** Screen px the board takes on the right: it is a whole screen now, opened and closed. */
+  get panel() { return 0; }
 
   // ---- routes ----
 
   routeTo(x: number, y: number, label: string, spot: (Spot & { b: number }) | null = null) { this.route = { x, y, label, path: null, inner: null, at: -1, spot }; }
   /** To a house; with a flat, on to its door, up the stairs. */
-  private routeToB(b: Building, label: string, unit = -1) {
+  routeToB(b: Building, label: string, unit = -1) {
     const u = unit >= 0 ? this.h.city.units[unit] : null;
     const door = u && u.kind !== 'house' && (u.floor > 0 || b.kind !== 'flat') ? unitDoor(b, u.floor, u.id) : null;
     this.routeTo(b.door.x, b.door.y, label, door ? { b: b.id, f: u!.floor, x: door.ox, y: door.oy } : null);
@@ -1006,9 +1001,7 @@ export class CaseUI {
     if (!this.arrested) { say('Кого обвиняем? Задержанного нет.'); return; }
     say('Показывайте, что у вас.', () => {
       this.tab = 'charge';
-      this.board.hidden = false;
-      this.dlg.wide = false;
-      this.renderBoard();
+      this.toggleBoard(true);
     });
   }
   private routeToScene() {
@@ -1117,6 +1110,13 @@ export class CaseUI {
       r.addEventListener('click', () => { if (this.route?.label === 'scene') this.route = null; else this.routeToScene(); this.renderBanner(); });
       this.banner.append(r);
     }
+    // What the detective is after now: the first open question on the board; a click opens it.
+    const q = currentQ(this);
+    if (q) {
+      const line = el('span', 'now', `<span class="k">?</span> ${esc(q.q)}${q.hint ? ` <span class="h">— ${esc(q.hint)}</span>` : ''}`);
+      line.addEventListener('click', () => { this.tab = 'case'; this.toggleBoard(true); });
+      this.banner.append(line);
+    }
   }
 
   /**
@@ -1125,7 +1125,7 @@ export class CaseUI {
    * the town behind the half-clear board keeps moving.
    */
   private boardFaces = new Map<number, string>();
-  private boardFace(p: Person): HTMLImageElement {
+  boardFace(p: Person): HTMLImageElement {
     const dpr = window.devicePixelRatio || 1;
     let src = this.boardFaces.get(p.id);
     if (!src) {
@@ -1147,23 +1147,44 @@ export class CaseUI {
   }
 
   renderBoard() {
-    this.dlg.wide = this.board.hidden === true;
-    const tabs: [typeof this.tab, string][] = [['case', 'Дело'], ['people', 'Люди'], ['notes', 'Записи'], ['cams', 'Камеры'], ['charge', 'Суд']];
-    this.fresh.delete(this.tab);
-    this.board.innerHTML = '';
-    const bar = el('div', 'tabs');
-    for (const [id, name] of tabs) {
-      const t = el('div', `tab${this.tab === id ? ' on' : ''}`, `${name}${this.fresh.has(id) ? ' <span class="dot">•</span>' : ''}`);
-      t.addEventListener('click', () => { this.tab = id; this.renderBoard(); });
-      bar.append(t);
-    }
-    const body = el('div', 'body');
-    this.board.append(bar, body);
-    if (this.tab === 'case') this.boardCase(body);
-    if (this.tab === 'people') this.boardPeople(body);
-    if (this.tab === 'notes') this.boardNotes(body);
-    if (this.tab === 'cams') this.boardCams(body);
-    if (this.tab === 'charge') this.boardCharge(body);
+    this.dlg.wide = true;
+    if (!this.board.hidden) drawBoard(this, this.board);
+    this.renderBanner();
+    this.coach();
+  }
+  get boardOpen() { return !this.board.hidden; }
+  /** Open or close the board (the town stands still while it is open). */
+  toggleBoard(on: boolean = this.board.hidden === true) {
+    this.board.hidden = !on;
+    document.body.classList.toggle('board-open', on);
+    this.renderBoard();
+  }
+
+  /**
+   * The first case: Harris on the radio, one plain line for each question as it comes up — what to do
+   * next and where. From the second case on the board's questions alone lead.
+   */
+  private coach() {
+    if (this.k.n !== 1 || this.closed) return;
+    const q = currentQ(this);
+    if (!q || this.coached.has(q.id.split(':')[0])) return;
+    this.coached.add(q.id.split(':')[0]);
+    const k = this.k;
+    const V = k.victim;
+    const LINES: Record<string, string> = {
+      what: `Харрис. Убийство: ${k.address}. Патрульный ждёт на месте. Маршрут — на баннере вверху. Всё по делу — на доске, клавиша B.`,
+      door: `Тело осмотрено. Теперь ${k.house ? 'дом' : 'квартира'}: дверь, бумаги, телефон, посуда. Подходи и жми E.`,
+      motive: 'Взлома нет — открыли сами. Ищи, с кем были ссоры: бумаги и телефон.',
+      heard: `Это подозреваемые, но ещё не ответ. Поговори с ${he(k.caller, 'соседом', 'соседкой')}, ${he(k.caller, 'который', 'которая')} звонил${he(k.caller, '', 'а')}: соседи знают время.`,
+      lab: 'Орудие и посуду изыми — F рядом с вещью. Сдай в лабораторию в Отделе: F внутри.',
+      look: 'Приметы отмечай на доске, строка «Признаки» во вкладке «Подозреваемые». Кто не подходит — гаснет.',
+      where: 'Спроси каждого, где был в то время. На слово не верь: камеры у домов — F у входной двери.',
+      who: 'Подходит один — задерживай: F рядом с ним, «Задержать».',
+      court: `Теперь к прокурору, в суд. Нужны мотив, возможность и улика — по записи на каждое. Тогда ${he(V, 'его', 'её')} дело закроют.`,
+    };
+    const text = LINES[q.id.split(':')[0]];
+    // Only the latest: a line about a question already answered is dropped unsaid.
+    if (text) this.calls = [...this.calls.filter((c) => c.who !== this.harris), { who: this.harris, text }];
   }
 
   private placeRow(body: HTMLElement, name: string, b: Building, label: string, extra = '') {
@@ -1181,7 +1202,7 @@ export class CaseUI {
     body.append(row);
   }
 
-  private boardCase(body: HTMLElement) {
+  boardCase(body: HTMLElement) {
     const k = this.k;
     const V = k.victim;
     body.append(el('h3', '', 'Дело'));
@@ -1242,53 +1263,10 @@ export class CaseUI {
     }
   }
 
-  private boardPeople(body: HTMLElement) {
-    const city = this.h.city;
-    const V = this.k.victim;
-    const list = [...this.known].map((id) => city.people[id]).filter((p) => p !== V);
-    if (!list.length) { body.append(el('div', 'dim', 'Пока никого.')); return; }
-    for (const p of list) {
-      const row = el('div', 'row who');
-      const f = this.boardFace(p);
-      row.append(f);
-      const info = el('div');
-      const l = V.links.find((x) => x.to === p.id);
-      const home = p.home !== null ? city.units[p.home] : null;
-      const addr = home ? homeAddress(city, home) : 'не в районе';
-      info.innerHTML = `<span class="nm">${esc(p.name)}</span>, ${p.age}${l ? ` <span class="dim">— ${esc(l.kind)}</span>` : ''}${this.arrested === p ? ' <span style="color:#ff8a8a">задержан' + he(p, '', 'а') + '</span>' : ''}<br>`
-        + `<span class="dim">${esc(p.job ? `${p.job.title}, ${p.job.where}` : p.status)}<br>${esc(addr)} · ~${Math.round(p.height / 5) * 5} см, ${esc(p.coatName)}</span>`;
-      const marks = el('div', 'marks');
-      const m = this.marks.get(p.id)!;
-      const mk = (label: string, key: 'm' | 'a') => {
-        const v = m[key];
-        const b = el('span', `mark${v === 1 ? ' yes' : v === 2 ? ' no' : ''}`, `${label} ${v === 1 ? '✓' : v === 2 ? '✗' : '?'}`);
-        b.addEventListener('click', () => { m[key] = (m[key] + 1) % 3; this.renderBoard(); });
-        marks.append(b);
-      };
-      mk('мотив', 'm');
-      mk('алиби', 'a');
-      if (home) {
-        const b = city.buildings[home.b];
-        const lab = `p${p.id}`;
-        const r = el('span', `btn${this.route?.label === lab ? ' on' : ''}`, 'маршрут');
-        r.addEventListener('click', () => { if (this.route?.label === lab) this.route = null; else this.routeToB(b, lab, home.id); this.renderBoard(); });
-        marks.append(r);
-      }
-      info.append(marks);
-      row.append(info);
-      body.append(row);
-    }
-  }
-
-  private boardNotes(body: HTMLElement) {
-    if (!this.notes.length) { body.append(el('div', 'dim', 'Пока пусто.')); return; }
-    for (const n of this.notes.slice().reverse()) body.append(el('div', 'row', `<span class="t">${hhmm(n.t)}</span> <span class="src">${esc(n.src)}</span><br>${esc(n.text)}`));
-  }
-
   private camFrom = '';
   private camTo = '';
   private camLook = '';
-  private boardCams(body: HTMLElement) {
+  boardCams(body: HTMLElement) {
     if (!this.tapes.length) { body.append(el('div', 'dim', 'Записей нет.')); return; }
     const k = this.k;
     const bodySeen = k.clues.find((c) => c.kind === 'body')!.seen;
@@ -1335,7 +1313,7 @@ export class CaseUI {
     }
   }
 
-  private boardCharge(body: HTMLElement) {
+  boardCharge(body: HTMLElement) {
     const acc = this.arrested;
     if (this.closed) { body.append(el('div', 'dim', 'Дело закрыто.')); return; }
     if (!acc) { body.append(el('div', 'dim', 'Задержанных нет.')); return; }
