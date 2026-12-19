@@ -757,7 +757,19 @@ function lampAxis(l: { x: number; y: number }): [number, number] | null {
   }
   return a;
 }
-function drawAnyLamp(v: import('./relief').View, l: { x: number; y: number }) {
+type Lamp = import('./gen').City['lamps'][number];
+/** Where a lamp's heads hang (world px): one per arm, or the lantern itself; empty for none known. */
+function lampHeads(l: Lamp): [number, number][] {
+  if (l.kind === 'post') return [[l.x, l.y]];
+  if (l.kind === 'arm') return [[l.x + l.ax! * LAMP_ARM, l.y + l.ay! * LAMP_ARM]];
+  const ax = l.kind === 'double' ? [l.ax!, l.ay!] : lampAxis(l);
+  if (!ax) return [[l.x, l.y]];
+  return [-1, 1].map((s) => [l.x + ax[0] * s * LAMP_ARM, l.y + ax[1] * s * LAMP_ARM]);
+}
+function drawAnyLamp(v: import('./relief').View, l: Lamp) {
+  if (l.kind === 'post') { drawParkLamp(S, v, l.x, l.y); return; }
+  if (l.kind === 'arm') { drawLamp(S, v, l.x, l.y, l.ax!, l.ay!, [1]); return; }
+  if (l.kind === 'double') { drawLamp(S, v, l.x, l.y, l.ax!, l.ay!); return; }
   const ax = lampAxis(l);
   if (ax) drawLamp(S, v, l.x, l.y, ax[0], ax[1]); else drawParkLamp(S, v, l.x, l.y);
 }
@@ -1053,11 +1065,11 @@ function lighting(interiors: { b: Building; f: number }[]) {
   for (const l of city.lamps) {
     if (l.mode === 'dead' || !lampOn(l.x, l.y) || !inView(l.x - 80, l.y - 80, 160, 160)) continue;
     const a = (l.mode === 'flicker' ? flick(l.x + l.y) : 1) * sky.dark;
-    // A pool of light on the ground under each of the two heads.
-    const ax = lampAxis(l);
-    if (!ax) { glow(L, l.x, l.y, 60, '255,200,140', 0.75 * a); continue; }
+    // A pool of light on the ground under each head; a lantern's is smaller and warmer.
     // On snow a pool of light shows twice as bright: a little less of it.
-    for (const s of [-1, 1]) glow(L, l.x + ax[0] * s * LAMP_ARM, l.y + ax[1] * s * LAMP_ARM, 64, '255,190,120', (WINTER ? 0.62 : 0.8) * a);
+    const heads = lampHeads(l);
+    const post = l.kind === 'post' || (!l.kind && !lampAxis(l));
+    for (const [hx, hy] of heads) glow(L, hx, hy, post ? 60 : heads.length > 1 ? 64 : 72, post ? '255,200,140' : '255,190,120', (post ? 0.75 : WINTER ? 0.62 : 0.8) * a);
   }
   for (const b of city.buildings) {
     if (!inView(b.x * T - 80, b.y * T - 80, b.w * T + 160, b.h * T + 160)) continue;

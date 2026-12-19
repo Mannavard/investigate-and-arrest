@@ -54,17 +54,17 @@ export const LAMP_Z = 28;
 /** How far each arm reaches from the post, world px. */
 export const LAMP_ARM = 8;
 /**
- * A double street lamp: the post rises, splits into two arms that curve out and up (along `ax, ay`,
- * one each way), and each ends in a shade, a grey dish seen from above with its dark rim. The bulb
+ * A street lamp: the post rises, and its arms (`sides`: both ways along `ax, ay`, or one) curve out and
+ * up, each ending in a shade, a grey dish seen from above with its dark rim. The bulb
  * is under the dish, so from above you don't see it, only the light it throws on the ground.
  */
-export function drawLamp(S: Ctx, v: View, x: number, y: number, ax: number, ay: number) {
+export function drawLamp(S: Ctx, v: View, x: number, y: number, ax: number, ay: number, sides: number[] = [-1, 1]) {
   // Base plinth, then the post.
   const [bx, by] = lift(v, x, y, 0);
   S.fillStyle = '#1a1a20';
   S.fillRect(Math.round(bx) - 2, Math.round(by) - 2, 5, 5);
   post(S, v, x, y, LAMP_Z - 6, '#2c2c34');
-  for (const side of [-1, 1]) {
+  for (const side of sides) {
     // The arm: out and up in a curve.
     for (let k = 0; k <= LAMP_ARM; k++) {
       const f = k / LAMP_ARM;
@@ -113,10 +113,19 @@ export function drawHedge(S: Ctx, v: View, h: { x0: number; y0: number; x1: numb
   S.fillRect(X, Y, W, 1);
   S.fillRect(X, Y, 1, H);
   if (snow) {
-    S.fillStyle = 'rgba(232,236,246,0.92)';
-    S.fillRect(X + 1, Y + 1, W - 2, H - 2);
-    S.fillStyle = 'rgba(200,206,222,0.9)';
-    S.fillRect(X + 1, Y + H - 2, W - 2, 1);
+    // A soft cap over the whole top, ragged at the edges; the leaves show through in a few places.
+    S.fillStyle = '#d6dbe8';
+    S.fillRect(X, Y, W, H);
+    for (let k = 0; k < W + H; k++) {
+      const q = ((X * 13 + Y * 7 + k * 2246822519) >>> 0);
+      const along = q % Math.max(W, H);
+      S.fillStyle = q % 5 ? '#2e4a30' : '#3a5c3a';
+      if (W >= H) S.fillRect(X + (along % W), (q >>> 9) % 2 ? Y + H - 1 : Y, 1, 1);
+      else S.fillRect((q >>> 9) % 2 ? X + W - 1 : X, Y + (along % H), 1, 1);
+    }
+    for (let k = 0; k < (W * H) / 14; k++) { const q = ((X * 29 + Y * 3 + k * 2654435761) >>> 0); S.fillStyle = '#2e4a30'; S.fillRect(X + 1 + (q % Math.max(1, W - 2)), Y + 1 + ((q >>> 8) % Math.max(1, H - 2)), 1, 1); }
+    S.fillStyle = '#eef1f8';
+    S.fillRect(X + 1, Y + 1, W - 2, 1);
   }
 }
 

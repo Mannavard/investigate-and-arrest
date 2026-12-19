@@ -304,7 +304,12 @@ export interface City {
   buildings: Building[];
   units: Unit[];
   outer: (Rect & { roof: string })[];
-  lamps: (Pt & { mode: 'ok' | 'flicker' | 'dead' })[];
+  /**
+   * `kind`: 'double' — two arms on a post down an avenue's median, one over each carriageway; 'arm' — a
+   * kerb lamp, one arm out over the road toward (ax, ay); 'post' — a low post-top lantern (the suburb's
+   * verges). None: a park / yard lamp, drawn by where it stands.
+   */
+  lamps: (Pt & { mode: 'ok' | 'flicker' | 'dead'; kind?: 'double' | 'arm' | 'post'; ax?: number; ay?: number })[];
   trees: (Pt & { r: number })[];
   benches: (Pt & { horiz: boolean })[];
   /**
@@ -2183,12 +2188,19 @@ function dressStreets(rng: Rng, city: City) {
       if (lawn && !(up || down || left || right)) continue;
       const nearCross = [[-1, 0], [1, 0], [0, -1], [0, 1], [-2, 0], [2, 0], [0, -2], [0, 2]].some(([dx, dy]) => g[at(x + dx, y + dy)] === GD.CROSS);
       if (nearCross) continue;
-      if ((up || down) && x % 9 === 4) {
+      if (((up || down) && x % 9 === 4) || ((left || right) && !(up || down) && y % 9 === 4)) {
         const r = rng.next();
-        city.lamps.push({ x: x * T + T / 2, y: up ? y * T + 2 : y * T + T - 2, mode: r < 0.04 ? 'dead' : r < 0.08 ? 'flicker' : 'ok' });
-      } else if ((left || right) && y % 9 === 4) {
-        const r = rng.next();
-        city.lamps.push({ x: left ? x * T + 2 : x * T + T - 2, y: y * T + T / 2, mode: r < 0.04 ? 'dead' : r < 0.08 ? 'flicker' : 'ok' });
+        const mode = r < 0.04 ? 'dead' as const : r < 0.08 ? 'flicker' as const : 'ok' as const;
+        const horiz = up || down;
+        if (median(x, y)) {
+          // One double lamp down the middle of the median (its first tile lays it, the second none).
+          const first = horiz ? AVE_Y.some((j) => y === roadY(j) + 6) : AVE_X.some((i) => x === roadX(i) + 6);
+          if (first) city.lamps.push(horiz ? { x: x * T + T / 2, y: (y + 1) * T, mode, kind: 'double', ax: 0, ay: 1 } : { x: (x + 1) * T, y: y * T + T / 2, mode, kind: 'double', ax: 1, ay: 0 });
+        } else if (lawn) {
+          // The suburb's grass verge: a low lantern on a post, in the middle of the strip.
+          city.lamps.push({ x: x * T + T / 2, y: y * T + T / 2, mode, kind: 'post' });
+        } else if (horiz) city.lamps.push({ x: x * T + T / 2, y: up ? y * T + 2 : y * T + T - 2, mode, kind: 'arm', ax: 0, ay: up ? -1 : 1 });
+        else city.lamps.push({ x: left ? x * T + 2 : x * T + T - 2, y: y * T + T / 2, mode, kind: 'arm', ax: left ? -1 : 1, ay: 0 });
       } else if (median(x, y)) {
         // The avenue's median is planted on its own (below).
       } else if ((up || down ? x : y) % LAMP_P === 5) {
