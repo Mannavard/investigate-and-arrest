@@ -225,8 +225,8 @@ function groundTop(g: Ctx, city: City) {
       rect(g, '#2a2a2e', d.x - 1, d.y - 14, 2, 3); rect(g, '#d8d8d0', d.x - 5, d.y - 11, 10, 1); rect(g, '#c05a2a', d.x - 2, d.y - 10, 4, 2);
     }
     else if (d.kind === 'pool') {
-      // A garden pool, 6 × 3 m: a stone kerb round the water (in winter under its cover), the steps at one end.
-      const w = 60, h = 30, x = Math.round(d.x - w / 2), y = Math.round(d.y - h / 2);
+      // A garden pool, 6 × 2 m: a stone kerb round the water (in winter under its cover), the steps at one end.
+      const w = 60, h = 22, x = Math.round(d.x - w / 2), y = Math.round(d.y - h / 2);
       rect(g, '#9a968c', x - 2, y - 2, w + 4, h + 4);
       rect(g, '#c8c2b4', x - 1, y - 1, w + 2, 1);
       if (WINTER) { rect(g, '#2e4256', x, y, w, h); for (let k = 6; k < w; k += 8) rect(g, '#26384a', x + k, y, 1, h); }

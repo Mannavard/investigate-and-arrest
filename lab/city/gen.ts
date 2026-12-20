@@ -4,7 +4,7 @@
  */
 import { MODELS, SALE_COLORS, SALE_IDS, modelFor, type ModelId } from './core/models';
 import { Rng } from '../../src/core/rng';
-import { planFits, planFlat, type Laid } from './plans';
+import { HOUSES, houseCells, houseMirror, planFits, planFlat, roomsOf, type Laid } from './plans';
 import type { Side } from '../../src/core/types';
 import { FURNITURE } from '../../src/data/furniture';
 import { THING_DEFS } from './things';
@@ -661,6 +661,14 @@ function houseTypes(n: number, level: number, multi: boolean): RoomType[] {
  * the front door to the stairs at the back, the rooms either side of it, each side reached by one door
  * from the hall and its rooms opening one into another. Every room, the hall too, is the household's (`unit`).
  */
+/** A floor of a house laid from its real plan (plans.ts HOUSES): the rooms as drawn, the front door, the stair. */
+function layHousePlan(f: Floor, w: number, h: number, c: number, level: number, multi: boolean, top: boolean, unit: number, cells: string[][]) {
+  cells.forEach((row, y) => row.forEach((ch, x) => { f.t[(y + 1) * w + x + 1] = ch === '#' ? FT.WALL : ch === '+' ? FT.DOOR : FT.FLOOR; }));
+  for (const q of roomsOf(cells)) addRoom(f, w, { x: q.x + 1, y: q.y + 1, w: q.w, h: q.h }, q.type, unit);
+  if (level === 0) f.t[(h - 1) * w + c + 1] = FT.DOOR;
+  if (multi) layStair(f, w, c, level, top);
+}
+
 function layHouse(rng: Rng, f: Floor, w: number, h: number, c: number, level: number, multi: boolean, top: boolean, unit: number, garage: { x0: number; x1: number } | null = null, grid?: Grid) {
   if (c > 1) for (let y = 1; y < h - 1; y++) f.t[y * w + c - 1] = FT.WALL;
   if (c + 2 < w - 1) for (let y = 1; y < h - 1; y++) f.t[y * w + c + 2] = FT.WALL;
@@ -1170,6 +1178,8 @@ export function furnish(rng: Rng, f: Floor, w: number, h: number) {
         if (done) { skip.add('sofa'); skip.add('tv'); if (withTable) skip.add('coffee'); break; }
       }
     }
+    // A coffee table is only ever the sofa's: touching its front, never out in the room on its own.
+    const coffeeDone = skip.has('coffee');
 
     // A room with a kitchen of its own beside it keeps no stove: the cooking is done in the kitchen.
     const ownKitchen = r.type === 'studio' && r.unit >= 0 && f.rooms.some((q) => q.unit === r.unit && q.type === 'kitchen');
@@ -1195,6 +1205,19 @@ export function furnish(rng: Rng, f: Floor, w: number, h: number) {
       const cands: Furn[] = [];
       const bed = placed.find((p) => p.kind === 'bed');
       const sofa = placed.find((p) => p.kind === 'sofa');
+      if (kind === 'coffee') {
+        if (coffeeDone || !sofa || placed.some((p) => p.kind === 'coffee')) continue;
+        const C = FURNITURE.coffee;
+        const s = sofa.side;
+        const along = s === 'N' || s === 'S';
+        const tries: Furn[] = [];
+        for (const off of rng.shuffle([0, (along ? sofa.w : sofa.h) - C.len])) {
+          if (along) tries.push({ kind, x: sofa.x + off, y: s === 'N' ? sofa.y + sofa.h : sofa.y - C.depth, w: C.len, h: C.depth, side: 'N', blocks: true });
+          else tries.push({ kind, x: s === 'W' ? sofa.x + sofa.w : sofa.x - C.depth, y: sofa.y + off, w: C.depth, h: C.len, side: 'N', blocks: true });
+        }
+        for (const c of tries) if (tryGroup([c], [false])) break;
+        continue;
+      }
       if (kind === 'sidetable' && sofa) {
         // A side table at an arm of the sofa, against the same wall, for the lamp and a book.
         const s = sofa.side;
@@ -1620,12 +1643,13 @@ export function furnishGarage(rng: Rng, f: Floor, w: number, front: 'N' | 'S') {
     return true;
   };
   const carY = front === 'S' ? frontRow - 3 : frontRow;
-  const cars = r.w >= 7 ? [r.x + 1, r.x + 4] : [r.x + 1];
+  // Two cars side by side when it is wide enough, the way into the house between them.
+  const cars = r.w >= 7 ? [r.x + 1, r.x + 4] : r.w === 6 ? [r.x, r.x + 4] : [r.x + 1];
   for (const cx of cars) {
     f.furn.unshift({ kind: 'oilstain', x: cx, y: carY + 1, w: 2, h: 2, side: back, blocks: false });
     if (rng.chance(0.8)) put('gcar', cx, carY, 2, 4, front);
   }
-  if (r.w < 7) for (let k = 0; k < 2; k++) put('bikes', r.x + 3 + k, carY + (front === 'S' ? 1 : 1), 1, 2, front === 'S' ? 'E' : 'W');
+  if (r.w < 6) for (let k = 0; k < 2; k++) put('bikes', r.x + 3 + k, carY + (front === 'S' ? 1 : 1), 1, 2, front === 'S' ? 'E' : 'W');
   const bench = r.x + Math.max(0, (r.w - 3) >> 1);
   put('workbench', bench, backRow, 3, 1, back);
   put('toolwall', bench, backRow, 3, 1, back, false);
@@ -1748,7 +1772,7 @@ function restyle(f: Floor, w: number, kind: Kind) {
 
 /** `deep`: the whole depth of the block, street to street (a venue with its kitchen at the back). */
 /** `c`: where the corridor goes (a house's hall), when the lot decides it; `garage`: a house's built-in garage. */
-interface Lot extends Rect { front: 'N' | 'S'; touchL: boolean; touchR: boolean; bx: number; by: number; deep?: boolean; c?: number; garage?: { x0: number; x1: number } | null; floors?: [number, number] }
+interface Lot extends Rect { house?: { plan: string; mirror: boolean }; front: 'N' | 'S'; touchL: boolean; touchR: boolean; bx: number; by: number; deep?: boolean; c?: number; garage?: { x0: number; x1: number } | null; floors?: [number, number] }
 
 /** How deep a built-in garage is, in rows from the front wall: a car and the bench behind it. */
 const GARAGE_D = 7;
@@ -1849,7 +1873,9 @@ function makeBuilding(rng: Rng, city: City, lot: Lot, kind: Kind, id: number, nu
     const top = level === floors - 1;
     const lv = spec ? spec.levels[level] ?? null : null;
     const offices = kind === 'office' || (!!spec && !lv) || lv === 'wards';
-    if (kind === 'house') layHouse(rng, f, w, h, c, level, multi, top, whole, lot.garage ?? null, grid);
+    const hp = kind === 'house' && lot.house ? HOUSES.find((p) => p.id === lot.house!.plan) : undefined;
+    if (hp) layHousePlan(f, w, h, c, level, multi, top, whole, houseCells(hp, level, lot.house!.mirror));
+    else if (kind === 'house') layHouse(rng, f, w, h, c, level, multi, top, whole, lot.garage ?? null, grid);
     else if (kind === 'prison') layJail(f, w, h, c, level, multi, top, whole);
     else if (lv && lv !== 'wards') layDeep(f, w, h, c, lv, multi, level, top, mk(level, 'biz'));
     else if (lot.deep && level === 0) layEatery(f, w, h, c, kind as RoomType, multi, mk(level, 'biz'));
@@ -2204,7 +2230,9 @@ function laySuburb(rng: Rng, city: City, r: Rect, bx: number, by: number, out: F
   const g = city.ground;
   const LD = r.h >> 1;
   // A mansion is shallower for its width, to leave the garden behind it room for the pool.
-  const HH = rich ? 11 : 12;
+  // Houses from their real plans (plans.ts HOUSES): the mansion the one-storey ranch, the street's houses two storeys.
+  const plan = HOUSES.find((p) => p.id === (rich ? 'ranch' : 'two-storey'))!;
+  const HH = plan.h;
   const fence = (x0: number, y0: number, x1: number, y1: number, kind: 'wood' | 'picket' = 'wood') => city.fences.push({ x0: x0 * T, y0: y0 * T, x1: x1 * T, y1: y1 * T, kind });
   fence(r.x, r.y + LD, r.x + r.w, r.y + LD);
   for (const front of ['N', 'S'] as const) {
@@ -2216,27 +2244,28 @@ function laySuburb(rng: Rng, city: City, r: Rect, bx: number, by: number, out: F
       else layBelt(rng, city, r, y0, LD);
       continue;
     }
-    const lawn = rich ? 2 : 3;
+    const lawn = rich ? 1 : 2;
     const hy = front === 'N' ? y0 + lawn : y0 + LD - lawn - HH;
     const strip = front === 'N' ? r.y - SW : r.y + r.h + SW - 1;
     const edgeY = front === 'N' ? y0 : y0 + LD;
     const back0 = front === 'N' ? hy + HH : y0;
     const backH = front === 'N' ? y0 + LD - back0 : hy - y0;
     const backLine = front === 'N' ? hy + HH : hy;
-    // A row of small houses, three to a half-block, each on its own narrow lot with its drive beside it, as
-    // a street of houses is built: some 10 m across a house, 12 m a lot. The hall runs along the drive's
+    // A row of houses, two to a half-block, each on its own lot with its drive beside it, as a street of
+    // houses is built: some 15 m across a house, 18 m a lot. The hall runs along the drive's
     // side, the rooms off it. No garage built in: the car stands on the drive.
     // The rich: one mansion to the half-block, 25 m across, the garage built in for two cars.
-    const LOTS = rich ? 1 : 3;
+    const LOTS = rich ? 1 : 2;
     const LW = Math.floor(r.w / LOTS);
     for (let k = 0; k < LOTS; k++) {
     const lx = r.x + k * LW;
-    const driveLeft = rich ? rng.chance(0.5) : (k + by + bx) % 2 === 0;
-    const hw = rich ? rng.int(20, 23) : LW - 2;
+    // The street's drives all on one side, so each house stands apart with its drive beside it.
+    const driveLeft = rich ? rng.chance(0.5) : (by + bx + (front === 'N' ? 1 : 0)) % 2 === 0;
+    const hw = plan.w;
     const hx = rich ? (driveLeft ? lx + 4 : lx + LW - 4 - hw) : driveLeft ? lx + 2 : lx;
-    const c = rich ? rng.int(Math.floor(hw * 0.35), Math.floor(hw * 0.55)) : driveLeft ? 1 : hw - 3;
-    const garage = rich ? garageCols(hw, c, driveLeft ? 'L' : 'R') : null;
-    out.push({ lot: { x: hx, y: hy, w: hw, h: HH, front, touchL: false, touchR: false, bx, by, c, garage }, kind: 'house' });
+    // The plan has its hall (and garage) on the left: mirrored for a drive on the right.
+    const { c, garage } = driveLeft ? { c: plan.c, garage: plan.garage } : houseMirror(plan);
+    out.push({ lot: { x: hx, y: hy, w: hw, h: HH, front, touchL: false, touchR: false, bx, by, c, garage, house: { plan: plan.id, mirror: !driveLeft }, floors: rich ? [1, 1] : [2, 2] }, kind: 'house' });
     const dx = garage ? hx + garage.x0 : rich ? (driveLeft ? lx + 1 : lx + LW - 3) : driveLeft ? lx : lx + LW - 2;
     const dw = garage ? garage.x1 - garage.x0 + 1 : 2;
     const dy0 = front === 'N' ? y0 : garage ? hy + HH : hy;

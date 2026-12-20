@@ -196,10 +196,12 @@ for (const p of ADAPTED as Plan[]) {
   const { doorsOf } = makeDoors(city, 1);
   const flats = city.buildings.filter((b) => b.kind === 'flat' && b.floors.length > 1);
   const perFloor = (b: Building) => new Set(b.floors[0].rooms.filter((r) => r.unit >= 0).map((r) => r.unit)).size;
-  const pick = [...flats.filter((b) => perFloor(b) > 1).slice(0, 2), ...flats.filter((b) => perFloor(b) === 1).slice(0, 1)];
-  const row = section('Дома из города: подъезд с лестницей и квартиры по обе стороны (этаж 1 и 2)');
+  const houses = city.buildings.filter((b) => b.kind === 'house');
+  const pick = [...flats.filter((b) => perFloor(b) > 1).slice(0, 2), ...flats.filter((b) => perFloor(b) === 1).slice(0, 1),
+    ...houses.filter((b) => b.floors.length > 1).slice(0, 2), ...houses.filter((b) => b.floors.length === 1).slice(0, 2)];
+  const row = section('Дома из города: подъезд с лестницей и квартиры по обе стороны, частные дома (этаж 1 и 2)');
   for (const b of pick)
-    for (const fi of [0, 1]) {
+    for (const fi of [0, 1].filter((i) => i < b.floors.length)) {
       const src = paintFloor(b, fi);
       drawFloorDoors(src.getContext('2d')!, doorsOf.get(`${b.id}:${fi}`) ?? [], b, 0, 0);
       const c = document.createElement('canvas');
@@ -211,7 +213,7 @@ for (const p of ADAPTED as Plan[]) {
       cell.className = 'cell';
       const sp = document.createElement('span');
       const plans = new Set(b.floors[fi].rooms.filter((r) => r.unit >= 0).map((r) => r.unit)).size;
-      sp.textContent = `${b.address}, ${b.w}×${b.h}, этаж ${fi + 1}: квартир на этаже ${plans}`;
+      sp.textContent = `${b.address}, ${b.w}×${b.h}, этаж ${fi + 1}: ${b.kind === 'house' ? 'частный дом' : `квартир на этаже ${plans}`}`;
       cell.append(c, sp);
       row.append(cell);
     }
@@ -224,6 +226,10 @@ for (const p of ADAPTED as Plan[]) {
     for (let seed = 1; seed <= 40; seed++) {
       const f = build(p.lines, null, p.id === 'ranch', seed).b.floors[0];
       const has = (r: { x: number; y: number; w: number; h: number }, k: RegExp) => f.furn.some((q) => k.test(q.kind) && q.x >= r.x && q.y >= r.y && q.x < r.x + r.w && q.y < r.y + r.h);
+      // A coffee table touches its sofa's front.
+      const touch = (a: { x: number; y: number; w: number; h: number }, b: { x: number; y: number; w: number; h: number }) =>
+        (a.x < b.x + b.w && b.x < a.x + a.w && (a.y + a.h === b.y || b.y + b.h === a.y)) || (a.y < b.y + b.h && b.y < a.y + a.h && (a.x + a.w === b.x || b.x + b.w === a.x));
+      for (const q of f.furn) if (q.kind === 'coffee' && !f.furn.some((o) => o.kind === 'sofa' && touch(o, q))) bad.push(`${p.id} #${seed}: журнальный столик не у дивана`);
       for (const r of f.rooms) {
         const miss = r.type === 'bathroom' ? [!has(r, /^(shower|bathtub)$/) && 'душ/ванна', !has(r, /^toilet$/) && 'унитаз', !has(r, /^basin$/) && 'раковина'] : r.type === 'bedroom' ? [!has(r, /^(bed|single)$/) && 'кровать'] : [];
         for (const m of miss) if (m) bad.push(`${p.id} #${seed}: ${r.type} ${r.w}×${r.h} без «${m}»`);
@@ -231,6 +237,6 @@ for (const p of ADAPTED as Plan[]) {
     }
   const s = document.createElement('p');
   s.id = 'check';
-  s.textContent = bad.length ? `Проверка 40 вариантов на план: ${bad.length} промахов — ${bad.slice(0, 12).join('; ')}` : 'Проверка 40 вариантов на план: в каждой ванной душ или ванна, унитаз и раковина, в каждой спальне кровать.';
+  s.textContent = bad.length ? `Проверка 40 вариантов на план: ${bad.length} промахов — ${bad.slice(0, 12).join('; ')}` : 'Проверка 40 вариантов на план: в каждой ванной душ или ванна, унитаз и раковина, в каждой спальне кровать, журнальный столик всегда вплотную к дивану.';
   root.prepend(s);
 }

@@ -21,8 +21,8 @@
  */
 import type { Rng } from '../../src/core/rng';
 
-export type PlanRoom = 'hall' | 'living' | 'kitchen' | 'bedroom' | 'bathroom' | 'studio' | 'storage' | 'study' | 'dining';
-const LETTER: Record<string, PlanRoom> = { H: 'hall', L: 'living', K: 'kitchen', B: 'bedroom', C: 'bedroom', D: 'bedroom', W: 'bathroom', V: 'bathroom', S: 'studio', s: 'storage', O: 'study', E: 'dining', N: 'bedroom', M: 'bedroom' };
+export type PlanRoom = 'hall' | 'living' | 'kitchen' | 'bedroom' | 'bathroom' | 'studio' | 'storage' | 'study' | 'dining' | 'garage';
+const LETTER: Record<string, PlanRoom> = { H: 'hall', L: 'living', K: 'kitchen', B: 'bedroom', C: 'bedroom', D: 'bedroom', W: 'bathroom', V: 'bathroom', S: 'studio', s: 'storage', O: 'study', E: 'dining', N: 'bedroom', M: 'bedroom', h: 'hall', R: 'garage' };
 
 interface Template { id: string; lines: string[] }
 
@@ -210,4 +210,72 @@ export function planFlat(rng: Rng, W: number, H: number, mirror: boolean, entryO
     if (s > bestS) { best = l; bestS = s; }
   }
   return best;
+}
+
+/**
+ * Houses, inside their outer walls, street at the bottom. `c` is the street hall's first column in the
+ * building (the front door at c + 1 in the front wall, the stair at the hall's back, columns c and c + 1);
+ * `garage` the garage's columns, its overhead door in the front wall. Letters as above, plus `h` a landing
+ * (hall) and `R` the garage.
+ */
+export interface HousePlan { id: string; w: number; h: number; c: number; garage: { x0: number; x1: number } | null; floors: string[][] }
+export const HOUSES: HousePlan[] = [
+  // The one-storey ranch of docs/plans-ref/adapted.js (16 × 18 m): the master suite and the garage on one
+  // wing, the living room in the middle on the garden, the children's bedrooms down the corridor; the front
+  // door opens on the corridor.
+  { id: 'ranch', w: 24, h: 15, c: 16, garage: { x0: 1, x1: 6 }, floors: [[
+    'MMMMMM#LLLLLLL#HH#CCCC',
+    'MMMMMM#LLLLLLL#HH+CCCC',
+    'MMMMMM+LLLLLLL+HH#CCCC',
+    '#+#####LLLLLLL#HH#CCCC',
+    'VV#####LLLLLLL#HH#####',
+    'VV#KKK#LLLLLLL#HH+WWWW',
+    'VV#KKK+LLLLLLL#HH#WWWW',
+    '###KKK######+##HH#####',
+    '###+###EEEE#hh#HH#BBBB', // into the kitchen between the two cars
+    'RRRRRR#EEEE#hh#HH#BBBB',
+    'RRRRRR#EEEE+hh+HH+BBBB',
+    'RRRRRR#EEEE#hh#HH#BBBB',
+    'RRRRRR#EEEE#hh#HH#BBBB',
+  ]] },
+  // A two-storey house on a 15 m lot (after houseplans 927-827, narrowed): the hall up the side by the drive
+  // with the stair at its back; downstairs the kitchen with the laundry off it and the living room on the
+  // street; upstairs the bathroom and three bedrooms off the landing.
+  { id: 'two-storey', w: 13, h: 14, c: 1, garage: null, floors: [[
+    'HH#KKKKK#WW',
+    'HH#KKKKK+WW',
+    'HH#KKKKK#WW',
+    'HH+KKKKK#WW',
+    'HH#KKKKK#WW',
+    'HH####+####',
+    'HH#LLLLLLLL',
+    'HH#LLLLLLLL',
+    'HH+LLLLLLLL',
+    'HH#LLLLLLLL',
+    'HH#LLLLLLLL',
+    'HH#LLLLLLLL',
+  ], [
+    'HH#WW#MMMMM',
+    'HH#WW#MMMMM',
+    'HH#WW#MMMMM',
+    'HH#WW#MMMMM',
+    '#+#+####+##',
+    'hhhhhhhhhhh',
+    'hhhhhhhhhhh',
+    '##+#####+##',
+    'CCCCC#BBBBB',
+    'CCCCC#BBBBB',
+    'CCCCC#BBBBB',
+    'CCCCC#BBBBB',
+  ]] },
+];
+
+/** A house plan's floor as cells, mirrored (`mirror`) for a drive on the other side. */
+export function houseCells(p: HousePlan, level: number, mirror: boolean): string[][] {
+  const rows = p.floors[Math.min(level, p.floors.length - 1)].map((l) => l.split(''));
+  return mirror ? rows.map((r) => r.slice().reverse()) : rows;
+}
+/** The plan's c and garage when mirrored for the drive on the other side. */
+export function houseMirror(p: HousePlan): { c: number; garage: { x0: number; x1: number } | null } {
+  return { c: p.w - 1 - (p.c + 1), garage: p.garage ? { x0: p.w - 1 - p.garage.x1, x1: p.w - 1 - p.garage.x0 } : null };
 }
