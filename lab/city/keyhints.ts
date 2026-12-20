@@ -87,6 +87,42 @@ export function capCanvas(label: string, w = 1, pressed = false, scale = 3): HTM
   return c;
 }
 
+/**
+ * A mouse in the keycaps' own pixels and colours, seen from above: 15×22, outline stepped at the corners,
+ * the two buttons split by a line, white bevel on top, grey on the right and below, a short cord. The left
+ * button lit amber; pressed, it sinks a shade darker.
+ */
+export function mouseCanvas(pressed = false, scale = 3): HTMLCanvasElement {
+  const W = 15, H = 25, top = 3;
+  const c = document.createElement('canvas');
+  c.width = W * scale; c.height = H * scale;
+  const g = c.getContext('2d')!;
+  g.scale(scale, scale);
+  const lit = pressed ? { hi: '#e8a030', face: '#c87818', lo: '#9a5a10' } : { hi: '#fff0b0', face: '#ffc848', lo: '#d89020' };
+  // The body's half-widths row by row: round at the top and the bottom.
+  const half = (y: number) => {
+    const t = y - top, n = H - top;
+    if (t < 0 || t >= n) return -1;
+    const r = 6;
+    if (t < r) return Math.round(7 - (r - Math.sqrt(r * r - (r - t - 0.5) ** 2)));
+    if (t >= n - r) { const u = t - (n - r) + 0.5; return Math.round(7 - (r - Math.sqrt(r * r - u * u))); }
+    return 7;
+  };
+  const inside = (x: number, y: number) => { const h = half(y); return h >= 0 && Math.abs(x - 7) <= h; };
+  const BTN = top + 9;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    let col: string | null = null;
+    if (!inside(x, y)) { if (x === 7 && y < top) col = K.ink; }
+    else if (!inside(x - 1, y) || !inside(x + 1, y) || !inside(x, y - 1) || !inside(x, y + 1)) col = K.ink;
+    else if (y === BTN || (x === 7 && y < BTN)) col = K.ink;
+    else if (y < BTN && x < 7) col = !inside(x, y - 2) ? lit.hi : y === BTN - 1 || !inside(x - 2, y) ? lit.lo : lit.face;
+    else if (y < BTN) col = !inside(x, y - 2) ? K.top : !inside(x + 2, y) ? K.side : K.face;
+    else col = !inside(x, y + 2) ? K.bottom : !inside(x + 2, y) ? K.side : !inside(x - 2, y) ? K.rim : K.face;
+    if (col) { g.fillStyle = col; g.fillRect(x, y, 1, 1); }
+  }
+  return c;
+}
+
 /** A key as the player sees it: an image the size of the cap. */
 function capEl(label: string, w = 1, scale = 3): HTMLCanvasElement {
   const c = capCanvas(label, w, false, scale);
@@ -320,6 +356,7 @@ export class KeyHints {
     line([['F']], 'Все действия');
     line([['T']], 'Фонарь');
     line([['Q']], 'Сканер отпечатков');
+    line(['удерживать клик'], 'Снять отпечаток');
     sub('РАССЛЕДОВАНИЕ');
     line([['B']], 'Доска расследования');
     line([['TAB', 2]], 'Карта');
