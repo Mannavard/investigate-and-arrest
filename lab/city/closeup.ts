@@ -128,8 +128,9 @@ const CSS = `
 #closeup .tscrap.ok canvas { cursor: default; }
 #closeup .tornh { display: flex; gap: 48px; margin-top: 18px; pointer-events: none; min-height: 75px; align-items: center; }
 #closeup .tornh .trow { display: flex; align-items: center; gap: 14px; transition: opacity .5s; }
-#closeup .tornh .trow.fade { opacity: 0; }
-#closeup .tornh .trow.gone { display: none; }
+#closeup .tornh { transition: opacity .6s; }
+#closeup .tornh.fade { opacity: 0; }
+#closeup .tornh.gone { visibility: hidden; }
 #closeup .tornh canvas { image-rendering: pixelated; display: block; }
 #closeup .tornh .say { color: #fff1cf; font: 600 18px/1.2 'IBM Plex Mono', monospace; letter-spacing: 1px; white-space: nowrap; background: rgba(10,9,22,.78); padding: 5px 12px 5px 10px; border-left: 3px solid #ffc848; text-shadow: 0 1px 0 #000; }
 #closeup .tornh .word { margin-right: -4px; }
@@ -723,10 +724,10 @@ export class Closeup {
           removeEventListener('blur', up);
           wrap.classList.remove('held');
           tornHints.down(false);
-          tornHints.learn('drag');
           showSlot(false);
           if (fits()) {
             state[i] = { x: hx, y: hy, a: 0, ok: true };
+            tornHints.placed();
             this.sfx('paper');
           }
           put();
@@ -746,7 +747,6 @@ export class Closeup {
         if (state[i].ok) return;
         e.preventDefault();
         state[i].a = norm(state[i].a + (e.deltaY > 0 ? TURN : -TURN));
-        tornHints.learn('turn');
         put();
       }, { passive: false });
       stage.append(wrap);
@@ -1875,27 +1875,24 @@ function scrapCanvas(sheet: HTMLCanvasElement, cut: { pts: [number, number][]; c
   return c;
 }
 
-/** HOLD + left button to move a scrap, the wheel to turn it: shown under the table until the hands know it. */
+/** HOLD + left button to move a scrap, the wheel to turn it: shown under the table until three scraps are laid in, then both go. */
 const TORN_STORE = 'city.learned.torn';
 const tornHints = (() => {
-  const learned: Record<'drag' | 'turn', number> = { drag: 0, turn: 0, ...JSON.parse(localStorage.getItem(TORN_STORE) ?? '{}') };
-  const NEED = { drag: 3, turn: 3 };
-  let lastTurn = -1e9;
+  const NEED = 3;
+  let placed = Number(JSON.parse(localStorage.getItem(TORN_STORE) ?? '{}').placed ?? 0);
   let box: HTMLDivElement | null = null;
   let mouse: HTMLCanvasElement | null = null;
-  const rows: Partial<Record<'drag' | 'turn', HTMLDivElement>> = {};
-  const row = (key: 'drag' | 'turn', parts: HTMLElement[], say: string) => {
+  const row = (parts: HTMLElement[], say: string) => {
     const r = div('trow');
     r.append(...parts, div('say', say));
-    if (learned[key] >= NEED[key]) r.classList.add('gone');
-    rows[key] = r;
     return r;
   };
   return {
     el() {
       box = div('tornh');
       mouse = mouseCanvas(false);
-      box.append(row('drag', [wordCanvas('HOLD', 4), mouse], 'Перенести'), row('turn', [mouseCanvas(false, 3, 'wheel')], 'Повернуть'));
+      box.append(row([wordCanvas('HOLD', 4), mouse], 'Перенести'), row([mouseCanvas(false, 3, 'wheel')], 'Повернуть'));
+      if (placed >= NEED) box.classList.add('gone');
       return box;
     },
     down(on: boolean) {
@@ -1906,19 +1903,12 @@ const tornHints = (() => {
       g.clearRect(0, 0, mouse.width, mouse.height);
       g.drawImage(f, 0, 0);
     },
-    learn(key: 'drag' | 'turn') {
-      // One turn of the wheel is a run of clicks: counted once, when the hand stops.
-      const now = performance.now();
-      if (key === 'turn' && now - lastTurn < 700) { lastTurn = now; return; }
-      if (key === 'turn') lastTurn = now;
-      learned[key]++;
-      localStorage.setItem(TORN_STORE, JSON.stringify(learned));
-      // Learned: the hint stays a while longer, then fades out.
-      const r = rows[key];
-      if (learned[key] >= NEED[key] && r && !r.dataset.going) {
-        r.dataset.going = '1';
-        setTimeout(() => { r.classList.add('fade'); setTimeout(() => r.classList.add('gone'), 600); }, 2500);
-      }
+    /** A scrap laid in its place. After the third the hands know it: both hints fade out together. */
+    placed() {
+      placed++;
+      localStorage.setItem(TORN_STORE, JSON.stringify({ placed }));
+      const b = box;
+      if (placed === NEED && b) { b.classList.add('fade'); setTimeout(() => b.classList.add('gone'), 600); }
     },
   };
 })();
