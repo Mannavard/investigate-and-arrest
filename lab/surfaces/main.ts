@@ -13,8 +13,8 @@ for (const [p, url] of Object.entries(ART)) { const i = new Image(); i.src = url
 
 /** What really may lie on each piece (devices.ts): nothing goes where it would not be. */
 const WHAT: Partial<Record<Surface, ItemArt[]>> = {
-  desk: ['phonelie', 'wallet', 'note', 'receipt'], coffee: ['phonelie', 'wallet', 'note', 'receipt'], kitchen: ['phonelie', 'wallet', 'note', 'receipt'],
-  sideboard: ['phonelie', 'wallet', 'note', 'receipt'], night: ['phonelie', 'wallet', 'note'], floor: ['phonelie', 'wallet', 'note'],
+  desk: ['phonelie', 'wallet', 'note', 'receipt', 'envelope', 'envelope2'], coffee: ['phonelie', 'wallet', 'note', 'receipt', 'envelope', 'envelope2'], kitchen: ['phonelie', 'wallet', 'note', 'receipt', 'envelope', 'envelope2'],
+  sideboard: ['phonelie', 'wallet', 'note', 'receipt', 'envelope', 'envelope2'], night: ['phonelie', 'wallet', 'note'], floor: ['phonelie', 'wallet', 'note'],
   bed: ['phonelie'], sofa: ['phonelie'], armchair: ['phonelie'], coats: ['wallet'], bin: ['torn'],
 };
 const RC = { shop: 'Продукты 24', address: 'ул. Липовая, 4', reg: '4821-559201', till: 2, no: 4410, cashier: 'Анна', date: '19.12', time: '21:40',

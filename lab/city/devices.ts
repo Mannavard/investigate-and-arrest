@@ -58,10 +58,10 @@ export interface WCard { kind: 'bank' | 'gym' | 'shop'; name: string; sub: strin
 export interface Tx { date: string; time: string; what: string; sum: number }
 
 /** The pictures things are drawn with, lying on a surface. */
-export type ItemArt = 'a4' | 'a4stamp' | 'note' | 'sticky' | 'receipt' | 'envelope' | 'laptopc' | 'pcset' | 'phonelie' | 'wallet' | 'tuck' | 'torn' | 'stash';
+export type ItemArt = 'a4' | 'a4stamp' | 'note' | 'sticky' | 'receipt' | 'envelope' | 'envelope2' | 'laptopc' | 'pcset' | 'phonelie' | 'wallet' | 'tuck' | 'torn' | 'stash';
 /** Their size in art px (the cropped PNGs in closeup/): one scale for all, about 3 px to the cm. */
 export const SIZE: Record<ItemArt, [number, number]> = {
-  a4: [63, 90], a4stamp: [63, 90], note: [32, 53], sticky: [16, 16], receipt: [21, 70], envelope: [62, 32],
+  a4: [63, 90], a4stamp: [63, 90], note: [32, 53], sticky: [16, 16], receipt: [21, 70], envelope: [62, 34], envelope2: [59, 29],
   laptopc: [93, 63], pcset: [130, 59], phonelie: [22, 46], wallet: [27, 25], tuck: [20, 33], torn: [44, 45], stash: [28, 23],
 };
 /** A thing on a surface: a paper to read, or a device or the wallet to open. */
@@ -74,6 +74,9 @@ export interface Item {
   /** How it lies: its size against the picture's scale (1 = the sprite's own ~3 px/cm), and its turn in degrees. */
   k?: number; rot?: number;
 }
+
+/** An envelope, whichever way it was opened: a sheet out of the torn top, or out of the torn end. */
+export const isEnvelope = (art: ItemArt) => art === 'envelope' || art === 'envelope2';
 
 /** The box a thing takes once scaled and turned (art px), for laying it out. */
 export function footprint(art: ItemArt, k = 1, rot = 0): [number, number] {
@@ -205,6 +208,8 @@ export function things(k: Case, city: City): Things {
       const sp = spots.find((x) => x.surf === s);
       if (!sp) continue;
       const item = { ...it, x: 0, y: 0 } as Item;
+      // Envelopes in a house are opened either way, taking turns (no draw from rng, so the rest of the house stays as it was).
+      if (item.art === 'envelope' && (V.id + spots.reduce((a, x) => a + x.items.filter((o) => isEnvelope(o.art)).length, 0)) % 2) item.art = 'envelope2';
       if (s === 'shelf') {
         // Only a sheet can be pushed in between the books.
         if (!item.doc || item.open || item.art === 'receipt' || item.art === 'sticky') continue;
@@ -369,7 +374,7 @@ export function things(k: Case, city: City): Things {
   };
   bill.rows[0].cur = bill.rows[0].prev + elec;
   bill.rows[1].cur = bill.rows[1].prev + water;
-  if (!spots.some((s) => s.items.some((i) => i.art === 'envelope')) || months) {
+  if (!spots.some((s) => s.items.some((i) => isEnvelope(i.art))) || months) {
     put({ art: 'envelope', name: 'Конверт', doc: { paper: 'a4', title: 'Счёт', body: '', bill } }, ['sideboard', 'kitchen', 'desk', 'coffee']);
   }
 

@@ -11,7 +11,7 @@
 import { pixelText } from './font';
 import { TOUCH } from './touch';
 import { mouseCanvas } from './keyhints';
-import { SURFACES, footprint, type Bill, type Chat, type Doc, type Ev, type IdCard, type Item, type Mail, type Pc, type PcFile, type Receipt, type Things, type WCard } from './devices';
+import { SURFACES, footprint, isEnvelope, type Bill, type Chat, type Doc, type Ev, type IdCard, type Item, type Mail, type Pc, type PcFile, type Receipt, type Things, type WCard } from './devices';
 
 const ART = import.meta.glob('./closeup/*.png', { eager: true, import: 'default' }) as Record<string, string>;
 const IMG: Record<string, HTMLImageElement> = {};
@@ -614,7 +614,7 @@ export class Closeup {
     if (!d.doc) return;
     if (d.torn && !d.solved) { this.go({ k: 'torn', item: d }); return; }
     if (d.ev) this.seen(d.ev);
-    this.go({ k: 'doc', doc: d.doc, name: d.doc.bill ? `Счёт · ${d.doc.bill.firm}` : d.art === 'envelope' ? d.doc.head?.name ?? 'Письмо' : d.doc.title ?? d.name });
+    this.go({ k: 'doc', doc: d.doc, name: d.doc.bill ? `Счёт · ${d.doc.bill.firm}` : isEnvelope(d.art) ? d.doc.head?.name ?? 'Письмо' : d.doc.title ?? d.name });
   }
 
   // ---- a torn paper: the scraps are laid back together on the table ----
