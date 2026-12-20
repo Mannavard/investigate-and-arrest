@@ -42,7 +42,7 @@ const GROUPS: [string, Entry[]][] = [
     E('coats', 'hall', 1, 1, 'вешалка с пальто'), E('shoes', 'hall', 2, 1, 'обувь'), E('umbrella', 'hall', 1, 1, 'зонты'),
     E('screen', 'hall', 1, 1, 'ширма'), E('bike', 'hall', 2, 1, 'велосипед'), E('hallbench', 'hall', 2, 1, 'скамья в прихожей'),
     E('boxes', 'storage', 2, 1, 'коробки'), E('pipes', 'storage', 2, 1, 'трубы'), E('boiler', 'storage', 1, 1, 'бойлер'),
-    E('desk', 'studio', 2, 1, 'письменный стол'), E('ladder', 'storage', 1, 1, 'стремянка'), E('cellar', 'storage', 1, 1, 'люк в подпол'),
+    E('desk', 'studio', 2, 1, 'письменный стол'), E('desk', 'study', 2, 2, 'стол с компьютером', { look: 'pcdesk' }), E('ladder', 'storage', 1, 1, 'стремянка'), E('cellar', 'storage', 1, 1, 'люк в подпол'),
     E('stairs', 'hall', 1, 3, 'лестница'), E('furs', 'hall', 2, 1, 'шкаф с шубами'), E('toolbench', 'storage', 2, 1, 'верстак'),
   ]],
   ['Бар, кафе, ресторан, закусочная', [

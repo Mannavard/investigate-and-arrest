@@ -351,17 +351,24 @@ const P: Record<string, Painter> = {
     coat(8, 4, '#5a6a4a', '#36422c');
   },
   shoes: (g, w, h) => {
-    // A mat by the wall and pairs of shoes on it, toes to the room.
-    rect(g, '#3a3040', 0, 1, w, h - 3);
-    rect(g, '#4a4050', 1, 2, w - 2, h - 5);
+    // A doormat by the wall, its fringe, and a few pairs of shoes left on it toes to the room; one kicked off askew.
+    rect(g, '#4a3a2e', 1, 1, w - 2, h - 2);
+    rect(g, '#5a4836', 2, 2, w - 4, h - 4);
+    for (let x = 2; x < w - 2; x += 2) { rect(g, '#3a2c22', x, 0, 1, 1); rect(g, '#3a2c22', x, h - 1, 1, 1); }
     const cols = [C.black, '#6a3a2a', C.white, '#2a3a5a', '#8a2a2a'];
-    for (let x = 2, i = 0; x + 4 < w; x += 6, i++) {
-      const c = cols[(i + seed) % cols.length];
-      for (const dx of [0, 3]) {
-        rect(g, c, x + dx, 3, 2, h - 7);
-        rect(g, C.black, x + dx, 3, 2, 1); // the heel's opening
-      }
-    }
+    /** One shoe from above: the heel at the wall, a rounded toe, a sole edge round it. */
+    const shoe = (x: number, c: string) => {
+      rect(g, C.black, x, 3, 3, 6);
+      rect(g, c, x, 3, 3, 5);
+      rect(g, c, x + 1, 8, 1, 1);
+      rect(g, shadeHex(c), x + 1, 4, 1, 2); // the opening
+    };
+    let i = 0;
+    for (let x = 3; x + 7 <= w - 2; x += 9, i++) { const c = cols[(i + seed) % cols.length]; shoe(x, c); shoe(x + 4, c); }
+    // One left lying on its side.
+    const c = cols[(i + seed) % cols.length];
+    rect(g, C.black, w - 8, h - 5, 6, 3);
+    rect(g, c, w - 8, h - 5, 5, 2);
   },
   umbrella: (g, w, h) => {
     // An open umbrella left to dry: eight panels from above, two colours, the tip in the middle.
@@ -677,6 +684,16 @@ function bathOpen(g: Ctx, w: number, h: number) {
 
 const generic: Painter = (g, w, h) => frame(g, C.wood, C.woodDark, 0, 0, w, h);
 
+/** A colour a step darker (for a shoe's opening). */
+function shadeHex(c: string): string {
+  const n = parseInt(c.slice(1), 16);
+  const k = (v: number) => Math.max(0, Math.round(v * 0.55));
+  return `rgb(${k(n >> 16)},${k((n >> 8) & 255)},${k(n & 255)})`;
+}
+
+/** Pieces with no front or back, seen from above: never turned to their wall. */
+const UPRIGHT = new Set(['plant', 'lamp', 'bin', 'bucket', 'umbrella', 'laundry']);
+
 /**
  * Paint `kind` into the pixel rect (x, y, w, h), its back against `side`. `solid`: the twin nobody could hide in.
  * `tone`: a household's colours for this one piece (its upholstery, bedding, wood), and its `seed` for small choices.
@@ -685,7 +702,9 @@ export function paintFurniture(g: Ctx, kind: string, x: number, y: number, w: nu
   const vertical = side === 'W' || side === 'E';
   const cw = vertical ? h : w;
   const ch = vertical ? w : h;
-  const angle = side === 'N' ? 0 : side === 'S' ? Math.PI : side === 'W' ? -Math.PI / 2 : Math.PI / 2;
+  // Round things with no front (a pot plant, a lamp, a bin) are drawn the same way up whatever wall they stand by:
+  // turned, a pot plant would show its leaves under the pot.
+  const angle = UPRIGHT.has(kind) && w === h ? 0 : side === 'N' ? 0 : side === 'S' ? Math.PI : side === 'W' ? -Math.PI / 2 : Math.PI / 2;
   if (tone) { const { seed: s, ...cols } = tone; Object.assign(C, cols); seed = s ?? 0; }
   g.save();
   g.translate(x + w / 2, y + h / 2);

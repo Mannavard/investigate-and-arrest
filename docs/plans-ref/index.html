@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Планировки: реальные против наших</title>
+<style>
+  body { background: #17151c; color: #e8e2d4; font: 14px/1.7 system-ui, sans-serif; margin: 0; padding: 24px 32px 60px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .sub { color: #a89f8c; margin-bottom: 24px; }
+  .row { display: grid; grid-template-columns: 300px 1fr 1fr; gap: 24px; align-items: start; padding: 20px 0; border-top: 1px solid #332e3a; }
+  .row h2 { grid-column: 1 / -1; font-size: 17px; margin: 0; }
+  .cell h3 { font-size: 13px; color: #c9b27a; margin: 0 0 8px; font-weight: 600; }
+  .cell img { max-width: 100%; max-height: 520px; image-rendering: auto; border-radius: 4px; background: #fff; }
+  .cell p { margin: 8px 0 0; color: #b8b0a0; font-size: 13px; }
+  canvas { display: block; }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 8px 0 20px; font-size: 13px; }
+  .legend span::before { content: ''; display: inline-block; width: 12px; height: 12px; margin-right: 6px; vertical-align: -1px; background: var(--c); border-radius: 2px; }
+  .find { background: #221f29; border-radius: 6px; padding: 16px 20px; margin-top: 28px; }
+  .find h2 { font-size: 17px; margin: 0 0 8px; }
+  .find li { margin-bottom: 6px; }
+  table { border-collapse: collapse; margin-top: 10px; font-size: 13px; }
+  td, th { padding: 4px 14px 4px 0; text-align: left; border-bottom: 1px solid #332e3a; }
+  th { color: #c9b27a; font-weight: 600; }
+  a { color: #c9b27a; }
+</style>
+</head>
+<body>
+<h1>Планировки: реальные против наших</h1>
+<div class="sub">Слева скрин реального плана. В середине тот же план в реальном масштабе, наложенный на нашу сетку (клетка = тайл 1,2 м, стены тонкие, как в жизни). Справа ближайший наш шаблон, как его строит генератор (стена = целый тайл). Улица везде внизу.</div>
+<div class="legend" id="legend"></div>
+
+<div id="rows"></div>
+
+<div class="find">
+  <h2>Что видно из сравнения</h2>
+  <ol>
+    <li><b>Стены съедают квартиру.</b> В жизни внутренняя стена 10–15 см, наружная 30–40 см. У нас любая стена занимает тайл (1,2 м). Квартира в 4 тайла шириной в реальности 4,8 м, а у нас после стен остаётся 2–3 тайла жилого пространства. Отсюда и «микро-коридор», и теснота.</li>
+    <li><b>Реальные городские дома узкие и глубокие.</b> Чикагский дом на две квартиры: 7,6 м по фасаду и 18,7 м в глубину. Нью-йоркский участок: 7,6 × 30 м. Наши жилые дома, наоборот, широкие и мелкие: 11–31 м по фасаду при глубине всего 13–16 м.</li>
+    <li><b>Порядок комнат у реальных квартир один и тот же:</b> улица → гостиная → столовая (центральная, проходная) → коридорчик → спальни, ванная и кухня в глубине, у чёрной лестницы. Ванная и спальни никогда не проходные. Проходными бывают только гостиная и столовая.</li>
+    <li><b>Реальная ванная крошечная:</b> 1,5 × 2,3 м, то есть 1–2 тайла. Кухня около 3 × 3 тайла, спальня 3 × 3, гостиная 3 × 5. У нас ванная бывает больше спальни.</li>
+    <li><b>В студии кровать не стоит у плиты.</b> В 1928 году кровать убиралась в стену (Murphy bed), кухня пряталась в нишу-кладовку у входа, а ванная и шкафы образовывали «прихожую». Комната при этом одна и большая.</li>
+    <li><b>Размеры квартир</b> (Чикаго, по источнику): 1 спальня около 72 м², 2 спальни около 84 м², 3 спальни около 130 м². Наша «студия» в узком доме вышла примерно 20 м² полезной площади.</li>
+  </ol>
+  <h2>Варианты, что делать</h2>
+  <table>
+    <tr><th>Вариант</th><th>Что меняется</th><th>Цена</th></tr>
+    <tr><td>А. Дома крупнее</td><td>Жилые дома глубже (16–19 тайлов) и шире на квартиру (7–9 тайлов). Шаблоны рисуем прямо по реальным планам.</td><td>Средняя: меняется нарезка кварталов, стены остаются толстыми.</td></tr>
+    <tr><td>Б. Тонкие стены</td><td>Стена рисуется по краю тайла, а не занимает его. Масштаб комнат становится честным.</td><td>Большая: затрагивает движение, двери, свет, мебель и отрисовку.</td></tr>
+    <tr><td>В. Меньше квартир, но крупнее</td><td>В узком доме одна квартира на этаж на всю ширину вместе с лестницей. Минимальная квартира: однокомнатная с отдельной кухней.</td><td>Малая: правка шаблонов и выбора лестницы.</td></tr>
+  </table>
+  <p>Источники: <a href="https://www.tudorcityconfidential.com/2018/08/anatomy-of-one-room-apartment-1928.html">Tudor City, однокомнатная 1928</a> ·
+    <a href="https://siteations.com/NHSprototypes/commonConversions.html">NHS Chicago: two-flat (Radford, 1913) и рабочий коттедж</a> ·
+    <a href="https://archive.org/details/weehomes.1950">Garlinghouse «Wee Homes», 1950</a> ·
+    <a href="https://en.wikipedia.org/wiki/Old_Law_Tenement">Old Law Tenement (участок 25 × 100 футов)</a></p>
+</div>
+
+<script>
+const COL = {
+  L: ['#7a4a3a', 'гостиная'], S: ['#7a4a3a', 'комната студии'], E: ['#8a6a3a', 'столовая'], B: ['#4a3a6a', 'спальня'], A: ['#4a3a6a', ''],
+  K: ['#3a6a5a', 'кухня'], k: ['#3a6a5a', ''], W: ['#2e5a7a', 'ванная'], H: ['#5a5560', 'прихожая/коридор'], s: ['#4a4450', 'шкаф/кладовка'],
+  G: ['#2a2830', 'общая лестница'], R: ['#3a3a30', 'гараж'], P: ['#30352a', 'крыльцо/веранда'],
+};
+const legend = document.getElementById('legend');
+for (const [k, [c, n]] of Object.entries(COL)) if (n) legend.insertAdjacentHTML('beforeend', `<span style="--c:${c}">${n}</span>`);
+
+const TILE = 26;             // px per 1.2 m
+const M = TILE / 1.2;        // px per metre
+
+/** A real plan: rooms in metres [type, x, y, w, h], at true scale over our tile grid, thin walls. */
+function real(rooms, W, H) {
+  const c = document.createElement('canvas');
+  const pad = 10;
+  c.width = Math.ceil(W * M) + pad * 2; c.height = Math.ceil(H * M) + pad * 2;
+  const g = c.getContext('2d');
+  g.translate(pad, pad);
+  g.fillStyle = '#0f0e12'; g.fillRect(0, 0, W * M, H * M);
+  for (const [t, x, y, w, h, label] of rooms) {
+    g.fillStyle = COL[t][0]; g.fillRect(x * M, y * M, w * M, h * M);
+    g.strokeStyle = '#e8e2d4'; g.lineWidth = 2; g.strokeRect(x * M, y * M, w * M, h * M);
+    if (label) { g.fillStyle = '#f4ecdc'; g.font = '11px system-ui'; g.fillText(label, x * M + 4, y * M + 14); }
+  }
+  // Our tile grid over it.
+  g.strokeStyle = 'rgba(255,255,255,0.13)'; g.lineWidth = 1;
+  for (let x = 0; x <= W * M; x += TILE) { g.beginPath(); g.moveTo(x + 0.5, 0); g.lineTo(x + 0.5, H * M); g.stroke(); }
+  for (let y = 0; y <= H * M; y += TILE) { g.beginPath(); g.moveTo(0, y + 0.5); g.lineTo(W * M, y + 0.5); g.stroke(); }
+  g.strokeStyle = '#e8e2d4'; g.lineWidth = 4; g.strokeRect(0, 0, W * M, H * M);
+  return c;
+}
+
+/** Our plan, as the generator lays it: one tile a character. */
+function ours(lines) {
+  const c = document.createElement('canvas');
+  const h = lines.length, w = Math.max(...lines.map((l) => l.length));
+  c.width = w * TILE + 20; c.height = h * TILE + 20;
+  const g = c.getContext('2d');
+  g.translate(10, 10);
+  lines.forEach((l, y) => [...l].forEach((ch, x) => {
+    const X = x * TILE, Y = y * TILE;
+    if (ch === ' ') return;
+    if (ch === '#') { g.fillStyle = '#c8bfae'; g.fillRect(X, Y, TILE, TILE); return; }
+    if (ch === '=') { g.fillStyle = '#c8bfae'; g.fillRect(X, Y, TILE, TILE); g.fillStyle = '#6aa0c8'; g.fillRect(X + 4, Y + 9, TILE - 8, TILE - 18); return; }
+    if (ch === '+') { g.fillStyle = '#7a5a3a'; g.fillRect(X, Y, TILE, TILE); return; }
+    if (ch === '^') { g.fillStyle = '#2a2830'; g.fillRect(X, Y, TILE, TILE); g.fillStyle = '#55505e'; for (let i = 3; i < TILE; i += 6) g.fillRect(X + 2, Y + i, TILE - 4, 2); return; }
+    g.fillStyle = (COL[ch] ?? ['#333'])[0]; g.fillRect(X, Y, TILE, TILE);
+  }));
+  g.strokeStyle = 'rgba(0,0,0,0.25)';
+  for (let x = 0; x <= w; x++) { g.beginPath(); g.moveTo(x * TILE + 0.5, 0); g.lineTo(x * TILE + 0.5, h * TILE); g.stroke(); }
+  for (let y = 0; y <= h; y++) { g.beginPath(); g.moveTo(0, y * TILE + 0.5); g.lineTo(w * TILE, y * TILE + 0.5); g.stroke(); }
+  return c;
+}
+
+const ROWS = [
+  {
+    title: '1. Однокомнатная квартира, Нью-Йорк, 1928 (Tudor City), около 30 м²',
+    img: '01-one-room-1928-tudor-city-crop.png',
+    realNote: 'Одна большая комната (кровать убирается в стену). Кухня — ниша-кладовка сбоку. У входа ванная и два шкафа образуют прихожую.',
+    real: real([
+      ['S', 0, 0, 4.6, 5.6, 'комната 4,6×5,6'], ['k', 0, 3.4, 0.9, 1.8, ''], ['s', 3.4, 5.8, 1.2, 1.0, ''], ['s', 3.4, 6.9, 1.2, 1.0, ''],
+      ['W', 0, 5.8, 2.2, 2.1, 'ванная'], ['H', 2.3, 5.8, 1.0, 2.1, ''],
+    ], 4.6, 7.9),
+    ourNote: 'Наш узкий дом 9 тайлов (сейчас, после правки: кухня отдельно). Квартире достаётся полоса в 4 тайла: на комнаты остаётся 4 × 4, на ванную 2 × 2, коридор шириной в один тайл.',
+    ours: ours([
+      '##+##=###',
+      '#HH#SSSS#',
+      '#HH#SSSS#',
+      '#HH#SSSS=',
+      '#HH#SSSS#',
+      '#HH#+####',
+      '#HH#H#WW=',
+      '#HH+H+WW#',
+      '#HH#+####',
+      '#^##KKKK=',
+      '#^##KKKK#',
+      '#^^#KKKK#',
+      '#####=###',
+    ]),
+  },
+  {
+    title: '2. Квартира в доме на две квартиры, Чикаго, 1913 (Radford), 2 спальни, около 84 м²',
+    img: '02-chicago-two-flat-1913-plan-crop.png',
+    realNote: 'Дом 7,6 × 18,7 м, одна квартира на этаж. С улицы: гостиная → столовая (центр) → коридорчик со шкафом → ванная, спальня и кухня в глубине. Общая лестница сбоку от гостиной.',
+    real: real([
+      ['K', 0, 0, 3.6, 3.8, 'кухня'], ['B', 3.8, 0, 3.8, 3.8, 'спальня'],
+      ['s', 2.2, 4.0, 1.0, 1.6, ''], ['H', 0, 4.0, 2.1, 2.6, 'коридор'], ['W', 4.6, 4.0, 2.0, 2.4, 'ванная'], ['H', 3.3, 4.0, 1.2, 2.6, ''],
+      ['B', 0, 6.8, 3.0, 3.4, 'спальня'], ['E', 3.2, 6.8, 4.4, 5.0, 'столовая'],
+      ['G', 0, 10.4, 2.8, 3.4, 'лестница'], ['L', 3.0, 12.0, 4.6, 5.0, 'гостиная'], ['H', 0, 14.0, 2.8, 3.0, 'вход'],
+      ['P', 0, 17.2, 7.6, 1.5, ''],
+    ], 7.6, 18.7),
+    ourNote: 'Наш ближайший шаблон («одна спальня»), дом 12 тайлов в ширину: та же логика, но вся квартира в 13 м глубины.',
+    ours: ours([
+      '##+##=##=###',
+      '#HH#BBB#WWW#',
+      '#HH#BBB#WWW#',
+      '=HH#BBB#WWW=',
+      '#HH##+####+#',
+      '#HH+HHHHHHH#',
+      '=HH##+##+###',
+      '#HH#LLL#KKK#',
+      '#^##LLL#KKK#',
+      '#^##LLL#KKK=',
+      '#^^#LLL#KKK#',
+      '#####=##=###',
+    ]),
+  },
+  {
+    title: '3. Рабочий коттедж, Чикаго, 1870–1900-е, 2–3 спальни, около 75 м² на этаже',
+    img: '03-chicago-workers-cottage-plan-crop.png',
+    realNote: 'Частный дом 6 × 12 м: спереди гостиная и спальня, посередине столовая и лестница, сзади кухня и ванная (ванная из кухни).',
+    real: real([
+      ['W', 0, 0, 2.4, 1.8, 'ванная'], ['K', 2.6, 0, 3.5, 3.0, 'кухня'],
+      ['B', 0, 2.0, 2.4, 2.8, 'спальня'], ['G', 0, 5.0, 1.6, 2.0, ''], ['E', 2.6, 3.2, 3.5, 3.8, 'столовая'],
+      ['B', 0, 7.2, 2.8, 3.0, 'спальня'], ['L', 3.0, 7.2, 3.1, 4.6, 'гостиная'], ['H', 0, 10.4, 2.8, 1.4, 'вход'],
+    ], 6.1, 11.8),
+    ourNote: 'Наш частный дом из генератора, первый этаж: кухня 8 × 2 тайла (коридор, а не кухня), гостиная без двери из прихожей, ванная 7 × 2 (на втором этаже такая же).',
+    ours: ours([
+      '##=##=##=##+#########',
+      '#KKKKKKKK#HH#RRRRRRR#',
+      '=KKKKKKKK#HH#RRRRRRR#',
+      '########+#HH+RRRRRRR#',
+      '#LLLLLLLL#HH#RRRRRRR#',
+      '=LLLLLLLL#HH#RRRRRRR#',
+      '#LLLLLLLL+HH#RRRRRRR#',
+      '#LLLLLLLL#^##+#######',
+      '=LLLLLLLL#^##WWWWWWW=',
+      '#LLLLLLLL#^^#WWWWWWW#',
+      '##=##=##=#####=##=###',
+    ]),
+  },
+  {
+    title: '4. Маленький дом 1950 года (Garlinghouse «Wee Homes»), 1 спальня + гараж, около 65 м²',
+    img: '04-cottage-1950-wee-homes-crop.png',
+    realNote: 'Дом 9,8 × 6,7 м: гостиная на всю ширину спереди, сзади кухня и спальня, между ними ядро: ванная и шкафы. Гараж пристроен сбоку.',
+    real: real([
+      ['K', 0, 0, 3.4, 4.0, 'кухня'], ['W', 3.6, 0, 1.6, 2.0, ''], ['s', 3.6, 2.1, 1.6, 1.0, ''], ['B', 5.4, 0, 4.4, 3.0, 'спальня'],
+      ['G', 0, 4.1, 1.6, 1.6, ''], ['L', 3.4, 3.4, 6.4, 3.3, 'гостиная'], ['R', 0, 5.8, 3.4, 5.4, 'гараж'], ['P', 3.4, 6.8, 6.4, 1.6, 'веранда'],
+    ], 9.8, 11.2),
+    ourNote: 'Наш шаблон «две спальни», чтобы сравнить пропорции комнат: у нас ванная почти как спальня.',
+    ours: ours([
+      '#############',
+      '#BBB#CCC#WWW#',
+      '#BBB#CCC#WWW#',
+      '#BBB#CCC#WWW#',
+      '##+###+###+##',
+      '+HHHHHHHHHHH#',
+      '##+#####+####',
+      '#LLLLLL#KKKK#',
+      '#LLLLLL#KKKK#',
+      '#LLLLLL#KKKK#',
+      '#############',
+    ].map((l) => l.replace(/C/g, 'B'))),
+  },
+];
+
+const rows = document.getElementById('rows');
+for (const r of ROWS) {
+  const el = document.createElement('div');
+  el.className = 'row';
+  el.innerHTML = `<h2>${r.title}</h2>
+    <div class="cell"><h3>Реальный план (скрин)</h3><img src="${r.img}"></div>
+    <div class="cell"><h3>Реальный план в нашей сетке, тонкие стены</h3><div class="c1"></div><p>${r.realNote}</p></div>
+    <div class="cell"><h3>У нас</h3><div class="c2"></div><p>${r.ourNote}</p></div>`;
+  el.querySelector('.c1').appendChild(r.real);
+  el.querySelector('.c2').appendChild(r.ours);
+  rows.appendChild(el);
+}
+</script>
+</body>
+</html>

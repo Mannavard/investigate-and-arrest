@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Реальные чертежи → наша сетка</title>
+<style>
+  body { background: #17151c; color: #e8e2d4; font: 14px/1.7 system-ui, sans-serif; margin: 0; padding: 24px 32px 60px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  h2 { font-size: 17px; margin: 0 0 10px; }
+  .sub { color: #a89f8c; margin-bottom: 18px; max-width: 1100px; }
+  .block { border-top: 1px solid #332e3a; padding: 22px 0; }
+  .refs { display: flex; gap: 16px; flex-wrap: wrap; align-items: flex-start; margin-bottom: 14px; }
+  .refs figure { margin: 0; }
+  .refs img { max-height: 380px; max-width: 560px; border-radius: 4px; background: #fff; display: block; }
+  .refs figcaption { font-size: 12px; color: #a89f8c; margin-top: 4px; }
+  .plans { display: flex; gap: 28px; flex-wrap: wrap; align-items: flex-start; }
+  .plan h3 { font-size: 14px; color: #c9b27a; margin: 0 0 6px; font-weight: 600; }
+  .plan p { margin: 6px 0 0; font-size: 12px; color: #b8b0a0; max-width: 420px; }
+  .ok { color: #8ac88a; } .bad { color: #e88a7a; }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 0 0 8px; font-size: 13px; }
+  .legend span::before { content: ''; display: inline-block; width: 12px; height: 12px; margin-right: 6px; vertical-align: -1px; background: var(--c); border-radius: 2px; }
+  .rules { background: #221f29; border-radius: 6px; padding: 14px 20px; margin: 10px 0 20px; max-width: 1100px; }
+  .rules li { margin-bottom: 4px; }
+  a { color: #c9b27a; }
+</style>
+</head>
+<body>
+<h1>Реальные чертежи → наша сетка</h1>
+<div class="sub">Типовое жильё, в котором живёт большинство сейчас: квартиры и дома 1970–2000-х (медианный год постройки жилья в США — 1974). Слева чертёж и фасад, справа тот же план в нашей сетке. Клетка = тайл 1,2 м, стена = тайл. Каждый план проверен скриптом.</div>
+<div class="rules"><b>Как переводим чертёж в нашу сетку:</b>
+  <ol>
+    <li>Сохраняем порядок комнат и что из чего открывается: вход → прихожая → кухня, ванная и спальни из коридора; гостиная на улицу.</li>
+    <li>Размер комнаты округляем до тайлов, но не меньше минимума, при котором можно пройти до каждого угла: спальня 3 × 3 (кровать 2 × 3 и проход), ванная 2 × 2, кухня 2 × 3, гостиная 4 × 3 (диван, проход, ТВ), коридор 1 тайл.</li>
+    <li>Стены толщиной в тайл, поэтому квартира в нашей сетке выходит на 10–30% больше реальной. Это честная цена, а сам дом строится уже под размер квартир, а не наоборот.</li>
+    <li>Квартиры стоят друг над другом на всех этажах (общие стояки). Задняя квартира — это передняя, перевёрнутая окнами во двор, правая — зеркало левой.</li>
+  </ol>
+</div>
+<div class="legend" id="legend"></div>
+<div id="out"></div>
+<p style="color:#a89f8c;font-size:13px">Источники: <a href="https://www.architecturaldesigns.com/house-plans/12-unit-apartment-complex-plan-83131dc">Architectural Designs 83131DC — дом на 12 квартир (1, 2, 3 спальни)</a> ·
+<a href="https://www.houseplans.com/plan/1800-square-feet-3-bedrooms-2-bathroom-ranch-house-plans-2-garage-33544">Houseplans 56-590 — одноэтажный дом с гаражом</a> ·
+<a href="https://www.houseplans.com/plan/1895-square-feet-3-bedroom-2-50-bathroom-2-garage-colonial-country-sp328080">Houseplans 927-827 — двухэтажный дом с гаражом</a> ·
+<a href="https://www.census.gov/newsroom/archives/2013-pr/cb13-04.html">Census: медианный год постройки 1974</a></p>
+
+<script type="module">
+import { ADAPTED, check, ROOM } from './adapted.js';
+
+const COL = {
+  L: '#7a4a3a', S: '#7a4a3a', E: '#8a6a3a', B: '#4a3a6a', C: '#55407a', N: '#4a3a6a', M: '#5a3a5a', K: '#3a6a5a', W: '#2e5a7a', V: '#2e5a7a',
+  H: '#5a5560', R: '#3a3a30', G: '#2a2830', '^': '#2a2830',
+};
+const NAMES = [['L', 'гостиная'], ['E', 'столовая'], ['B', 'спальня'], ['M', 'хозяйская спальня'], ['K', 'кухня'], ['W', 'ванная'], ['H', 'прихожая/коридор'], ['R', 'гараж'], ['G', 'общая лестница']];
+document.getElementById('legend').innerHTML = NAMES.map(([k, n]) => `<span style="--c:${COL[k]}">${n}</span>`).join('');
+
+const T = 20;
+function draw(lines) {
+  const h = lines.length, w = Math.max(...lines.map((l) => l.length));
+  const c = document.createElement('canvas');
+  c.width = w * T + 2; c.height = h * T + 2;
+  const g = c.getContext('2d');
+  lines.forEach((l, y) => [...l].forEach((ch, x) => {
+    const X = x * T, Y = y * T;
+    if (ch === ' ' || ch === '.') return;
+    if (ch === '#') { g.fillStyle = '#c8bfae'; g.fillRect(X, Y, T, T); return; }
+    if (ch === '=') { g.fillStyle = '#c8bfae'; g.fillRect(X, Y, T, T); g.fillStyle = '#6aa0c8'; g.fillRect(X + 3, Y + 7, T - 6, T - 14); return; }
+    if (ch === '+') { g.fillStyle = '#7a5a3a'; g.fillRect(X, Y, T, T); return; }
+    if (ch === 'D') { g.fillStyle = '#8a8478'; g.fillRect(X, Y, T, T); g.fillStyle = '#5a564e'; g.fillRect(X, Y + 8, T, 3); return; }
+    g.fillStyle = COL[ch] ?? '#333'; g.fillRect(X, Y, T, T);
+    if (ch === 'G' || ch === '^') { g.fillStyle = '#4a4552'; for (let i = 3; i < T; i += 5) g.fillRect(X + 2, Y + i, T - 4, 1); }
+  }));
+  g.strokeStyle = 'rgba(0,0,0,0.22)';
+  for (let x = 0; x <= w; x++) { g.beginPath(); g.moveTo(x * T + 0.5, 0); g.lineTo(x * T + 0.5, h * T); g.stroke(); }
+  for (let y = 0; y <= h; y++) { g.beginPath(); g.moveTo(0, y * T + 0.5); g.lineTo(w * T, y * T + 0.5); g.stroke(); }
+  return c;
+}
+const strip = (lines) => lines.map((l) => l.replace(/G+$/, ''));
+const flipY = (lines) => lines.slice().reverse();
+const mirror = (lines) => { const w = Math.max(...lines.map((l) => l.length)); return lines.map((l) => [...l.padEnd(w, ' ')].reverse().join('')); };
+const pad = (lines, w, right) => lines.map((l) => (right ? l.padEnd(w, '.') : l.padStart(w, '.')));
+const by = (id) => strip(ADAPTED.find((p) => p.id === id).lines);
+const m = (tiles) => (tiles * 1.2).toFixed(1).replace('.', ',');
+
+function planCell(p) {
+  const r = check(p);
+  const L = strip(p.lines);
+  const w = Math.max(...L.map((l) => l.length)), h = L.length;
+  const area = r.rooms.filter((q) => q.ch !== 'G' && q.ch !== 'R' && q.ch !== '^').reduce((s, q) => s + q.w * q.h, 0) * 1.44;
+  const el = document.createElement('div');
+  el.className = 'plan';
+  el.innerHTML = `<h3>${p.title}</h3>`;
+  el.appendChild(draw(p.lines));
+  el.insertAdjacentHTML('beforeend', `<p>${w} × ${h} тайлов (${m(w)} × ${m(h)} м по стенам), жилая площадь у нас ≈ ${Math.round(area)} м². Проверка: ${r.errs.length ? `<span class="bad">${r.errs.join('; ')}</span>` : '<span class="ok">всё проходимо, ванная и спальни не проходные</span>'}.</p>`);
+  return el;
+}
+
+function block(title, refs, plans, extra) {
+  const b = document.createElement('div');
+  b.className = 'block';
+  b.innerHTML = `<h2>${title}</h2><div class="refs">${refs.map(([src, cap]) => `<figure><img src="${src}"><figcaption>${cap}</figcaption></figure>`).join('')}</div>`;
+  const ps = document.createElement('div');
+  ps.className = 'plans';
+  plans.forEach((p) => ps.appendChild(planCell(p)));
+  if (extra) ps.appendChild(extra);
+  b.appendChild(ps);
+  document.getElementById('out').appendChild(b);
+}
+
+// The whole floor of a 4-flats-a-landing block: A front-left, C back-left, B front-right, D back-right, the open stair between.
+function floor() {
+  const A = by('one-bed'), C = flipY(by('three-bed')), B = mirror(by('two-bed')), D = flipY(mirror(by('two-bed')));
+  const lw = Math.max(A[0].length, C[0].length), rw = Math.max(B[0].length, D[0].length);
+  const hb = C.length, hf = A.length;
+  const left = [...pad(C, lw, false), ...pad(A, lw, false).slice(1)];
+  const right = [...pad(D, rw, true), ...pad(B, rw, true).slice(1)];
+  const rows = left.map((l, i) => l + 'GGG' + right[i]);
+  // The stair hall: open to the street and the yard, stairs in its middle.
+  const mid = Math.floor(rows.length / 2);
+  for (const y of [mid - 1, mid, mid + 1]) rows[y] = rows[y].slice(0, lw) + '^^^' + rows[y].slice(lw + 3);
+  const el = document.createElement('div');
+  el.className = 'plan';
+  const w = rows[0].length, h = rows.length;
+  el.innerHTML = '<h3>Этаж дома целиком: 4 квартиры вокруг открытой лестницы</h3>';
+  el.appendChild(draw(rows));
+  el.insertAdjacentHTML('beforeend', `<p>Спереди квартиры A (1 спальня) и B (2 спальни), сзади C (3 спальни) и D (2 спальни), окнами во двор. Дом ${w} × ${h} тайлов (${m(w)} × ${m(h)} м). Реальный дом: около 37 × 20 м. Сейчас наши жилые дома 9–26 × 11–13 тайлов, то есть такой дом в квартал не влезет: под него придётся менять нарезку кварталов.</p>`);
+  return el;
+}
+
+block('Многоквартирный дом, 4 квартиры на этаже (тип 1980–2000-х)',
+  [['10-garden-apartments-4-per-floor-plan.png', 'Чертёж этажа: квартиры A, B, C, D'], ['10b-garden-apartments-facade.png', 'Фасад: 3 этажа, открытая лестница посередине']],
+  ADAPTED.filter((p) => ['studio', 'one-bed', 'two-bed', 'three-bed'].includes(p.id)), floor());
+
+block('Одноэтажный дом с гаражом на 2 машины',
+  [['20-house-one-storey-garage-plan.png', 'Чертёж: 16,4 × 18,3 м, 3 спальни, гараж спереди'], ['20b-house-one-storey-facade.png', 'Фасад']],
+  ADAPTED.filter((p) => p.id === 'ranch'));
+
+block('Двухэтажный дом с гаражом (следующий на перевод)',
+  [['21-house-two-storey-ground.png', '1-й этаж: гараж, кухня с завтраком, гостиная, столовая, холл с лестницей, гостевой туалет'], ['21-house-two-storey-upper.png', '2-й этаж: хозяйская спальня с ванной и гардеробной, 2–3 спальни, ванная, прачечная'], ['21b-house-two-storey-facade.png', 'Фасад']],
+  []);
+</script>
+</body>
+</html>

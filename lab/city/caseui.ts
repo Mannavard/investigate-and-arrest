@@ -13,7 +13,7 @@ import { cutAt, findPath, hold, indoorPath, iwalk, letGo, locate, runTo, stayAt,
 import type { Squad, Unit } from './game/squad';
 import { cotOf, gapAfter, newGame, saveWorld, world } from './world';
 import { hasDos, learnField, learnLink, learnTold } from './dossier';
-import { shade } from './paint';
+import { drawCorpse } from './paint';
 import { BOARD_CSS, currentQ, drawBoard, type BoardTab, type SignId, type Signs } from './board';
 import {
   fibreColour, footage, he, hhmm, makeCase, motiveSays, nowOf, sawOf, tellEvening, unitDoor, witnessesFor,
@@ -1758,45 +1758,13 @@ export class CaseUI {
   }
   /** A body on the floor, lying across: arms flung out, a dark pool spreading from the head. */
   drawCorpse(g: Ctx, px: number, py: number, p: Person) {
-    const side = this.k.body.side;
-    const X = Math.round(px);
-    const Y = Math.round(py);
-    // (ux, uy) toward the head, (wx, wy) across the body.
-    const [ux, uy] = side === 'N' ? [0, -1] : side === 'S' ? [0, 1] : side === 'W' ? [-1, 0] : [1, 0];
-    const [wx, wy] = [-uy, ux];
-    const dot = (a: number, b: number, c: string) => { g.fillStyle = c; g.fillRect(X + ux * a + wx * b, Y + uy * a + wy * b, 1, 1); };
-    const area = (a0: number, a1: number, b0: number, b1: number, c: string) => { for (let a = a0; a <= a1; a++) for (let b = b0; b <= b1; b++) dot(a, b, c); };
-    // The pool, past the head and out to one side.
-    g.fillStyle = '#3a0408';
-    g.beginPath();
-    g.ellipse(X + ux * 8 + wx * 2, Y + uy * 8 + wy * 2, uy ? 6 : 8, uy ? 8 : 6, 0, 0, Math.PI * 2);
-    g.fill();
-    g.fillStyle = '#5a0a10';
-    g.beginPath();
-    g.ellipse(X + ux * 7 + wx * 3, Y + uy * 7 + wy * 3, uy ? 3 : 5, uy ? 5 : 3, 0, 0, Math.PI * 2);
-    g.fill();
-    // A shadow under him.
-    g.fillStyle = 'rgba(0,0,0,0.35)';
-    g.fillRect(X - 9, Y - 3, 18, 7);
-    const coat = lookAt(p, this.k.tk).coat; // what he wore when he was killed: a uniform if on shift
-    const dark = shade(coat, -0.4);
-    const trousers = '#23202a';
-    // Legs, one bent.
-    area(-9, -3, 1, 2, trousers); area(-9, -6, -2, -1, trousers); area(-5, -3, -3, -2, trousers);
-    area(-10, -10, 1, 2, '#141014'); area(-7, -7, -3, -2, '#141014');
-    // Body: shoulders broad, a fold of shadow.
-    area(-3, 4, -3, 3, coat);
-    area(-3, 4, 3, 3, dark);
-    area(0, 0, -3, 3, shade(coat, -0.15));
-    // Arms flung out: one up past the head, one out to the side.
-    area(3, 4, -6, -4, coat); area(5, 7, -7, -6, coat); dot(8, -7, p.skin); dot(8, -8, p.skin);
-    area(1, 2, 4, 6, coat); area(-1, 0, 7, 7, coat); dot(-2, 7, p.skin);
-    // Head, turned to the floor.
-    const hair = p.bald ? shade(p.skin, -0.05) : p.hair;
-    area(5, 8, -2, 2, hair);
-    area(6, 7, 2, 2, shade(p.skin, -0.1)); dot(5, 2, p.skin);
-    area(9, 9, -1, 1, shade(hair, -0.3));
+    // What he wore when he was killed: a uniform if on shift.
+    const { side, pose, x, y } = this.k.body;
+    const b = this.k.b, fl = b.floors[this.k.unit.floor];
+    const free = (dx: number, dy: number) => { const lx = x + dx, ly = y + dy; return lx >= 0 && ly >= 0 && lx < b.w && ly < b.h && fl.t[ly * b.w + lx] === FT.FLOOR && !fl.solid[ly * b.w + lx]; };
+    drawCorpse(g, px, py, side, { ...p, coat: lookAt(p, this.k.tk).coat }, pose ?? 'sprawl', { seed: this.k.n * 7919 + p.id, free });
   }
+
 }
 
 /**

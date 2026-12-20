@@ -9,6 +9,7 @@
  * Everything the player gets is a Note. A note carries hidden tags (what it proves, about whom); the
  * court reads only those, never the player's guesses.
  */
+import { fitCorpse, type CorpsePose } from './paint';
 import { Rng } from '../../src/core/rng';
 import {
   dressed, headName, FT, MW, SPEED, blocksSight, homeAddress, isHome, streetLabel, streetNear,
@@ -71,7 +72,7 @@ export interface Case {
   claim: Stay[];
   clues: Clue[];
   weapon: string; cause: string;
-  body: { x: number; y: number; side: 'N' | 'S' | 'W' | 'E' };
+  body: { x: number; y: number; side: 'N' | 'S' | 'W' | 'E'; pose?: CorpsePose };
   /** Before the murder was put in: to undo arrests etc. */
   papers: { title: string; text: string; tags: Tag[] }[];
   phone: { text: string; tags: Tag[] }[];
@@ -402,9 +403,11 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
 
   // Where it happens: a step or three in from the door, on the floor.
   const dist = (t: { x: number; y: number }) => Math.hypot(t.x - door.ix, t.y - door.iy);
-  // Lying across: room for the body on both sides.
+  // Room for the body: it lies in whatever pose the spot leaves room for.
   const has = (x: number, y: number) => tiles.some((q) => q.x === x && q.y === y);
-  const near = tiles.filter((t) => dist(t) >= 1.5 && dist(t) <= 5 && has(t.x - 1, t.y) && has(t.x + 1, t.y));
+  // A pose that fits the spot: no arm in a wall, no leg under the sofa (fitCorpse).
+  const fit = (t: { x: number; y: number }, pick: <T>(xs: readonly T[]) => T) => fitCorpse((dx, dy) => has(t.x + dx, t.y + dy), pick);
+  const near = tiles.filter((t) => dist(t) >= 1.5 && dist(t) <= 5 && fit(t, (xs) => xs[0]));
   const bodyT = (near.length ? rng.pick(near) : tiles.slice().sort((a, c) => dist(a) - dist(c))[Math.min(2, tiles.length - 1)]);
   const nb = (t: { x: number; y: number }) => tiles.filter((q) => Math.max(Math.abs(q.x - t.x), Math.abs(q.y - t.y)) === 1);
   const standT = nb(bodyT)[0] ?? bodyT;
@@ -428,7 +431,7 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
   if (tk < arr + 240) return undo();
 
   // The victim: from then on, on the floor.
-  const side = rng.pick(['W', 'E'] as const);
+  const { side, pose } = fit(bodyT, (xs) => rng.pick(xs)) ?? { side: rng.pick(['W', 'E'] as const), pose: 'curled' as const };
   const vj = stayIndex(city, V, tk);
   if (vj < 0) return undo();
   const dead: Place = { k: 'in', b: b.id, f: u.floor, x: bodyT.x, y: bodyT.y, unit: u.id, what: 'мёртв', pose: 'lie', side };
@@ -648,7 +651,7 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
   return {
     n, victim: V, killer: K, suspects, unit: u, b, address: homeAddress(city, u), house: isHouse, stranger,
     tk, dep, arr, leave, back, win, surfaces, call, caller, heard, saw, gossip, claim: claimStays, clues,
-    weapon: weapon.name, cause: weapon.cause, body: { x: bodyT.x, y: bodyT.y, side }, papers, phone,
+    weapon: weapon.name, cause: weapon.cause, body: { x: bodyT.x, y: bodyT.y, side, pose }, papers, phone,
   };
 }
 

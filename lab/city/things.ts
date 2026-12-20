@@ -31,6 +31,25 @@ const worktop = (g: Ctx, W: number, D: number, t: { wood: string }) => {
 };
 
 export const THINGS: Record<string, Painter> = {
+  // ---- kitchen ----
+  /** A little table under the kitchen window and two folding chairs at its ends, a cushion on each; a jug of flowers. */
+  bistro: (g, W, D) => {
+    shadow(g, 2, 2, W - 2, D - 2);
+    const tx = Math.round(W / 2) - 4;
+    R(g, '#b85a2a', tx, 0, 8, D - 3); R(g, '#d8784a', tx, 0, 8, 1); R(g, '#8a3e1a', tx, D - 4, 8, 1);
+    dot(g, WHITE, tx + 4, 3, 1.4); R(g, '#d85a7a', tx + 3, 2, 1, 1); R(g, '#c8a8e8', tx + 5, 2, 1, 1);
+    for (const cx of [tx - 5, tx + 9]) {
+      R(g, '#8a3e1a', cx, 1, 4, 6); R(g, '#d8784a', cx, 1, 4, 1);
+      R(g, '#4a78a8', cx + 1, 2, 2, 4); R(g, WHITE, cx + 1, 3, 2, 1);
+    }
+  },
+  // ---- bathroom ----
+  /** A bath mat on the tiles, its pile and a fringe of tufts. */
+  bathmat: (g, W, D) => {
+    R(g, '#7a4a5a', 1, 2, W - 2, D - 4);
+    R(g, '#9a6a7a', 2, 3, W - 4, D - 6);
+    for (let x = 2; x < W - 2; x += 2) { R(g, '#7a4a5a', x, 1, 1, 1); R(g, '#7a4a5a', x, D - 2, 1, 1); }
+  },
   // ---- living room ----
   /** A sideboard: a lace runner along its top, a vase of flowers, a framed photo; glass doors at the front. */
   sideboard: (g, W, D, t) => {
@@ -42,6 +61,15 @@ export const THINGS: Record<string, Painter> = {
     dot(g, BLUE, 6, 4, 1.6); R(g, '#d85a7a', 5, 2, 1, 1); R(g, BRASS, 7, 2, 1, 1); R(g, GREEN, 6, 2, 1, 1); // vase, flowers
     R(g, BRASS, W - 9, 2, 4, 3); R(g, '#3a5a7a', W - 8, 3, 2, 1); // the photo
     R(g, '#2a3440', 1, D - 3, W - 2, 2); R(g, GLASS, 2, D - 3, W / 2 - 3, 1); R(g, GLASS, W / 2 + 1, D - 3, W / 2 - 3, 1); // glass doors
+  },
+  /** A side table by the sofa: round, a lamp's shade on it (lit from inside), a paperback left open. */
+  sidetable: (g, W, D, t) => {
+    shadow(g, 3, 3, W - 4, D - 4);
+    dot(g, t.woodDark, W / 2, D / 2, 4);
+    dot(g, t.wood, W / 2, D / 2, 3.4);
+    R(g, t.woodLight, W / 2 - 2, D / 2 - 3, 4, 1);
+    dot(g, '#e8d4a0', W / 2 - 1, D / 2 - 1, 1.8); R(g, '#fff4d0', W / 2 - 1, D / 2 - 1, 1, 1); // the shade
+    R(g, '#3a5a8a', W / 2 + 1, D / 2 + 1, 3, 2); R(g, CREAM, W / 2 + 1, D / 2 + 1, 1, 2); // the book
   },
   /** A record player on its cabinet: the black disc with its grooves, the red label, the silver arm. */
   stereo: (g, W, D, t) => {
@@ -505,6 +533,7 @@ Object.assign(THINGS, { rug: rugBy(), rug22: rugBy(), rugbig: rugBy(), runner: r
 
 /** How big each new piece is, in tiles: `len` along the wall, `depth` into the room. */
 export const THING_DEFS: Record<string, { len: number; depth: number }> = {
+  sidetable: { len: 1, depth: 1 }, bistro: { len: 2, depth: 1 }, bathmat: { len: 1, depth: 1 },
   sideboard: { len: 2, depth: 1 }, stereo: { len: 1, depth: 1 }, phonetable: { len: 1, depth: 1 }, dining: { len: 2, depth: 2 },
   clock: { len: 1, depth: 1 }, cat: { len: 1, depth: 1 }, single: { len: 1, depth: 2 }, crib: { len: 1, depth: 1 },
   ironing: { len: 2, depth: 1 }, vanitytable: { len: 2, depth: 1 }, hamper: { len: 1, depth: 1 }, dishwasher: { len: 1, depth: 1 },

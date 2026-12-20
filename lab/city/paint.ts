@@ -481,8 +481,12 @@ export function signAt(b: Building): { x: number; y: number } {
 // ---- interiors ------------------------------------------------------------------------------------
 
 type Pattern = 'plank' | 'check' | 'carpet' | 'plain' | 'vinyl' | 'smalltile';
+/** A block of flats' stairwell: big grey stone tiles. */
+const STAIRWELL: [string, string, Pattern] = ['#46454c', '#3a3940', 'vinyl'];
 const FLOORS: Record<RoomType, [string, string, Pattern]> = {
   living: ['#3a2a26', '#2c1f1e', 'plank'],
+  dining: ['#3a2a26', '#2c1f1e', 'plank'],
+  study: ['#2a2f3a', '#343a46', 'carpet'],
   hall: ['#2f2a2c', '#252024', 'plank'],
   bedroom: ['#2b2340', '#3a3054', 'carpet'],
   kitchen: ['#31333f', '#262833', 'check'],
@@ -534,10 +538,12 @@ export function paintFloor(b: Building, fi: number): HTMLCanvasElement {
     }
     return null;
   };
+  const isCommon = (ri: number) => (b.kind === 'flat' || b.kind === 'office') && ri >= 0 && f.rooms[ri].type === 'hall' && f.rooms[ri].unit === -1;
   // Public buildings: the corridors are stone-tiled like the rest, not a home's boards.
   const publicHall = b.kind === 'prison' || b.kind !== 'flat' && b.kind !== 'office' && b.kind !== 'house' && !!b.floors[0].rooms.find((r) => r.type === 'precinct' || r.type === 'reception' || r.type === 'lobby' || r.type === 'courtroom' || r.type === 'station');
-  const floorTile = (x: number, y: number, type: RoomType) => {
-    const [base, accent, pattern] = type === 'hall' && publicHall ? FLOORS.precinct : FLOORS[type];
+  const floorTile = (x: number, y: number, type: RoomType, common = false) => {
+    // The stairwell of a block of flats (nobody's: unit -1): worn grey stone tiles, not a home's boards.
+    const [base, accent, pattern] = common ? STAIRWELL : type === 'hall' && publicHall ? FLOORS.precinct : FLOORS[type];
     const px = x * T;
     const py = y * T;
     rect(g, base, px, py, T, T);
@@ -567,7 +573,7 @@ export function paintFloor(b: Building, fi: number): HTMLCanvasElement {
       const px = x * T;
       const py = y * T;
       const ri = f.room[y * w + x];
-      if (v === FT.FLOOR) floorTile(x, y, ri >= 0 ? f.rooms[ri].type : 'hall');
+      if (v === FT.FLOOR) floorTile(x, y, ri >= 0 ? f.rooms[ri].type : 'hall', isCommon(ri));
       else if (v === FT.STAIRS) paintStairTile(g, b, x, y); else if (v === FT.DOOR) {
         // The doorway: the floor of the room one comes from runs through the wall to the leaf's face (the
         // leaf itself is drawn live — open, shut, broken: doors.ts); the jambs are the wall's own ends,
@@ -575,7 +581,7 @@ export function paintFloor(b: Building, fi: number): HTMLCanvasElement {
         const { horiz, swing } = doorGeom(b, fi, x, y);
         const [fx, fy] = horiz ? [x, y - swing] : [x - swing, y];
         const ri = fx >= 0 && fy >= 0 && fx < w && fy < h ? f.room[fy * w + fx] : -1;
-        floorTile(x, y, ri >= 0 ? f.rooms[ri].type : roomAt(x, y)?.type ?? 'hall');
+        floorTile(x, y, ri >= 0 ? f.rooms[ri].type : roomAt(x, y)?.type ?? 'hall', isCommon(ri));
         const J = JAMB;
         const topLit = !wallFace(tile(x, y - 1));
         const footShade = !wallFace(tile(x, y + 1)) && tile(x, y + 1) !== FT.VOID;
@@ -604,9 +610,38 @@ export function paintFloor(b: Building, fi: number): HTMLCanvasElement {
         if (!wallFace(tile(x, y - 1))) rect(g, WALL.top, px, py, T, 2);
         if (!wallFace(tile(x, y + 1)) && tile(x, y + 1) !== FT.VOID) rect(g, WALL.shade, px, py + T - 2, T, 2);
         if (v === FT.WIN) {
+          // A window from above: a pane set in the wall's thickness, its frame muted, a short glint on the
+          // glass (not a stripe the length of it), the sill on the room's side and now and then a curtain
+          // gathered at an end. Windows side by side read as one long window: posts only at its ends.
           const horiz = isWall(tile(x - 1, y)) && isWall(tile(x + 1, y));
-          if (horiz) { rect(g, '#2a3a4e', px, py + 4, T, 4); rect(g, '#6f9cc0', px, py + 5, T, 1); rect(g, WALL.top, px + T / 2, py + 4, 1, 4); }
-          else { rect(g, '#2a3a4e', px + 4, py, 4, T); rect(g, '#6f9cc0', px + 5, py, 1, T); rect(g, WALL.top, px + 4, py + T / 2, 4, 1); }
+          const FRAME = '#4e4a52', GLASS = '#34485c', GLINT = '#7e9cb4', SILL = '#9a8e80', POST = '#2a2830';
+          const inRoom = (xx: number, yy: number) => tile(xx, yy) === FT.FLOOR || tile(xx, yy) === FT.DOOR;
+          const k = hash(b.id * 131 + x, y, 7);
+          const curtain = ['#7a3a3a', '#3a5a4a', '#8a7a5a', '#4a4a6a'][k % 4];
+          const drape = k % 7 < 2;
+          if (horiz) {
+            const roomBelow = inRoom(x, y + 1);
+            rect(g, FRAME, px, py + 4, T, 4);
+            rect(g, GLASS, px, py + 5, T, 2);
+            if (k % 3 === 0) rect(g, GLINT, px + 3, py + 5, 3, 1);
+            if (tile(x - 1, y) !== FT.WIN) rect(g, POST, px, py + 4, 1, 4);
+            if (tile(x + 1, y) !== FT.WIN) rect(g, POST, px + T - 1, py + 4, 1, 4);
+            rect(g, SILL, px, roomBelow ? py + 8 : py + 3, T, 1);
+            const cy = roomBelow ? py + 9 : py;
+            if (drape && tile(x - 1, y) !== FT.WIN) rect(g, curtain, px, cy, 3, 3);
+            if (drape && tile(x + 1, y) !== FT.WIN) rect(g, curtain, px + T - 3, cy, 3, 3);
+          } else {
+            const roomRight = inRoom(x + 1, y);
+            rect(g, FRAME, px + 4, py, 4, T);
+            rect(g, GLASS, px + 5, py, 2, T);
+            if (k % 3 === 0) rect(g, GLINT, px + 5, py + 3, 1, 3);
+            if (tile(x, y - 1) !== FT.WIN) rect(g, POST, px + 4, py, 4, 1);
+            if (tile(x, y + 1) !== FT.WIN) rect(g, POST, px + 4, py + T - 1, 4, 1);
+            rect(g, SILL, roomRight ? px + 8 : px + 3, py, 1, T);
+            const cx = roomRight ? px + 9 : px;
+            if (drape && tile(x, y - 1) !== FT.WIN) rect(g, curtain, cx, py, 3, 3);
+            if (drape && tile(x, y + 1) !== FT.WIN) rect(g, curtain, cx, py + T - 3, 3, 3);
+          }
         }
       }
     }
@@ -1245,6 +1280,150 @@ export function drawLying(g: Ctx, px: number, py: number, p: Look, side: 'N' | '
   g.globalAlpha = prev;
 }
 
+/** A body on the floor, lying across: arms flung out, a dark pool spreading from the head. */
+export type CorpsePose = 'sprawl' | 'back' | 'face' | 'curled' | 'slumped';
+type Dir = 'N' | 'S' | 'W' | 'E';
+const DIRS: Record<Dir, [number, number]> = { N: [0, -1], S: [0, 1], W: [-1, 0], E: [1, 0] };
+
+/**
+ * How a body can lie on a tile so nothing of it goes into a wall or under furniture: `free(dx, dy)` says
+ * whether the tile that far off is open floor. `side` is toward the head (for `slumped`, toward the wall
+ * he sits against). Each pose takes the tiles it reaches into: flung out (sprawl) the head and feet
+ * tiles and both sides; on the back or face down the head and feet tiles; curled up, one of them;
+ * slumped against a wall, the wall behind and open floor before. Null: no pose fits there.
+ */
+export function fitCorpse(free: (dx: number, dy: number) => boolean, pick: <T>(xs: readonly T[]) => T): { side: Dir; pose: CorpsePose } | null {
+  const fits: { side: Dir; pose: CorpsePose }[] = [];
+  for (const side of ['N', 'S', 'W', 'E'] as Dir[]) {
+    const [ux, uy] = DIRS[side];
+    const [vx, vy] = [-uy, ux];
+    const head = free(ux, uy), feet = free(-ux, -uy), l = free(vx, vy), r = free(-vx, -vy);
+    if (head && feet && l && r) fits.push({ side, pose: 'sprawl' });
+    if (head && feet) fits.push({ side, pose: 'back' }, { side, pose: 'face' });
+    if (head) fits.push({ side, pose: 'curled' });
+    if (!head && feet) fits.push({ side, pose: 'slumped' });
+  }
+  return fits.length ? pick(fits) : null;
+}
+
+/** A body on the floor of tile (px, py) in one of the poses above; a dark pool spreading from the head. */
+export function drawCorpse(g: Ctx, px: number, py: number, side: Dir, p: { coat: string; skin: string; hair: string; bald?: boolean }, pose: CorpsePose = 'sprawl',
+  /** `seed` shapes the blood (each body its own); `free` (as fitCorpse's) keeps it to open floor. */
+  opt: { seed?: number; free?: (dx: number, dy: number) => boolean } = {}) {
+  const X = Math.round(px);
+  const Y = Math.round(py);
+  // (ux, uy) toward the head, (wx, wy) across the body.
+  const [ux, uy] = DIRS[side];
+  const [wx, wy] = [-uy, ux];
+  const dot = (a: number, b: number, c: string) => { g.fillStyle = c; g.fillRect(X + ux * a + wx * b, Y + uy * a + wy * b, 1, 1); };
+  const area = (a0: number, a1: number, b0: number, b1: number, c: string) => { for (let a = a0; a <= a1; a++) for (let b = b0; b <= b1; b++) dot(a, b, c); };
+  let st = ((opt.seed ?? 1) * 2654435761) >>> 0;
+  const rnd = () => { st = (Math.imul(st ^ (st >>> 15), 0x2c1b3c6d) + 0x9e3779b9) >>> 0; return st / 4294967296; };
+  const blob = (a: number, b: number, ra: number, rb: number, col: string) => {
+    g.fillStyle = col;
+    g.beginPath();
+    g.ellipse(X + ux * a + wx * b, Y + uy * a + wy * b, Math.max(0.8, uy ? rb : ra), Math.max(0.8, uy ? ra : rb), 0, 0, Math.PI * 2);
+    g.fill();
+  };
+  /**
+   * The blood about (a, b), roughly `ra` along by `rb` across, never twice the same: a pool of a few
+   * run-together blobs, its size anything from a stain to a wide pool, darker where it has gathered;
+   * sometimes a smear where he slid or was moved, a scatter of drops. Only on open floor (opt.free).
+   */
+  const pool = (a: number, b: number, ra: number, rb: number) => {
+    g.save();
+    if (opt.free) {
+      g.beginPath();
+      for (let dy = -1; dy <= 1; dy++)
+        for (let dx = -1; dx <= 1; dx++) if ((dx === 0 && dy === 0) || opt.free(dx, dy)) g.rect(X - T / 2 + dx * T, Y - T / 2 + dy * T, T, T);
+      g.clip();
+    }
+    const k = 0.7 + rnd() * 0.9;
+    const n = 2 + Math.floor(rnd() * 3);
+    for (let i = 0; i < n; i++) {
+      const da = (rnd() - 0.5) * ra * 0.9, db = (rnd() - 0.5) * rb * 0.9;
+      blob(a + da, b + db, ra * k * (0.5 + rnd() * 0.5), rb * k * (0.5 + rnd() * 0.5), '#3a0408');
+    }
+    blob(a, b, ra * k * 0.45, rb * k * 0.45, '#2a0206');
+    blob(a + (rnd() - 0.5) * 2, b + (rnd() - 0.5) * 2, ra * k * 0.25, rb * k * 0.2, '#5a0a10');
+    if (rnd() < 0.35) {
+      // A smear away from the pool.
+      const dir = rnd() < 0.5 ? -1 : 1, len = 4 + Math.floor(rnd() * 6);
+      for (let i = 0; i < len; i++) blob(a - i * 0.8, b + dir * (rb * k + i * 0.5), 1.1, 0.8, i % 3 ? '#3a0408' : '#4a0610');
+    }
+    const drops = Math.floor(rnd() * 7);
+    for (let i = 0; i < drops; i++) {
+      const ang = rnd() * Math.PI * 2, r = ra * k + 2 + rnd() * 6;
+      g.fillStyle = rnd() < 0.5 ? '#3a0408' : '#5a0a10';
+      g.fillRect(Math.round(X + ux * (a + Math.cos(ang) * r) + wx * (b + Math.sin(ang) * r)), Math.round(Y + uy * (a + Math.cos(ang) * r) + wy * (b + Math.sin(ang) * r)), 1, 1);
+    }
+    g.restore();
+  };
+  const shadow = (a0: number, a1: number, b0: number, b1: number) => {
+    const xs = [X + ux * a0 + wx * b0, X + ux * a1 + wx * b1], ys = [Y + uy * a0 + wy * b0, Y + uy * a1 + wy * b1];
+    g.fillStyle = 'rgba(0,0,0,0.35)';
+    g.fillRect(Math.min(...xs), Math.min(...ys), Math.abs(xs[1] - xs[0]) + 1, Math.abs(ys[1] - ys[0]) + 1);
+  };
+  const coat = p.coat;
+  const dark = shade(coat, -0.4);
+  const fold = shade(coat, -0.15);
+  const trousers = '#23202a';
+  const shoe = '#141014';
+  const hair = p.bald ? shade(p.skin, -0.05) : p.hair;
+  switch (pose) {
+    case 'sprawl':
+      // Flung out: legs apart, one bent, an arm up past the head and one out to the side.
+      pool(8, 2, 8, 6);
+      shadow(-10, 9, -3, 3);
+      area(-9, -3, 1, 2, trousers); area(-9, -6, -2, -1, trousers); area(-5, -3, -3, -2, trousers);
+      area(-10, -10, 1, 2, shoe); area(-7, -7, -3, -2, shoe);
+      area(-3, 4, -3, 3, coat); area(-3, 4, 3, 3, dark); area(0, 0, -3, 3, fold);
+      area(3, 4, -6, -4, coat); area(5, 7, -7, -6, coat); dot(8, -7, p.skin); dot(8, -8, p.skin);
+      area(1, 2, 4, 6, coat); area(-1, 0, 7, 7, coat); dot(-2, 7, p.skin);
+      area(5, 8, -2, 2, hair); area(6, 7, 2, 2, shade(p.skin, -0.1)); dot(5, 2, p.skin); area(9, 9, -1, 1, shade(hair, -0.3));
+      break;
+    case 'back':
+      // On his back, straight, arms by his sides, the face up; the pool under the head.
+      pool(7, 0, 6, 4);
+      shadow(-11, 9, -4, 4);
+      area(-10, -3, -2, -1, trousers); area(-10, -3, 1, 2, trousers);
+      area(-11, -11, -2, -1, shoe); area(-11, -11, 1, 2, shoe);
+      area(-3, 4, -3, 3, coat); area(-3, 4, 3, 3, dark); area(1, 1, -3, 3, fold);
+      area(-2, 3, -4, -4, coat); area(-2, 3, 4, 4, dark); dot(-3, -4, p.skin); dot(-3, 4, p.skin);
+      area(5, 8, -2, 2, p.skin); area(8, 9, -2, 2, hair); area(5, 8, -2, -2, hair); area(5, 8, 2, 2, hair);
+      dot(6, -1, shade(p.skin, -0.35)); dot(6, 1, shade(p.skin, -0.35));
+      break;
+    case 'face':
+      // Face down, arms up over the head as he fell; only hair shows.
+      pool(6, -3, 5, 4);
+      shadow(-11, 11, -4, 4);
+      area(-10, -3, -2, -1, trousers); area(-9, -3, 1, 2, trousers);
+      area(-11, -11, -2, -1, shoe); area(-10, -10, 1, 2, shoe);
+      area(-3, 4, -3, 3, coat); area(-3, 4, -3, -3, dark); area(0, 0, -3, 3, fold);
+      area(4, 9, -4, -3, coat); area(4, 8, 3, 4, coat); dot(10, -3, p.skin); dot(9, 4, p.skin);
+      area(5, 8, -2, 2, hair); area(5, 5, -2, 2, shade(hair, -0.3));
+      break;
+    case 'curled':
+      // On his side, knees drawn up: small, all on his own tile but the head.
+      pool(7, 2, 4, 4);
+      shadow(-6, 8, -4, 5); // all inside its own tile but the head
+      area(-2, 4, -3, 1, coat); area(-2, 4, -3, -3, dark); area(1, 1, -3, 1, fold);
+      area(-5, -3, -2, 3, trousers); area(-6, -5, 2, 4, trousers); area(-6, -6, 4, 5, shoe);
+      area(1, 3, 2, 3, coat); dot(1, 4, p.skin);
+      area(5, 7, -2, 1, hair); area(6, 7, 1, 1, shade(p.skin, -0.1)); dot(5, 1, p.skin);
+      break;
+    case 'slumped':
+      // Sat against the wall behind him (the head's side), chin on the chest, legs out across the floor.
+      pool(-3, 4, 3, 4);
+      shadow(-11, 5, -4, 4);
+      area(-10, -1, -2, -1, trousers); area(-9, -1, 1, 2, trousers);
+      area(-11, -11, -2, -1, shoe); area(-10, -10, 1, 2, shoe);
+      area(0, 4, -3, 3, coat); area(0, 4, 3, 3, dark); area(2, 2, -3, 3, fold);
+      area(-1, 2, -4, -4, coat); area(-1, 2, 4, 4, dark); dot(-1, -1, p.skin); dot(-1, 1, p.skin);
+      area(2, 5, -1, 3, hair); area(2, 2, 0, 2, shade(p.skin, -0.1));
+      break;
+  }
+}
 export function drawDog(g: Ctx, px: number, py: number, dx: number, dy: number, phase: number) {
   const X = Math.round(px);
   const Y = Math.round(py);

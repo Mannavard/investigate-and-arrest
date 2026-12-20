@@ -4,6 +4,7 @@
  */
 import { MODELS, SALE_COLORS, SALE_IDS, modelFor, type ModelId } from './core/models';
 import { Rng } from '../../src/core/rng';
+import { planFits, planFlat, type Laid } from './plans';
 import type { Side } from '../../src/core/types';
 import { FURNITURE } from '../../src/data/furniture';
 import { THING_DEFS } from './things';
@@ -149,6 +150,10 @@ export type RoomType =
   | 'cell' | 'tier' | 'visit'
   // A house's garage, built in at the front beside the hall.
   | 'garage'
+  // A house's dining room: the table and its chairs, a sideboard.
+  | 'dining'
+  // A small room kept as a study: a desk with a computer, shelves of books, a chair to read in.
+  | 'study'
   // A bank: the banking hall (tellers' line, waiting), the vault behind it.
   | 'bank' | 'vault';
 /** Places that serve food or drink: a hall laid out as a set, customers seated, staff at their posts. */
@@ -581,6 +586,31 @@ function layFlats(rng: Rng, f: Floor, w: number, h: number, c: number, level: nu
   for (const { r, wallX, side } of regions) {
     if (r.w < 3) continue;
     const unit = mkUnit();
+    // A home is laid from the library of real plans (plans.ts); the random cut below is the fallback, and offices'.
+    if (kind === 'flat') {
+      const entryOk = (row: number) => {
+        const y = r.y + row;
+        return !((side < 0 && y <= 2) || (multi && y <= 1 + STAIR_ROWS)) && f.t[y * w + wallX - side] !== FT.WALL;
+      };
+      const windowed = (x0: number, x1: number, yy: number) => {
+        if (yy !== 1 && yy !== h - 2) return false;
+        for (let x = Math.max(2, x0); x <= Math.min(w - 3, x1); x++) if (grid?.cols.has(x) ?? true) return true;
+        return false;
+      };
+      const score = (l: Laid) => l.rooms.reduce((s, q) => {
+        const lit = windowed(r.x + q.x, r.x + q.x + q.w - 1, r.y + q.y) || windowed(r.x + q.x, r.x + q.x + q.w - 1, r.y + q.y + q.h - 1);
+        return s + (lit ? (q.type === 'kitchen' ? 1 : q.type === 'living' || q.type === 'bedroom' || q.type === 'studio' ? 3 : 0) : 0);
+      }, 0);
+      const plan = planFlat(rng, r.w, r.h, side < 0, entryOk, score);
+      if (plan) {
+        plan.cells.forEach((row, yy) => row.forEach((ch, xx) => {
+          f.t[(r.y + yy) * w + r.x + xx] = ch === '#' ? FT.WALL : ch === '+' ? FT.DOOR : FT.FLOOR;
+        }));
+        for (const q of plan.rooms) addRoom(f, w, { x: r.x + q.x, y: r.y + q.y, w: q.w, h: q.h }, q.type, unit);
+        f.t[(r.y + rng.pick(plan.entries)) * w + wallX] = FT.DOOR;
+        continue;
+      }
+    }
     const leaves: Rect[] = [];
     const splits: { v: boolean; p: number; r: Rect }[] = [];
     bsp(rng, f, w, r, 2, leaves, splits, grid);
@@ -894,14 +924,15 @@ function flipFloor(f: Floor, w: number, h: number): Floor {
  */
 const LISTS: Record<RoomType, string[]> = {
   living: ['sofa', 'tv', 'armchair', 'bookshelf|sideboard', 'plant', 'lamp', 'rug*|rug*|rug=rug22*|rug=rugbig*|rug=roundrug*', 'coffee*',
-    'sideboard?', 'stereo?', 'phonetable?', 'fireplace?', 'piano?', 'aquarium?', 'clock?', 'cat?', 'radiator?', 'plant?', 'table=dining*?', 'desk?'],
+    'sideboard?', 'stereo?', 'phonetable?', 'fireplace?', 'piano?', 'aquarium?', 'clock?', 'cat?', 'radiator?', 'plant?', 'table=dining*?', 'desk=pcdesk?', 'sidetable', 'sidetable?'],
   bedroom: ['bed|bed|bed=single', 'nightstand', 'wardrobe|closet', 'dresser|dresser|vanitytable', 'lamp', 'rug=rug22*?|rug=roundrug*?|rug=runner*?',
-    'mirror?', 'chest?', 'hamper?', 'ironing?', 'crib?', 'toys?', 'cat?', 'radiator?', 'plant?'],
-  kitchen: ['counter', 'stove', 'sink', 'fridge', 'table*|table=dining*', 'counter=micro?', 'counter=kettle?',
+    'mirror?', 'desk=pcdesk?|desk?', 'bookshelf?', 'hamper?', 'ironing?', 'crib?', 'toys?', 'cat?', 'radiator?', 'plant?'],
+  kitchen: ['counter', 'stove', 'sink', 'fridge', 'bistro|table*|table=dining*', 'counter=micro?', 'counter=kettle?',
     'dishwasher?', 'bin', 'jars?', 'radiator?', 'plant?'],
-  bathroom: ['toilet', 'basin', 'shower|shower|bathtub', 'washer', 'towels?', 'cabinet?', 'hamper?', 'bucket?', 'mirror?'],
+  // The shower (or the bath) first: put in last, it found no room left in a small bathroom.
+  bathroom: ['shower|shower|bathtub', 'toilet', 'basin', 'bathmat', 'washer', 'towels?', 'cabinet?', 'hamper?', 'bucket?', 'mirror?'],
   studio: ['bed|bed=single', 'sofa', 'counter', 'stove', 'fridge', 'tv', 'table*', 'counter=kettle?', 'armchair?', 'lamp?',
-    'stereo?', 'plant?', 'bin?', 'cat?', 'bookshelf?', 'rug*?|rug=rug22*?|rug=roundrug*?', 'desk?'],
+    'stereo?', 'plant?', 'bin?', 'cat?', 'bookshelf?', 'rug*?|rug=rug22*?|rug=roundrug*?', 'desk=pcdesk?'],
   office: ['desk', 'desk', 'rug=rugbig*?', 'bookshelf', 'plant', 'chair*', 'printer?', 'water?', 'coffeept?', 'board?', 'table=meeting*?', 'safe?', 'lockers?', 'coatstand?', 'plant?'],
   hall: ['rug=runner*?', 'plant', 'coats?', 'shoes?', 'umbrella?', 'hallbench?', 'mirror?', 'bike?'],
   storage: ['boxes', 'boxes', 'pipes', 'boiler', 'toolbench?', 'ladder?', 'bucket?', 'bike?', 'jars?'],
@@ -923,6 +954,8 @@ const LISTS: Record<RoomType, string[]> = {
   lobby: ['plant', 'plant', 'flag?'],
   courtroom: ['flag', 'plant', 'plant'],
   wc: [], // laid by furnishWCs, not from the home set
+  study: ['desk=pcdesk', 'bookshelf', 'bookshelf', 'armchair', 'lamp', 'plant', 'rug=rug22*?', 'stereo?', 'sofa?', 'radiator?'],
+  dining: ['table=dining*', 'sideboard', 'plant', 'clock?', 'lamp?', 'radiator?', 'aquarium?'],
   cell: [], // laid by furnishJailCells
   garage: [], // laid by furnishGarage
   tier: [],
@@ -931,9 +964,11 @@ const LISTS: Record<RoomType, string[]> = {
   vault: [], // laid by furnishVault
 };
 /** Lab pieces the game's furniture set doesn't have, for the plain wall-placement in `furnish`. */
+/** Things that lie flat on the floor: walked over, never in the way. */
+const FLAT = new Set(['bathmat']);
 const LOCAL_DEFS: Record<string, { len: number; depth: number }> = {
   hbed: { len: 1, depth: 2 }, cot: { len: 2, depth: 1 }, medcab: { len: 1, depth: 1 },
-  printer: { len: 1, depth: 1 }, water: { len: 1, depth: 1 }, coffeept: { len: 1, depth: 1 }, board: { len: 3, depth: 1 }, vending: { len: 1, depth: 1 },
+  pcdesk: { len: 2, depth: 2 }, printer: { len: 1, depth: 1 }, water: { len: 1, depth: 1 }, coffeept: { len: 1, depth: 1 }, board: { len: 3, depth: 1 }, vending: { len: 1, depth: 1 },
   ...THING_DEFS,
 };
 
@@ -1034,7 +1069,7 @@ const opp = (s: Side): Side => (s === 'N' ? 'S' : s === 'S' ? 'N' : s === 'W' ? 
  * too shallow for the table gets sofa, aisle and TV; too shallow for that, the pieces go one by one.
  */
 const HOME_ROOMS: RoomType[] = ['living', 'bedroom', 'kitchen', 'bathroom', 'studio', 'hall'];
-function furnish(rng: Rng, f: Floor, w: number, h: number) {
+export function furnish(rng: Rng, f: Floor, w: number, h: number) {
   const free = (x: number, y: number, ri: number) =>
     x >= 0 && y >= 0 && x < w && y < h && f.t[y * w + x] === FT.FLOOR && f.room[y * w + x] === ri && !f.solid[y * w + x];
   const nearOpening = (x: number, y: number) =>
@@ -1048,7 +1083,8 @@ function furnish(rng: Rng, f: Floor, w: number, h: number) {
     let full = 0;
     for (let i = 0; i < w * h; i++) if (f.room[i] === ri && f.solid[i]) full++;
     const placed: Furn[] = [];
-    const usable = (c: Furn) => { const t = useTiles(c); return !t.length || t.some(([x, y]) => free(x, y, ri) && !keep.has(y * w + x)); };
+    // A kept aisle stays free for good, so a piece used from it is usable (the TV across the aisle, the sofa's open end).
+    const usable = (c: Furn) => { const t = useTiles(c); return !t.length || t.some(([x, y]) => free(x, y, ri)); };
     const backToWall = (c: Furn) => {
       for (let i = 0; i < (c.side === 'N' || c.side === 'S' ? c.w : c.h); i++) {
         const bx = c.side === 'W' ? c.x - 1 : c.side === 'E' ? c.x + c.w : c.x + i;
@@ -1103,7 +1139,8 @@ function furnish(rng: Rng, f: Floor, w: number, h: number) {
           const deep = s === 'N' || s === 'S' ? r.h : r.w;
           // sofa, (table), at least one tile of aisle, TV.
           const need = S.depth + (withTable ? C.depth : 0) + 1 + V.depth;
-          if (deep < need) continue;
+          // The TV across the room from the sofa, not a hall's length away: three tiles of aisle at most.
+          if (deep < need || deep > need + 2) continue;
           for (const su of rng.shuffle(Array.from({ length: Math.max(0, long - S.len + 1) }, (_, i) => i))) {
             const sofa = at('sofa', s, su, 0, S.len, S.depth);
             // The TV across from the sofa's middle, give or take a tile.
@@ -1134,19 +1171,39 @@ function furnish(rng: Rng, f: Floor, w: number, h: number) {
       }
     }
 
-    for (const entry of LISTS[r.type]) {
+    // A room with a kitchen of its own beside it keeps no stove: the cooking is done in the kitchen.
+    const ownKitchen = r.type === 'studio' && r.unit >= 0 && f.rooms.some((q) => q.unit === r.unit && q.type === 'kitchen');
+    // The TV only ever stands across from the sofa: when that set did not go in, the room has none.
+    const tvSet = skip.has('tv');
+    // A block's stairwell is nobody's: a plant on the landing, a bike or two, the radiator; no coats or shoes.
+    const list = r.type === 'hall' && r.unit === -1 ? ['plant?', 'bike?', 'radiator?'] : LISTS[r.type];
+    const fill = () => { for (const entry of list) {
+      if (ownKitchen && /^(counter|stove|fridge|sink)/.test(entry)) continue;
       let raw = rng.pick(entry.split('|'));
       const extra = raw.endsWith('?');
       if (extra) { if (!rng.chance(0.5)) continue; raw = raw.slice(0, -1); }
       const center = raw.endsWith('*');
-      const [kind, look] = raw.replace('*', '').split('=');
+      let [kind, look] = raw.replace('*', '').split('=');
+      // A bath takes two tiles: a bathroom two tiles across gets a shower, or the toilet and the basin would not fit.
+      if (kind === 'bathtub' && Math.min(r.w, r.h) < 3) kind = 'shower';
       if (skip.has(kind)) { skip.delete(kind); continue; }
+      if (kind === 'tv' && !tvSet && (r.type === 'living' || r.type === 'studio')) continue;
       const def = (look ? LOCAL_DEFS[look] : undefined) ?? FURNITURE[kind] ?? LOCAL_DEFS[kind];
       if (!def) continue;
       const L = def.len;
       const D = def.depth;
       const cands: Furn[] = [];
       const bed = placed.find((p) => p.kind === 'bed');
+      const sofa = placed.find((p) => p.kind === 'sofa');
+      if (kind === 'sidetable' && sofa) {
+        // A side table at an arm of the sofa, against the same wall, for the lamp and a book.
+        const s = sofa.side;
+        const along = s === 'N' || s === 'S';
+        const lo: Furn = along ? { kind, x: sofa.x - 1, y: sofa.y, w: 1, h: 1, side: s, blocks: true } : { kind, x: sofa.x, y: sofa.y - 1, w: 1, h: 1, side: s, blocks: true };
+        const hi: Furn = along ? { ...lo, x: sofa.x + sofa.w } : { ...lo, y: sofa.y + sofa.h };
+        for (const c of rng.shuffle([lo, hi])) if (tryGroup([c], [true])) break;
+        continue;
+      }
       if (kind === 'nightstand') {
         // A nightstand stands by the bed's head, against the same wall, on one side or the other; with no bed, nowhere.
         if (!bed) continue;
@@ -1167,18 +1224,33 @@ function furnish(rng: Rng, f: Floor, w: number, h: number) {
           for (let x = r.x + 1; x + L <= r.x + r.w - 1; x++) cands.push({ kind, look, x, y, w: L, h: D, side: 'N', blocks: kind !== 'rug' });
       } else {
         for (let x = r.x; x + L <= r.x + r.w; x++) {
-          cands.push({ kind, look, x, y: r.y, w: L, h: D, side: 'N', blocks: true });
-          cands.push({ kind, look, x, y: r.y + r.h - D, w: L, h: D, side: 'S', blocks: true });
+          cands.push({ kind, look, x, y: r.y, w: L, h: D, side: 'N', blocks: !FLAT.has(kind) });
+          cands.push({ kind, look, x, y: r.y + r.h - D, w: L, h: D, side: 'S', blocks: !FLAT.has(kind) });
         }
         for (let y = r.y; y + L <= r.y + r.h; y++) {
-          cands.push({ kind, look, x: r.x, y, w: D, h: L, side: 'W', blocks: true });
-          cands.push({ kind, look, x: r.x + r.w - D, y, w: D, h: L, side: 'E', blocks: true });
+          cands.push({ kind, look, x: r.x, y, w: D, h: L, side: 'W', blocks: !FLAT.has(kind) });
+          cands.push({ kind, look, x: r.x + r.w - D, y, w: D, h: L, side: 'E', blocks: !FLAT.has(kind) });
         }
       }
       for (const c of rng.shuffle(cands)) {
         if (c.blocks && extra && HOME_ROOMS.includes(r.type) && full + c.w * c.h > area * 0.34) break;
         if (tryGroup([c], [!center])) break;
       }
+    } };
+    // A bathroom is furnished again till it has its shower (or bath), toilet and basin: put in one way,
+    // the first piece can leave no room to step up to the next.
+    const inside = (k: RegExp) => f.furn.some((q) => k.test(q.kind) && f.room[q.y * w + q.x] === ri);
+    const whole = () => r.type !== 'bathroom' || (inside(/^(shower|bathtub)$/) && inside(/^toilet$/) && inside(/^basin$/));
+    const saved = { furn: f.furn.slice(), solid: f.solid.slice(), keep: new Set(keep), placed: placed.length, full, skip: new Set(skip) };
+    for (let tries = 0; ; tries++) {
+      fill();
+      if (whole() || tries >= 15) break;
+      f.furn.splice(0, f.furn.length, ...saved.furn);
+      f.solid.set(saved.solid);
+      keep.clear(); saved.keep.forEach((i) => keep.add(i));
+      placed.length = saved.placed;
+      full = saved.full;
+      skip.clear(); saved.skip.forEach((k) => skip.add(k));
     }
   });
 }
@@ -1531,7 +1603,7 @@ function furnishJailCells(f: Floor, w: number) {
  * over it, shelving and the chest freezer in the back corners, the water heater, the mower and the bins
  * by the door. A walkway stays clear to the doors into the house.
  */
-function furnishGarage(rng: Rng, f: Floor, w: number, front: 'N' | 'S') {
+export function furnishGarage(rng: Rng, f: Floor, w: number, front: 'N' | 'S') {
   const ri = f.rooms.findIndex((r) => r.type === 'garage');
   if (ri < 0) return;
   const r = f.rooms[ri];
@@ -1725,6 +1797,26 @@ const ROOFS = ['#3a3842', '#403f48', '#36383f', '#433a38', '#3c3d38', '#3a3c46']
 /** Shingles: a house's pitched roof. */
 const HOUSE_ROOFS = ['#4a3434', '#3a3e4c', '#4e4436', '#3a463c', '#46403e', '#3c3446'];
 
+/**
+ * Where the stair goes in a block of flats `w` wide: two flats a landing, each a real width (a studio from
+ * 3 tiles, a two-bedroom from 10), the stair in the middle of a wide block; a narrow one has a single flat
+ * a floor beside the stair.
+ */
+function flatStair(rng: Rng, w: number, h = 14): number {
+  const ok: number[] = [];
+  for (let c = 5; c <= w - 7; c++) if (planFits(c - 2, h - 2) && planFits(w - 4 - c, h - 2)) ok.push(c);
+  if (ok.length) return rng.pick(ok);
+  return planFits(w - 5, h - 2) ? 1 : w - 5 <= 12 ? 1 : (w >> 1) - 1;
+}
+/** Whether a block of flats `w` × `h` can be laid from the plans (one flat or two on a landing). */
+export function flatsFit(w: number, h: number): boolean {
+  if (planFits(w - 5, h - 2)) return true;
+  for (let c = 5; c <= w - 7; c++) if (planFits(c - 2, h - 2) && planFits(w - 4 - c, h - 2)) return true;
+  return false;
+}
+/** The widths blocks of flats are built to: one flat beside its stair, or two on a landing. */
+const FLAT_WIDTHS = Array.from({ length: 31 }, (_, w) => w).filter((w) => w >= 12 && flatsFit(w, 14));
+
 function makeBuilding(rng: Rng, city: City, lot: Lot, kind: Kind, id: number, num: { n: number }): Building {
   const { w, h } = lot;
   const spec = DEEP_SPEC[kind];
@@ -1732,7 +1824,7 @@ function makeBuilding(rng: Rng, city: City, lot: Lot, kind: Kind, id: number, nu
     : kind === 'house' ? (rng.chance(0.6) ? 2 : 1) : kind === 'prison' ? 2 : rng.int(1, 3);
   // Deep lots: the corridor placed so the toilets' side is 5 wide (men's and women's side by side).
   const c = kind === 'prison' ? (w >> 1) - 1 : kind === 'house' ? lot.c ?? (rng.chance(0.5) ? 1 : w - 3)
-    : lot.c ?? (lot.deep ? w - 9 : w >= 12 ? rng.int(5, w - 7) : 1);
+    : lot.c ?? (lot.deep ? w - 9 : kind === 'flat' ? flatStair(rng, w, h) : w >= 12 ? rng.int(5, w - 7) : 1);
   const multi = floors > 1;
   const units: number[] = [];
   let flatNo = 0;
@@ -1853,17 +1945,24 @@ function clearStairExits(b: Building) {
   }
 }
 
-function lotsOfRow(rng: Rng, x0: number, x1: number, y: number, h: number, front: 'N' | 'S', bx: number, by: number, out: Lot[], ground: Uint8Array) {
+function lotsOfRow(rng: Rng, x0: number, x1: number, y: number, h: number, front: 'N' | 'S', bx: number, by: number, out: Lot[], ground: Uint8Array, flats = false) {
   let x = x0;
   let prevTouch = false;
   while (x1 - x >= 9) {
     const rest = x1 - x;
-    const w = rest <= 16 ? rest : rng.int(9, Math.min(14, rest - 9));
+    // A row of flats is built to its flats' plans: each block as wide as its flats and stair, what is left a yard.
+    const fw = flats ? FLAT_WIDTHS.filter((v) => v <= rest && (rest - v === 0 || rest - v >= 12 || rest - v <= 2)) : [];
+    if (flats && !fw.length) break;
+    const w = flats ? rng.pick(fw) : rest <= 16 ? rest : rng.int(9, Math.min(14, rest - 9));
     const gap = x + w < x1 && x1 - (x + w) >= 11 && rng.chance(0.3);
     out.push({ x, y, w, h, front, touchL: prevTouch, touchR: x + w < x1 && !gap, bx, by });
     x += w;
     prevTouch = !gap;
     if (gap) { fill(ground, x, y, 2, h, GD.YARD); x += 2; }
+  }
+  if (flats && x < x1) {
+    fill(ground, x, y, x1 - x, h, GD.YARD);
+    if (out.length && out[out.length - 1].x + out[out.length - 1].w === x) out[out.length - 1].touchR = false;
   }
 }
 
@@ -1931,13 +2030,15 @@ export function generateCity(seed: number, day = 0, world?: (city: City) => void
         if (left) x0 += dw; else x1 -= dw;
       }
       if (x1 - x0 < 9 && x1 > x0) fill(ground, x0, r.y, x1 - x0, r.h, GD.YARD);
-      const dN = rng.int(11, 13);
-      const dS = rng.int(11, 13);
+      // Homes are 14 deep (a real flat's 12 rows inside its walls); the shops and offices of the town its own.
+      const homes = role === 'flats' || role === 'core';
+      const dN = homes ? 14 : rng.int(11, 13);
+      const dS = homes ? 14 : rng.int(11, 13);
       const n0 = lots.length;
-      lotsOfRow(rng, x0, x1, r.y, dN, 'N', bx, by, lots, ground);
+      lotsOfRow(rng, x0, x1, r.y, dN, 'N', bx, by, lots, ground, role === 'flats');
       // The mall's car park along the avenue beside it, in place of the row there.
       if (role === 'mall') layParking(rng.fork('mallpark'), city, { x: x0, y: r.y + dN + 2, w: x1 - x0, h: r.h - dN - 2 }, onAve(by, 'S'), (q) => ({ color: q.pick(OWN_CARS) }), 0.7);
-      else lotsOfRow(rng, x0, x1, r.y + r.h - dS, dS, 'S', bx, by, lots, ground);
+      else lotsOfRow(rng, x0, x1, r.y + r.h - dS, dS, 'S', bx, by, lots, ground, role === 'flats');
       for (let k = n0; k < lots.length; k++) lotRole.push(role === 'mall' || role === 'civic' ? 'flats' : role);
     }
   // The civic blocks, the houses, the parks and the woods: their buildings are what they are.
@@ -1975,7 +2076,8 @@ export function generateCity(seed: number, day = 0, world?: (city: City) => void
       // The old town's streets are its high street: shops on the ground floor, flats over them.
       : role === 'core' ? (rng.chance(0.55) ? 'shop' : rng.chance(0.7) ? 'flat' : 'office')
       : rng.chance(0.92) ? 'flat' : 'office');
-    kinds.set(li, kind);
+    // A lot no flat plan fits is built as offices, never cut into rooms at random.
+    kinds.set(li, kind === 'flat' && !flatsFit(lots[li].w, lots[li].h) ? 'office' : kind);
   }
   // The bank: on an avenue in the old town or the business blocks, where the money is; else any office.
   {
@@ -2225,12 +2327,12 @@ function layIndustry(rng: Rng, city: City, r: Rect, bx: number, by: number, out:
  */
 function layTowers(rng: Rng, city: City, r: Rect, bx: number, by: number, out: Fixed) {
   const g = city.ground;
-  const HH = 11;
-  const set = 3;
+  const HH = 14;
+  const set = 2;
   for (const front of ['N', 'S'] as const) {
     const hy = front === 'N' ? r.y + set : r.y + r.h - set - HH;
     const ww = r.w - 4;
-    const c = rng.int(5, ww - 7);
+    const c = flatStair(rng, ww, HH);
     out.push({ lot: { x: r.x + 2, y: hy, w: ww, h: HH, front, touchL: false, touchR: false, bx, by, c, floors: [6, 8] }, kind: 'flat' });
     // The path from the street to the door, and one through to the court behind.
     const doorX = r.x + 2 + c + 1;
@@ -3863,7 +3965,8 @@ export function liveNight(city: City, day: number) {
       let ate = ateYet ?? t > hm(21, 30) + off;
       let lastAct: Act | null = null;
       const unit = homeUnit!.id;
-      if (arrived && t >= sleepAt && looFree(unit, t, t + 20 * 60)) { const e = t + rng.int(8, 20) * 60; looBook(unit, t, e); into.push({ place: atHome('bath'), until: e }); t = e; }
+      // Home late, a wash before bed, if there is still time for bed after it.
+      if (arrived && t >= sleepAt && t + 20 * 60 < b - 60 && looFree(unit, t, t + 20 * 60)) { const e = t + rng.int(8, 20) * 60; looBook(unit, t, e); into.push({ place: atHome('bath'), until: e }); t = e; }
       while (t < b - 60) {
         if (t >= sleepAt) { into.push({ place: atHome('sleep', bedOf(homeUnit!.id, p.id)), until: b }); return; }
         let act: Act;

@@ -472,6 +472,34 @@ const odesk = (g: Ctx, W: number, D: number) => {
   R(g, '#1a1a1e', W - 6, 2, 3, 3); R(g, '#c02828', W - 5, 3, 1, 1);
   R(g, '#e8e4d8', W - 12, 3, 4, 5);
 };
+/** A home desk with a computer (2 × 2: the desk against the wall, the chair pulled out before it): the
+ *  monitor's thin back on its stand, the keyboard and mouse, a mug, a pile of papers; the office chair
+ *  turned to the desk. */
+const pcdesk = (g: Ctx, W: number, D: number) => {
+  const d = Math.round(D / 2); // the desk's depth; the chair stands in the other half
+  // The desk: a wooden top with its lit back edge and shaded front, a shadow under it.
+  R(g, 'rgba(0,0,0,0.3)', 2, 2, W - 2, d - 1);
+  R(g, '#5a3c28', 1, 0, W - 2, d - 1); R(g, '#7a5638', 1, 0, W - 2, 1); R(g, '#3e2a1c', 1, d - 2, W - 2, 1);
+  // The monitor facing the chair: a bezel, the lit screen with a window on it, the stand's foot.
+  const mx = Math.round(W / 2) - 6;
+  R(g, '#2a2c32', mx + 4, 6, 4, 2);
+  R(g, '#111216', mx, 1, 12, 6);
+  R(g, '#2c5a8c', mx + 1, 2, 10, 4);
+  R(g, '#5a8cc0', mx + 1, 2, 10, 1);
+  R(g, '#d8e4ee', mx + 2, 3, 5, 2); R(g, '#8aa4bc', mx + 2, 3, 5, 1);
+  // Keyboard and mouse before it; a mug and a few papers to the sides.
+  R(g, '#c8c6bc', mx + 2, 8, 8, 2); R(g, '#8a887e', mx + 3, 9, 6, 1);
+  R(g, '#c8c6bc', mx + 12, 8, 2, 2);
+  dot(g, '#e8e4d8', 3.5, 4.5, 1.6); R(g, '#5a2a1a', 3, 4, 1, 1);
+  R(g, '#e8e4d8', W - 6, 1, 4, 5); R(g, '#c8c4b8', W - 5, 2, 3, 1); R(g, '#c8c4b8', W - 5, 4, 3, 1);
+  // The office chair pulled out before it, its back away from the desk.
+  const cx = Math.round(W / 2) - 4, cy = d + 1;
+  dot(g, 'rgba(0,0,0,0.35)', cx + 5, cy + 6, 5);
+  R(g, '#121216', cx, cy, 8, 7);
+  R(g, '#2c2f38', cx, cy + 1, 1, 5); R(g, '#2c2f38', cx + 7, cy + 1, 1, 5);
+  R(g, '#4a4e5c', cx + 1, cy, 6, 6); R(g, '#5c6172', cx + 1, cy, 6, 1);
+  R(g, '#121216', cx, cy + 7, 8, 3); R(g, '#3a3e4a', cx + 1, cy + 7, 6, 2); R(g, '#5c6172', cx + 1, cy + 7, 6, 1);
+};
 const filing = (g: Ctx, W: number, D: number) => {
   R(g, '#6a6e78', 0, 0, W, D - 2); R(g, '#8a8e98', 0, 0, W, 1);
   for (let x = 6; x < W; x += 6) R(g, '#4a4e58', x, 0, 1, D - 2);
@@ -597,7 +625,7 @@ export function paintVenue(g: Ctx, kind: string, x: number, y: number, w: number
   const thing = THINGS[kind];
   if (thing) { const t = toned(tone); framed(g, x, y, w, h, side, (W, D) => thing(g, W, D, t)); return true; }
   const F: Record<string, (g: Ctx, W: number, D: number) => void> = {
-    range, ssink, cfridge, prep, odesk, filing, ochair, rchair, cooler, gondola, checkout, barcounter, dcounter, scounter, crates2, shelving,
+    range, ssink, cfridge, prep, odesk, pcdesk, filing, ochair, rchair, cooler, gondola, checkout, barcounter, dcounter, scounter, crates2, shelving,
     wcstall, urinal, vanity, backbar, till, espresso, piecase, taps, stall, crates, rack, kiosk, board, timetable, vending, gurney, hbed, cot, medcab, pdesk, pdeskL, pdeskR, fdesk, gate, mat, printer, coffeept, water, steelwc, bars, bardoor, itable, camera, wctoilet, wcbasin, xray, judge, witness, ctable, pew, teller, atm, safebox,
     mbench: bench('#6a5a7a', '#4a3e58'), sbench: bench('#8a8e98', '#5a5e68'), wbench: bench('#4a6a7a', '#34505e'),
   };
