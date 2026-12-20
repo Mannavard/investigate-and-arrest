@@ -2133,6 +2133,7 @@ export function generateCity(seed: number, day = 0, world?: (city: City) => void
   });
 
   dressStreets(rng.fork('streets'), city);
+  keepCrownsOffRoofs(city);
   // A dream car in the street wears its own loud colours, not the street's.
   for (const p of city.parked) { const pal = p.model && !p.live ? MODELS[p.model].colors : undefined; if (pal) p.color = pal[Math.floor(p.x + p.y) % pal.length]; }
   placeCams(rng.fork('cams'), city);
@@ -2142,6 +2143,30 @@ export function generateCity(seed: number, day = 0, world?: (city: City) => void
   world?.(city);
   liveNight(city, day);
   return city;
+}
+
+/**
+ * A tree's crown never hangs over a roof: one planted near a house grows smaller to fit beside it, and
+ * one with no room for a crown at all is not planted. The crown spreads some 1.4 × its radius once its
+ * height is drawn, a little more on the side it leans to.
+ */
+function keepCrownsOffRoofs(city: City) {
+  const SPREAD = 1.45, MIN = 7;
+  const near = (t: { x: number; y: number }) => {
+    let d = Infinity;
+    for (const b of city.buildings) {
+      const dx = Math.max(b.x * T - t.x, 0, t.x - (b.x + b.w) * T), dy = Math.max(b.y * T - t.y, 0, t.y - (b.y + b.h) * T);
+      d = Math.min(d, Math.hypot(dx, dy));
+    }
+    return d;
+  };
+  city.trees = city.trees.filter((t) => {
+    const room = (near(t) - 4) / SPREAD;
+    if (room >= t.r) return true;
+    if (room < MIN) return false;
+    t.r = Math.floor(room);
+    return true;
+  });
 }
 
 type Fixed = { lot: Lot; kind: Kind }[];
@@ -2262,7 +2287,8 @@ function laySuburb(rng: Rng, city: City, r: Rect, bx: number, by: number, out: F
     // The street's drives all on one side, so each house stands apart with its drive beside it.
     const driveLeft = rich ? rng.chance(0.5) : (by + bx + (front === 'N' ? 1 : 0)) % 2 === 0;
     const hw = plan.w;
-    const hx = rich ? (driveLeft ? lx + 4 : lx + LW - 4 - hw) : driveLeft ? lx + 2 : lx;
+    // A house's drive on one side, a strip of yard on the other: never the house against its neighbour's drive.
+    const hx = rich ? (driveLeft ? lx + 4 : lx + LW - 4 - hw) : driveLeft ? lx + 2 : lx + LW - 2 - hw;
     // The plan has its hall (and garage) on the left: mirrored for a drive on the right.
     const { c, garage } = driveLeft ? { c: plan.c, garage: plan.garage } : houseMirror(plan);
     out.push({ lot: { x: hx, y: hy, w: hw, h: HH, front, touchL: false, touchR: false, bx, by, c, garage, house: { plan: plan.id, mirror: !driveLeft }, floors: rich ? [1, 1] : [2, 2] }, kind: 'house' });

@@ -890,7 +890,7 @@ let realT = 0;
 // Winter: the snow on the ground, the tractors on the pavements, the plows in the traffic, the lights, the flakes.
 const snow = WINTER ? new SnowField(city) : null;
 const tractors = snow ? new Tractors(snow, world) : null;
-const plows = snow ? new Plows(lanes, (l, c) => traffic.xy(l, c)) : null;
+const plows = snow ? new Plows(lanes, { xy: (l, c) => traffic.xy(l, c), take: (l, c) => traffic.take(l, c), put: (l, c) => traffic.put(l, c) }) : null;
 const xmas = WINTER ? new Lights(city) : null;
 const flakes = WINTER ? new Snowfall() : null;
 /** The lights run on the game clock, the same one the walkers wait on. */

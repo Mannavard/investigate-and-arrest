@@ -102,10 +102,12 @@ export function drawHedge(S: Ctx, v: View, h: { x0: number; y0: number; x1: numb
   S.fillRect(x0, y0, x1 - x0, y1 - y0);
   // The top.
   const X = Math.round(tx), Y = Math.round(ty), W = Math.round(ux - tx), H = Math.round(uy - ty);
+  // Its leaves and snow are its own, seeded by where it stands, not where it is on the screen (no shimmer as one walks by).
+  const hx = Math.round(h.x0), hy = Math.round(h.y0);
   S.fillStyle = '#2e4a30';
   S.fillRect(X, Y, W, H);
   for (let k = 0; k < (W * H) / 6; k++) {
-    const q = ((X * 31 + Y * 17 + k * 2654435761) >>> 0);
+    const q = ((hx * 31 + hy * 17 + k * 2654435761) >>> 0);
     S.fillStyle = q % 3 ? '#3a5c3a' : '#23392a';
     S.fillRect(X + (q % W), Y + ((q >>> 8) % H), 2, 1);
   }
@@ -117,13 +119,13 @@ export function drawHedge(S: Ctx, v: View, h: { x0: number; y0: number; x1: numb
     S.fillStyle = '#d6dbe8';
     S.fillRect(X, Y, W, H);
     for (let k = 0; k < W + H; k++) {
-      const q = ((X * 13 + Y * 7 + k * 2246822519) >>> 0);
+      const q = ((hx * 13 + hy * 7 + k * 2246822519) >>> 0);
       const along = q % Math.max(W, H);
       S.fillStyle = q % 5 ? '#2e4a30' : '#3a5c3a';
       if (W >= H) S.fillRect(X + (along % W), (q >>> 9) % 2 ? Y + H - 1 : Y, 1, 1);
       else S.fillRect((q >>> 9) % 2 ? X + W - 1 : X, Y + (along % H), 1, 1);
     }
-    for (let k = 0; k < (W * H) / 14; k++) { const q = ((X * 29 + Y * 3 + k * 2654435761) >>> 0); S.fillStyle = '#2e4a30'; S.fillRect(X + 1 + (q % Math.max(1, W - 2)), Y + 1 + ((q >>> 8) % Math.max(1, H - 2)), 1, 1); }
+    for (let k = 0; k < (W * H) / 14; k++) { const q = ((hx * 29 + hy * 3 + k * 2654435761) >>> 0); S.fillStyle = '#2e4a30'; S.fillRect(X + 1 + (q % Math.max(1, W - 2)), Y + 1 + ((q >>> 8) % Math.max(1, H - 2)), 1, 1); }
     S.fillStyle = '#eef1f8';
     S.fillRect(X + 1, Y + 1, W - 2, 1);
   }
