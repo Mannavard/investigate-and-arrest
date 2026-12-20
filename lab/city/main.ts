@@ -38,6 +38,7 @@ import { dkey, drawFloorDoors, makeDoors, stepDoorSwing, type Door } from './doo
 import { WEATHER, WINTER } from './season';
 import { CitySound, type HeardCar } from './sound';
 import { Lights, Plows, SnowField, Snowfall, Tractors, beaconOn, drawFir, drawSnowman, snowfall } from './winter';
+import { KeyHints } from './keyhints';
 
 const q = new URLSearchParams(location.search);
 const WD_SHORT = ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'];
@@ -106,6 +107,16 @@ const who = () => ({ x: det.x, y: det.y, outside: det.b < 0, running: det.moving
 let camX = det.x * T;
 let camY = det.y * T;
 const keys = new Set<string>();
+/** The soft tutorial: a key shown when it is of use, gone once used; Esc lists them all. */
+const hints = new KeyHints();
+/** What E would do this frame, for the hint (null: nothing in reach). */
+let eWhat: string | null = null;
+/** Q is worth showing: a close-up with prints, the scanner put away. */
+let scanQ = false;
+/** How light it is round him on screen (0–255), measured from the finished picture every so often. */
+let lum = 255, lumT = 0, darkFor = 0;
+/** Below this he can hardly see: the torch is worth a word. */
+const DARK_LUM = 20;
 
 // ---- DOM ------------------------------------------------------------------------------------------
 
@@ -146,7 +157,10 @@ resize();
 addEventListener('keydown', (e) => {
   // Typing in the board's fields is not walking.
   if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
-  if (e.code === 'Tab') { e.preventDefault(); if (!e.repeat) { closeMenu(); cityMap.toggle(); } return; }
+  // The controls (Esc with nothing else open): the game waits while they are up.
+  if (!e.repeat) hints.pressed(e.code);
+  if (hints.key(e.code, menuEl.hidden && cardEl.hidden && !cityMap.open && !kase?.busy)) { e.preventDefault(); keys.clear(); return; }
+  if (e.code === 'Tab') { e.preventDefault(); if (!e.repeat) { closeMenu(); cityMap.toggle(); if (cityMap.open) hints.used('tab'); } return; }
   if (cityMap.open) { if (e.code === 'Escape') cityMap.close(); return; }
   keys.add(e.code);
   if (!menuEl.hidden) {
@@ -154,10 +168,10 @@ addEventListener('keydown', (e) => {
     if (e.code.startsWith('Digit') && n >= 1) { pick(n - 1); return; }
     if (e.code === 'KeyF' || e.code === 'Escape') { closeMenu(); return; }
   }
-  if (kase?.key(e.code)) { e.preventDefault(); return; }
+  if (kase?.key(e.code)) { e.preventDefault(); if (e.code === 'KeyB' && kase.busy) hints.used('b'); if (e.code === 'KeyQ' && scanQ) hints.used('q'); return; }
   if (taxi.key(e.code, e.repeat)) { e.preventDefault(); return; }
   if (garage.key(e.code, e.repeat)) { e.preventDefault(); return; }
-  if (e.code === 'KeyT') det.torch = !det.torch;
+  if (e.code === 'KeyT') { det.torch = !det.torch; hints.used('t'); }
   if (e.code === 'KeyC') showCams = !showCams;
   if (e.code === 'KeyR') xray = !xray;
   if (e.code === 'KeyV') relief = !relief;
@@ -166,16 +180,17 @@ addEventListener('keydown', (e) => {
   if (e.code === 'Digit3') speed = 120;
   if (e.code === 'Digit4') speed = 1200;
   if (e.code === 'Escape') cardEl.hidden = true;
-  if (e.code === 'KeyE' && !e.repeat) { const a = nearest(animals, who()); if (a) pet(a); else if (kase && caseTarget) kase.act(caseTarget); else if (!garage.act()) action(); }
+  if (e.code === 'KeyE' && !e.repeat) { if (eWhat) hints.used('e'); const a = nearest(animals, who()); if (a) pet(a); else if (kase && caseTarget) kase.act(caseTarget); else if (!garage.act()) action(); }
   if (e.code === 'KeyF' && !e.repeat) {
     const a = nearest(animals, who());
     if (a) openAnimalMenu(a);
     else if (kase && caseTarget) openCaseMenu([...kase.menu(caseTarget), ...taxi.menu()], caseTarget);
     else if (garage.menu().length) openCaseMenu([...garage.menu(), ...taxi.menu()], null);
     else if (!openMenu()) openCaseMenu([...taxi.menu(), ...(kase?.placeMenu() ?? [])], null);
+    if (!menuEl.hidden) hints.used('f');
   }
 });
-addEventListener('keyup', (e) => keys.delete(e.code));
+addEventListener('keyup', (e) => { keys.delete(e.code); hints.released(e.code); });
 addEventListener('blur', () => keys.clear());
 addEventListener('wheel', (e) => { zoom = Math.max(2, Math.min(5, zoom + (e.deltaY < 0 ? 1 : -1))); resize(); }, { passive: true });
 
@@ -1887,6 +1902,27 @@ function step(dt: number) {
     const m = kase?.markAt(caseTarget);
     const car = garage.target();
     const d = !a && !m && !car ? doorInReach() : null;
+    eWhat = a ? 'Погладить' : m ? (caseTarget?.k === 'clue' ? 'Осмотреть' : 'Поговорить') : car ? 'Сесть в машину' : d ? (d.open ? 'Закрыть дверь' : 'Открыть дверь') : null;
+    scanQ = !!kase?.scanHint;
+    // How dark it really is round him: the finished picture's light, a couple of tiles square, sampled
+    // twice a second; the torch hint waits for it to stay dark a while.
+    if ((lumT -= dt) <= 0) {
+      lumT = 0.5;
+      const r = T * 2, sx = Math.round(det.x * T - vx - r / 2), sy = Math.round(det.y * T - vy - r / 2);
+      if (sx >= 0 && sy >= 0 && sx + r <= sw && sy + r <= sh) {
+        const px = S.getImageData(sx, sy, r, r).data;
+        let sum = 0;
+        for (let i = 0; i < px.length; i += 4) sum += 0.2126 * px[i] + 0.7152 * px[i + 1] + 0.0722 * px[i + 2];
+        lum = sum / (px.length / 4);
+      }
+    }
+    darkFor = lum < DARK_LUM ? darkFor + dt : 0;
+    hints.tick(dt, {
+      blocked: (!!kase?.busy && !scanQ) || cityMap.open || !menuEl.hidden || taxi.holds || garage.holds,
+      moving: det.moving, running: who().running, e: eWhat, f: !!eWhat,
+      board: !!kase && kase.notes.length > 0, scanner: scanQ,
+      dark: darkFor > 3 && !det.torch, outside: det.b < 0,
+    });
     if (a) drawMark(S, a.x * T - vx, a.y * T - vy - 8, realT);
     else if (m) drawMark(S, m.x * T - vx, m.y * T - vy - m.up, realT);
     else if (car) drawMark(S, car.x - vx, car.y - vy - 12, realT);

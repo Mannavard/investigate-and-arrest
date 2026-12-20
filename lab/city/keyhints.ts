@@ -1,0 +1,344 @@
+/**
+ * The soft tutorial: pixel keycaps on the left, shown the moment a key is of use and gone once the
+ * player has used it. Nothing is said twice — what he has learned is kept in localStorage.
+ * Esc (with nothing else open) brings up the full list of controls.
+ */
+
+// ---- the keycap, drawn in pixels ------------------------------------------------------------------
+
+/** 4×5 glyphs, the reference's own (its 7, 5 and 8 are copied pixel for pixel); a few letters need 5. */
+const GL: Record<string, string[]> = {
+  A: ['.##.', '#..#', '####', '#..#', '#..#'],
+  B: ['###.', '#..#', '###.', '#..#', '###.'],
+  C: ['.###', '#...', '#...', '#...', '.###'],
+  D: ['###.', '#..#', '#..#', '#..#', '###.'],
+  E: ['####', '#...', '###.', '#...', '####'],
+  F: ['####', '#...', '###.', '#...', '#...'],
+  H: ['#..#', '#..#', '####', '#..#', '#..#'],
+  I: ['###', '.#.', '.#.', '.#.', '###'],
+  M: ['#...#', '##.##', '#.#.#', '#...#', '#...#'],
+  Q: ['.##.', '#..#', '#..#', '#.##', '.###'],
+  R: ['###.', '#..#', '###.', '#.#.', '#..#'],
+  S: ['.###', '#...', '.##.', '...#', '###.'],
+  T: ['###', '.#.', '.#.', '.#.', '.#.'],
+  V: ['#...#', '#...#', '.#.#.', '.#.#.', '..#..'],
+  W: ['#...#', '#...#', '#.#.#', '##.##', '#...#'],
+  '1': ['.#.', '##.', '.#.', '.#.', '###'],
+  '4': ['#..#', '#..#', '####', '...#', '...#'],
+  '5': ['####', '#...', '###.', '...#', '###.'],
+  '7': ['####', '...#', '..#.', '.#..', '.#..'],
+  '8': ['.##.', '#..#', '.##.', '#..#', '.##.'],
+  ' ': ['..', '..', '..', '..', '..'],
+};
+
+/** The reference's five colours and its ink. */
+const K = { ink: '#000000', top: '#ffffff', side: '#aab6bb', rim: '#dceaef', face: '#fbfbfb', bottom: '#8e979b' };
+
+/**
+ * One keycap, a pixel copy of the reference: 21×22 for a letter key (a wide one 43, as two keys and the
+ * gap; a longer label widens it), one-pixel outline stepped at the corners, white bevel on top, grey
+ * sides, a pale rim round the face, a darker bevel below, the label in the face's top-left corner.
+ * Pressed: the reference has none, so it is built from its own pixels — the cap sinks two pixels (outline,
+ * white bevel and face move down; the canvas keeps its size), the grey front bevel shrinks from three rows
+ * to one, as a key pushed into its well shows less of its front.
+ */
+export function capCanvas(label: string, w = 1, pressed = false, scale = 3): HTMLCanvasElement {
+  const chars = [...label];
+  const tw = chars.reduce((s, ch) => s + (GL[ch] ?? GL[' '])[0].length + 1, -1);
+  const W = Math.max(w === 1 ? 21 : 21 * w + w - 1, tw + 12), H = 22;
+  const c = document.createElement('canvas');
+  c.width = W * scale;
+  c.height = H * scale;
+  const g = c.getContext('2d')!;
+  g.scale(scale, scale);
+  const px = (x: number, y: number, ww: number, col: string) => { if (ww > 0) { g.fillStyle = col; g.fillRect(x, y, ww, 1); } };
+  const R = W - 1;
+  /** Top row of the cap; rows of the front bevel below the face. */
+  const t = pressed ? 2 : 0, front = pressed ? 1 : 3;
+  /** The face's bottom rim row. */
+  const fb = H - 2 - front;
+  // Outline, stepped at the corners: top row from col 2, the corner pixels, the sides, the bottom row.
+  px(2, t, W - 4, K.ink); px(2, H - 1, W - 4, K.ink);
+  px(1, t + 1, 1, K.ink); px(R - 1, t + 1, 1, K.ink); px(1, H - 2, 1, K.ink); px(R - 1, H - 2, 1, K.ink);
+  for (let y = t + 2; y < H - 2; y++) { px(0, y, 1, K.ink); px(R, y, 1, K.ink); }
+  // The bevels' outer rows.
+  px(2, t + 1, W - 4, K.top);
+  px(2, H - 2, W - 4, K.bottom);
+  // The bevels narrowing to the face, a rim pixel on the diagonal (the front one only when it shows).
+  const diag: [number, number, string][] = [[t + 2, 1, K.top], [t + 3, 2, K.top]];
+  if (!pressed) diag.push([H - 3, 1, K.bottom], [H - 4, 2, K.bottom]);
+  for (const [y, n, fill] of diag) {
+    px(1, y, n, K.side); px(1 + n, y, 1, K.rim); px(2 + n, y, W - 4 - 2 * n, fill); px(R - 1 - n, y, 1, K.rim); px(R - n, y, n, K.side);
+  }
+  // Sides three wide, the face's rim, the face.
+  for (let y = t + 4; y <= fb; y++) {
+    px(1, y, 3, K.side); px(R - 3, y, 3, K.side);
+    if (y === t + 4 || y === fb) px(4, y, W - 8, K.rim);
+    else { px(4, y, 1, K.rim); px(5, y, W - 10, K.face); px(R - 4, y, 1, K.rim); }
+  }
+  // The label: one pixel in from the face's corner.
+  let x = 6;
+  g.fillStyle = K.ink;
+  for (const ch of chars) {
+    const rows = GL[ch] ?? GL[' '];
+    rows.forEach((r, ry) => [...r].forEach((b, rx) => { if (b === '#') g.fillRect(x + rx, t + 6 + ry, 1, 1); }));
+    x += rows[0].length + 1;
+  }
+  return c;
+}
+
+/** A key as the player sees it: an image the size of the cap. */
+function capEl(label: string, w = 1, scale = 3): HTMLCanvasElement {
+  const c = capCanvas(label, w, false, scale);
+  c.className = 'cap';
+  c.dataset.label = label;
+  c.dataset.w = String(w);
+  c.dataset.scale = String(scale);
+  return c;
+}
+function press(c: HTMLCanvasElement, on: boolean) {
+  const fresh = capCanvas(c.dataset.label!, Number(c.dataset.w), on, Number(c.dataset.scale));
+  // The cap's own context still carries the scale it was drawn at: drawn 1:1, or it comes out huge.
+  const g = c.getContext('2d')!;
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.clearRect(0, 0, c.width, c.height);
+  g.drawImage(fresh, 0, 0);
+}
+
+// ---- styles ---------------------------------------------------------------------------------------
+
+const CSS = `
+#hint { position: fixed; left: 18px; top: 50%; transform: translateY(-50%); display: flex; align-items: center; gap: 14px;
+  pointer-events: none; opacity: 0; transition: opacity .45s ease; z-index: 35; }
+#hint.on { opacity: 1; }
+#hint .caps { display: grid; gap: 3px; justify-items: center; }
+#hint .row { display: flex; gap: 3px; }
+#hint .cap { image-rendering: pixelated; display: block; transition: opacity .3s, filter .3s; }
+#hint .cap.used { opacity: .45; }
+#hint .say { color: #ffe2a8; font-size: 14px; letter-spacing: 1px; text-shadow: 0 1px 2px #000, 0 0 6px #000; white-space: nowrap; }
+#help { position: fixed; inset: 0; z-index: 30; background: rgba(7,6,26,.78); display: flex; align-items: center; justify-content: center; }
+#help[hidden] { display: none; }
+#help .panel { background: rgba(14,12,30,.96); border: 1px solid #4a4260; box-shadow: 0 10px 40px rgba(0,0,0,.6); padding: 22px 28px 24px; min-width: 520px; }
+#help h2 { margin: 0 0 14px; font-weight: normal; color: #ffe2a8; letter-spacing: 3px; font-size: 15px; }
+#help .grid { display: grid; grid-template-columns: auto 1fr auto 1fr; gap: 10px 16px; align-items: center; }
+#help .keys { display: flex; gap: 3px; justify-content: flex-end; align-items: center; }
+#help .cap { image-rendering: pixelated; display: block; }
+#help .or { color: #6a6684; font-size: 11px; }
+#help .what { color: #cfcae0; }
+#help .sub { grid-column: 1 / -1; color: #8a86a0; letter-spacing: 2px; font-size: 11px; margin-top: 8px; border-bottom: 1px solid #2a2740; padding-bottom: 3px; }
+#help .close { margin-top: 18px; display: flex; gap: 10px; align-items: center; color: #8a86a0; }
+`;
+
+// ---- what is taught, and when ---------------------------------------------------------------------
+
+/** What the world tells the hints each frame. */
+export interface HintState {
+  /** Something blocks play (dialogue, board, close-up, map): hints step aside. */
+  blocked: boolean;
+  moving: boolean;
+  running: boolean;
+  /** What E would do now, or null. */
+  e: string | null;
+  /** F has a menu to show here. */
+  f: boolean;
+  /** Anything is on the board yet. */
+  board: boolean;
+  /** A close-up with prints to scan is up, the scanner put away. */
+  scanner: boolean;
+  /** Really dark round him for a while, the torch off. */
+  dark: boolean;
+  outside: boolean;
+}
+
+type Id = 'move' | 'run' | 'e' | 'f' | 'b' | 'q' | 't' | 'tab' | 'esc';
+const STORE = 'city.learned';
+
+export class KeyHints {
+  private learned = new Set<Id>(JSON.parse(localStorage.getItem(STORE) ?? '[]'));
+  private el: HTMLDivElement;
+  private shown: Id | null = null;
+  private caps = new Map<string, HTMLCanvasElement>();
+  private sayEl!: HTMLDivElement;
+  private wasd = new Set<string>();
+  private eUses = 0;
+  private walked = 0;
+  private ran = 0;
+  private played = 0;
+  /** A taught key lingers a moment, used, before it fades. */
+  private doneT = 0;
+  private help: HTMLDivElement;
+
+  constructor() {
+    const st = document.createElement('style');
+    st.textContent = CSS;
+    document.head.append(st);
+    this.el = document.createElement('div');
+    this.el.id = 'hint';
+    document.body.append(this.el);
+    this.help = document.createElement('div');
+    this.help.id = 'help';
+    this.help.hidden = true;
+    this.help.addEventListener('click', (e) => { if (e.target === this.help) this.help.hidden = true; });
+    document.body.append(this.help);
+    this.buildHelp();
+    // ?hints=reset: teach again from the start (lab only).
+    if (new URLSearchParams(location.search).get('hints') === 'reset') { this.learned.clear(); this.save(); }
+  }
+
+  get helpOpen() { return !this.help.hidden; }
+
+  /** Esc menu: true if the key was taken. `idle`: nothing else is open that Esc would close. */
+  key(code: string, idle: boolean): boolean {
+    if (!this.help.hidden) { if (code === 'Escape') this.help.hidden = true; return true; }
+    if (code === 'Escape' && idle) { this.help.hidden = false; this.learn('esc'); return true; }
+    return false;
+  }
+
+  /** Every key the player presses: what he has tried. */
+  pressed(code: string) {
+    const m: Record<string, string> = { KeyW: 'W', ArrowUp: 'W', KeyA: 'A', ArrowLeft: 'A', KeyS: 'S', ArrowDown: 'S', KeyD: 'D', ArrowRight: 'D' };
+    if (m[code]) {
+      this.wasd.add(m[code]);
+      if (this.shown === 'move') { const c = this.caps.get(m[code]); if (c) c.classList.add('used'); }
+    }
+    const cap = this.capFor(code);
+    if (cap) press(cap, true);
+  }
+  released(code: string) { const cap = this.capFor(code); if (cap) press(cap, false); }
+  private capFor(code: string) {
+    const m: Record<string, string> = { KeyW: 'W', ArrowUp: 'W', KeyA: 'A', ArrowLeft: 'A', KeyS: 'S', ArrowDown: 'S', KeyD: 'D', ArrowRight: 'D',
+      ShiftLeft: 'SHIFT', ShiftRight: 'SHIFT', KeyE: 'E', KeyF: 'F', KeyB: 'B', KeyQ: 'Q', KeyT: 'T', Tab: 'TAB', Escape: 'ESC' };
+    return m[code] ? this.caps.get(m[code]) : undefined;
+  }
+
+  /** A key used for what it is for: E acted, F's menu opened, the board, the scanner, the torch, the map. */
+  used(id: 'e' | 'f' | 'b' | 'q' | 't' | 'tab') {
+    if (id === 'e') { if (++this.eUses >= 2) this.learn('e'); return; }
+    this.learn(id);
+  }
+
+  tick(dt: number, s: HintState) {
+    this.played += dt;
+    if (s.moving) this.walked += dt;
+    if (s.running) this.ran += dt;
+    if (!this.learned.has('move') && this.wasd.size >= 4 && this.walked > 1.2) this.learn('move');
+    if (!this.learned.has('run') && this.ran > 1.5) this.learn('run');
+
+    if (this.doneT > 0) { this.doneT -= dt; if (this.doneT <= 0) this.show(null); return; }
+    this.show(s.blocked || this.helpOpen ? null : this.pick(s), s);
+  }
+
+  /** The one key worth showing now, the first not yet learned whose moment has come. */
+  private pick(s: HintState): Id | null {
+    const L = this.learned;
+    // A close-up with prints: only the scanner is of use there.
+    if (s.scanner) return L.has('q') ? null : 'q';
+    if (!L.has('move')) return 'move';
+    if (!L.has('run') && this.walked > 3) return 'run';
+    if (!L.has('e') && s.e) return 'e';
+    if (!L.has('f') && s.f && L.has('e')) return 'f';
+    if (!L.has('b') && s.board) return 'b';
+    if (!L.has('t') && s.dark) return 't';
+    if (!L.has('tab') && s.outside && this.played > 45 && L.has('run')) return 'tab';
+    if (!L.has('esc') && this.played > 25 && L.has('run')) return 'esc';
+    return null;
+  }
+
+  private learn(id: Id) {
+    if (this.learned.has(id)) return;
+    this.learned.add(id);
+    this.save();
+    if (this.shown === id) {
+      for (const c of this.caps.values()) c.classList.add('used');
+      this.doneT = 0.7;
+    }
+  }
+  private save() { localStorage.setItem(STORE, JSON.stringify([...this.learned])); }
+
+  private eText = '';
+  private show(id: Id | null, s?: HintState) {
+    if (id === 'e' && s?.e && s.e !== this.eText && this.shown === 'e') { this.eText = s.e; this.sayEl.textContent = s.e; }
+    if (id === this.shown) return;
+    this.shown = id;
+    if (!id) { this.el.classList.remove('on'); return; }
+    this.caps.clear();
+    this.el.replaceChildren();
+    const caps = document.createElement('div');
+    caps.className = 'caps';
+    const row = (...labels: [string, number?][]) => {
+      const r = document.createElement('div');
+      r.className = 'row';
+      for (const [l, w] of labels) { const c = capEl(l, w ?? 1); this.caps.set(l, c); r.append(c); }
+      caps.append(r);
+    };
+    let text = '';
+    switch (id) {
+      case 'move': row(['W']); row(['A'], ['S'], ['D']); text = 'Идти'; break;
+      case 'run': row(['SHIFT', 2]); text = 'Бежать'; break;
+      case 'e': row(['E']); text = this.eText = s?.e ?? 'Действие'; break;
+      case 'f': row(['F']); text = 'Все действия'; break;
+      case 'b': row(['B']); text = 'Доска расследования'; break;
+      case 'q': row(['Q']); text = 'Сканер отпечатков'; break;
+      case 't': row(['T']); text = 'Фонарь'; break;
+      case 'tab': row(['TAB', 2]); text = 'Карта'; break;
+      case 'esc': row(['ESC']); text = 'Управление'; break;
+    }
+    this.sayEl = document.createElement('div');
+    this.sayEl.className = 'say';
+    this.sayEl.textContent = text;
+    this.el.append(caps, this.sayEl);
+    if (id === 'move') for (const k of this.wasd) this.caps.get(k)?.classList.add('used');
+    requestAnimationFrame(() => this.el.classList.add('on'));
+  }
+
+  // ---- Esc: the controls ----
+
+  private buildHelp() {
+    const p = document.createElement('div');
+    p.className = 'panel';
+    const h = document.createElement('h2');
+    h.textContent = 'УПРАВЛЕНИЕ';
+    const grid = document.createElement('div');
+    grid.className = 'grid';
+    const sub = (t: string) => { const d = document.createElement('div'); d.className = 'sub'; d.textContent = t; grid.append(d); };
+    const line = (keys: ([string, number?] | string)[], what: string) => {
+      const k = document.createElement('div');
+      k.className = 'keys';
+      for (const x of keys) {
+        if (typeof x === 'string') { const o = document.createElement('span'); o.className = 'or'; o.textContent = x; k.append(o); }
+        else k.append(capEl(x[0], x[1] ?? 1, 2));
+      }
+      const w = document.createElement('div');
+      w.className = 'what';
+      w.textContent = what;
+      grid.append(k, w);
+    };
+    sub('ПЕШКОМ');
+    line([['W'], ['A'], ['S'], ['D']], 'Идти');
+    line([['SHIFT', 2]], 'Бежать');
+    line([['E']], 'Действие');
+    line([['F']], 'Все действия');
+    line([['T']], 'Фонарь');
+    line([['Q']], 'Сканер отпечатков');
+    sub('РАССЛЕДОВАНИЕ');
+    line([['B']], 'Доска расследования');
+    line([['TAB', 2]], 'Карта');
+    line(['колесо'], 'Масштаб');
+    line(['клик'], 'Карточка человека');
+    sub('ЗА РУЛЁМ');
+    line([['W'], ['S']], 'Газ / тормоз');
+    line([['A'], ['D']], 'Руль');
+    line(['пробел'], 'Ручник');
+    line([['M']], 'Звук');
+    sub('ЛАБОРАТОРИЯ');
+    line([['C']], 'Конусы камер');
+    line([['R']], 'Планы домов');
+    line([['V']], 'Плоско / объём');
+    line([['1'], '–', ['4']], 'Скорость времени');
+    const close = document.createElement('div');
+    close.className = 'close';
+    close.append(capEl('ESC', 1, 2), document.createTextNode('Вернуться'));
+    p.append(h, grid, close);
+    this.help.append(p);
+  }
+}
