@@ -45,7 +45,7 @@ export const TOUCH: Record<string, Touch[]> = {
     T([...rect(114, 14, 124, 52)], 90, 'кран мойки', 0.75), T(rect(124, 14, 146, 26), 0, 'кран мойки', 0.75),
     T(rect(90, 122, 170, 128), 0, 'край мойки'),
   ],
-  fridge: [T(rect(178, 16, 190, 176), 90, 'дверца холодильника')],
+  fridge: [T(rect(183, 16, 188, 176), 90, 'дверца холодильника')],
   bin: [T([[116, 4], [140, 2], [170, 12], [200, 36], [208, 58], [196, 62], [170, 52], [140, 36], [118, 16]], 32, 'крышка ведра')],
   bathtub: [T(rect(218, 66, 254, 82), 0, 'кран ванны', 0.75), T(rect(40, 147, 220, 155), 0, 'бортик ванны')],
   shower: [T(ellipse(209, 58, 9, 8), null, 'лейка душа'), T(rect(6, 12, 16, 176), 90, 'стекло душа')],
@@ -60,6 +60,15 @@ export const TOUCH: Record<string, Touch[]> = {
   cups: [T([...ellipse(147, 91, 16, 15)], null, 'вторая чашка')],
 };
 
+/**
+ * How wide a fingertip's print is on each picture, art px: the picture's own scale, from the real size of
+ * what is in it (a basin about 50 cm across, a cup 8 cm, a door handle 13 cm long), a print about 1.6 cm wide.
+ */
+export const FINGER_PX: Record<string, number> = {
+  door: 9, cups: 6, bin: 5, stove: 5, fridge: 4, shower: 4.3, basin: 3.6, sink: 3.6, washer: 3.7, shelf: 3.7,
+  wardrobe: 3.4, toilet: 3.3, night: 3.2, desk: 3, coffee: 3, kitchen: 3, sideboard: 3, bathtub: 3,
+};
+
 export function inPoly(poly: [number, number][], x: number, y: number) {
   let inside = false;
   for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
@@ -71,5 +80,3 @@ export function inPoly(poly: [number, number][], x: number, y: number) {
 
 /** The fingertips a print can be: whole prints made in Pixellab (lab/city/prints/*.png, white ridges on clear). */
 export const FINGERS = [...Array.from({ length: 16 }, (_, i) => `one-${i}`), ...Array.from({ length: 16 }, (_, i) => `arch-${i}`)];
-/** Smears too spoilt to read. */
-export const SMEARS = ['part-8', 'part-14'];

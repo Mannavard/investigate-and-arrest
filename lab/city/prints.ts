@@ -12,7 +12,7 @@
 import { Rng } from '../../src/core/rng';
 import type { City } from './gen';
 import type { Case } from './case';
-import { FINGERS, SMEARS, TOUCH, inPoly } from './touch';
+import { FINGERS, FINGER_PX, TOUCH, inPoly } from './touch';
 
 export interface Latent {
   /** The close-up it is on: a surface kind, 'door' or 'cups'. */
@@ -23,17 +23,19 @@ export interface Latent {
   x: number; y: number;
   /** Turn (radians) and squash across, so it lies on its thing as a finger would. */
   rot: number; sq: number;
-  /** The fingertip's picture (lab/city/prints): one of the person's own fingers, a smear, or 'glove'. */
+  /** Its width on the picture, art px: a fingertip at the picture's scale. */
+  fw: number;
+  /** The fingertip's picture (lab/city/prints): one of the person's own fingers, or 'glove'. */
   sprite: string;
   /** Part of the finger did not touch: faded from this side (radians in the print's frame), this much (0..0.6). */
   cutA: number; cut: number;
   /** What it is on, in the board's words («ручка двери»). */
   where: string;
-  /** Whose; null: a smudge no one can read. */
+  /** Whose: a person's id; below zero, someone from long ago no one will name; null: a gloved hand. */
   pid: number | null;
-  look: 'whorl' | 'smudge' | 'glove';
+  look: 'whorl' | 'glove';
   lifted: boolean;
-  /** The pattern's letter once lifted ('' for nothing readable). */
+  /** The pattern's letter once lifted ('' for a glove's cloth). */
   label: string;
   /** Scan progress, 0..1. */
   prog: number;
@@ -60,8 +62,9 @@ export function latents(k: Case, city: City): Latent[] {
   const cups = k.clues.some((c) => c.kind === 'cups');
   const hard = k.surfaces.filter((s) => PRINTED.has(s.kind));
   const body = { x: k.b.x + k.body.x + 0.5, y: k.b.y + k.body.y + 0.5 };
-  const put = (view: string, pid: number | null, look: Latent['look'] = pid === null ? 'smudge' : 'whorl', zi = -1) => {
+  const put = (view: string, pid: number | null, look: Latent['look'] = 'whorl', zi = -1, worn = false) => {
     const zs = TOUCH[view];
+    const fw = FINGER_PX[view] ?? 4;
     for (let tries = 0; tries < 40; tries++) {
       const z = zi >= 0 ? zi : rng.int(0, zs.length - 1);
       const t = zs[z];
@@ -69,16 +72,16 @@ export function latents(k: Case, city: City): Latent[] {
       const x = Math.round(Math.min(...xs) + rng.next() * (Math.max(...xs) - Math.min(...xs)));
       const y = Math.round(Math.min(...ys) + rng.next() * (Math.max(...ys) - Math.min(...ys)));
       // Well on the thing, so the outline only trims an edge of the print, never boxes it in.
-      const m = Math.min(3, (Math.min(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) - 1) / 2);
+      const m = Math.min(fw / 2, (Math.min(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) - 1) / 2);
       if (![[0, 0], [m, 0], [-m, 0], [0, m], [0, -m]].every(([dx, dy]) => inPoly(t.poly, x + dx, y + dy))) continue;
       // Prints on one thing keep apart, so each can be found and read on its own.
-      if (out.some((l) => l.view === view && Math.hypot(l.x - x, l.y - y) < 13)) continue;
+      if (out.some((l) => l.view === view && Math.hypot(l.x - x, l.y - y) < fw * 1.8 + 2)) continue;
       // Along a lever, across an edge, any way on a knob; tip this way or that.
       const along = t.a === null ? rng.next() * 360 : t.a + (rng.next() - 0.5) * 40 + (rng.next() < 0.5 ? 0 : 180);
-      const sprite = look === 'glove' ? 'glove' : pid === null ? rng.pick(SMEARS) : rng.pick(fingersOf(pid));
+      const sprite = look === 'glove' ? 'glove' : rng.pick(fingersOf(pid ?? 0));
       out.push({
-        view, zi: z, x, y, rot: ((along - 90) * Math.PI) / 180, sq: t.sq, sprite,
-        cutA: rng.next() * Math.PI * 2, cut: rng.next() < 0.6 ? 0.15 + rng.next() * 0.45 : 0,
+        view, zi: z, x, y, rot: ((along - 90) * Math.PI) / 180, sq: t.sq, fw, sprite,
+        cutA: rng.next() * Math.PI * 2, cut: worn ? 0.35 + rng.next() * 0.25 : rng.next() < 0.6 ? 0.15 + rng.next() * 0.45 : 0,
         where: t.word, pid, look, lifted: false, label: '', prog: 0,
       });
       return;
@@ -109,7 +112,7 @@ export function latents(k: Case, city: City): Latent[] {
     }
   }
 
-  // Old smudges, too worn to read.
-  for (const s of rng.shuffle(hard).slice(0, 3)) put(s.kind, null);
+  // Older prints, half worn away: hers from other days, or someone's from long ago whom nothing names.
+  for (const s of rng.shuffle(hard).slice(0, 3)) put(s.kind, rng.next() < 0.55 ? V : -1 - rng.int(0, 1), 'whorl', -1, true);
   return out;
 }

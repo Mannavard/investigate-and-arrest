@@ -16,6 +16,27 @@ import { fibreColour, he, hhmm, lightCoat, type Note } from './case';
 import type { CaseUI } from './caseui';
 import { artUrl, dress, PX, type Paper } from './paper';
 
+const PRINT_URL = import.meta.glob('./prints/*.png', { eager: true, import: 'default' }) as Record<string, string>;
+/**
+ * A rolled card: the person's fingers in ink and the pattern's letter. `found`: where at the scene that
+ * pattern was lifted, so the board says what the player compared, never what it means.
+ */
+function printStrip(ui: CaseUI, id: number, small = false): HTMLElement | null {
+  const card = ui.printCard(id);
+  if (!card) return null;
+  const box = el('div', `fp${small ? ' small' : ''}`);
+  const row = el('div', 'fingers');
+  for (const f of card.fingers) {
+    const u = PRINT_URL[`./prints/${f}.png`];
+    const i = el('span', 'finger');
+    if (u) { i.style.maskImage = `url(${u})`; i.style.webkitMaskImage = `url(${u})`; }
+    row.append(i);
+  }
+  box.append(row, el('div', 'lt', `узор <span class="L">${esc(card.letter)}</span>`));
+  if (!small) box.append(el('div', 's', card.found.length ? `с места: ${esc(card.found.join(', '))}` : 'на месте пока не найден'));
+  return box;
+}
+
 export type SignId = 'sex' | 'tall' | 'tone' | 'colour';
 export type Signs = Record<SignId, string | null>;
 export type BoardTab = 'case' | 'people' | 'notes' | 'cams' | 'wall' | 'charge';
@@ -227,6 +248,17 @@ body.board-open #hud, body.board-open #bannerWrap, body.board-open #keys, body.b
 #board .file th { font: 10px/1.7 'Head', monospace; color: #8e88b2; font-weight: normal; text-align: left; letter-spacing: 1px; }
 #board .file td { padding: 3px 4px 3px 0; border-top: 1px solid #2a2550; }
 #board .file td.k { color: #8e88b2; }
+#board .fp { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+#board .fp .fingers { display: flex; gap: 4px; background: #efe6d2; padding: 4px; border: 1px solid #b9ab8a; }
+#board .fp .finger { width: 34px; height: 51px; background: #1c1a2a; -webkit-mask: center/contain no-repeat; mask: center/contain no-repeat; }
+#board .fp .lt { color: #ffe2a8; }
+#board .fp .lt .L { font: 14px/1.7 'Head', monospace; color: #ff3d55; font-weight: normal; }
+#board .fp .s { color: #8e88b2; flex-basis: 100%; }
+#board .fp.small { gap: 4px; justify-content: center; margin-top: 3px; flex-wrap: nowrap; }
+#board .fp.small .fingers { padding: 2px; gap: 2px; }
+#board .fp.small .finger { width: 12px; height: 18px; }
+#board .fp.small .lt { color: #3a2a20; font-size: 11px; }
+#board .fp.small .lt .L { font-size: 11px; color: #a01020; }
 #board .file .ok { color: #a8d67c; }
 #board .file .bad { color: #ff3d55; }
 #board .file h4 { font: 11px/1.7 'Head', monospace; color: #ff3d55; margin: 4px 0 0; font-weight: normal; letter-spacing: 1px; }
@@ -284,6 +316,9 @@ body.board-open #hud, body.board-open #bannerWrap, body.board-open #keys, body.b
 #board .pol b, #board .pol small { position: absolute; left: 6px; right: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.2; }
 #board .pol b { top: ${30 * PX}px; font-size: 11px; }
 #board .pol small { top: ${30 * PX + 15}px; font-size: 10px; color: #5a5468; }
+/* The rolled card clipped under the photo. */
+#board .pol .fp.small { position: absolute; left: 50%; top: calc(100% + 3px); transform: translateX(-50%); margin: 0; background: #efe6d2; padding: 3px 6px; border: 1px solid #b9ab8a; box-shadow: 2px 3px 0 rgba(0,0,0,.45); white-space: nowrap; }
+#board .pol .fp.small .fingers { background: none; border: 0; padding: 0; }
 #board .pol.victim .stamp { top: auto; bottom: 40px; right: -10px; transform: rotate(-9deg); }
 #board .wall > .pol { box-shadow: none; }
 #board .wall .un { position: absolute; right: -8px; top: -8px; width: 18px; height: 18px; line-height: 16px; text-align: center; background: #15121c; color: #e6dfcc; border: 1px solid #8e88b2; border-radius: 50%; font-size: 11px; cursor: pointer; display: none; z-index: 2; }
@@ -447,6 +482,8 @@ function drawPeople(ui: CaseUI, root: HTMLElement) {
     c.append(el('div', '', `<span class="${cls('sex')}">${f ? 'женщина' : 'мужчина'}</span>, <span class="${cls('tall')}">${tallW}</span>`));
     const coatCls = ui.signs.colour !== null ? cls('colour') : cls('tone');
     c.append(el('div', '', `<span class="${coatCls}">${esc(p.coatName)}</span>`));
+    const fp = printStrip(ui, p.id, true);
+    if (fp) c.append(fp);
     const m = ui.marks.get(p.id);
     if (m?.m === 1) c.append(el('span', 'stamp', 'МОТИВ'));
     if (m?.a === 1) c.append(el('span', 'stamp ok', 'АЛИБИ'));
@@ -485,6 +522,9 @@ function drawFile(ui: CaseUI, p: Person): HTMLElement {
     t.append(el('tr', '', `<td class="k">${SIGN_HEAD[s]}</td><td>${ui.signs[s] ? esc(chipName(ui, s, ui.signs[s]!)) : '—'}</td><td class="${f === null ? '' : f ? 'ok' : 'bad'}">${esc(mine)}</td><td class="${f ? 'ok' : 'bad'}">${f === null ? '' : f ? '✓' : '✗'}</td>`));
   }
   box.append(t);
+  // His fingers, once rolled.
+  const fp = printStrip(ui, p.id);
+  if (fp) box.append(el('h4', '', 'ОТПЕЧАТКИ ПАЛЬЦЕВ'), fp);
   // The player's own marks.
   const m = ui.marks.get(p.id);
   if (m) {
@@ -540,6 +580,8 @@ function personPin(ui: CaseUI, p: Person, victim: boolean): HTMLElement {
   const l = ui.k.victim.links.find((x) => x.to === p.id);
   c.append(el('small', '', esc(victim ? he(p, 'погибший', 'погибшая') : l ? l.kind : p.job ? p.job.title : p.status)));
   if (victim) c.append(el('span', 'stamp', 'ЖЕРТВА'));
+  const fp = printStrip(ui, p.id, true);
+  if (fp) c.append(fp);
   if (ui.arrested === p) c.append(el('span', 'stamp held', he(p, 'ЗАДЕРЖАН', 'ЗАДЕРЖАНА')));
   return c;
 }
