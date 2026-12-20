@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Лаборатория: отпечатки пальцев</title>
+<link rel="stylesheet" href="/src/styles/fonts.css">
+<style>
+  html, body { margin: 0; background: #07061a; color: #ebe6f6; font: 13px/1.5 'Segoe UI', system-ui, sans-serif; }
+  .grid { display: flex; flex-wrap: wrap; gap: 22px 26px; padding: 20px 30px 60px; }
+  .cell h2 { font: 15px/1.8 'Head', monospace; color: #c8a060; margin: 0; font-weight: normal; }
+  .cell p { margin: 0 0 6px; color: #8e88a8; max-width: 520px; }
+  canvas { display: block; box-shadow: 0 8px 30px rgba(0,0,0,.6); }
+</style>
+</head>
+<body>
+<div class="grid" id="grid"></div>
+<script type="module" src="./prints/main.ts"></script>
+</body>
+</html>

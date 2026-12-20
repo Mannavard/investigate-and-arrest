@@ -8,6 +8,8 @@
  * what lies where, caseui.ts what reaches the board (`seen`).
  */
 
+import { pixelText } from './font';
+import { TOUCH } from './touch';
 import { SURFACES, footprint, type Bill, type Chat, type Doc, type Ev, type IdCard, type Item, type Mail, type Pc, type PcFile, type Receipt, type Things, type WCard } from './devices';
 
 const ART = import.meta.glob('./closeup/*.png', { eager: true, import: 'default' }) as Record<string, string>;
@@ -28,6 +30,17 @@ function alphaOf(name: string) {
   }
   return a;
 }
+
+/** A latent print on a close-up picture (art px), as the scanner shows it. */
+export interface ScanMark {
+  x: number; y: number; zi: number; rot: number; sq: number; sprite: string; cutA: number; cut: number;
+  look: 'whorl' | 'smudge' | 'glove'; lifted: boolean; label: string; prog: number;
+}
+/**
+ * The fingerprint scanner, lent by the case: in hand or not, the prints on a picture (null: nothing to
+ * scan there, no button), and what a print held long enough under it becomes.
+ */
+export interface Scanner { readonly on: boolean; toggle(): void; marks(view: string): ScanMark[] | null; lift(m: ScanMark): void }
 
 /** A thing or a spot looked at closely, and what the eye makes of it. */
 export interface ThingShot { art: 'knife' | 'knifeblock' | 'statue' | 'cups' | 'print' | 'door'; name: string; text: string }
@@ -81,6 +94,12 @@ const CSS = `
 #closeup .tl:hover .f { fill: #ffe7a8; }
 #closeup .tl svg { display: block; shape-rendering: crispEdges; }
 #closeup .tl.free { position: fixed; left: 24px; top: 24px; }
+#closeup .uvb { position: absolute; right: -40px; top: -40px; z-index: 2; width: 80px; height: 80px; padding: 0; border-radius: 50%; display: flex; align-items: center; justify-content: center; cursor: pointer;
+  background: radial-gradient(circle at 40% 35%, #3a3048, #1a1424 70%); border: 4px solid #c8a060; box-shadow: 0 0 0 3px #0a0812, inset 0 0 0 3px #5e4a26, 0 8px 22px rgba(0,0,0,0.7); transition: box-shadow .15s; }
+#closeup .uvb:hover { box-shadow: 0 0 0 3px #0a0812, inset 0 0 0 3px #5e4a26, 0 0 26px rgba(236,200,136,0.55), 0 8px 22px rgba(0,0,0,0.7); }
+#closeup .uvb.on { border-color: #a890ff; box-shadow: 0 0 0 3px #0a0812, inset 0 0 0 3px #3c2a78, 0 0 30px rgba(150,120,255,0.75), 0 8px 22px rgba(0,0,0,0.7); }
+#closeup .uvb.on .f { fill: #d8ccff; }
+#closeup .uvb svg { display: block; shape-rendering: crispEdges; }
 #closeup .cnt { color: #8a86a0; font-size: 12px; }
 #closeup .ib { font: inherit; color: #e8e6ef; background: transparent; border: 1px solid #3a3850; width: 30px; height: 26px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; padding: 0; }
 #closeup .ib:hover { background: #24223a; }
@@ -380,6 +399,10 @@ export class Closeup {
   face: HTMLCanvasElement | null = null;
   /** A sound for what the hands do (set by the game). */
   sfx: (n: 'ui-click' | 'paper') => void = () => {};
+  /** The fingerprint scanner (set by the case). */
+  scan: Scanner | null = null;
+  /** Q on a picture that can be scanned: the scanner in hand or put away. */
+  private uvToggle: (() => void) | null = null;
 
   constructor() {
     const style = document.createElement('style');
@@ -393,6 +416,8 @@ export class Closeup {
   }
 
   get open() { return !this.el.hidden; }
+  /** Open on a picture with prints to scan, the scanner not yet in hand: Q is worth showing. */
+  get scannable() { return this.open && !!this.uvToggle && !this.scan?.on; }
 
   /** A piece of the victim's furniture and what lies on it (`i` — in `t.spots`). `now` — the clock on the screens. */
   spot(t: Things, i: number, now: string, seen: (ev: Ev) => void) { this.start(t, now, seen, { k: 'spot', i }); }
@@ -451,6 +476,7 @@ export class Closeup {
     const v = this.top;
     const on = code === 'KeyE' || code === 'Space' || code === 'Enter';
     if (code === 'Escape') this.back();
+    else if (code === 'KeyQ') this.uvToggle?.();
     else if (v.k === 'thing') {
       if ((on || code === 'ArrowRight' || code === 'KeyD') && v.i < this.shots.length - 1) { v.i++; this.render(); }
       else if (on) this.close();
@@ -469,6 +495,7 @@ export class Closeup {
     const v = this.top;
     if (!v) return;
     this.el.innerHTML = '';
+    this.uvToggle = null;
     if (v.k === 'spot') this.drawSpot(v);
     else if (v.k === 'doc') this.drawDoc(v);
     else if (v.k === 'wallet') this.drawWallet(v);
@@ -513,6 +540,7 @@ export class Closeup {
     const off = () => this.lids.has(v.i);
     // What can be seen: things inside the furniture only with its lid off.
     const shown = () => sp.items.filter((d) => !d.inside || off());
+    const uv = this.uv(sp.surf, stage, cv, s, () => paint());
     /** -2: the lid under the cursor; -1: nothing; else the thing's index in shown(). */
     let hot = -1;
     const paint = () => {
@@ -532,6 +560,7 @@ export class Closeup {
         g.save(); g.beginPath(); g.rect(lid[0], lid[1], lid[2] - lid[0], lid[3] - lid[1]); g.clip();
         g.filter = 'brightness(1.3)'; g.drawImage(IMG[sp.surf], 0, 0); g.restore();
       }
+      uv.draw(g, sp.flip ? W : 0);
     };
     const at = (e: MouseEvent) => { const r = cv.getBoundingClientRect(); return [Math.floor((e.clientX - r.left) / s), Math.floor((e.clientY - r.top) / s)]; };
     const hit = (e: MouseEvent) => {
@@ -547,6 +576,8 @@ export class Closeup {
       return -1;
     };
     cv.addEventListener('mousemove', (e) => {
+      // The scanner in hand: the hand holds it, not the things.
+      if (uv.on()) { if (hot !== -1) hot = -1; tip.hidden = true; return; }
       const i = hit(e);
       cv.style.cursor = i !== -1 ? 'pointer' : 'default';
       if (i !== hot) { hot = i; paint(); }
@@ -559,6 +590,7 @@ export class Closeup {
     });
     cv.addEventListener('mouseleave', () => { hot = -1; tip.hidden = true; paint(); });
     cv.addEventListener('click', (e) => {
+      if (uv.on()) return;
       const i = hit(e);
       if (i === -2) { if (off()) this.lids.delete(v.i); else this.lids.add(v.i); this.sfx('ui-click'); hot = -1; tip.hidden = true; paint(); return; }
       if (i >= 0) this.pick(shown()[i]);
@@ -1132,15 +1164,135 @@ export class Closeup {
 
   // ---- the scene's things ----
 
+  /**
+   * The scanner over a picture: a brass button on its top-right corner takes it out or puts it away (Q
+   * too). In hand, the picture goes dark save a lens round the cursor that magnifies ×ZOOM under violet
+   * light; prints show only in it, each laid along the thing it is on and clipped to that thing's outline
+   * (never over the door beside a handle). A print held under the lens's cross with the button down is
+   * read and tagged with its pattern's letter. `draw(g, flipW)`: called at the end of the picture's paint
+   * (flipW: the picture's width when it is drawn mirrored).
+   */
+  private uv(view: string, stage: HTMLElement, cv: HTMLCanvasElement, s: number, paint: () => void) {
+    const sc = this.scan;
+    const marks = sc?.marks(view) ?? null;
+    if (!sc || !marks) return { on: () => false, draw: (_g: CanvasRenderingContext2D, _f: number) => {} };
+    const R = 40, Z = 4;
+    let mx = -999, my = -999;
+    let held: ScanMark | null = null;
+    let flipW = 0;
+    const px = (m: ScanMark) => (flipW ? flipW - 1 - m.x : m.x);
+    const btn = document.createElement('button');
+    btn.setAttribute('aria-label', 'Сканер отпечатков');
+    btn.innerHTML = pixelIcon(PRINT_ICON, 4);
+    const sync = () => { btn.className = `uvb${sc.on ? ' on' : ''}`; cv.style.cursor = sc.on ? 'none' : 'default'; };
+    const toggle = () => { sc.toggle(); this.sfx('ui-click'); drop(); sync(); paint(); };
+    btn.addEventListener('click', (e) => { e.stopPropagation(); toggle(); });
+    this.uvToggle = toggle;
+    stage.append(btn);
+    sync();
+    const at = (e: MouseEvent): [number, number] => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) / s, (e.clientY - r.top) / s]; };
+    const drop = () => { if (held && !held.lifted) held.prog = 0; held = null; };
+    cv.addEventListener('mousemove', (e) => {
+      if (!sc.on) return;
+      [mx, my] = at(e);
+      if (held && Math.hypot(px(held) - mx, held.y - my) > 5) drop();
+      paint();
+    });
+    cv.addEventListener('mouseleave', () => { mx = my = -999; drop(); if (sc.on) paint(); });
+    cv.addEventListener('mouseup', () => { drop(); if (sc.on) paint(); });
+    cv.addEventListener('mousedown', (e) => {
+      if (!sc.on || e.button !== 0) return;
+      [mx, my] = at(e);
+      // The print under the lens's cross.
+      let best: ScanMark | null = null, bd = 5;
+      for (const m of marks) { const d = Math.hypot(px(m) - mx, m.y - my); if (!m.lifted && d < bd) { bd = d; best = m; } }
+      if (!best) return;
+      held = best;
+      let last = performance.now();
+      const step = (t: number) => {
+        if (!held || held !== best || !this.open) return;
+        held.prog += (t - last) / 1300;
+        last = t;
+        if (held.prog >= 1) { held.prog = 1; sc.lift(held); this.sfx('paper'); held = null; paint(); return; }
+        paint();
+        requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+    });
+    const masks = touchMasks(view);
+    const draw = (g: CanvasRenderingContext2D, fw: number) => {
+      flipW = fw;
+      // Read prints keep a brass tag with their letter, lens or not.
+      const tags = () => {
+        for (const m of marks) {
+          if (!m.lifted || !m.label) continue;
+          const x = Math.round(px(m)), y = Math.round(m.y);
+          g.fillStyle = 'rgba(14,8,2,0.85)'; g.fillRect(x + 3, y - 9, 5, 7); pixelText(g, m.label, x + 4, y - 8, '#e8c040');
+          g.fillStyle = '#e8c040'; g.fillRect(x, y, 1, 1);
+        }
+      };
+      if (!sc.on) { tags(); return; }
+      const snap = copyOf(g.canvas);
+      // Dark round the lens.
+      g.save();
+      g.fillStyle = 'rgba(6,3,20,0.72)';
+      g.beginPath(); g.rect(0, 0, W, H); g.arc(mx, my, R, 0, Math.PI * 2, true); g.fill('evenodd');
+      g.restore();
+      tags();
+      if (mx < -100) return;
+      // In the lens: the picture ×Z under violet light, and the prints on it.
+      const L = lensCanvas(R * 2);
+      const lg = L.getContext('2d')!;
+      // The picture comes up soft through the glass; the prints on it are sharp.
+      lg.imageSmoothingEnabled = true;
+      lg.imageSmoothingQuality = 'high';
+      lg.clearRect(0, 0, R * 2, R * 2);
+      lg.drawImage(snap, mx - R / Z, my - R / Z, (R * 2) / Z, (R * 2) / Z, 0, 0, R * 2, R * 2);
+      lg.imageSmoothingEnabled = false;
+      lg.fillStyle = 'rgba(40,20,120,0.45)'; lg.fillRect(0, 0, R * 2, R * 2);
+      for (const m of marks) {
+        const lx = R + (px(m) - mx) * Z, ly = R + (m.y - my) * Z;
+        if (lx < -40 || ly < -40 || lx > R * 2 + 40 || ly > R * 2 + 40) continue;
+        const layer = printLayer(m, lx, ly, flipW, masks[m.zi], mx - R / Z, my - R / Z, Z, R * 2, m.lifted ? '#f0c860' : '#eee8ff');
+        lg.save();
+        lg.shadowColor = m.lifted ? 'rgba(240,190,80,0.7)' : 'rgba(170,150,255,0.9)'; lg.shadowBlur = 6;
+        lg.globalAlpha = m.lifted ? 0.7 : 0.95;
+        lg.drawImage(layer, 0, 0);
+        lg.restore();
+        if (m === held && m.prog > 0) {
+          lg.strokeStyle = '#ffd678'; lg.lineWidth = 2;
+          lg.beginPath(); lg.arc(lx, ly, 26, -Math.PI / 2, -Math.PI / 2 + m.prog * Math.PI * 2); lg.stroke();
+        }
+      }
+      g.save();
+      g.beginPath(); g.arc(mx, my, R, 0, Math.PI * 2); g.clip();
+      g.drawImage(L, mx - R, my - R);
+      g.restore();
+      // The lens's rim and its cross.
+      g.strokeStyle = 'rgba(190,170,255,0.85)'; g.lineWidth = 1;
+      g.beginPath(); g.arc(mx, my, R, 0, Math.PI * 2); g.stroke();
+      g.fillStyle = 'rgba(220,210,255,0.8)';
+      const cx = Math.round(mx), cy = Math.round(my);
+      g.fillRect(cx - 4, cy, 2, 1); g.fillRect(cx + 3, cy, 2, 1); g.fillRect(cx, cy - 4, 1, 2); g.fillRect(cx, cy + 3, 1, 2);
+    };
+    return { on: () => sc.on, draw };
+  }
+
   private drawThing(v: Extract<View, { k: 'thing' }>) {
     const shot = this.shots[v.i];
     const s = this.scale(W, H, 140);
-    const { stage, g } = this.canvas(W, H, s);
+    const { stage, cv, g } = this.canvas(W, H, s);
     stage.classList.add('framed');
     const under = UNDER[shot.art];
     const im = IMG[shot.art];
-    if (under) { g.drawImage(IMG[under], 0, 0); g.drawImage(im, Math.round((W - im.naturalWidth) / 2), Math.round((H - im.naturalHeight) / 2)); }
-    else g.drawImage(im, 0, 0);
+    const uv = this.uv(shot.art, stage, cv, s, () => paint());
+    const paint = () => {
+      g.clearRect(0, 0, W, H);
+      if (under) { g.drawImage(IMG[under], 0, 0); g.drawImage(im, Math.round((W - im.naturalWidth) / 2), Math.round((H - im.naturalHeight) / 2)); }
+      else g.drawImage(im, 0, 0);
+      uv.draw(g, 0);
+    };
+    paint();
     this.el.append(stage);
     const cap = div('cap');
     cap.textContent = shot.text;
@@ -1277,6 +1429,105 @@ function pixelArrow(u: number) {
     else if (on(x - 1, y) || on(x + 1, y) || on(x, y - 1) || on(x, y + 1)) ink += `<rect ${r}/>`;
   }
   return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"><g fill="#0a0612">${ink}</g>${fill}</svg>`;
+}
+/** The scanner button's mark: a fingerprint. */
+const PRINT_ICON = ['...#####...', '..#.....#..', '.#..###..#.', '#..#...#..#', '#.#..#..#.#', '#.#.#.#.#.#', '#.#.#.#.#.#', '#..#..#..#.', '.#..##..#..', '..#....#...', '...####....'];
+function pixelIcon(rows: string[], u: number) {
+  const h = rows.length, w = rows[0].length, W = (w + 2) * u, H = (h + 2) * u;
+  const on = (x: number, y: number) => rows[y]?.[x] === '#';
+  let ink = '', fill = '';
+  for (let y = -1; y <= h; y++) for (let x = -1; x <= w; x++) {
+    const r = `x="${(x + 1) * u}" y="${(y + 1) * u}" width="${u}" height="${u}"`;
+    if (on(x, y)) fill += `<rect class="f" ${r} fill="#f2d48a"/>`;
+    else if (on(x - 1, y) || on(x + 1, y) || on(x, y - 1) || on(x, y + 1)) ink += `<rect ${r}/>`;
+  }
+  return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"><g fill="#0a0612">${ink}</g>${fill}</svg>`;
+}
+// ---- prints under the lens ----
+
+const PRINT_ART = import.meta.glob('./prints/*.png', { eager: true, import: 'default' }) as Record<string, string>;
+const PRINT_IMG: Record<string, HTMLImageElement> = {};
+for (const [path, url] of Object.entries(PRINT_ART)) { const i = new Image(); i.src = url; PRINT_IMG[path.slice(9, -4)] = i; }
+/** A glove leaves no ridges, only the weave of its cloth in the shape of a fingertip. */
+const GLOVE = (() => {
+  const c = document.createElement('canvas'); c.width = 38; c.height = 56;
+  const g = c.getContext('2d')!; g.fillStyle = '#fff';
+  for (let y = 0; y < 56; y++) for (let x = 0; x < 38; x++) {
+    const e = ((x - 19) / 18) ** 2 + ((y - 28) / 27) ** 2;
+    if (e > 1) continue;
+    const h = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453;
+    if ((x + y) % 3 === 0 && (x - y + 99) % 6 < 3 && h - Math.floor(h) > e * 0.7) g.fillRect(x, y, 1, 1);
+  }
+  return c;
+})();
+const spriteOf = (n: string): CanvasImageSource | null => (n === 'glove' ? GLOVE : PRINT_IMG[n]?.complete ? PRINT_IMG[n] : null);
+
+/** Each touched thing's outline on a picture, as a white mask the size of the picture (art px). */
+const MASKS = new Map<string, HTMLCanvasElement[]>();
+function touchMasks(view: string) {
+  let ms = MASKS.get(view);
+  if (!ms) {
+    ms = (TOUCH[view] ?? []).map((t) => {
+      const c = document.createElement('canvas'); c.width = W; c.height = H;
+      const g = c.getContext('2d')!;
+      g.fillStyle = '#fff'; g.beginPath();
+      t.poly.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
+      g.closePath(); g.fill();
+      return c;
+    });
+    MASKS.set(view, ms);
+  }
+  return ms;
+}
+const scratch = new Map<string, HTMLCanvasElement>();
+function scratchCanvas(key: string, w: number, h: number) {
+  let c = scratch.get(key);
+  if (!c || c.width !== w || c.height !== h) { c = document.createElement('canvas'); c.width = w; c.height = h; scratch.set(key, c); }
+  return c;
+}
+const lensCanvas = (side: number) => scratchCanvas('lens', side, side);
+function copyOf(src: HTMLCanvasElement) {
+  const c = scratchCanvas('snap', src.width, src.height);
+  const g = c.getContext('2d')!; g.clearRect(0, 0, c.width, c.height); g.drawImage(src, 0, 0);
+  return c;
+}
+/**
+ * One print as the lens shows it: the fingertip turned and squashed to lie on its thing, the part that
+ * did not touch faded out, clipped to the thing's outline (magnified with the picture), in one colour.
+ */
+function printLayer(m: ScanMark, lx: number, ly: number, flipW: number, mask: HTMLCanvasElement | undefined, sx: number, sy: number, Z: number, side: number, col: string) {
+  const c = scratchCanvas('print', side, side);
+  const g = c.getContext('2d')!;
+  g.imageSmoothingEnabled = false;
+  g.globalCompositeOperation = 'source-over';
+  g.clearRect(0, 0, side, side);
+  const im = spriteOf(m.sprite);
+  if (!im) return c;
+  const w = (im as HTMLImageElement).width, h = (im as HTMLImageElement).height;
+  g.save();
+  g.translate(Math.round(lx), Math.round(ly));
+  g.rotate(flipW ? -m.rot : m.rot);
+  g.scale(m.sq, 1);
+  g.drawImage(im, -Math.round(w / 2), -Math.round(h / 2));
+  if (m.cut > 0) {
+    // The side of the finger that barely touched.
+    const dx = Math.cos(m.cutA), dy = Math.sin(m.cutA);
+    const gr = g.createLinearGradient(-dx * h / 2, -dy * h / 2, dx * h / 2, dy * h / 2);
+    gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(1 - m.cut, 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(0,0,0,1)');
+    g.globalCompositeOperation = 'destination-out';
+    g.fillStyle = gr; g.fillRect(-w, -h, w * 2, h * 2);
+  }
+  g.restore();
+  // Only where the thing is.
+  if (mask) {
+    g.globalCompositeOperation = 'destination-in';
+    if (flipW) { g.save(); g.translate(side, 0); g.scale(-1, 1); g.drawImage(mask, flipW - (sx + side / Z), sy, side / Z, side / Z, 0, 0, side, side); g.restore(); }
+    else g.drawImage(mask, sx, sy, side / Z, side / Z, 0, 0, side, side);
+  }
+  g.globalCompositeOperation = 'source-in';
+  g.fillStyle = col; g.fillRect(0, 0, side, side);
+  g.globalCompositeOperation = 'source-over';
+  return c;
 }
 function div(cls: string, html = '') { const d = document.createElement('div'); if (cls) d.className = cls; d.innerHTML = html; return d; }
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);

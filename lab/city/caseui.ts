@@ -5,7 +5,8 @@
 import { faceCanvas, makeGenome, type Genome } from '../../src/render/faceGen';
 import { Dialogue, type Choice, type Page, type Speaker } from './dialogue';
 import { Closeup, type ThingShot } from './closeup';
-import { things, type Ev, type Things } from './devices';
+import { SURFACES, things, type Ev, type Things } from './devices';
+import { latents, PRINTED, type Latent } from './prints';
 import { FT, MW, T, T0, weekday, faceAt, homeAddress, lookAt, onShift, sceneCars, type Building, type Cam, type City, type Person, type Place, type Pt, type Seg } from './gen';
 import { Rng } from '../../src/core/rng';
 import { cutAt, findPath, hold, indoorPath, iwalk, letGo, locate, runTo, stayAt, walkInto, walkOut, type Spot } from './move';
@@ -198,8 +199,15 @@ export class CaseUI {
   private dlg = new Dialogue();
   /** Papers, the phone, the weapon: picked up and looked at closely. */
   private eyeOn = new Closeup();
+  /** A close-up is up with prints to scan and the scanner put away (for the key hint). */
+  get scanHint() { return this.eyeOn.scannable; }
   /** What the victim left on the desk and in the phone, made once per case. */
   private stuff: { k: Case; t: Things } | null = null;
+  /** The fingerprint scanner in hand: close-ups at the scene open under its light. */
+  scanner = false;
+  /** The flat's latent prints, and each readable pattern's letter, by whose. */
+  private fp: { k: Case; l: Latent[] } | null = null;
+  private letters = new Map<number, string>();
   /** Calls waiting for the box to be free (the lab ringing back). */
   private calls: Page[] = [];
   private get harris() { return this.staff('harris', 'Полковник Харрис', 'по рации', 'm', 2, { clothes: 'tie', cloth: 2 }); }
@@ -211,6 +219,14 @@ export class CaseUI {
     this.h = host;
     this.k = kase;
     this.eyeOn.sfx = (n) => host.sfx?.(n);
+    const ui = this;
+    this.eyeOn.scan = {
+      get on() { return ui.scanner; },
+      toggle: () => { this.scanner = !this.scanner; },
+      // Only the victim's flat has been gone over for prints.
+      marks: (view) => (this.h.det.b === this.k.b.id && this.h.det.f === this.k.unit.floor ? this.latents().filter((l) => l.view === view) : null),
+      lift: (m) => this.lift(m as Latent),
+    };
     this.police = host.city.buildings.find((b) => b.kind === 'police')!;
     this.courthouse = host.city.buildings.find((b) => b.kind === 'court') ?? this.police;
     this.pros = prosSpot(this.courthouse);
@@ -372,7 +388,7 @@ export class CaseUI {
       if (this.known.has(p.id)) {
         if (this.arrested === p) {
           // In custody a swab needs no consent.
-          if (this.dnaTraces().length) items.push({ text: 'Взять образец ДНК', ok: !this.sampleOf(p) && !this.chase && !this.standoff && !this.struggle, note: this.sampleOf(p) ? 'взят' : undefined, run: () => this.takeSample(p) });
+          if (this.hasTraces()) items.push({ text: 'Взять образец ДНК и отпечатки', ok: !this.sampleOf(p) && !this.chase && !this.standoff && !this.struggle, note: this.sampleOf(p) ? 'взят' : undefined, run: () => this.takeSample(p) });
           items.push({ text: 'Отпустить', ok: true, run: () => this.release() });
         }
         else items.push({ text: 'Задержать', ok: !this.arrested && !this.closed, note: this.arrested ? 'уже есть задержанный' : undefined, run: () => this.arrest(p) });
@@ -393,6 +409,8 @@ export class CaseUI {
   placeMenu(): MenuItem[] {
     const d = this.h.det;
     const items: MenuItem[] = [];
+    const d0 = this.h.det;
+    if (d0.b === this.k.b.id && d0.f === this.k.unit.floor) items.push({ text: this.scanner ? 'Убрать сканер отпечатков' : 'Достать сканер отпечатков', ok: true, note: 'Q', run: () => this.toggleScanner() });
     // In the home of someone the prosecutor let us search: the search.
     for (const id of this.warrants) {
       const p = this.h.city.people[id];
@@ -431,6 +449,10 @@ export class CaseUI {
     if (this.stuff?.k !== this.k) {
       const k = this.k;
       const t = things(k, this.h.city);
+      // Whatever a hand takes hold of is worth a look under the scanner, empty or not.
+      k.surfaces.forEach((sf, i) => {
+        if (PRINTED.has(sf.kind) && !t.spots.some((x) => x.i === i)) t.spots.push({ surf: sf.kind, i, name: SURFACES[sf.kind].name, items: [], ...(sf.flip ? { flip: true } : {}) });
+      });
       this.stuff = { k, t };
       k.clues = k.clues.filter((c) => c.kind !== 'spot');
       t.spots.forEach((sp, i) => {
@@ -501,6 +523,9 @@ export class CaseUI {
           this.note('scene', 'Судмедэксперт', `Под ногтями — чужая кожа: ${he(V, 'он', 'она')} сопротивлял${he(V, 'ся', 'ась')}. Соскоб отправлен в лабораторию на ДНК.`, [], 'nails');
           pages.push({ who: this.medic, text: `Под ногтями — чужая кожа: ${he(V, 'он', 'она')} сопротивлял${he(V, 'ся', 'ась')}. Соскоб отправлю в лабораторию сама. Будет ДНК — найдите, с кем сравнить.` });
         }
+        // Her prints are taken with the body: a pattern already lifted becomes hers.
+        c.seen = true;
+        this.victimPrints();
         break;
       }
       case 'door':
@@ -540,16 +565,57 @@ export class CaseUI {
     this.renderBoard();
   }
 
+  // ---- the fingerprint scanner ----
+
+  /** The flat's latent prints, made once per case. */
+  private latents(): Latent[] {
+    if (this.fp?.k !== this.k) { this.fp = { k: this.k, l: latents(this.k, this.h.city) }; this.letters.clear(); }
+    return this.fp.l;
+  }
+  toggleScanner() {
+    this.scanner = !this.scanner;
+    this.h.sfx?.('ui-click');
+    this.h.say(this.scanner ? 'Сканер отпечатков в руке.' : 'Сканер убран.');
+  }
+  /** A print held under the scanner in a close-up until read: its pattern's letter, and a line on the board. */
+  private lift(l: Latent) {
+    l.lifted = true;
+    this.h.advance(90);
+    const i = this.latents().indexOf(l);
+    let text: string;
+    if (l.pid === null) text = l.look === 'glove' ? `${cap(l.where)}: след ткани — рука в перчатке. Узора нет.` : `${cap(l.where)}: смазанный след, для сравнения непригоден.`;
+    else {
+      let L = this.letters.get(l.pid);
+      if (!L) { L = 'ABCDEFHKLMNOPRSTUY'[this.letters.size] ?? '?'; this.letters.set(l.pid, L); }
+      l.label = L;
+      text = `${cap(l.where)}: узор ${L}.`;
+    }
+    this.note('scene', 'Отпечатки', text, [], `fp:${i}`);
+    this.victimPrints();
+    this.renderBoard();
+  }
+  /** The examiner takes the victim's prints with the body: once both are in, which pattern is hers is known. */
+  private victimPrints() {
+    const V = this.k.victim;
+    const L = this.letters.get(V.id);
+    if (!L || !this.k.clues.find((c) => c.kind === 'body')?.seen) return;
+    this.note('scene', 'Судмедэксперт', `Отпечатки погибше${he(V, 'го', 'й')} сняты с тела: это узор ${L}.`, [], 'fp:victim');
+  }
+
   // ---- samples ----
 
   /** The DNA traces from the scene the lab can compare a sample with. */
   private dnaTraces() { return this.k.clues.filter((c) => (c.kind === 'nails' || c.kind === 'cups') && c.taken); }
+  /** Prints lifted from the scene that can be read (not smudges, not a glove). */
+  private liftedReadable() { return this.latents().filter((l) => l.lifted && l.pid !== null); }
+  /** Anything a person's sample can be compared with: a DNA trace, or a print. */
+  private hasTraces() { return this.dnaTraces().length > 0 || this.liftedReadable().length > 0; }
   sampleOf(p: Person) { return this.k.clues.find((c) => c.kind === 'sample' && c.pid === p.id) ?? null; }
   /** A swab taken from him: into the bag, for the lab at the office. */
   private takeSample(p: Person) {
     if (this.sampleOf(p)) return;
-    this.k.clues.push({ kind: 'sample', b: -1, f: 0, x: 0, y: 0, name: `образец ДНК: ${p.name}`, seen: true, taken: true, takeable: false, sent: false, pid: p.id });
-    this.h.say(`Образец ДНК: ${p.name}. Сдать в лабораторию.`);
+    this.k.clues.push({ kind: 'sample', b: -1, f: 0, x: 0, y: 0, name: `образец ДНК и отпечатки: ${p.name}`, seen: true, taken: true, takeable: false, sent: false, pid: p.id });
+    this.h.say(`Образец ДНК и отпечатки: ${p.name}. Сдать в лабораторию.`);
     this.renderBoard();
   }
   /** The lab's word on a sample: it matches a trace from the scene, or it does not. Only a match is proof. */
@@ -567,11 +633,24 @@ export class CaseUI {
         ? { text: `Ботинки, ${p.name}: след у порога оставлен левым ботинком — тот же размер, протектор «ёлочкой», тот же износ пятки.`, tags: [{ cat: 'phys', about: p.id }] }
         : { text: `Ботинки, ${p.name}: со следом у порога не совпадают.`, tags: [] };
     }
+    const parts: string[] = [];
+    let proof = false;
     const where = this.dnaTraces().map((t) => (t.kind === 'nails' ? 'с ДНК из-под ногтей погибшей' : 'с ДНК со второй чашки'));
-    const with_ = where.length ? where.join(' и ') : 'со следами с места';
-    return p === this.k.killer
-      ? { text: `Образец ДНК, ${p.name}: совпадает ${with_}. Вероятность случайного совпадения — меньше одной на миллиард.`, tags: [{ cat: 'phys', about: p.id }] }
-      : { text: `Образец ДНК, ${p.name}: не совпадает ${with_}. Следы оставил другой человек.`, tags: [] };
+    if (where.length) {
+      const with_ = where.join(' и ');
+      if (p === K) { parts.push(`ДНК совпадает ${with_}. Вероятность случайного совпадения — меньше одной на миллиард.`); proof = true; }
+      else parts.push(`ДНК не совпадает ${with_}.`);
+    }
+    // Prints say who touched it, never when: a match is a fact, what it means is the detective's.
+    const read = this.liftedReadable();
+    if (read.length) {
+      const mine = read.filter((l) => l.pid === p.id);
+      if (mine.length) {
+        parts.push(`Отпечатки пальцев совпадают с узором ${this.letters.get(p.id)}: ${[...new Set(mine.map((l) => l.where))].join(', ')}.`);
+        if (p === K) proof = true;
+      } else parts.push(`С узорами с места (${[...new Set(read.map((l) => this.letters.get(l.pid!)))].join(', ')}) отпечатки не совпадают.`);
+    }
+    return { text: `${p.name}: ${parts.join(' ') || 'сравнить не с чем.'}`, tags: proof ? [{ cat: 'phys', about: p.id }] : [] };
   }
 
   // ---- the warrant ----
@@ -1085,8 +1164,8 @@ export class CaseUI {
     out.push(...(this.h.doorAsk?.(p) ?? []));
     if (this.h.doorOnly?.(p)) return out;
     // Once there is a DNA trace to compare with: a swab, by consent. Whoever did it will not give one.
-    if (p !== V && this.dnaTraces().length && !this.sampleOf(p) && this.arrested !== p) out.push({
-      key: 'dna', text: 'Сдадите образец ДНК? Это мазок, минута.', ask: () => {
+    if (p !== V && this.hasTraces() && !this.sampleOf(p) && this.arrested !== p) out.push({
+      key: 'dna', text: this.dnaTraces().length ? 'Сдадите образец ДНК и отпечатки пальцев? Это минута.' : 'Дадите снять отпечатки пальцев? Чтобы исключить ваши.', ask: () => {
         const scared = new Rng(this.h.city.seed * 13 + p.id * 101 + k.n).next() < 0.15;
         if (p === k.killer || scared) this.refused.add(p.id);
         if (p === k.killer) return { text: new Rng(p.id + k.n).next() < 0.5 ? 'С какой стати? Без адвоката ничего сдавать не буду.' : 'Нет. Меня ни в чём не обвиняют, это моё право.', tags: [] };
@@ -1189,6 +1268,7 @@ export class CaseUI {
     }
     if (this.eyeOn.key(code)) return true;
     if (code === 'KeyB' && !this.dlg.open) { this.toggleBoard(); return true; }
+    if (code === 'KeyQ' && !this.busy) { this.toggleScanner(); return true; }
     // The board open: Esc closes it, nothing walks.
     if (!this.board.hidden) { if (code === 'Escape' || code === 'KeyB') this.toggleBoard(false); return true; }
     return this.dlg.key(code);
