@@ -27,8 +27,28 @@ const rect = (g: Ctx, c: string, x: number, y: number, w: number, h: number) => 
 /** How hard it snows now, 0.25 … 1: it eases off and comes on again over the hours. */
 export const snowfall = (gameT: number) => {
   const h = gameT / 3600;
-  return Math.max(0.25, Math.min(1, 0.62 + 0.3 * Math.sin(h * 0.9 + 1.3) + 0.12 * Math.sin(h * 2.7)));
+  const s = spellAt(h);
+  if (!s) return 0;
+  // In over a quarter of an hour, out over another; between, heavier and lighter by turns.
+  const ramp = Math.min(1, (h - s.from) / 0.25, (s.to - h) / 0.25);
+  return ramp * Math.max(0.35, Math.min(1, 0.7 + 0.22 * Math.sin(h * 2.1 + s.from) + 0.1 * Math.sin(h * 5.3)));
 };
+
+/**
+ * When it snows: spells of two to three hours with dry spells of two to five hours between, the same
+ * for the same hour every time (so the plows have the dry hours to clear the streets). Game hours from
+ * the clock's start; the first spell's start depends on nothing but the hour.
+ */
+const spellHash = (k: number) => ((Math.imul(k + 17, 2654435761) ^ Math.imul(k + 5, 40503)) >>> 0) / 4294967296;
+export function spellAt(h: number): { from: number; to: number } | null {
+  let t = -3 - 4 * spellHash(-1);
+  for (let k = 0; t <= h && k < 10000; k++) {
+    const from = t, to = from + 2 + spellHash(2 * k);
+    if (h < to) return h >= from ? { from, to } : null;
+    t = to + 2 + 3 * spellHash(2 * k + 1);
+  }
+  return null;
+}
 
 // ---- the snow on the ground ------------------------------------------------------------------------
 
@@ -59,7 +79,7 @@ export class SnowField {
     this.lay();
   }
 
-  /** It keeps settling while it falls, the same everywhere; on the salted lanes it never gets past slush. */
+  /** It keeps settling while it falls (only then), the same everywhere; on the salted lanes it never gets past slush. */
   tick(dtG: number, gameT: number) {
     const add = FALL * snowfall(gameT) * Math.min(dtG, 600);
     const d = this.depth, k = this.kind, top = this.top;
@@ -782,7 +802,7 @@ export class Snowfall {
     const mx = Number.isNaN(this.lvx) ? 0 : vx - this.lvx, my = Number.isNaN(this.lvy) ? 0 : vy - this.lvy;
     this.lvx = vx; this.lvy = vy;
     const jump = Math.abs(mx) > 200 || Math.abs(my) > 200;
-    const n = Math.round(this.flakes.length * (0.3 + 0.7 * amount));
+    const n = Math.round(this.flakes.length * Math.min(1, amount));
     const W = sw + 20, H = sh + 20;
     // A gust now and then pushes the flakes sideways.
     const wind = 6 + 10 * Math.sin(this.t * 0.23) + 6 * Math.sin(this.t * 0.61);
