@@ -74,7 +74,7 @@ const floorImg = (b: Building, f: number) => {
 let gameT = q.get('time') ? Number(q.get('time')) * 3600 : 21 * 3600 + 40 * 60;
 let speed = 2;
 let zoom = Number(q.get('zoom') ?? 3);
-let showCams = true;
+let showCams = false;
 let xray = false;
 /**
  * V: flat roofs (as before) or boxes with walls, GTA-style. ?relief=0 starts flat.
@@ -123,6 +123,8 @@ const DARK_LUM = 20;
 const screen = document.getElementById('screen') as HTMLCanvasElement;
 const sg = screen.getContext('2d')!;
 const clockEl = document.getElementById('clock')!;
+// The city's seed, in the corner: to reproduce a bug, open the lab with ?seed=N.
+document.getElementById('seed')!.textContent = `seed ${seed}`;
 const whereEl = document.getElementById('where')!;
 const entriesEl = document.getElementById('entries')!;
 const cardEl = document.getElementById('card')!;
