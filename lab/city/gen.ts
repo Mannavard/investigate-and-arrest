@@ -1815,7 +1815,7 @@ function makeBuilding(rng: Rng, city: City, lot: Lot, kind: Kind, id: number, nu
     : kind === 'hospital' ? 'городская больница' : kind === 'police' ? 'полицейский участок' : kind === 'court' ? 'здание суда'
     : kind === 'prison' ? 'окружная тюрьма' : kind === 'bank' ? 'банк «Северный кредит»'
     : kind === 'office' ? TENANTS[city.buildings.filter((x) => x.kind === 'office').length % TENANTS.length].name : address;
-  return {
+  const bld: Building = {
     id, x: lot.x, y: lot.y, w, h, front: lot.front, kind, floors: list,
     door: { x: lot.x + doorLocal.x, y: lot.y + doorLocal.y }, stairs, name, address,
     stair: multi ? (lot.front === 'S'
@@ -1830,6 +1830,27 @@ function makeBuilding(rng: Rng, city: City, lot: Lot, kind: Kind, id: number, nu
     units,
     garage: kind === 'house' ? lot.garage ?? null : null,
   };
+  clearStairExits(bld);
+  return bld;
+}
+
+/**
+ * The tile at the foot of each flight stays free on every floor: nothing that blocks is left where
+ * one steps off the stairs into the corridor (a plant there walled the way up or down).
+ */
+function clearStairExits(b: Building) {
+  const s = b.stair;
+  if (!s) return;
+  const last = s.rows[s.rows.length - 1];
+  const ey = last + (last > s.land ? 1 : -1);
+  for (const f of b.floors) {
+    const hit = (p: Furn) => p.blocks && [s.a, s.b].some((x) => x >= p.x && x < p.x + p.w && ey >= p.y && ey < p.y + p.h);
+    const gone = f.furn.filter(hit);
+    if (!gone.length) continue;
+    f.furn = f.furn.filter((p) => !hit(p));
+    for (const p of gone) for (let y = p.y; y < p.y + p.h; y++) for (let x = p.x; x < p.x + p.w; x++) f.solid[y * b.w + x] = 0;
+    for (const p of f.furn) if (p.blocks) for (let y = p.y; y < p.y + p.h; y++) for (let x = p.x; x < p.x + p.w; x++) f.solid[y * b.w + x] = 1;
+  }
 }
 
 function lotsOfRow(rng: Rng, x0: number, x1: number, y: number, h: number, front: 'N' | 'S', bx: number, by: number, out: Lot[], ground: Uint8Array) {

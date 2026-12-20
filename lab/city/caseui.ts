@@ -1740,11 +1740,14 @@ export class CaseUI {
       // The ring: on the spot when it is on this floor, else at the house's street door.
       const B = r.spot ? city.buildings[r.spot.b] : null;
       const [rx, ry] = B && r.spot && d.b === B.id && d.f === r.spot.f ? [B.x + r.spot.x, B.y + r.spot.y] : [r.x, r.y];
-      const pulse = 4 + (Math.sin(realT * 4) + 1) * 2;
-      S.strokeStyle = 'rgba(255,214,120,0.9)';
-      S.beginPath();
-      S.arc(rx * T + T / 2 - vx, ry * T + T / 2 - vy, pulse + 3, 0, Math.PI * 2);
-      S.stroke();
+      // Inside that house on another floor: no ring at the door behind him — the dots lead on.
+      if (!(B && r.spot && d.b === B.id && d.f !== r.spot.f)) {
+        const pulse = 4 + (Math.sin(realT * 4) + 1) * 2;
+        S.strokeStyle = 'rgba(255,214,120,0.9)';
+        S.beginPath();
+        S.arc(rx * T + T / 2 - vx, ry * T + T / 2 - vy, pulse + 3, 0, Math.PI * 2);
+        S.stroke();
+      }
     }
   }
   /** Where the mark goes over the target in reach (world tiles, its tip), or null. */

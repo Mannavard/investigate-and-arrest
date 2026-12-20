@@ -251,6 +251,9 @@ function stairBody(b: Building, x: number, y: number, z: ReturnType<typeof stair
     const zc = stairZone(b, tx - b.x, ty - b.y);
     if (zc === z) continue;
     if ((zc === 'A' && z === 'B') || (zc === 'B' && z === 'A')) return false;
+    // A shoulder over the stairwell is no wall: on the top floor flight A is walled in the plan, and
+    // checking it stopped him at the landing. Which flight he is on, stairStep has already said.
+    if (zc !== null) continue;
     if (!walkTile(tx, ty)) return false;
   }
   return true;
@@ -786,7 +789,7 @@ function tickDoors(dt: number) {
     }
     // Indoors people walk their own way through the house: on the floor in sight, whoever walks through
     // a shut door opens it, and shuts it behind them as they found it (never in his face).
-    const inSight = (det.b === d.b && det.f === d.f) || (xray && d.f === 0 && det.b !== d.b);
+    const inSight = (det.b === d.b && det.f === d.f) || (det.b < 0 && peek === d.b && d.f === 0) || (xray && d.f === 0 && det.b !== d.b);
     if (!inSight) { if (passing.delete(d)) d.open = false; continue; }
     const cx = d.gx + 0.5;
     const cy = d.gy + 0.5;
@@ -978,7 +981,7 @@ function gather(): Drawn[] {
     const w = locate(city, p, gameT);
     // In the back of a patrol car: the car is drawn, not him.
     if (w.car) continue;
-    const seen = (b: number, f: number) => (det.b === b && det.f === f) || (xray && f === 0 && det.b !== b);
+    const seen = (b: number, f: number) => (det.b === b && det.f === f) || (det.b < 0 && peek === b && f === 0) || (xray && f === 0 && det.b !== b);
     // Walking about his own flat he puts the light on where he goes; the way to a knocked door stays lit
     // until he is settled again.
     if (!w.place && w.b >= 0) {
@@ -1381,7 +1384,7 @@ function lighting(interiors: { b: Building; f: number }[]) {
   for (const b of city.buildings) {
     if (!inView(b.x * T - 80, b.y * T - 80, b.w * T + 160, b.h * T + 160)) continue;
     const open = openNow(b);
-    if (b.sign && open && det.b !== b.id) { const s = signAt(b); glow(L, s.x + 8, s.y + (b.front === 'S' ? 10 : -4), 60, hexRgb(b.sign.color), 0.55 * sky.dark); }
+    if (b.sign && open && peek !== b.id) { const s = signAt(b); glow(L, s.x + 8, s.y + (b.front === 'S' ? 10 : -4), 60, hexRgb(b.sign.color), 0.55 * sky.dark); }
   }
   for (const w of windows) {
     const b = w.b;
@@ -1466,7 +1469,7 @@ function lighting(interiors: { b: Building; f: number }[]) {
     }
   } else if (!xray) {
     for (const b of city.buildings)
-      if (det.b !== b.id && inView(b.x * T, b.y * T, b.w * T, b.h * T)) RM.fillRect(b.x * T, b.y * T, b.w * T, b.h * T);
+      if (peek !== b.id && inView(b.x * T, b.y * T, b.w * T, b.h * T)) RM.fillRect(b.x * T, b.y * T, b.w * T, b.h * T);
   }
   L.setTransform(1, 0, 0, 1, 0, 0);
   L.globalCompositeOperation = 'source-over';
@@ -1483,7 +1486,7 @@ function emissive() {
   S.globalCompositeOperation = 'source-over';
   for (const b of city.buildings) {
     if (!inView(b.x * T - 40, b.y * T - 40, b.w * T + 80, b.h * T + 80)) continue;
-    const roofed = det.b !== b.id && !xray;
+    const roofed = peek !== b.id && !xray;
     const open = openNow(b);
     if (b.sign && roofed && open) {
       const s = signAt(b);
@@ -1505,7 +1508,7 @@ function emissive() {
   // Lit windows seen from above: a warm sliver on the roof's edge.
   for (const w of windows) {
     const b = w.b;
-    if (det.b === b.id || xray || relief || sky.dark < 0.4) continue;
+    if (peek === b.id || xray || relief || sky.dark < 0.4) continue;
     if (!inView((b.x + w.x) * T, (b.y + w.y) * T, T, T) || !roomLit(b, w.f, w.ri)) continue;
     const px = (b.x + w.x) * T - vx;
     const py = (b.y + w.y) * T - vy;
@@ -1542,7 +1545,7 @@ function emissive() {
     S.globalCompositeOperation = 'source-over';
   }
   if (xmas) {
-    xmas.draw(S, rv, vx, vy, sw, sh, realT, sky.dark, (id) => det.b === id || xray);
+    xmas.draw(S, rv, vx, vy, sw, sh, realT, sky.dark, (id) => peek === id || xray);
     for (const b of beacons()) {
       if (!inView(b.x - 10, b.y - 10, 20, 20) || covered(b.x - vx, b.y - vy)) continue;
       const on = beaconOn(realT, b.ph);
@@ -1599,7 +1602,7 @@ function covered(sx: number, sy: number): boolean {
   if (rv) return shapes.some((s) => (s.k === 'roof' ? sx >= s.x && sx < s.x + s.w && sy >= s.y && sy < s.y + s.h : inQuad(s.p, sx, sy)));
   if (xray) return false;
   const wx = (sx + vx) / T, wy = (sy + vy) / T;
-  return city.buildings.some((b) => b.id !== det.b && wx >= b.x && wx < b.x + b.w && wy >= b.y && wy < b.y + b.h);
+  return city.buildings.some((b) => b.id !== peek && wx >= b.x && wx < b.x + b.w && wy >= b.y && wy < b.y + b.h);
 }
 /** Clears from a screen-sized layer whatever the buildings cover (see covered). */
 function cutCovered(g: CanvasRenderingContext2D) {
@@ -1615,7 +1618,7 @@ function cutCovered(g: CanvasRenderingContext2D) {
       g.fill();
     }
   } else if (!xray) {
-    for (const b of city.buildings) if (b.id !== det.b) g.fillRect(b.x * T - vx, b.y * T - vy, b.w * T, b.h * T);
+    for (const b of city.buildings) if (b.id !== peek) g.fillRect(b.x * T - vx, b.y * T - vy, b.w * T, b.h * T);
   }
   g.restore();
 }
@@ -1648,8 +1651,8 @@ function insideCurrent(wx: number, wy: number) {
     const ty = Math.floor(wy / T);
     return inMap(tx, ty) && city.bidx[ty * MW + tx] >= 0;
   }
-  if (det.b < 0) return false;
-  const b = city.buildings[det.b];
+  if (peek < 0) return false;
+  const b = city.buildings[peek];
   return wx >= b.x * T && wy >= b.y * T && wx < (b.x + b.w) * T && wy < (b.y + b.h) * T;
 }
 
@@ -1738,7 +1741,24 @@ function listen(dt: number) {
 }
 
 let last = performance.now();
+/**
+ * The building whose roof is off: the one he is in, or — on the street — the one whose street door he
+ * is about to walk through, so he sees the doorway and the hall before he steps in.
+ */
+let peek = -1;
+const PEEK = 2.2;
+function updatePeek() {
+  if (det.b >= 0) { peek = det.b; return; }
+  peek = -1;
+  let best = PEEK;
+  for (const b of city.buildings) {
+    const d = Math.hypot(b.door.x + 0.5 - det.x, b.door.y + 0.5 - det.y);
+    if (d < best) { best = d; peek = b.id; }
+  }
+}
+
 function frame(now: number) {
+  updatePeek();
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
   // The whole map open: the town stands still behind it.
@@ -1826,10 +1846,10 @@ function step(dt: number) {
   garage.draw(S, vx, vy, sw, sh);
   const interiors: { b: Building; f: number }[] = [];
   for (const b of city.buildings) {
-    const mine = det.b === b.id;
+    const mine = peek === b.id;
     if (!mine && !xray) continue;
     if (!inView(b.x * T, b.y * T, b.w * T, b.h * T)) continue;
-    interiors.push({ b, f: mine ? det.f : 0 });
+    interiors.push({ b, f: det.b === b.id ? det.f : 0 });
   }
   const drawInteriors = () => {
     for (const { b, f } of interiors) {
@@ -1863,7 +1883,7 @@ function step(dt: number) {
     const items: { d: number; draw: () => void }[] = [];
     const near = (x: number, y: number, m: number) => inView(x - m, y - m, 2 * m, 2 * m);
     const at = (x: number, y: number) => Math.hypot(x - wx, y - wy);
-    for (const s of slabs) if (!s.b || (det.b !== s.b.id && !xray)) items.push({ d: dist(s), draw: () => drawSlab(S, s, v, (face) => facadeOf(s, face), roofsRelief!, spots, shapes) });
+    for (const s of slabs) if (!s.b || (peek !== s.b.id && !xray)) items.push({ d: dist(s), draw: () => drawSlab(S, s, v, (face) => facadeOf(s, face), roofsRelief!, spots, shapes) });
     for (const t of city.trees) if (near(t.x, t.y, 60)) items.push({ d: at(t.x, t.y), draw: () => drawTree(S, v, t) });
     for (const h of city.hedges) if (near((h.x0 + h.x1) / 2, (h.y0 + h.y1) / 2, 40)) items.push({ d: at((h.x0 + h.x1) / 2, (h.y0 + h.y1) / 2), draw: () => drawHedge(S, v, h, !!snow) });
     if (xmas) {
