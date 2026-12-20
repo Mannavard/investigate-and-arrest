@@ -10,7 +10,7 @@
 
 import { pixelText } from './font';
 import { TOUCH } from './touch';
-import { mouseCanvas } from './keyhints';
+import { mouseCanvas, wordCanvas } from './keyhints';
 import { SURFACES, footprint, isEnvelope, type Bill, type Chat, type Doc, type Ev, type IdCard, type Item, type Mail, type Pc, type PcFile, type Receipt, type Things, type WCard } from './devices';
 
 const ART = import.meta.glob('./closeup/*.png', { eager: true, import: 'default' }) as Record<string, string>;
@@ -34,8 +34,8 @@ function alphaOf(name: string) {
 
 /** A latent print on a close-up picture (art px), as the scanner shows it. */
 export interface ScanMark {
-  x: number; y: number; zi: number; rot: number; sq: number; sprite: string; cutA: number; cut: number;
-  look: 'whorl' | 'smudge' | 'glove'; lifted: boolean; label: string; prog: number;
+  x: number; y: number; zi: number; rot: number; sq: number; fw: number; sprite: string; cutA: number; cut: number;
+  look: 'whorl' | 'glove'; lifted: boolean; label: string; prog: number;
 }
 /**
  * The fingerprint scanner, lent by the case: in hand or not, the prints on a picture (null: nothing to
@@ -98,17 +98,41 @@ const CSS = `
 .lmbh { position: fixed; left: 18px; top: 50%; transform: translateY(-50%); display: flex; align-items: center; gap: 14px; pointer-events: none; opacity: 0; transition: opacity .3s ease; z-index: 36; }
 .lmbh.on { opacity: 1; }
 .lmbh canvas { image-rendering: pixelated; display: block; }
-.lmbh .say { color: #ffe2a8; font: 14px 'Segoe UI', system-ui, sans-serif; letter-spacing: 1px; text-shadow: 0 1px 2px #000, 0 0 6px #000; white-space: nowrap; }
-#closeup .uvb { position: absolute; right: -40px; top: -40px; z-index: 2; width: 80px; height: 80px; padding: 0; border-radius: 50%; display: flex; align-items: center; justify-content: center; cursor: pointer;
-  background: radial-gradient(circle at 40% 35%, #3a3048, #1a1424 70%); border: 4px solid #c8a060; box-shadow: 0 0 0 3px #0a0812, inset 0 0 0 3px #5e4a26, 0 8px 22px rgba(0,0,0,0.7); transition: box-shadow .15s; }
-#closeup .uvb:hover { box-shadow: 0 0 0 3px #0a0812, inset 0 0 0 3px #5e4a26, 0 0 26px rgba(236,200,136,0.55), 0 8px 22px rgba(0,0,0,0.7); }
-#closeup .uvb.on { border-color: #a890ff; box-shadow: 0 0 0 3px #0a0812, inset 0 0 0 3px #3c2a78, 0 0 30px rgba(150,120,255,0.75), 0 8px 22px rgba(0,0,0,0.7); }
-#closeup .uvb.on .f { fill: #d8ccff; }
-#closeup .uvb svg { display: block; shape-rendering: crispEdges; }
+.lmbh .say { color: #fff1cf; font: 600 18px/1.2 'IBM Plex Mono', monospace; letter-spacing: 1px; white-space: nowrap; background: rgba(10,9,22,.78); padding: 5px 12px 5px 10px; border-left: 3px solid #ffc848; text-shadow: 0 1px 0 #000; }
+.lmbh .word { margin-right: -4px; }
 #closeup .cnt { color: #8a86a0; font-size: 12px; }
 #closeup .ib { font: inherit; color: #e8e6ef; background: transparent; border: 1px solid #3a3850; width: 30px; height: 26px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; padding: 0; }
 #closeup .ib:hover { background: #24223a; }
 #closeup .ib svg { display: block; }
+
+/* ---- the torn paper ---- */
+#closeup .stage.torn .tl { z-index: 6; }
+#closeup .stage.torn { background: radial-gradient(ellipse at 50% 45%, #2b2334, #15111c 78%); }
+#closeup .tframe { position: absolute; background: rgba(6,5,12,0.45); box-shadow: inset 0 2px 10px rgba(0,0,0,0.6); }
+#closeup .tframe canvas { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0.12; filter: grayscale(1); image-rendering: pixelated; }
+#closeup .tframe::after { content: ''; position: absolute; inset: -4px; border: 2px dashed rgba(200,160,96,0.6); pointer-events: none; }
+#closeup .tframe .tc { position: absolute; width: 26px; height: 26px; border: 0 solid #e0b870; filter: drop-shadow(0 1px 0 #000); }
+#closeup .tframe .tc.nw { left: -10px; top: -10px; border-left-width: 5px; border-top-width: 5px; }
+#closeup .tframe .tc.ne { right: -10px; top: -10px; border-right-width: 5px; border-top-width: 5px; }
+#closeup .tframe .tc.sw { left: -10px; bottom: -10px; border-left-width: 5px; border-bottom-width: 5px; }
+#closeup .tframe .tc.se { right: -10px; bottom: -10px; border-right-width: 5px; border-bottom-width: 5px; }
+#closeup .tframe .tslot { position: absolute; inset: 0; background: rgba(255,210,130,0.4); opacity: 0; transition: opacity .12s; }
+#closeup .tframe .tslot.on { opacity: 1; }
+#closeup .tframe.done { background: none; box-shadow: none; }
+#closeup .tframe.done::after, #closeup .tframe.done canvas, #closeup .tframe.done .tc { display: none; }
+#closeup .tscrap { position: absolute; left: 0; top: 0; z-index: 2; filter: drop-shadow(0 3px 2px rgba(0,0,0,0.6)); pointer-events: none; }
+#closeup .tscrap canvas { display: block; cursor: grab; image-rendering: pixelated; pointer-events: auto; }
+#closeup .tscrap.held { z-index: 4; filter: drop-shadow(0 12px 8px rgba(0,0,0,0.5)); }
+#closeup .tscrap.held canvas { cursor: grabbing; }
+#closeup .tscrap.ok { z-index: 1; filter: drop-shadow(0 1px 0 rgba(0,0,0,0.3)); }
+#closeup .tscrap.ok canvas { cursor: default; }
+#closeup .tornh { display: flex; gap: 48px; margin-top: 18px; pointer-events: none; min-height: 75px; align-items: center; }
+#closeup .tornh .trow { display: flex; align-items: center; gap: 14px; transition: opacity .5s; }
+#closeup .tornh .trow.fade { opacity: 0; }
+#closeup .tornh .trow.gone { display: none; }
+#closeup .tornh canvas { image-rendering: pixelated; display: block; }
+#closeup .tornh .say { color: #fff1cf; font: 600 18px/1.2 'IBM Plex Mono', monospace; letter-spacing: 1px; white-space: nowrap; background: rgba(10,9,22,.78); padding: 5px 12px 5px 10px; border-left: 3px solid #ffc848; text-shadow: 0 1px 0 #000; }
+#closeup .tornh .word { margin-right: -4px; }
 
 /* ---- papers ---- */
 #closeup .doc { position: absolute; overflow: hidden; color: #17171d; mix-blend-mode: multiply; display: flex; flex-direction: column; }
@@ -612,7 +636,7 @@ export class Closeup {
     if (d.open === 'phone') { this.go({ k: 'phone', app: 'home', chat: null, photo: null }); return; }
     if (d.open === 'wallet') { this.go({ k: 'wallet', card: false }); return; }
     if (!d.doc) return;
-    if (d.torn && !d.solved) { this.go({ k: 'torn', item: d }); return; }
+    if (d.torn) { this.go({ k: 'torn', item: d }); return; }
     if (d.ev) this.seen(d.ev);
     this.go({ k: 'doc', doc: d.doc, name: d.doc.bill ? `Счёт · ${d.doc.bill.firm}` : isEnvelope(d.art) ? d.doc.head?.name ?? 'Письмо' : d.doc.title ?? d.name });
   }
@@ -622,89 +646,116 @@ export class Closeup {
   private drawTorn(v: Extract<View, { k: 'torn' }>) {
     const d = v.item;
     const doc = d.doc!;
-    const im = IMG[doc.paper];
-    const w = im.naturalWidth || 63, h = im.naturalHeight || 90;
-    // The table round the sheet: room to spread the scraps on both sides.
-    const TW = Math.round(w * 2.6), TH = Math.round(h * 1.25);
-    const s = this.scale(TW, TH, 170);
-    const stage = div('stage');
-    Object.assign(stage.style, { width: `${TW * s}px`, height: `${TH * s}px`, background: '#121019', overflow: 'hidden' });
-    const hx = Math.round((TW - w) / 2) * s, hy = Math.round((TH - h) / 2) * s;
-    // Where the sheet goes: a faint pale patch on the table.
-    const home = div('');
-    Object.assign(home.style, { position: 'absolute', left: `${hx}px`, top: `${hy}px`, width: `${w * s}px`, height: `${h * s}px`, background: 'rgba(200,200,220,0.05)', boxShadow: 'inset 0 0 0 1px rgba(200,200,230,0.12)' });
-    stage.append(home);
-    // The whole sheet once, to fit its words; each scrap is a copy of it cut to its own outline.
-    const sheet = div('');
-    Object.assign(sheet.style, { position: 'absolute', left: '0', top: '0', width: `${w * s}px`, height: `${h * s}px`, visibility: 'hidden' });
-    const pc = document.createElement('canvas');
-    pc.width = w; pc.height = h;
-    Object.assign(pc.style, { width: `${w * s}px`, height: `${h * s}px`, imageRendering: 'pixelated', display: 'block' });
-    pc.getContext('2d')!.drawImage(im, 0, 0);
-    sheet.append(pc, docEl(doc, AREA[doc.paper], s));
-    stage.append(sheet);
-    this.el.append(stage);
-    this.bar();
-    fitAll(this.el);
-
-    const cuts = tearLines(d, w, h, doc.paper === 'note' ? 2 : 3, 3);
+    // The sheet is drawn at two canvas units per art px, so the hand's ink can be finer than the paper's pixels.
+    const sheet = inkedSheet(doc);
+    const W = sheet.width / INK, H = sheet.height / INK;
+    // The table round the sheet: room to spread the scraps on both sides. P — screen px per art px.
+    const TW = Math.round(W * 2.7), TH = Math.round(H * 1.1);
+    const P = Math.max(2, Math.floor(Math.min((innerWidth - 60) / TW, (innerHeight - 150) / TH) * INK)) / INK;
+    const stage = div('stage torn');
+    Object.assign(stage.style, { width: `${TW * P}px`, height: `${TH * P}px` });
+    const hx = Math.round((TW - W) / 2), hy = Math.round((TH - H) / 2);
+    const cuts = tearLines(d, W, H, doc.paper === 'note' ? 2 : 3, 3);
     let st = this.tears.get(d);
     if (!st) {
-      // Spread out to the sides of the sheet, turned every which way.
-      // Shuffled, then dealt into two columns either side of the sheet, one row each, turned every which way.
+      // Shuffled, dealt into two columns either side of the frame, turned by whole wheel steps so they can come straight.
       const order = cuts.map((_, i) => i).sort(() => Math.random() - 0.5);
       const half = Math.ceil(cuts.length / 2);
       st = cuts.map(() => ({ x: 0, y: 0, a: 0, ok: false }));
       order.forEach((ci, n) => {
         const c = cuts[ci];
         const left = n < half, row = left ? n : n - half, rows = left ? half : cuts.length - half;
-        const cx = left ? hx / 2 : hx + w * s + (TW * s - hx - w * s) / 2;
-        const tx = cx + (Math.random() - 0.5) * (hx - w * s * 0.4) * 0.5, ty = ((row + 0.5) / rows) * TH * s + (Math.random() - 0.5) * s * 4;
-        st![ci] = { x: tx - c.cx * s, y: ty - c.cy * s, a: (Math.random() - 0.5) * 70, ok: false };
+        const cx = left ? hx / 2 : hx + W + (TW - hx - W) / 2;
+        const tx = cx + (Math.random() - 0.5) * hx * 0.2, ty = TH * (0.14 + (0.72 * (row + 0.5)) / rows) + (Math.random() - 0.5) * 6;
+        const steps = 2 + Math.floor(Math.random() * 8);
+        st![ci] = { x: tx - c.cx, y: ty - c.cy, a: (Math.random() < 0.5 ? -1 : 1) * steps * TURN, ok: false };
       });
       this.tears.set(d, st);
     }
     const state = st;
+    const solved = () => state.every((q) => q.ok);
+
+    // The frame: the sheet's own outline, a ghost of its lines, brass corners — the place the scraps go back to.
+    const frame = div('tframe');
+    Object.assign(frame.style, { left: `${hx * P}px`, top: `${hy * P}px`, width: `${W * P}px`, height: `${H * P}px` });
+    const ghost = document.createElement('canvas');
+    ghost.width = sheet.width; ghost.height = sheet.height;
+    ghost.getContext('2d')!.drawImage(IMG[`sheet-${doc.paper === 'note' ? 'note' : 'a4'}`] ?? sheet, 0, 0, sheet.width, sheet.height);
+    frame.append(ghost);
+    for (const c of ['nw', 'ne', 'sw', 'se']) frame.append(div(`tc ${c}`));
+    const slot = div('tslot');
+    frame.append(slot);
+    stage.append(frame);
+
     const els = cuts.map((c, i) => {
-      const p = sheet.cloneNode(true) as HTMLElement;
-      p.querySelector('canvas')!.getContext('2d')!.drawImage(pc, 0, 0);
-      Object.assign(p.style, {
-        visibility: 'visible', clipPath: `polygon(${c.pts.map(([x, y]) => `${x * s}px ${y * s}px`).join(',')})`,
-        transformOrigin: `${c.cx * s}px ${c.cy * s}px`, cursor: 'grab', filter: 'drop-shadow(0 3px 3px rgba(0,0,0,0.55))',
-      });
-      const put = () => { p.style.transform = `translate(${state[i].x}px, ${state[i].y}px) rotate(${state[i].a}deg)`; p.style.zIndex = state[i].ok ? '1' : '2'; if (state[i].ok) { p.style.cursor = 'default'; p.style.filter = 'none'; } };
+      const p = scrapCanvas(sheet, c, i);
+      const clip = `polygon(${c.pts.map(([x, y]) => `${x * P}px ${y * P}px`).join(',')})`;
+      Object.assign(p.style, { width: `${W * P}px`, height: `${H * P}px`, clipPath: clip, transformOrigin: `${c.cx * P}px ${c.cy * P}px` });
+      const wrap = div('tscrap');
+      wrap.append(p);
+      const put = () => {
+        const q = state[i];
+        wrap.style.transform = `translate(${q.x * P}px, ${q.y * P}px) rotate(${q.a}deg)`;
+        wrap.style.transformOrigin = `${c.cx * P}px ${c.cy * P}px`;
+        wrap.classList.toggle('ok', q.ok);
+      };
       put();
+      /** Is it over its place, and turned near enough straight? */
+      const fits = () => Math.hypot(state[i].x - hx, state[i].y - hy) < SNAP && Math.abs(norm(state[i].a)) <= TURN;
+      const showSlot = (on: boolean) => {
+        slot.style.clipPath = clip;
+        slot.classList.toggle('on', on);
+      };
       p.addEventListener('pointerdown', (e) => {
-        if (state[i].ok) return;
+        if (state[i].ok || e.button !== 0) return;
         e.preventDefault();
-        p.setPointerCapture(e.pointerId);
-        p.style.zIndex = '3'; p.style.cursor = 'grabbing';
-        const sx = e.clientX - state[i].x, sy = e.clientY - state[i].y;
-        const move = (ev: PointerEvent) => { state[i].x = ev.clientX - sx; state[i].y = ev.clientY - sy; put(); p.style.zIndex = '3'; };
+        wrap.classList.add('held');
+        tornHints.down(true);
+        const sx = e.clientX / P - state[i].x, sy = e.clientY / P - state[i].y;
+        const move = (ev: PointerEvent) => {
+          state[i].x = ev.clientX / P - sx; state[i].y = ev.clientY / P - sy; put();
+          showSlot(Math.hypot(state[i].x - hx, state[i].y - hy) < SNAP * 2.5);
+        };
         const up = () => {
-          p.removeEventListener('pointermove', move);
-          p.removeEventListener('pointerup', up);
-          p.style.cursor = 'grab';
-          // Near its place, it falls in straight.
-          if (Math.hypot(state[i].x - hx, state[i].y - hy) < Math.max(10, 4 * s)) {
+          removeEventListener('pointermove', move);
+          removeEventListener('pointerup', up);
+          removeEventListener('pointercancel', up);
+          removeEventListener('blur', up);
+          wrap.classList.remove('held');
+          tornHints.down(false);
+          tornHints.learn('drag');
+          showSlot(false);
+          if (fits()) {
             state[i] = { x: hx, y: hy, a: 0, ok: true };
             this.sfx('paper');
           }
           put();
-          if (state.every((q) => q.ok)) setTimeout(() => {
+          if (solved()) {
             d.solved = true;
             if (d.ev) this.seen(d.ev);
-            if (this.top === v) { this.stack[this.stack.length - 1] = { k: 'doc', doc, name: doc.title ?? d.name }; this.render(); }
-          }, 450);
+            setTimeout(() => { if (this.top === v) this.render(); }, 350);
+          }
         };
-        p.addEventListener('pointermove', move);
-        p.addEventListener('pointerup', up);
+        addEventListener('pointermove', move);
+        addEventListener('pointerup', up);
+        addEventListener('pointercancel', up);
+        addEventListener('blur', up);
       });
-      stage.append(p);
-      return p;
+      // Turning a scrap: the wheel over it.
+      p.addEventListener('wheel', (e) => {
+        if (state[i].ok) return;
+        e.preventDefault();
+        state[i].a = norm(state[i].a + (e.deltaY > 0 ? TURN : -TURN));
+        tornHints.learn('turn');
+        put();
+      }, { passive: false });
+      stage.append(wrap);
+      return wrap;
     });
-    // Turning a scrap: the wheel over it.
-    els.forEach((p, i) => p.addEventListener('wheel', (e) => { if (state[i].ok) return; e.preventDefault(); state[i].a += e.deltaY > 0 ? 15 : -15; p.style.transform = `translate(${state[i].x}px, ${state[i].y}px) rotate(${state[i].a}deg)`; }, { passive: false }));
+    if (d.solved) { frame.classList.add('done'); els.forEach((e) => e.classList.add('ok')); }
+    this.el.append(stage);
+    this.bar();
+    if (!d.solved) this.el.append(tornHints.el());
   }
 
   // ---- the wallet ----
@@ -1184,8 +1235,10 @@ export class Closeup {
     const sc = this.scan;
     const marks = sc?.marks(view) ?? null;
     if (!sc || !marks) return { on: () => false, draw: (_g: CanvasRenderingContext2D, _f: number) => {} };
-    /** The light's radius, art px; how near a print the cursor must be to read it. */
-    const R = 30, NEAR = 7;
+    /** The light's radius, art px. */
+    const R = 30;
+    /** How near a print the cursor must be to read it: on the print, or a hair off a small one. */
+    const near = (m: ScanMark) => Math.max(4, m.fw * 0.9);
     let mx = -999, my = -999;
     let held: ScanMark | null = null;
     let flipW = 0;
@@ -1197,27 +1250,23 @@ export class Closeup {
     cv.after(fx);
     const fg = fx.getContext('2d')!;
     fg.imageSmoothingEnabled = false;
-    const btn = document.createElement('button');
-    btn.setAttribute('aria-label', 'Сканер отпечатков');
-    btn.innerHTML = pixelIcon(PRINT_ICON, 4);
-    const sync = () => { btn.className = `uvb${sc.on ? ' on' : ''}`; cv.style.cursor = sc.on ? 'none' : 'default'; };
+    // Q takes it out and puts it away; the key hint teaches it.
+    const sync = () => { cv.style.cursor = sc.on ? 'none' : 'default'; };
     const toggle = () => { sc.toggle(); this.sfx('ui-click'); drop(); sync(); paint(); };
-    btn.addEventListener('click', (e) => { e.stopPropagation(); toggle(); });
     this.uvToggle = toggle;
-    stage.append(btn);
     sync();
     const at = (e: MouseEvent): [number, number] => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) / s, (e.clientY - r.top) / s]; };
     const drop = () => { if (held && !held.lifted) held.prog = 0; held = null; };
     /** The unread print under the light's middle, if any. */
     const under = () => {
-      let best: ScanMark | null = null, bd = NEAR;
-      for (const m of marks) { const d = Math.hypot(px(m) - mx, m.y - my); if (!m.lifted && d < bd) { bd = d; best = m; } }
+      let best: ScanMark | null = null, bd = Infinity;
+      for (const m of marks) { const d = Math.hypot(px(m) - mx, m.y - my); if (!m.lifted && d < near(m) && d < bd) { bd = d; best = m; } }
       return best;
     };
     cv.addEventListener('mousemove', (e) => {
       if (!sc.on) return;
       [mx, my] = at(e);
-      if (held && Math.hypot(px(held) - mx, held.y - my) > NEAR) drop();
+      if (held && Math.hypot(px(held) - mx, held.y - my) > near(held) + 2) drop();
       paint();
     });
     cv.addEventListener('mouseleave', () => { mx = my = -999; drop(); if (sc.on) paint(); });
@@ -1241,21 +1290,28 @@ export class Closeup {
       requestAnimationFrame(step);
     });
     const masks = touchMasks(view);
+    /** The picture as painted, unmirrored, read once the scanner first lights it (for the planes prints keep to). */
+    let pic: ImageData | null = null;
     const draw = (g: CanvasRenderingContext2D, fw: number) => {
       flipW = fw;
+      if (!sc.on) pic = null;
       fg.clearRect(0, 0, fx.width, fx.height);
       // Read prints keep a brass tag with their letter, light or not.
       const tags = () => {
         for (const m of marks) {
-          if (!m.lifted || !m.label) continue;
-          const x = Math.round(px(m)), y = Math.round(m.y);
-          g.fillStyle = 'rgba(14,8,2,0.85)'; g.fillRect(x + 5, y - 11, 5, 7); pixelText(g, m.label, x + 6, y - 10, '#e8c040');
+          if (!m.lifted) continue;
+          const x = Math.round(px(m) + m.fw / 2) + 1, y = Math.round(m.y - m.fw * 0.75) - 7;
+          g.fillStyle = 'rgba(14,8,2,0.85)'; g.fillRect(x, y, 5, 7);
+          if (m.label) pixelText(g, m.label, x + 1, y + 1, '#e8c040');
+          // A glove's cloth: its weave for a mark.
+          else { g.fillStyle = '#e8c040'; for (let k = 0; k < 15; k++) if ((k + Math.floor(k / 3)) % 2 === 0) g.fillRect(x + 1 + (k % 3), y + 1 + Math.floor(k / 3), 1, 1); }
         }
       };
       const lit = sc.on && mx > -100;
       mouseHint(lit ? under() ?? (held && !held.lifted ? held : null) : null, !!held);
       if (!sc.on) { tags(); return; }
       // Dark everywhere but the pool of light, which is violet and soft at its edge.
+      if (!pic) pic = picOf(g.canvas, flipW);
       g.save();
       g.fillStyle = 'rgba(6,3,20,0.74)';
       g.beginPath(); g.rect(0, 0, W, H); if (lit) g.arc(mx, my, R, 0, Math.PI * 2, true); g.fill('evenodd');
@@ -1269,11 +1325,12 @@ export class Closeup {
       if (!lit) return;
       // The prints in the light, at true size, glowing.
       const S = s;
+      if (!pic) pic = picOf(g.canvas, flipW);
       for (const m of marks) {
         if (Math.hypot(px(m) - mx, m.y - my) > R + 10) continue;
-        const layer = printLayer(m, px(m) * S, m.y * S, flipW, masks[m.zi], 0, 0, S, fx.width, fx.height, m.lifted ? '#f0c860' : '#eee8ff');
+        const layer = printLayer(m, px(m) * S, m.y * S, flipW, planeOf(m, masks[m.zi], pic), 0, 0, S, fx.width, fx.height, m.lifted ? '#f0c860' : '#eee8ff', (m.fw * S) / PRINT_W);
         fg.save();
-        fg.shadowColor = m.lifted ? 'rgba(240,190,80,0.6)' : 'rgba(170,150,255,0.9)'; fg.shadowBlur = 5;
+        fg.shadowColor = m.lifted ? 'rgba(240,190,80,0.6)' : 'rgba(170,150,255,0.9)'; fg.shadowBlur = 3;
         fg.globalAlpha = m.lifted ? 0.6 : 0.95;
         fg.drawImage(layer, 0, 0);
         fg.restore();
@@ -1286,10 +1343,7 @@ export class Closeup {
       fg.fillStyle = fade; fg.fillRect(0, 0, fx.width, fx.height);
       fg.restore();
       // Reading: a ring fills round the print.
-      if (held && held.prog > 0) {
-        fg.strokeStyle = '#ffd678'; fg.lineWidth = 2;
-        fg.beginPath(); fg.arc(px(held) * S, held.y * S, 12 * S / 3 + 18, -Math.PI / 2, -Math.PI / 2 + held.prog * Math.PI * 2); fg.stroke();
-      }
+      if (held && held.prog > 0) pixelRing(g, px(held), held.y, Math.max(8, Math.round(held.fw) + 5), held.prog);
       // The light's middle: a small cross.
       g.fillStyle = 'rgba(220,210,255,0.8)';
       const cx = Math.round(mx), cy = Math.round(my);
@@ -1450,20 +1504,8 @@ function pixelArrow(u: number) {
   }
   return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"><g fill="#0a0612">${ink}</g>${fill}</svg>`;
 }
-/** The scanner button's mark: a fingerprint. */
-const PRINT_ICON = ['...#####...', '..#.....#..', '.#..###..#.', '#..#...#..#', '#.#..#..#.#', '#.#.#.#.#.#', '#.#.#.#.#.#', '#..#..#..#.', '.#..##..#..', '..#....#...', '...####....'];
-function pixelIcon(rows: string[], u: number) {
-  const h = rows.length, w = rows[0].length, W = (w + 2) * u, H = (h + 2) * u;
-  const on = (x: number, y: number) => rows[y]?.[x] === '#';
-  let ink = '', fill = '';
-  for (let y = -1; y <= h; y++) for (let x = -1; x <= w; x++) {
-    const r = `x="${(x + 1) * u}" y="${(y + 1) * u}" width="${u}" height="${u}"`;
-    if (on(x, y)) fill += `<rect class="f" ${r} fill="#f2d48a"/>`;
-    else if (on(x - 1, y) || on(x + 1, y) || on(x, y - 1) || on(x, y + 1)) ink += `<rect ${r}/>`;
-  }
-  return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"><g fill="#0a0612">${ink}</g>${fill}</svg>`;
-}
-// ---- prints under the lens ----
+
+// ---- prints under the scanner ----
 
 const PRINT_ART = import.meta.glob('./prints/*.png', { eager: true, import: 'default' }) as Record<string, string>;
 const PRINT_IMG: Record<string, HTMLImageElement> = {};
@@ -1509,7 +1551,7 @@ function scratchCanvas(key: string, w: number, h: number) {
  * One print as the lens shows it: the fingertip turned and squashed to lie on its thing, the part that
  * did not touch faded out, clipped to the thing's outline (magnified with the picture), in one colour.
  */
-function printLayer(m: ScanMark, lx: number, ly: number, flipW: number, mask: HTMLCanvasElement | undefined, sx: number, sy: number, Z: number, cw: number, ch: number, col: string) {
+function printLayer(m: ScanMark, lx: number, ly: number, flipW: number, mask: HTMLCanvasElement | undefined, sx: number, sy: number, Z: number, cw: number, ch: number, col: string, k = 1) {
   const c = scratchCanvas('print', cw, ch);
   const g = c.getContext('2d')!;
   g.imageSmoothingEnabled = false;
@@ -1521,8 +1563,12 @@ function printLayer(m: ScanMark, lx: number, ly: number, flipW: number, mask: HT
   g.save();
   g.translate(Math.round(lx), Math.round(ly));
   g.rotate(flipW ? -m.rot : m.rot);
-  g.scale(m.sq, 1);
-  g.drawImage(im, -Math.round(w / 2), -Math.round(h / 2));
+  g.scale(m.sq * k, k);
+  // Shrunk to a fingertip's size the ridges go soft, as a real print's do at a glance.
+  g.imageSmoothingEnabled = k < 1;
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(im, -w / 2, -h / 2);
+  g.imageSmoothingEnabled = false;
   if (m.cut > 0) {
     // The side of the finger that barely touched.
     const dx = Math.cos(m.cutA), dy = Math.sin(m.cutA);
@@ -1544,6 +1590,106 @@ function printLayer(m: ScanMark, lx: number, ly: number, flipW: number, mask: HT
   return c;
 }
 
+/** The print pictures' width, px: a print drawn `fw` art px wide is this scaled to fw × the picture's scale. */
+const PRINT_W = 40;
+
+/** The picture's pixels as drawn unmirrored (art px). */
+function picOf(c: HTMLCanvasElement, flipW: number): ImageData {
+  const g = c.getContext('2d')!;
+  const d = g.getImageData(0, 0, W, H);
+  if (!flipW) return d;
+  const o = new ImageData(W, H);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const a = (y * W + x) * 4, b = (y * W + (flipW - 1 - x)) * 4;
+    if (flipW - 1 - x < 0 || flipW - 1 - x >= W) continue;
+    for (let k = 0; k < 4; k++) o.data[a + k] = d.data[b + k];
+  }
+  return o;
+}
+const PLANES = new WeakMap<ScanMark, HTMLCanvasElement>();
+/**
+ * The one face of its thing a print lies on: from its middle, out over pixels of much the same colour,
+ * within the thing's outline — so it stops at an edge, a highlight line or whatever stands on the thing,
+ * and never folds round onto the next face. Small specks inside are closed over.
+ */
+function planeOf(m: ScanMark, outline: HTMLCanvasElement | undefined, pic: ImageData | null): HTMLCanvasElement | undefined {
+  if (!outline || !pic) return outline;
+  const had = PLANES.get(m);
+  if (had) return had;
+  const og = outline.getContext('2d')!;
+  const r = Math.ceil(m.fw * 1.6) + 2;
+  const x0 = Math.max(0, Math.round(m.x) - r), y0 = Math.max(0, Math.round(m.y) - r);
+  const x1 = Math.min(W - 1, Math.round(m.x) + r), y1 = Math.min(H - 1, Math.round(m.y) + r);
+  const bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+  const ins = og.getImageData(x0, y0, bw, bh).data;
+  const at = (x: number, y: number) => (y * W + x) * 4;
+  const inside = (x: number, y: number) => ins[((y - y0) * bw + (x - x0)) * 4 + 3] > 128;
+  // The face's colour: the middle of the pixels round the print's middle.
+  const cx = Math.round(m.x), cy = Math.round(m.y);
+  const near: number[][] = [];
+  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+    const x = cx + dx, y = cy + dy;
+    if (x >= x0 && x <= x1 && y >= y0 && y <= y1 && inside(x, y)) { const i = at(x, y); near.push([pic.data[i], pic.data[i + 1], pic.data[i + 2]]); }
+  }
+  if (!near.length) return outline;
+  const med = [0, 1, 2].map((k) => near.map((c) => c[k]).sort((a, b) => a - b)[near.length >> 1]);
+  const same = (x: number, y: number) => { const i = at(x, y); return Math.abs(pic.data[i] - med[0]) + Math.abs(pic.data[i + 1] - med[1]) + Math.abs(pic.data[i + 2] - med[2]) < 70; };
+  const on = new Uint8Array(bw * bh);
+  const q: [number, number][] = [];
+  const seed = (x: number, y: number) => { const k = (y - y0) * bw + (x - x0); if (!on[k] && inside(x, y) && same(x, y)) { on[k] = 1; q.push([x, y]); } };
+  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const x = cx + dx, y = cy + dy; if (x >= x0 && x <= x1 && y >= y0 && y <= y1) seed(x, y); }
+  while (q.length) {
+    const [x, y] = q.pop()!;
+    if (x > x0) seed(x - 1, y); if (x < x1) seed(x + 1, y); if (y > y0) seed(x, y - 1); if (y < y1) seed(x, y + 1);
+  }
+  // Close the specks: grow by one, then give back one, never past the outline.
+  const grow = (src: Uint8Array, want: number) => {
+    const out = new Uint8Array(bw * bh);
+    for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) {
+      let n = 0;
+      for (const [dx, dy] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) { const xx = x + dx, yy = y + dy; if (xx >= 0 && yy >= 0 && xx < bw && yy < bh && src[yy * bw + xx]) n++; }
+      out[y * bw + x] = want ? +(n > 0) : +(n === 5);
+    }
+    return out;
+  };
+  const closed = grow(grow(on, 1), 0);
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d')!;
+  const img = g.createImageData(bw, bh);
+  for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) if ((closed[y * bw + x] || on[y * bw + x]) && inside(x + x0, y + y0)) img.data[(y * bw + x) * 4 + 3] = 255;
+  g.putImageData(img, x0, y0);
+  PLANES.set(m, c);
+  return c;
+}
+/**
+ * Reading a print: a ring of the picture's own pixels round it, a dark track and an amber arc filling
+ * clockwise from the top.
+ */
+function pixelRing(g: CanvasRenderingContext2D, cx: number, cy: number, r: number, prog: number) {
+  const x0 = Math.round(cx), y0 = Math.round(cy);
+  const n = Math.round(r * 2 * Math.PI * 1.5);
+  const done = new Set<string>();
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2;
+    const x = x0 + Math.round(Math.sin(a) * r), y = y0 - Math.round(Math.cos(a) * r);
+    const key = `${x},${y}`;
+    if (done.has(key)) continue;
+    done.add(key);
+    const on = i / n <= prog;
+    g.fillStyle = 'rgba(8,4,2,0.85)';
+    g.fillRect(x - 1, y - 1, 3, 3);
+    g.fillStyle = on ? '#ffc848' : 'rgba(120,100,160,0.55)';
+    g.fillRect(x, y, 1, 1);
+  }
+  for (const key of done) {
+    const [x, y] = key.split(',').map(Number);
+    const a = Math.atan2(x - x0, -(y - y0));
+    const on = ((a + Math.PI * 2) % (Math.PI * 2)) / (Math.PI * 2) <= prog;
+    g.fillStyle = on ? '#ffc848' : 'rgba(120,100,160,0.55)';
+    g.fillRect(x, y, 1, 1);
+  }
+}
+
 // ---- the mouse hint: hold the left button on a print ----
 
 const LMB_STORE = 'city.learned.lmb';
@@ -1557,8 +1703,9 @@ function mouseHint(on: ScanMark | null, down: boolean) {
   if (!lmbEl) {
     lmbEl = div('lmbh');
     lmbCv = mouseCanvas(false);
-    const say = div('say', 'Удерживать — снять отпечаток');
-    lmbEl.append(lmbCv, say);
+    // HOLD on the left of the mouse, what it does on the right: as in the controls list.
+    const say = div('say', 'Снять отпечаток');
+    lmbEl.append(wordCanvas('HOLD', 4), lmbCv, say);
     document.body.append(lmbEl);
   }
   if (show !== lmbShown.on) lmbEl.classList.toggle('on', show);
@@ -1571,6 +1718,210 @@ function liftHint() {
 }
 function div(cls: string, html = '') { const d = document.createElement('div'); if (cls) d.className = cls; d.innerHTML = html; return d; }
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+
+// ---- the torn paper: its sheet with the words in ink, its scraps, the mouse hints ----
+
+/** Canvas units per art px on a torn sheet: the hand's ink is twice as fine as the paper's pixels. */
+const INK = 2;
+/** One wheel step, degrees; a scrap within one step of straight falls in. */
+const TURN = 15;
+/** How near its place a scrap must be let go to fall in, art px. */
+const SNAP = 8;
+const norm = (a: number) => { const r = ((a % 360) + 540) % 360 - 180; return r === -180 ? 180 : r; };
+/** Where the hand writes on each sheet (art px): the first line's baseline, the step, the margins. On the notepad page these are its printed rules. */
+const RULED: Record<'note' | 'a4', { first: number; step: number; left: number; right: number; bottom: number }> = {
+  note: { first: 28, step: 9, left: 14, right: 101, bottom: 166 },
+  a4: { first: 20, step: 9, left: 9, right: 95, bottom: 150 },
+};
+const INKED = new WeakMap<Doc, HTMLCanvasElement>();
+/** The whole sheet as it was before it was torn: Pixellab's paper, and the words written on it in pen. */
+function inkedSheet(doc: Doc): HTMLCanvasElement {
+  const got = INKED.get(doc);
+  if (got) return got;
+  const kind = doc.paper === 'note' ? 'note' : 'a4';
+  const im = IMG[`sheet-${kind}`];
+  const ready = im.complete && im.naturalWidth > 0;
+  const w = ready ? im.naturalWidth : kind === 'note' ? 106 : 104, h = ready ? im.naturalHeight : kind === 'note' ? 172 : 157;
+  const c = document.createElement('canvas');
+  c.width = w * INK; c.height = h * INK;
+  const g = c.getContext('2d')!;
+  g.imageSmoothingEnabled = false;
+  if (ready) g.drawImage(im, 0, 0, c.width, c.height);
+  else { g.fillStyle = '#f4efe6'; g.fillRect(0, 0, c.width, c.height); }
+  // The words: laid out on the lines in a handwriting face, then made hard-edged ink pixels.
+  const R = RULED[kind];
+  const ink = document.createElement('canvas');
+  ink.width = c.width; ink.height = c.height;
+  const k = ink.getContext('2d')!;
+  const px = Math.round(R.step * INK * (doc.caps ? 0.78 : 1.05));
+  const face = (scale = 1) => doc.caps ? `700 ${Math.round(px * scale)}px 'Segoe UI', Arial, sans-serif` : `${Math.round(px * scale)}px 'Segoe Print', 'Ink Free', 'Bradley Hand', cursive`;
+  k.fillStyle = '#000';
+  k.textBaseline = 'alphabetic';
+  const L = R.left * INK, Rt = R.right * INK;
+  const ROWS = Math.floor((R.bottom - R.first) / R.step) + 1;
+  type Ln = { text: string; align: 'left' | 'center' | 'right'; scale: number; rows: number };
+  /** Words wrapped to the width; a blank paragraph is an empty line. `rows` — how many ruled lines one line of it takes. */
+  const wrap = (text: string, align: Ln['align'], scale: number, rows = 1): Ln[] => {
+    k.font = face(scale);
+    const out: Ln[] = [];
+    for (const para of (doc.caps ? text.toUpperCase() : text).split('\n')) {
+      if (!para.trim()) { out.push({ text: '', align, scale, rows: 1 }); continue; }
+      let cur = '';
+      for (const word of para.split(/\s+/)) {
+        const next = cur ? `${cur} ${word}` : word;
+        if (k.measureText(next).width > Rt - L && cur) { out.push({ text: cur, align, scale, rows }); cur = word; } else cur = next;
+      }
+      if (cur) out.push({ text: cur, align, scale, rows });
+    }
+    return out;
+  };
+  const head: Ln[] = [];
+  for (const m of doc.meta ?? []) head.push(...wrap(m, 'right', 0.8));
+  if (doc.meta?.length) head.push({ text: '', align: 'left', scale: 1, rows: 1 });
+  if (doc.to) head.push(...wrap(doc.to, 'left', 1));
+  if (doc.title) head.push(...wrap(doc.title, 'center', 1.1), { text: '', align: 'left', scale: 1, rows: 1 });
+  const rowsOf = (ls: Ln[]) => ls.reduce((a, l) => a + l.rows, 0);
+  // The words fill the page, whatever their length: a short note is scrawled big, across two or three
+  // ruled lines a line, so every scrap of it carries some of them; a long one keeps to the rules.
+  let body: Ln[] = [], sign: Ln[] = [];
+  for (const m of [3, 2.5, 2, 1.5, 1]) {
+    const sc = m === 1 ? 1 : 0.55 * m + 0.35;
+    const r = Math.ceil(m);
+    body = wrap(doc.body, 'left', sc, r);
+    sign = doc.sign ? wrap(doc.sign, 'right', Math.min(sc, 1.4), Math.min(r, 2)) : [];
+    if (rowsOf(head) + rowsOf(body) + rowsOf(sign) + (sign.length ? 1 : 0) <= ROWS) break;
+  }
+  // What is left over is spread between the lines, and the signature goes to the foot of the page.
+  const spare = Math.max(0, ROWS - rowsOf(head) - rowsOf(body) - rowsOf(sign));
+  const loose = body.length > 1 && spare - (sign.length ? 1 : 0) >= body.length - 1;
+  let line = 0;
+  const draw = (l: Ln) => {
+    line += l.rows;
+    if (!l.text || R.first + (line - 1) * R.step > R.bottom) return;
+    k.font = face(l.scale);
+    const wd = k.measureText(l.text).width;
+    const x = l.align === 'center' ? (L + Rt - wd) / 2 : l.align === 'right' ? Rt - wd : L;
+    k.fillText(l.text, x, (R.first + (line - 1) * R.step) * INK - Math.round(INK * 1.5));
+  };
+  head.forEach(draw);
+  body.forEach((l, i) => { draw(l); if (loose && i < body.length - 1 && l.text) line++; });
+  if (sign.length) { line = Math.max(line + 1, ROWS - rowsOf(sign)); sign.forEach(draw); }
+  // Hard edges: a pixel is ink or paper. The pen's blue, a shade lighter where it ran thin.
+  const id = k.getImageData(0, 0, ink.width, ink.height), a = id.data;
+  const pen = doc.caps ? [38, 38, 44] : [30, 48, 128];
+  for (let i = 0; i < a.length; i += 4) {
+    const on = a[i + 3] >= 110;
+    const thin = a[i + 3] < 190;
+    a[i] = pen[0] + (thin ? 18 : 0); a[i + 1] = pen[1] + (thin ? 18 : 0); a[i + 2] = pen[2] + (thin ? 24 : 0);
+    a[i + 3] = on ? 255 : 0;
+  }
+  k.putImageData(id, 0, 0);
+  g.drawImage(ink, 0, 0);
+  if (ready && document.fonts.status === 'loaded') INKED.set(doc, c);
+  return c;
+}
+
+/** One scrap: the sheet cut to its outline, a white rim of torn fibres along the tears, a crease or two from the bin. */
+function scrapCanvas(sheet: HTMLCanvasElement, cut: { pts: [number, number][]; cx: number; cy: number }, i: number) {
+  const c = document.createElement('canvas');
+  c.width = sheet.width; c.height = sheet.height;
+  const g = c.getContext('2d')!;
+  g.imageSmoothingEnabled = false;
+  const W = sheet.width / INK, H = sheet.height / INK;
+  let n = (i * 2654435761 + 97) >>> 0;
+  const rnd = () => ((n = (n * 1103515245 + 12345) >>> 0) / 4294967296);
+  g.save();
+  g.beginPath();
+  cut.pts.forEach(([x, y], j) => (j ? g.lineTo(x * INK, y * INK) : g.moveTo(x * INK, y * INK)));
+  g.closePath();
+  g.clip();
+  g.drawImage(sheet, 0, 0);
+  /** One art px, on the art grid. */
+  const dot = (x: number, y: number, col: string) => { g.fillStyle = col; g.fillRect(Math.floor(x) * INK, Math.floor(y) * INK, INK, INK); };
+  // Creases: crumpled in a fist and thrown away — a fold line, dark on one side and lit on the other.
+  for (let f = 0; f < 1; f++) {
+    const ang = rnd() * Math.PI, len = 60;
+    const dx = Math.cos(ang), dy = Math.sin(ang), ox = cut.cx + (rnd() - 0.5) * 10, oy = cut.cy + (rnd() - 0.5) * 10;
+    for (let t = -len; t < len; t += 1) {
+      const x = ox + dx * t, y = oy + dy * t;
+      dot(x, y, 'rgba(70,60,50,0.07)');
+      dot(x - dy, y + dx, 'rgba(255,255,255,0.18)');
+    }
+  }
+  // The torn edges: paper fibres show white where it was ripped. Not on the sheet's own straight edges.
+  const onBorder = ([x, y]: [number, number]) => x < 0.5 || y < 0.5 || x > W - 0.5 || y > H - 0.5;
+  // Where the pen went, the ink runs right to the tear: no white rim over the words.
+  const px = sheet.getContext('2d')!.getImageData(0, 0, sheet.width, sheet.height).data;
+  const inked = (x: number, y: number) => {
+    for (let sy = 0; sy < INK; sy++) for (let sx = 0; sx < INK; sx++) {
+      const i = ((Math.floor(y) * INK + sy) * sheet.width + Math.floor(x) * INK + sx) * 4;
+      if (px[i + 2] - px[i] > 60 && px[i + 1] < 120) return true;
+    }
+    return false;
+  };
+  const P = cut.pts;
+  for (let j = 0; j < P.length; j++) {
+    const a = P[j], b = P[(j + 1) % P.length];
+    if (onBorder(a) && onBorder(b)) continue;
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    for (let t = 0; t <= len; t += 0.5) {
+      const x = a[0] + ((b[0] - a[0]) * t) / len, y = a[1] + ((b[1] - a[1]) * t) / len;
+      // A step in toward the middle, so the rim sits on the scrap.
+      const ix = x + Math.sign(cut.cx - x) * 0.6, iy = y + Math.sign(cut.cy - y) * 0.6;
+      if (rnd() < 0.85 && !inked(ix, iy)) dot(ix, iy, '#fffdf6');
+    }
+  }
+  g.restore();
+  return c;
+}
+
+/** HOLD + left button to move a scrap, the wheel to turn it: shown under the table until the hands know it. */
+const TORN_STORE = 'city.learned.torn';
+const tornHints = (() => {
+  const learned: Record<'drag' | 'turn', number> = { drag: 0, turn: 0, ...JSON.parse(localStorage.getItem(TORN_STORE) ?? '{}') };
+  const NEED = { drag: 3, turn: 3 };
+  let lastTurn = -1e9;
+  let box: HTMLDivElement | null = null;
+  let mouse: HTMLCanvasElement | null = null;
+  const rows: Partial<Record<'drag' | 'turn', HTMLDivElement>> = {};
+  const row = (key: 'drag' | 'turn', parts: HTMLElement[], say: string) => {
+    const r = div('trow');
+    r.append(...parts, div('say', say));
+    if (learned[key] >= NEED[key]) r.classList.add('gone');
+    rows[key] = r;
+    return r;
+  };
+  return {
+    el() {
+      box = div('tornh');
+      mouse = mouseCanvas(false);
+      box.append(row('drag', [wordCanvas('HOLD', 4), mouse], 'Перенести'), row('turn', [mouseCanvas(false, 3, 'wheel')], 'Повернуть'));
+      return box;
+    },
+    down(on: boolean) {
+      if (!mouse) return;
+      const f = mouseCanvas(on), g = mouse.getContext('2d')!;
+      // The canvas still carries the scale it was drawn at: draw the new one pixel for pixel.
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      g.clearRect(0, 0, mouse.width, mouse.height);
+      g.drawImage(f, 0, 0);
+    },
+    learn(key: 'drag' | 'turn') {
+      // One turn of the wheel is a run of clicks: counted once, when the hand stops.
+      const now = performance.now();
+      if (key === 'turn' && now - lastTurn < 700) { lastTurn = now; return; }
+      if (key === 'turn') lastTurn = now;
+      learned[key]++;
+      localStorage.setItem(TORN_STORE, JSON.stringify(learned));
+      // Learned: the hint stays a while longer, then fades out.
+      const r = rows[key];
+      if (learned[key] >= NEED[key] && r && !r.dataset.going) {
+        r.dataset.going = '1';
+        setTimeout(() => { r.classList.add('fade'); setTimeout(() => r.classList.add('gone'), 600); }, 2500);
+      }
+    },
+  };
+})();
 
 /** The scraps of a torn sheet (art px): each one's outline and its middle. The tears go jagged through a grid of nodes, shared by neighbours. */
 function tearLines(seedOf: Item, w: number, h: number, cols: number, rows: number) {

@@ -28,6 +28,8 @@ const GL: Record<string, string[]> = {
   '5': ['####', '#...', '###.', '...#', '###.'],
   '7': ['####', '...#', '..#.', '.#..', '.#..'],
   '8': ['.##.', '#..#', '.##.', '#..#', '.##.'],
+  L: ['#...', '#...', '#...', '#...', '####'],
+  O: ['.##.', '#..#', '#..#', '#..#', '.##.'],
   ' ': ['..', '..', '..', '..', '..'],
 };
 
@@ -89,10 +91,11 @@ export function capCanvas(label: string, w = 1, pressed = false, scale = 3): HTM
 
 /**
  * A mouse in the keycaps' own pixels and colours, seen from above: 15×22, outline stepped at the corners,
- * the two buttons split by a line, white bevel on top, grey on the right and below, a short cord. The left
- * button lit amber; pressed, it sinks a shade darker.
+ * the two buttons split by a line, white bevel on top, grey on the right and below, a short cord. `part`:
+ * what is lit amber — the left button (the default), the wheel between the buttons, or nothing; pressed,
+ * it goes a shade darker.
  */
-export function mouseCanvas(pressed = false, scale = 3): HTMLCanvasElement {
+export function mouseCanvas(pressed = false, scale = 3, part: 'left' | 'wheel' | 'none' = 'left'): HTMLCanvasElement {
   const W = 15, H = 25, top = 3;
   const c = document.createElement('canvas');
   c.width = W * scale; c.height = H * scale;
@@ -110,16 +113,40 @@ export function mouseCanvas(pressed = false, scale = 3): HTMLCanvasElement {
   };
   const inside = (x: number, y: number) => { const h = half(y); return h >= 0 && Math.abs(x - 7) <= h; };
   const BTN = top + 9;
+  /** The wheel: three wide on the split, its rim ink, its tread lit when it is the part shown. */
+  const wheel = (x: number, y: number) => Math.abs(x - 7) <= 1 && y >= top + 2 && y <= top + 7;
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     let col: string | null = null;
     if (!inside(x, y)) { if (x === 7 && y < top) col = K.ink; }
+    else if (wheel(x, y)) col = x !== 7 || y === top + 2 || y === top + 7 ? K.ink : part === 'wheel' ? (y === top + 3 ? lit.hi : y === top + 6 ? lit.lo : lit.face) : (y === top + 3 ? K.face : K.side);
     else if (!inside(x - 1, y) || !inside(x + 1, y) || !inside(x, y - 1) || !inside(x, y + 1)) col = K.ink;
     else if (y === BTN || (x === 7 && y < BTN)) col = K.ink;
-    else if (y < BTN && x < 7) col = !inside(x, y - 2) ? lit.hi : y === BTN - 1 || !inside(x - 2, y) ? lit.lo : lit.face;
+    else if (y < BTN && x < 7 && part === 'left') col = !inside(x, y - 2) ? lit.hi : y === BTN - 1 || !inside(x - 2, y) ? lit.lo : lit.face;
     else if (y < BTN) col = !inside(x, y - 2) ? K.top : !inside(x + 2, y) ? K.side : K.face;
     else col = !inside(x, y + 2) ? K.bottom : !inside(x + 2, y) ? K.side : !inside(x - 2, y) ? K.rim : K.face;
     if (col) { g.fillStyle = col; g.fillRect(x, y, 1, 1); }
   }
+  return c;
+}
+
+/** A word in the keycaps' pixel letters (HOLD), white with a one-pixel dark shadow so it reads on anything. */
+export function wordCanvas(text: string, scale = 3, color = '#ffffff'): HTMLCanvasElement {
+  const chars = [...text];
+  const w = chars.reduce((s, ch) => s + (GL[ch] ?? GL[' '])[0].length + 1, -1) + 1, h = 6;
+  const c = document.createElement('canvas');
+  c.width = w * scale; c.height = h * scale;
+  const g = c.getContext('2d')!;
+  g.scale(scale, scale);
+  for (const [dx, dy, col] of [[1, 1, '#000000'], [0, 0, color]] as [number, number, string][]) {
+    let x = dx;
+    g.fillStyle = col;
+    for (const ch of chars) {
+      const rows = GL[ch] ?? GL[' '];
+      rows.forEach((r, ry) => [...r].forEach((b, rx) => { if (b === '#') g.fillRect(x + rx, dy + ry, 1, 1); }));
+      x += rows[0].length + 1;
+    }
+  }
+  c.className = 'word';
   return c;
 }
 
@@ -151,18 +178,18 @@ const CSS = `
 #hint .row { display: flex; gap: 3px; }
 #hint .cap { image-rendering: pixelated; display: block; transition: opacity .3s, filter .3s; }
 #hint .cap.used { opacity: .45; }
-#hint .say { color: #ffe2a8; font-size: 14px; letter-spacing: 1px; text-shadow: 0 1px 2px #000, 0 0 6px #000; white-space: nowrap; }
+#hint .say { color: #fff1cf; font: 600 18px/1.2 'IBM Plex Mono', monospace; letter-spacing: 1px; white-space: nowrap; background: rgba(10,9,22,.78); padding: 5px 12px 5px 10px; border-left: 3px solid #ffc848; text-shadow: 0 1px 0 #000; }
 #help { position: fixed; inset: 0; z-index: 30; background: rgba(7,6,26,.78); display: flex; align-items: center; justify-content: center; }
 #help[hidden] { display: none; }
-#help .panel { background: rgba(14,12,30,.96); border: 1px solid #4a4260; box-shadow: 0 10px 40px rgba(0,0,0,.6); padding: 22px 28px 24px; min-width: 520px; }
+#help .panel { background: rgba(14,12,30,.96); border: 1px solid #4a4260; box-shadow: 0 10px 40px rgba(0,0,0,.6); padding: 18px 28px 18px; min-width: 520px; max-height: calc(100vh - 40px); overflow: auto; box-sizing: border-box; }
 #help h2 { margin: 0 0 14px; font-weight: normal; color: #ffe2a8; letter-spacing: 3px; font-size: 15px; }
-#help .grid { display: grid; grid-template-columns: auto 1fr auto 1fr; gap: 10px 16px; align-items: center; }
+#help .grid { display: grid; grid-template-columns: auto 1fr auto 1fr; gap: 5px 16px; align-items: center; }
 #help .keys { display: flex; gap: 3px; justify-content: flex-end; align-items: center; }
 #help .cap { image-rendering: pixelated; display: block; }
 #help .or { color: #6a6684; font-size: 11px; }
 #help .what { color: #cfcae0; }
-#help .sub { grid-column: 1 / -1; color: #8a86a0; letter-spacing: 2px; font-size: 11px; margin-top: 8px; border-bottom: 1px solid #2a2740; padding-bottom: 3px; }
-#help .close { margin-top: 18px; display: flex; gap: 10px; align-items: center; color: #8a86a0; }
+#help .sub { grid-column: 1 / -1; color: #8a86a0; letter-spacing: 2px; font-size: 11px; margin-top: 6px; border-bottom: 1px solid #2a2740; padding-bottom: 2px; }
+#help .close { margin-top: 12px; display: flex; gap: 10px; align-items: center; color: #8a86a0; }
 `;
 
 // ---- what is taught, and when ---------------------------------------------------------------------
@@ -337,11 +364,14 @@ export class KeyHints {
     const grid = document.createElement('div');
     grid.className = 'grid';
     const sub = (t: string) => { const d = document.createElement('div'); d.className = 'sub'; d.textContent = t; grid.append(d); };
-    const line = (keys: ([string, number?] | string)[], what: string) => {
+    type Item = [string, number?] | string | { mouse: 'left' | 'wheel' } | { word: string };
+    const line = (keys: Item[], what: string) => {
       const k = document.createElement('div');
       k.className = 'keys';
       for (const x of keys) {
         if (typeof x === 'string') { const o = document.createElement('span'); o.className = 'or'; o.textContent = x; k.append(o); }
+        else if ('word' in x) { const wd = wordCanvas(x.word, 3); wd.style.imageRendering = 'pixelated'; wd.style.marginRight = '4px'; k.append(wd); }
+        else if ('mouse' in x) { const m = mouseCanvas(false, 2, x.mouse); m.className = 'cap'; k.append(m); }
         else k.append(capEl(x[0], x[1] ?? 1, 2));
       }
       const w = document.createElement('div');
@@ -356,17 +386,18 @@ export class KeyHints {
     line([['F']], 'Все действия');
     line([['T']], 'Фонарь');
     line([['Q']], 'Сканер отпечатков');
-    line(['удерживать клик'], 'Снять отпечаток');
     sub('РАССЛЕДОВАНИЕ');
     line([['B']], 'Доска расследования');
     line([['TAB', 2]], 'Карта');
-    line(['колесо'], 'Масштаб');
-    line(['клик'], 'Карточка человека');
+    line([['M']], 'Звук');
     sub('ЗА РУЛЁМ');
     line([['W'], ['S']], 'Газ / тормоз');
     line([['A'], ['D']], 'Руль');
-    line(['пробел'], 'Ручник');
-    line([['M']], 'Звук');
+    line([['', 3]], 'Ручник');
+    sub('МЫШЬ');
+    line([{ mouse: 'left' }], 'Карточка человека');
+    line([{ word: 'HOLD' }, { mouse: 'left' }], 'Снять отпечаток сканером');
+    line([{ mouse: 'wheel' }], 'Масштаб');
     sub('ЛАБОРАТОРИЯ');
     line([['C']], 'Конусы камер');
     line([['R']], 'Планы домов');
