@@ -1,6 +1,6 @@
 /** The torn-paper close-up on its own: a bin with scraps in it, to piece them back together. */
-import { Closeup } from '../city/closeup';
-import type { Doc, Ev, Things } from '../city/devices';
+import { Closeup } from '../../src/city/closeup';
+import type { Doc, Ev, Things } from '../../src/city/devices';
 
 const eye = new Closeup();
 const ev: Ev = { key: 'torn-lab', title: 'Обрывки', text: 'проверка', tags: [] };

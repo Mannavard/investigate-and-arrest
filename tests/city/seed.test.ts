@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import type { City } from '../../lab/city/gen';
+import type { City } from '../../src/city/gen';
 
 // The lab reads its options from the address bar.
 (globalThis as { location?: unknown }).location ??= { search: '' };
-const { generateCity } = await import('../../lab/city/gen');
-const { makeCase } = await import('../../lab/city/case');
-const { realize } = await import('../../lab/city/move');
+const { generateCity } = await import('../../src/city/gen');
+const { makeCase } = await import('../../src/city/case');
+const { realize } = await import('../../src/city/move');
 
 /** What a city and its case come to, in a form that can be compared: people, their days, the case and its clues. */
 function digest(city: City, n: number) {

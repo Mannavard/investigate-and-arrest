@@ -3,11 +3,11 @@
  * (cyan), the parts kept clear (red) and a lid to lift (yellow), with only what the game may really lay
  * there — at the picture's own scale and turned as the game turns them.
  */
-import { SURFACES, footprint, type Item, type ItemArt } from '../city/devices';
-import { skin } from '../city/closeup';
-import type { Surface } from '../city/case';
+import { SURFACES, footprint, type Item, type ItemArt } from '../../src/city/devices';
+import { skin } from '../../src/city/closeup';
+import type { Surface } from '../../src/city/case';
 
-const ART = import.meta.glob('../city/closeup/*.png', { eager: true, import: 'default' }) as Record<string, string>;
+const ART = import.meta.glob('../../src/city/closeup/*.png', { eager: true, import: 'default' }) as Record<string, string>;
 const IMG: Record<string, HTMLImageElement> = {};
 for (const [p, url] of Object.entries(ART)) { const i = new Image(); i.src = url; IMG[p.split('/').pop()!.slice(0, -4)] = i; }
 

@@ -4,8 +4,8 @@
  * reads as what it is. `?z=` zoom (default 3, the city's), `?only=` a group name, `?k=a,b` some kinds.
  */
 import type { Side } from '../../src/core/types';
-import { FT, T, type Building, type Floor, type Furn, type Kind, type RoomType } from '../city/gen';
-import { paintFloor } from '../city/paint';
+import { FT, T, type Building, type Floor, type Furn, type Kind, type RoomType } from '../../src/city/gen';
+import { paintFloor } from '../../src/city/paint';
 
 interface Entry { kind: string; look?: string; room: RoomType; bk?: Kind; w: number; d: number; name: string; side?: Side; v?: number }
 const E = (kind: string, room: RoomType, w: number, d: number, name: string, extra: Partial<Entry> = {}): Entry => ({ kind, room, w, d, name, ...extra });

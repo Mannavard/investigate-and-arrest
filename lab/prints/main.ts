@@ -2,8 +2,8 @@
  * Lab: ten ways to draw a latent fingerprint under the scanner's lens, each on a dark metal handle and on
  * a light ceramic rim, at the close-up's own scale — to choose one by eye.
  */
-import doorUrl from '../city/closeup/door.png';
-import basinUrl from '../city/closeup/basin.png';
+import doorUrl from '../../src/city/closeup/door.png';
+import basinUrl from '../../src/city/closeup/basin.png';
 
 type Pattern = 'loop' | 'whorl' | 'arch';
 interface Opt {

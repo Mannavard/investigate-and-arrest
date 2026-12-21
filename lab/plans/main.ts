@@ -5,10 +5,10 @@
  * furnishing and the spot vary. `?z=` zoom (default 3).
  */
 import { Rng } from '../../src/core/rng';
-import { FT, T, furnish, furnishGarage, generateCity, type Building, type Floor, type RoomType } from '../city/gen';
-import { drawCorpse, fitCorpse, paintFloor, type CorpsePose } from '../city/paint';
-import { drawFloorDoors, makeDoors } from '../city/doors';
-import type { City } from '../city/gen';
+import { FT, T, furnish, furnishGarage, generateCity, type Building, type Floor, type RoomType } from '../../src/city/gen';
+import { drawCorpse, fitCorpse, paintFloor, type CorpsePose } from '../../src/city/paint';
+import { drawFloorDoors, makeDoors } from '../../src/city/doors';
+import type { City } from '../../src/city/gen';
 // @ts-expect-error plain JS data shared with the comparison sheet
 import { ADAPTED, ROOM } from '../../docs/plans-ref/adapted.js';
 

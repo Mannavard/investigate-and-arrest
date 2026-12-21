@@ -5,9 +5,9 @@
  * walked and every leaf has room to swing. `?seed=` the city (7), `?z=` close-up zoom (6).
  */
 import '@fontsource/ibm-plex-mono/400.css';
-import { FT, T, generateCity, type Building } from '../city/gen';
-import { canvas, drawPerson, paintFloor, type Look } from '../city/paint';
-import { drawDoorLeaf, drawFloorDoors, makeDoors, type Door } from '../city/doors';
+import { FT, T, generateCity, type Building } from '../../src/city/gen';
+import { canvas, drawPerson, paintFloor, type Look } from '../../src/city/paint';
+import { drawDoorLeaf, drawFloorDoors, makeDoors, type Door } from '../../src/city/doors';
 
 const q = new URLSearchParams(location.search);
 const seed = Number(q.get('seed') ?? 7);

@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest';
 
 // The lab reads its options from the address bar.
 (globalThis as { location?: unknown }).location ??= { search: '' };
-const { generateCity } = await import('../../lab/city/gen');
-const { makeCase } = await import('../../lab/city/case');
-const { things, SURFACES, footprint } = await import('../../lab/city/devices');
+const { generateCity } = await import('../../src/city/gen');
+const { makeCase } = await import('../../src/city/case');
+const { things, SURFACES, footprint } = await import('../../src/city/devices');
 
 describe('scene furniture close-ups', () => {
   it('the flat offers its kitchen, bathroom and bedroom pieces, and things lie inside each picture', () => {

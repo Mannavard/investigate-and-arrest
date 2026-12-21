@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import type { City } from '../../lab/city/gen';
+import type { City } from '../../src/city/gen';
 
 // The lab reads its options from the address bar.
 (globalThis as { location?: unknown }).location ??= { search: '' };
-const { generateCity, sleepRoom, onShift, FT } = await import('../../lab/city/gen');
-const { locate } = await import('../../lab/city/move');
+const { generateCity, sleepRoom, onShift, FT } = await import('../../src/city/gen');
+const { locate } = await import('../../src/city/move');
 
 /** Night, when everyone is in bed: 4 a.m. of the lab's window. */
 const NIGHT = 28 * 3600;

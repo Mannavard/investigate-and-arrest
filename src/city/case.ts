@@ -1,0 +1,859 @@
+/**
+ * Lab (dev only): one domestic murder in the generated district, from the call to the court.
+ *
+ * Built on the night the city already lives: the killer is a resident who was at home that evening; his
+ * schedule gets one more trip — to the victim's flat and back — so every camera, every passer-by and
+ * every housemate sees exactly what the simulation shows. He alone lies about it: asked, he tells the
+ * evening he would have had. Two more people have a motive and no part in it.
+ *
+ * Everything the player gets is a Note. A note carries hidden tags (what it proves, about whom); the
+ * court reads only those, never the player's guesses.
+ */
+import { fitCorpse, type CorpsePose } from './paint';
+import { Rng } from '../core/rng';
+import {
+  dressed, headName, FT, MW, SPEED, blocksSight, homeAddress, isHome, streetLabel, streetNear,
+  type Building, type Cam, type City, type Person, type Place, type Seg, type Stay, type Unit,
+} from './gen';
+import { findPath, locate, realize, stayAt } from './move';
+import { arcKey, stepsBetween, stepTold } from './story';
+
+export type Motive = 'debt' | 'work' | 'ex' | 'heir' | 'partner' | 'grudge' | 'jealous' | 'gang';
+export type Cat = 'motive' | 'opp' | 'phys';
+export interface Tag { cat: Cat; about: number }
+export interface Note { id: number; t: number; src: string; text: string; tags: Tag[]; kind: 'scene' | 'paper' | 'talk' | 'lab' | 'cam'; key: string; /** The people it names (never read from the text: many share a name). */ who?: number[] }
+/**
+ * nails: what the examiner takes from under her nails; sample: a person's DNA swab; coat, shoes: seized at
+ * his home under a warrant — each compared with the traces from the scene.
+ */
+export type ClueKind = 'patrol' | 'body' | 'door' | 'weapon' | 'phone' | 'papers' | 'cups' | 'print' | 'nails' | 'sample' | 'coat' | 'shoes' | 'spot';
+/** A piece of the victim's furniture things can lie on, looked at close (devices.ts says what lies there). */
+export type Surface = 'desk' | 'coffee' | 'night' | 'kitchen' | 'shelf' | 'sideboard' | 'floor'
+  | 'stove' | 'sink' | 'fridge' | 'bin' | 'bathtub' | 'shower' | 'basin' | 'toilet' | 'washer' | 'hamper'
+  | 'bed' | 'wardrobe' | 'sofa' | 'armchair' | 'coats';
+export interface Surf { kind: Surface; x: number; y: number; /** Its close-up drawn mirrored (a nightstand with the bed on its right). */ flip?: boolean }
+export interface Clue {
+  kind: ClueKind; b: number; f: number;
+  /** Global tile coords of its middle. */
+  x: number; y: number;
+  name: string; seen: boolean; taken: boolean; takeable: boolean; sent: boolean;
+  lab?: { text: string; tags: Tag[] };
+  /** A sample: whose. */
+  pid?: number;
+  /** A spot: which of the case's surfaces. */
+  spot?: number;
+}
+export interface Suspect { p: Person; motive: Motive; killer: boolean }
+export interface Fact { about: number; text: string; tags: Tag[] }
+export interface Case {
+  n: number;
+  victim: Person; killer: Person; suspects: Suspect[];
+  unit: Unit; b: Building; address: string;
+  /** A family house, not a flat: the neighbours are next door and across the road, not through the wall. */
+  house: boolean;
+  /**
+   * A stranger did it: no tie to the victim, no motive anyone knows of. The people with a grudge are
+   * all innocent; he is found from the street — the cameras, the passers-by, his housemates.
+   */
+  stranger: boolean;
+  /** Death; the killer leaving home, arriving, leaving the flat, home again. */
+  tk: number; dep: number; arr: number; leave: number; back: number;
+  /** The examiner's window round the death. */
+  win: [number, number];
+  /** The victim's furniture that things could lie on, and the floor by the body (global tile middles). */
+  surfaces: Surf[];
+  call: number; caller: Person;
+  /** Neighbours awake at the time: what they heard. */
+  heard: Map<number, string>;
+  /** Passers-by who met the killer on his way: what they saw. */
+  saw: Map<number, Fact>;
+  gossip: Map<number, Fact[]>;
+  /** The evening the killer tells. */
+  claim: Stay[];
+  clues: Clue[];
+  weapon: string; cause: string;
+  body: { x: number; y: number; side: 'N' | 'S' | 'W' | 'E'; pose?: CorpsePose };
+  /** Before the murder was put in: to undo arrests etc. */
+  papers: { title: string; text: string; tags: Tag[] }[];
+  phone: { text: string; tags: Tag[] }[];
+}
+
+// ---- small words -------------------------------------------------------------------------------------
+
+export const he = (p: Person, m: string, f: string) => (p.sex === 'm' ? m : f);
+export const hhmm = (t: number) => { const m = Math.floor(t / 60); return `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; };
+/** People round the clock to the quarter. */
+export const about = (t: number) => hhmm(Math.round(t / 900) * 900);
+const r5 = (t: number) => hhmm(Math.round(t / 300) * 300);
+const first = (p: Person) => p.name.split(' ')[0];
+
+/** «бордовое пальто» → «в бордовом пальто». */
+export const inCoat = (p: Person) => 'в ' + p.coatName.replace(/ое(?= |$)/g, 'ом').replace(/ее(?= |$)/g, 'ем');
+/** «бордовое пальто» → «бордовые». */
+export const fibreColour = (p: Person) => p.coatName.split(' ')[0].replace(/ое$/, 'ые').replace(/ее$/, 'ие');
+/** What a witness saw on his head, dressed for the weather (an umbrella in the rain, a knitted cap in the snow). */
+export const headWear = (p0: Person) => { const p = dressed(p0); return p.umbrella ? `под ${p.umbrellaName.split(' ')[0].replace(/ый$/, 'ым').replace(/ий$/, 'им')} зонтом` : p.hat === 'hood' ? 'в капюшоне' : p.hat === 'hat' ? 'в шляпе' : p.hat === 'cap' ? 'в кепке' : p.hat === 'beanie' ? 'в вязаной шапке' : 'без шапки'; };
+export const lightCoat = (p: Person) => { const n = parseInt(p.coat.slice(1), 16); return ((n >> 16) & 255) * 0.3 + ((n >> 8) & 255) * 0.59 + (n & 255) * 0.11 > 110; };
+export const tallWord = (h: number, f: boolean) => (h >= 183 ? (f ? 'высокая' : 'высокий') : h <= 168 ? (f ? 'невысокая' : 'невысокий') : 'среднего роста');
+const way = (dx: number, dy: number) => (Math.abs(dy) >= Math.abs(dx) ? (dy < 0 ? 'на север' : 'на юг') : dx < 0 ? 'на запад' : 'на восток');
+
+export const streetAt = (city: City, x: number, y: number) => streetNear(city, x, y);
+
+// ---- can it be solved ----------------------------------------------------------------------------------
+
+/**
+ * What tells the killer apart from someone else, from what the player can find: the fibres on the weapon
+ * (the coat's colour), the DNA on the cup (man or woman), the shoe print (size), the street witness
+ * (height, coat, hat), and being by the scene near the time on a camera or not. An empty list: nothing.
+ */
+export function tellsApart(city: City, K: Person, S: Person, o: { near: (p: Person) => boolean; saw: boolean; stranger: boolean }): string[] {
+  const out: string[] = [];
+  if (fibreColour(K) !== fibreColour(S)) out.push('волокна');
+  if (!o.stranger && K.sex !== S.sex) out.push('ДНК');
+  if (o.stranger && shoeSize(K) !== shoeSize(S)) out.push('след');
+  if (o.saw && (K.sex !== S.sex || tallWord(K.height, K.sex === 'f') !== tallWord(S.height, S.sex === 'f') || inCoat(K) !== inCoat(S))) out.push('свидетель');
+  if (o.near(K) && !o.near(S)) out.push('камера');
+  return out;
+}
+export const shoeSize = (K: Person) => (K.sex === 'm' ? Math.round((K.height - 180) / 5) + 43 : Math.round((K.height - 165) / 5) + 38);
+
+/** Someone on a camera within reach of the scene, within 45 minutes of the killing (what the board counts). */
+export function nearScene(city: City, scene: Building, tk: number) {
+  const cams = city.cams.filter((c) => Math.hypot(c.x - (scene.door.x + 0.5), c.y - (scene.door.y + 0.5)) < 45);
+  return (p: Person) => cams.some((c) => footage(city, c, tk - 2700, tk + 2700, [p]).length > 0);
+}
+
+// ---- the flat ------------------------------------------------------------------------------------------
+
+/** The door of a flat: its tile, the tile just inside and the one just outside (local). */
+export function unitDoor(b: Building, f: number, uid: number) {
+  const fl = b.floors[f];
+  const unitAt = (x: number, y: number) => { if (x < 0 || y < 0 || x >= b.w || y >= b.h) return -9; const ri = fl.room[y * b.w + x]; return ri >= 0 ? fl.rooms[ri].unit : -1; };
+  for (let y = 0; y < b.h; y++)
+    for (let x = 0; x < b.w; x++) {
+      if (fl.t[y * b.w + x] !== FT.DOOR) continue;
+      for (const [dx, dy] of [[1, 0], [0, 1]]) {
+        const a = unitAt(x - dx, y - dy);
+        const c = unitAt(x + dx, y + dy);
+        if (a === uid && c !== uid && c !== -9) return { x, y, ix: x - dx, iy: y - dy, ox: x + dx, oy: y + dy };
+        if (c === uid && a !== uid && a !== -9) return { x, y, ix: x + dx, iy: y + dy, ox: x - dx, oy: y - dy };
+      }
+    }
+  return null;
+}
+
+/** The front door of a house, in the same shape: inside is the hall, outside the path to the street. */
+function houseDoor(b: Building) {
+  const x = b.door.x - b.x, y = b.door.y - b.y;
+  const dy = b.front === 'S' ? 1 : -1;
+  return { x, y, ix: x, iy: y - dy, ox: x, oy: y + dy };
+}
+
+/** Open floor of a home; in a house not the hall either (he is let in, and it happens in a room). */
+function freeTiles(b: Building, f: number, uid: number, noHall = false) {
+  const fl = b.floors[f];
+  const out: { x: number; y: number; type: string }[] = [];
+  for (let y = 0; y < b.h; y++)
+    for (let x = 0; x < b.w; x++) {
+      const i = y * b.w + x;
+      const ri = fl.room[i];
+      if (fl.t[i] !== FT.FLOOR || fl.solid[i] || ri < 0 || fl.rooms[ri].unit !== uid || fl.rooms[ri].type === 'bathroom' || (noHall && fl.rooms[ri].type === 'hall')) continue;
+      out.push({ x, y, type: fl.rooms[ri].type });
+    }
+  return out;
+}
+
+// ---- where he was ----------------------------------------------------------------------------------
+
+const homeAt = (city: City, p: Person, t: number, awake = true) => { const pl = stayAt(city, p, t); return !!pl && pl.k === 'in' && pl.unit === p.home && (!awake || pl.act !== 'sleep'); };
+const during = (a: number, b: number, ok: (t: number) => boolean) => { for (let t = a; t <= b; t += 120) if (!ok(t)) return false; return ok(b); };
+
+/** Index of the stay running at t (segs and stays line up one to one). */
+function stayIndex(city: City, p: Person, t: number): number {
+  let c = -1;
+  for (const s of realize(city, p)) {
+    if (s.k !== 'stay') continue;
+    c++;
+    if (s.t0 <= t && t < s.t1) return c;
+  }
+  return -1;
+}
+
+// ---- the motives ---------------------------------------------------------------------------------------
+
+interface MotiveText {
+  /** What the suspect is to the victim (for the victim's links), and the other way round. */
+  is: (s: Person, v: Person) => string; of: (s: Person, v: Person) => string;
+  paper: (s: Person, v: Person) => { title: string; text: string };
+  phone: (s: Person, v: Person) => string;
+  gossip: (s: Person, v: Person) => string;
+  /** How the suspect names the victim when asked. */
+  says: (s: Person, v: Person) => string;
+}
+/** The victim's home in the words of the papers and the gossip: a flat, or a house. */
+const FLAT_WORDS = { gen: 'квартиры', pre: 'квартире', nom: 'Квартира', loud: 'на весь подъезд' };
+const HOUSE_WORDS = { gen: 'дома', pre: 'доме', nom: 'Дом', loud: 'на всю улицу' };
+let HOME = FLAT_WORDS;
+/** The gang someone is in, by name, for the motive texts: set from the city by makeCase. */
+let GANGS_OF = new Map<number, string>();
+const gangOf = (p: Person) => GANGS_OF.get(p.id) ?? 'банды';
+
+const DEBTOR = /^(дала? в долг|одолжила? денег)$/;
+const EX = /^бывш(ий муж|ая жена)$/;
+const NEPHEW_OF = /^(дядя|тётя)$/;
+/**
+ * Why K might want V dead, from what K is to V now (and their gangs): a debt he can't pay, a divorce, an
+ * inheritance, a share in a business, an old quarrel, a wronged marriage, a gang feud. null: no reason.
+ */
+export function motiveOf(city: City, K: Person, V: Person): Motive | null {
+  const kind = K.links.find((l) => l.to === V.id)?.kind ?? '';
+  if (DEBTOR.test(kind)) return 'debt';
+  if (EX.test(kind)) return 'ex';
+  if (NEPHEW_OF.test(kind)) return 'heir';
+  if (/компаньон|совладел/.test(kind)) return 'partner';
+  const rivals = K.gang !== undefined && V.gang !== undefined && K.gang !== V.gang;
+  if (kind === 'в ссоре') {
+    const spouse = K.links.find((l) => l.kind === 'муж' || l.kind === 'жена');
+    if (spouse && city.people[spouse.to]?.links.some((l) => l.to === V.id && /любовни/.test(l.kind))) return 'jealous';
+    if (rivals) return 'gang';
+    if (K.job && V.job && K.job.where === V.job.where) return 'work';
+    return 'grudge';
+  }
+  if (rivals) return 'gang';
+  return null;
+}
+
+/** How likely K is to act on it: the weight of the reason times the man (his nerve, and what drives this one). */
+function urge(city: City, K: Person, V: Person, m: Motive): number {
+  const t = K.traits;
+  const by: Record<Motive, number> = {
+    debt: 0.9 * (0.4 + t.greed), ex: 0.8 * (0.4 + t.temper), heir: 0.7 * (0.3 + t.greed), partner: 0.8 * (0.3 + t.greed),
+    grudge: 0.6 * (0.3 + t.temper), work: 0.6 * (0.3 + t.temper), jealous: 1.2 * (0.4 + t.temper),
+    gang: 0.55 * (city.feud[[K.gang, V.gang].sort().join('-')] ?? 0.3),
+  };
+  return by[m] * (0.2 + t.nerve) * (t.vice === 'drugs' || t.vice === 'drink' ? 1.2 : 1);
+}
+
+/** Everyone in the district who has a reason, strongest first (with a little chance in it). */
+export function tensions(city: City, rng: Rng): { V: Person; K: Person; m: Motive; w: number }[] {
+  const P = city.people;
+  const out: { V: Person; K: Person; m: Motive; w: number }[] = [];
+  const R = P.slice(0, city.base).filter((p) => p.resident && !p.gone && p.home !== null && p.age >= 18);
+  for (const K of R) {
+    const seen = new Set<number>();
+    const consider = (V: Person) => {
+      if (seen.has(V.id) || V === K || !V.resident || V.gone || V.home === null) return;
+      seen.add(V.id);
+      const m = motiveOf(city, K, V);
+      // A story that has been growing between them weighs more with every step it took.
+      const arc = m ? city.arcs[arcKey(K.id, V.id)] : undefined;
+      const heat = arc && arc.m === m ? arc.n : 0;
+      if (m) out.push({ V, K, m, w: urge(city, K, V, m) * (1 + 2 * heat) * (0.6 + rng.next() * 0.8) });
+    };
+    for (const l of K.links) if (P[l.to]) consider(P[l.to]);
+    if (K.gang !== undefined && K.rank !== 'боец' || (K.gang !== undefined && K.traits.nerve > 0.4))
+      for (const g of city.gangs) if (g.id !== K.gang) for (const id of g.members) consider(P[id]);
+  }
+  return out.sort((a, b) => b.w - a.w);
+}
+const WORKSHOP = ['«Ковач и партнёры»', '«Северный бокс»', '«Мастерская на Портовой»'];
+const MOTIVES: Record<Motive, MotiveText> = {
+  debt: {
+    is: (s) => he(s, 'должник', 'должница'), of: (_s, v) => he(v, 'дал в долг', 'дала в долг'),
+    paper: (s) => ({ title: 'Расписка', text: `${s.name} ${he(s, 'получил', 'получила')} в долг 9 000 долларов, вернуть до 1 ноября. Подпись. Срок прошёл.` }),
+    phone: (s, v) => `Вчера, ${first(v)} → ${s.name}: «Срок прошёл. Не вернёшь до пятницы — иду к юристу».`,
+    gossip: (s, v) => `${s.name} ${he(s, 'занял', 'заняла')} у ${he(v, 'него', 'неё')} крупную сумму и не ${he(s, 'отдавал', 'отдавала')}. ${first(v)} ${he(v, 'злился', 'злилась')}, грозил${he(v, '', 'а')} судом.`,
+    says: (_s, v) => `${he(v, 'Знакомый', 'Знакомая')}. Знаем друг друга давно, иногда виделись.`,
+  },
+  work: {
+    is: () => 'коллега', of: () => 'коллега',
+    paper: (s, v) => ({ title: 'Копия служебной записки', text: `${v.name} — руководству («${v.job?.where ?? 'работа'}»): недостача на складе, ответственный — ${s.name}. Дата — на прошлой неделе.` }),
+    phone: (s, v) => `Сегодня, ${s.name}: «Зачем ты это ${he(v, 'сделал', 'сделала')}? Меня увольняют».`,
+    gossip: (s, v) => `${s.name} — коллега. Они не ладили: ${first(v)} ${he(v, 'написал', 'написала')} на ${he(s, 'него', 'неё')} докладную, ${he(s, 'его', 'её')} собирались уволить.`,
+    says: (_s, v) => `Работали вместе, ${v.job?.where ?? ''}. Коллега.`,
+  },
+  ex: {
+    is: (s) => he(s, 'бывший муж', 'бывшая жена'), of: (_s, v) => he(v, 'бывший муж', 'бывшая жена'),
+    paper: (s) => ({ title: 'Письмо адвоката', text: `${s.name} оспаривает раздел ${HOME.gen} после развода. Заседание — через две недели.` }),
+    phone: (s) => `Сегодня, ${s.name}: «Мы ещё поговорим о ${HOME.pre}. Лично».`,
+    gossip: (s) => `${s.name} — ${he(s, 'бывший муж', 'бывшая жена')}. На прошлой неделе ${he(s, 'приходил', 'приходила')}, кричали ${HOME.loud} — из-за ${HOME.gen}.`,
+    says: (_s, v) => `${he(v, 'Мой бывший муж', 'Моя бывшая жена')}. Развелись три года назад.`,
+  },
+  heir: {
+    is: (s) => he(s, 'племянник', 'племянница'), of: (_s, v) => he(v, 'дядя', 'тётя'),
+    paper: (s) => ({ title: 'Копия завещания', text: `${HOME.nom} и сбережения — ${s.name}. Заверено нотариусом.` }),
+    phone: (s, v) => `Сегодня, ${s.name}: «${he(v, 'Дядя', 'Тётя')}, можно я зайду? Очень нужно».`,
+    gossip: (s, v) => `${s.name} — ${he(s, 'племянник', 'племянница')}, единственная родня. Всё достанется ${he(s, 'ему', 'ей')}. Говорят, по уши в долгах, ${he(s, 'приходил', 'приходила')} к ${he(v, 'нему', 'ней')} просить денег.`,
+    says: (_s, v) => `${he(v, 'Мой дядя', 'Моя тётя')}.`,
+  },
+  grudge: {
+    is: () => 'в ссоре', of: () => 'в ссоре',
+    paper: (s, v) => ({ title: 'Заявление участковому', text: `${v.name}: ${s.name} угрожает, на прошлой неделе ${he(s, 'кричал', 'кричала')} ${HOME.loud}, ${he(s, 'обещал', 'обещала')} «устроить». Прошу принять меры. Ответа нет.` }),
+    phone: (s) => `Вчера, ${s.name}: «Ты ещё пожалеешь. Я не шучу».`,
+    gossip: (s, v) => `${s.name} с ${he(v, 'ним', 'ней')} в ссоре, и давно. На днях опять сцепились — чуть до драки не дошло.`,
+    says: () => 'Знаем друг друга. Не ладили, да. Это не преступление.',
+  },
+  jealous: {
+    is: () => 'в ссоре', of: () => 'в ссоре',
+    paper: () => ({ title: 'Записка', text: 'Без подписи, от руки: «Я всё знаю. Держись от моей семьи подальше. Это последний раз, когда я прошу».' }),
+    phone: (s, v) => `Вчера, ${s.name}: «Я знаю, где ты ${he(v, 'был', 'была')}. И с кем».`,
+    gossip: (s, v) => `У ${he(v, 'него', 'неё')} был роман — с ${he(s, 'женой', 'мужем')} ${s.name}. ${first(s)} узнал${he(s, '', 'а')}. Скандал был на весь дом.`,
+    says: () => 'Знаю, кто это. Говорить о ней — о нём — не хочу.',
+  },
+  gang: {
+    is: (s) => `из ${gangOf(s)}`, of: (_s, v) => `из ${gangOf(v)}`,
+    paper: () => ({ title: 'Записка', text: 'Печатными буквами, на обрывке: «Последнее предупреждение. Это наш район».' }),
+    phone: () => 'Вчера, номер скрыт: «Скажи своим: ещё раз сунетесь — и всё».',
+    gossip: (s, v) => `${s.name} — из ${gangOf(s)}. С ${he(v, 'его', 'её')} компанией у них вражда: драки, больница. Говорят, ${first(s)} ${he(s, 'обещал', 'обещала')} «разобраться».`,
+    says: (s) => `Слышал${he(s, '', 'а')}, кто это. Мы не дружили — и всё.`,
+  },
+  partner: {
+    is: (s) => he(s, 'компаньон', 'компаньонка'), of: (_s, v) => he(v, 'компаньон', 'компаньонка'),
+    paper: (s, v) => ({ title: 'Договор товарищества', text: `Совладельцы автомастерской ${WORKSHOP[(s.id + v.id) % WORKSHOP.length]}: ${v.name} и ${s.name}, доли поровну. Если один умрёт, его доля переходит другому. Рядом — письмо банка: кредит мастерской просрочен.` }),
+    phone: (s) => `Вчера, ${s.name}: «Банк ждать не будет. Подпиши — или я сам всё решу».`,
+    gossip: (s, v) => `${s.name} — ${he(s, 'компаньон', 'компаньонка')} по мастерской. Дела шли плохо, они ругались, ${first(v)} ${he(v, 'хотел', 'хотела')} выйти из дела.`,
+    says: () => 'Компаньон. У нас общая мастерская.',
+  },
+};
+
+const WEAPONS: { name: string; cause: string; kind: 'knife' | 'blunt' }[] = [
+  { name: 'кухонный нож', cause: 'Ножевое ранение в грудь', kind: 'knife' },
+  { name: 'бронзовая статуэтка', cause: 'Удар тяжёлым предметом по голове', kind: 'blunt' },
+];
+
+// ---- making the case -----------------------------------------------------------------------------------
+
+/** `kind` overrides which sort of case it is (the lab's ?kind=); else every fourth, from the second, is a stranger's. */
+/** `recent`: the motives of the last cases, put back in the queue so the next one is a different story. */
+export function makeCase(city: City, n: number, kind: 'stranger' | 'known' | null = null, recent: Motive[] = []): Case | null {
+  const stranger = kind ? kind === 'stranger' : n % 4 === 2;
+  const rng = new Rng(city.seed * 7919 + n * 104729);
+  const P = city.people;
+  const police = city.buildings.find((b) => b.kind === 'police');
+  const adults = P.filter((p) => p.resident && p.home !== null && isHome(city.units[p.home]) && p.age >= 20 && p.job?.b !== police?.id);
+  // Each next case in the same city starts further down the list, so it is somebody else's turn.
+  const all = new Rng(city.seed).shuffle(adults.filter((p) => p.age >= 26 && p.age <= 78 && city.units[p.home!].residents.length === 1));
+  const shift = ((n - 1) * 7) % Math.max(1, all.length);
+  const turn = [...all.slice(shift), ...rng.shuffle(all.slice(0, shift))];
+  // Every third case is in a family house out in the suburb, if anyone there lives alone.
+  const inHouse = (p: Person) => city.units[p.home!].kind === 'house';
+  const victims = n % 3 === 0 ? [...turn.filter(inHouse), ...turn.filter((p) => !inHouse(p))] : turn.filter((p) => !inHouse(p));
+  const visitsUnit = (uid: number, except: Person[]) => P.some((q) => !except.includes(q) && q.stays.some((s) => s.place.k === 'in' && s.place.unit === uid));
+  GANGS_OF = new Map(city.gangs.flatMap((g) => g.members.map((id) => [id, g.name] as [number, string])));
+
+  // The city's own: whoever has the strongest reason tonight, and the chance to — the victim alone at home.
+  if (!stranger) {
+    const alone = new Set(adults.filter((p) => p.age >= 20 && city.units[p.home!].residents.length === 1).map((p) => p.id));
+    const adultIds = new Set(adults.map((p) => p.id));
+    const ranked = tensions(city, rng).filter((x) => alone.has(x.V.id) && adultIds.has(x.K.id))
+      .map((x) => ({ ...x, w: x.w * (recent.includes(x.m) ? 0.35 : 1) })).sort((a, b) => b.w - a.w);
+    for (const { V, K, m } of ranked.slice(0, 40)) {
+      const u = city.units[V.home!];
+      const b = city.buildings[u.b];
+      if (city.units[K.home!].b === u.b || visitsUnit(u.id, [V, K])) continue;
+      const door = u.kind === 'house' ? houseDoor(b) : unitDoor(b, u.floor, u.id);
+      if (!door) continue;
+      const tiles = freeTiles(b, u.floor, u.id, u.kind === 'house');
+      if (tiles.length < 6) continue;
+      const kb = city.buildings[city.units[K.home!].b];
+      const W = findPath(city, kb.door, b.door).length / SPEED + 90;
+      for (const dep of rng.shuffle(Array.from({ length: 14 }, (_, i) => 21 * 3600 + 10 * 60 + i * 600))) {
+        const dur = rng.int(12, 22) * 60;
+        if (!during(dep - 300, dep + 2 * W + dur + 600, (t) => homeAt(city, K, t, t <= dep))) continue;
+        if (!during(dep + W - 300, dep + W + dur + 300, (t) => homeAt(city, V, t))) continue;
+        const made = build(city, rng, V, K, u, b, door, tiles, dep, dur, W, n, false, m);
+        if (made) return made;
+      }
+    }
+  }
+
+  for (const V of victims.slice(0, 80)) {
+    const u = city.units[V.home!];
+    const b = city.buildings[u.b];
+    if (visitsUnit(u.id, [V])) continue;
+    const door = u.kind === 'house' ? houseDoor(b) : unitDoor(b, u.floor, u.id);
+    if (!door) continue;
+    const tiles = freeTiles(b, u.floor, u.id, u.kind === 'house');
+    if (tiles.length < 6) continue;
+    // A stranger: no tie to her at all, most often a man, not old; someone she knows otherwise.
+    const killers = rng.shuffle(adults.filter((K) => K !== V && city.units[K.home!].b !== u.b && K.age <= 72
+      && (!stranger || (K.age <= 60 && !V.links.some((l) => l.to === K.id) && (K.sex === 'm' || (K.id % 7 === 0))))));
+    for (const K of killers.slice(0, 30)) {
+      const kb = city.buildings[city.units[K.home!].b];
+      const path = findPath(city, kb.door, b.door);
+      const W = path.length / SPEED + 90;
+      const deps = rng.shuffle(Array.from({ length: 14 }, (_, i) => 21 * 3600 + 10 * 60 + i * 600));
+      for (const dep of deps) {
+        const dur = rng.int(12, 22) * 60;
+        if (!during(dep - 300, dep + 2 * W + dur + 600, (t) => homeAt(city, K, t, t <= dep))) continue;
+        if (!during(dep + W - 300, dep + W + dur + 300, (t) => homeAt(city, V, t))) continue;
+        const made = build(city, rng, V, K, u, b, door, tiles, dep, dur, W, n, stranger);
+        if (made) return made;
+      }
+    }
+  }
+  return null;
+}
+
+function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building, door: NonNullable<ReturnType<typeof unitDoor>>,
+  tiles: { x: number; y: number; type: string }[], dep: number, dur: number, W: number, n: number, stranger = false, forced: Motive | null = null): Case | null {
+  const P = city.people;
+  const saved = { k: K.stays, v: V.stays };
+  const undo = () => { K.stays = saved.k; K.segs = null; V.stays = saved.v; V.segs = null; return null; };
+
+  // Where it happens: a step or three in from the door, on the floor.
+  const dist = (t: { x: number; y: number }) => Math.hypot(t.x - door.ix, t.y - door.iy);
+  // Room for the body: it lies in whatever pose the spot leaves room for.
+  const has = (x: number, y: number) => tiles.some((q) => q.x === x && q.y === y);
+  // A pose that fits the spot: no arm in a wall, no leg under the sofa (fitCorpse).
+  const fit = (t: { x: number; y: number }, pick: <T>(xs: readonly T[]) => T) => fitCorpse((dx, dy) => has(t.x + dx, t.y + dy), pick);
+  const near = tiles.filter((t) => dist(t) >= 1.5 && dist(t) <= 5 && fit(t, (xs) => xs[0]));
+  const bodyT = (near.length ? rng.pick(near) : tiles.slice().sort((a, c) => dist(a) - dist(c))[Math.min(2, tiles.length - 1)]);
+  const nb = (t: { x: number; y: number }) => tiles.filter((q) => Math.max(Math.abs(q.x - t.x), Math.abs(q.y - t.y)) === 1);
+  const standT = nb(bodyT)[0] ?? bodyT;
+
+  // His trip, put into the evening he had.
+  const j = stayIndex(city, K, dep);
+  if (j < 0) return undo();
+  const st = K.stays[j];
+  const visit: Place = { k: 'in', b: b.id, f: u.floor, x: standT.x, y: standT.y, unit: u.id, what: `у ${V.name}` };
+  K.stays = [...K.stays.slice(0, j), { place: st.place, until: dep }, { place: visit, until: dep + W + dur }, { place: st.place, until: st.until }, ...K.stays.slice(j + 1)];
+  K.segs = null;
+  const segs = realize(city, K);
+  const vi = segs.findIndex((s) => s.k === 'stay' && s.place === visit);
+  const home = segs.findIndex((s, i) => i > vi && s.k === 'stay');
+  if (vi < 1 || home < 0) return undo();
+  const arr = segs[vi].t0;
+  const leave = segs[vi].t1;
+  const back = segs[home].t0;
+  if (!during(arr - 120, leave, (t) => homeAt(city, V, t))) return undo();
+  const tk = leave - rng.int(2, 5) * 60;
+  if (tk < arr + 240) return undo();
+
+  // The victim: from then on, on the floor.
+  const { side, pose } = fit(bodyT, (xs) => rng.pick(xs)) ?? { side: rng.pick(['W', 'E'] as const), pose: 'curled' as const };
+  const vj = stayIndex(city, V, tk);
+  if (vj < 0) return undo();
+  const dead: Place = { k: 'in', b: b.id, f: u.floor, x: bodyT.x, y: bodyT.y, unit: u.id, what: 'мёртв', pose: 'lie', side };
+  V.stays = [...V.stays.slice(0, vj), { place: V.stays[vj].place, until: tk }, { place: dead, until: Infinity }];
+  V.segs = null;
+
+  // Who heard it: neighbours awake at home — through the wall in a block of flats; in the suburb, the
+  // houses next door and across the road (a scream carries that far on a quiet evening).
+  const heard = new Map<number, string>();
+  const isHouse = u.kind === 'house';
+  const gap = (q: Person) => { const hb = city.buildings[city.units[q.home!].b]; return Math.hypot(hb.door.x - b.door.x, hb.door.y - b.door.y); };
+  const house = isHouse
+    ? city.buildings.filter((x) => x.kind === 'house' && x.id !== b.id).flatMap((x) => x.units).flatMap((id) => city.units[id].residents).map((id) => P[id]).filter((q) => gap(q) <= 34)
+    : b.units.filter((id) => id !== u.id).flatMap((id) => city.units[id].residents).map((id) => P[id]);
+  // A stranger gets in on a pretext: a voice at the door says who he is supposed to be.
+  const PRETEXTS = isHouse ? ['Проверка газовых счётчиков', 'Курьер, вам посылка', 'Простите, у меня машина заглохла — можно позвонить?'] : ['Газовая служба, проверка', 'Курьер, вам посылка', 'Снизу, вы нас заливаете'];
+  const pretext = rng.pick(PRETEXTS);
+  for (const q of house) {
+    const pl = stayAt(city, q, tk);
+    if (!pl || pl.k !== 'in' || pl.b !== city.units[q.home!].b || pl.act === 'sleep') continue;
+    const awakeAtDoor = stranger && homeAt(city, q, arr);
+    // Rounded as people say it; never at the same five minutes as the bell before it.
+    const heardAt = r5(Math.max(tk + (rng.chance(0.5) ? 0 : rng.pick([-300, 300])), awakeAtDoor ? arr + 300 : 0));
+    if (isHouse) {
+      const qb = city.buildings[city.units[q.home!].b];
+      const back = qb.front !== b.front && Math.abs(qb.x - b.x) < 6;
+      const from = back ? 'из-за забора, от соседей' : 'с улицы, со стороны дома напротив';
+      const steps = homeAt(city, q, leave + 60) ? ` Минут через пять хлопнула входная дверь, кто-то быстро ${he(K, 'ушёл', 'ушла')} по дорожке к улице.` : '';
+      // Across the road the porch light shows someone at the door, no more than a shape and a coat.
+      const porch = awakeAtDoor && !back ? `Около ${r5(arr)} видел${he(q, '', 'а')} в окно: у ${he(V, 'его', 'её')} двери под фонарём кто-то стоял — ${lightCoat(K) ? 'в светлом пальто' : 'в тёмном пальто'}, ${headWear(K)}. Потом ${he(V, 'он', 'она')} ${he(K, 'его', 'её')} впустил${he(V, '', 'а')}. ` : '';
+      heard.set(q.id, `${porch}Около ${heardAt} ${from} — крик, потом что-то тяжело упало.${steps}`);
+      continue;
+    }
+    const df = city.units[q.home!].floor - u.floor;
+    const from = df === 0 ? 'за стеной' : df === 1 ? 'снизу, прямо под нами' : df > 1 ? 'откуда-то снизу' : df === -1 ? 'сверху' : 'откуда-то сверху';
+    const steps = homeAt(city, q, leave + 60) ? ` Минут через пять хлопнула дверь, кто-то быстро ${he(K, 'спустился', 'спустилась')} по лестнице.` : '';
+    // Through the wall on the same landing: the bell next door, a voice, what it said.
+    const bell = awakeAtDoor && df === 0 ? `Около ${r5(arr)} к ${he(V, 'нему', 'ней')} позвонили. ${he(K, 'Мужской', 'Женский')} голос: «${pretext}». ${he(V, 'Он', 'Она')} открыл${he(V, '', 'а')}. ` : '';
+    heard.set(q.id, `${bell}Около ${heardAt} ${from} — крик, потом что-то тяжело упало.${steps}`);
+  }
+  if (!heard.size) return undo();
+  const callers = [...heard.keys()].map((id) => P[id]).sort((a, c) => isHouse ? gap(a) - gap(c) : Math.abs(city.units[a.home!].floor - u.floor) - Math.abs(city.units[c.home!].floor - u.floor));
+  const caller = callers[0];
+  const call = tk + rng.int(7, 15) * 60;
+
+  // Who met him on the way, out on the street.
+  const saw = new Map<number, Fact>();
+  for (const s of segs) {
+    if (s.k !== 'walk' || s.t0 < dep - 1 || s.t1 > back + 1) continue;
+    for (let i = 0; i < s.path.length; i += 2) {
+      const t = s.at[i];
+      const x = (s.path[i] % MW) + 0.5;
+      const y = Math.floor(s.path[i] / MW) + 0.5;
+      const nx = s.path[Math.min(i + 1, s.path.length - 1)];
+      for (const q of P) {
+        // Only people one can find again: those who live or work here, not someone passing through.
+        if (q === K || q === V || saw.has(q.id) || q.appears > t || !(q.resident || (q.job?.b ?? null) !== null)) continue;
+        const w = locate(city, q, t);
+        if (w.b >= 0) continue;
+        const d = Math.hypot(w.x - x, w.y - y);
+        if (d > 5) continue;
+        const close = d < 3;
+        const f = close && K.sex === 'f';
+        const subj = close ? (f ? 'женщина' : 'мужчина') : 'человек';
+        // Under the lamps a colour reads only close by; further off, just dark or light.
+        const coat = close ? inCoat(K) : lightCoat(K) ? 'в светлом пальто' : 'в тёмном пальто';
+        const text = `Около ${r5(t)}, ${streetLabel(streetAt(city, x, y))}: мимо ${f ? 'прошла' : 'прошёл'} ${subj} — ${tallWord(K.height, f)}, ${coat}, ${headWear(K)}. ${f ? 'Шла' : 'Шёл'} ${way((nx % MW) + 0.5 - x, Math.floor(nx / MW) + 0.5 - y)}, быстро.`;
+        saw.set(q.id, { about: K.id, text, tags: [{ cat: 'opp', about: K.id }] });
+      }
+    }
+  }
+  const camHits = city.cams.filter((cam) => footage(city, cam, dep, back, [K]).length > 0).length;
+  // A stranger leaves nothing at her place that names him: the street must show him at least twice.
+  if (stranger ? camHits < 1 || camHits + saw.size < 2 : !camHits && !saw.size) return undo();
+
+  HOME = isHouse ? HOUSE_WORDS : FLAT_WORDS;
+  // The motives: his, and two more people's.
+  const used = new Set<number>([V.id, K.id, ...house.map((q) => q.id), ...(city.units[V.home!].residents)]);
+  const can = (m: Motive, s: Person) => {
+    // Made up for the night only where it costs the city nothing: a loan, a divorce, a quarrel.
+    if (m === 'ex') return s.sex !== V.sex && Math.abs(s.age - V.age) <= 12 && !s.links.some((l) => l.kind === 'муж' || l.kind === 'жена');
+    return m === 'debt' || m === 'grudge';
+  };
+  // Only someone the evidence can tell from him: else the player has two people and no way to choose.
+  const nearC = new Map<number, boolean>();
+  const isNear = nearScene(city, b, tk);
+  const byScene = (p: Person) => { let v = nearC.get(p.id); if (v === undefined) nearC.set(p.id, v = isNear(p)); return v; };
+  const apart = (q: Person) => tellsApart(city, K, q, { near: byScene, saw: saw.size > 0, stranger }).length > 0;
+  // A stranger is found from the street: no more than a couple of people in the district may fit what is known of him.
+  if (stranger && P.slice(0, city.base).filter((q) => q !== K && q.resident && !q.gone && q.age >= 18 && !apart(q)).length > 2) return undo();
+  const km: Motive = forced ?? motiveOf(city, K, V) ?? (['debt', 'grudge', 'ex'] as Motive[]).find((m) => can(m, K)) ?? 'debt';
+  // A stranger's case: three people with a grudge, every one of them innocent; he is not among them.
+  const suspects: Suspect[] = stranger ? [] : [{ p: K, motive: km, killer: true }];
+  // First those with a real reason: what they are to her now.
+  for (const l of rng.shuffle(V.links.slice())) {
+    if (suspects.length >= 3) break;
+    const q = P[l.to];
+    if (!q || used.has(q.id) || !q.resident || q.gone || q.home === null || q.age < 20 || suspects.some((x) => x.p === q) || !apart(q)) continue;
+    const m = motiveOf(city, q, V);
+    if (m && !suspects.some((x) => x.motive === m)) suspects.push({ p: q, motive: m, killer: false });
+  }
+  // Then, if too few, a loan or an old quarrel nobody knew of till tonight (the world keeps it after).
+  const kinds = rng.shuffle<Motive>(['debt', 'grudge', 'ex']);
+  const pool = rng.shuffle(P.filter((q) => q.resident && q.home !== null && q.age >= 20 && !q.gone && !used.has(q.id) && q.job?.b !== city.buildings.find((x) => x.kind === 'police')?.id));
+  for (const m of kinds) {
+    if (suspects.length >= 3) break;
+    if (suspects.some((s) => s.motive === m)) continue;
+    const s = pool.find((q) => can(m, q) && !suspects.some((x) => x.p === q) && !V.links.some((l) => l.to === q.id) && apart(q));
+    if (s) suspects.push({ p: s, motive: m, killer: false });
+  }
+  for (const s of rng.shuffle(suspects)) {
+    const p = s.p;
+    const mt = MOTIVES[s.motive];
+    V.links = V.links.filter((l) => l.to !== p.id);
+    p.links = p.links.filter((l) => l.to !== V.id);
+    V.links.push({ to: p.id, kind: mt.is(p, V) });
+    p.links.push({ to: V.id, kind: mt.of(p, V) });
+  }
+
+  // Who knows what: neighbours and friends of the victim, colleagues for a work quarrel.
+  const gossip = new Map<number, Fact[]>();
+  const informants = rng.shuffle([
+    ...house.filter((q) => q.age >= 20),
+    ...V.links.filter((l) => /друг|подруга/.test(l.kind)).map((l) => P[l.to]).filter((q) => q.resident && q.home !== null),
+  ]).filter((q) => !suspects.some((s) => s.p === q));
+  const tell = (q: Person, s: Suspect) => {
+    const list = gossip.get(q.id) ?? [];
+    if (list.some((f) => f.about === s.p.id)) return false;
+    list.push({ about: s.p.id, text: MOTIVES[s.motive].gossip(s.p, V), tags: [{ cat: 'motive', about: s.p.id }] });
+    gossip.set(q.id, list);
+    if (!V.links.some((l) => l.to === q.id)) {
+      const ns = isHouse ? house.includes(q) : city.units[q.home!].b === b.id;
+      V.links.push({ to: q.id, kind: ns ? he(q, 'сосед', 'соседка') : he(q, 'знакомый', 'знакомая') });
+      q.links.push({ to: V.id, kind: ns ? he(V, 'сосед', 'соседка') : he(V, 'знакомый', 'знакомая') });
+    }
+    return true;
+  };
+  // Those who saw the steps of a story between a suspect and her tell it as they saw it, from the first.
+  for (const s of suspects) {
+    for (const st of stepsBetween(city, s.p.id, V.id)) {
+      if (st.m !== s.motive) continue;
+      for (const id of st.w) {
+        const q = P[id];
+        if (!q || q === V || !q.resident || q.gone || q.home === null || suspects.some((x) => x.p === q)) continue;
+        const list = gossip.get(q.id) ?? [];
+        const text = stepTold(city, st, q, city.day);
+        const had = list.find((f) => f.about === s.p.id);
+        if (had) had.text += ' ' + text;
+        else list.push({ about: s.p.id, text, tags: [{ cat: 'motive', about: s.p.id }] });
+        gossip.set(q.id, list);
+        if (!V.links.some((l) => l.to === q.id)) {
+          V.links.push({ to: q.id, kind: he(q, 'знакомый', 'знакомая') });
+          q.links.push({ to: V.id, kind: he(V, 'знакомый', 'знакомая') });
+        }
+      }
+    }
+  }
+  let k = 0;
+  for (const s of suspects) {
+    const want = s.killer ? 2 : 1;
+    let got = 0;
+    const colleagues = s.motive === 'work' ? P.filter((q) => q.resident && q.home !== null && q !== V && q !== s.p && q.job?.where === V.job?.where && !suspects.some((x) => x.p === q)) : [];
+    for (const q of [...colleagues, ...informants.slice(k), ...informants]) { if (got >= want) break; if (tell(q, s)) got++; }
+    k += got;
+  }
+
+  // The flat: what lies about.
+  const g = (t: { x: number; y: number }) => ({ x: b.x + t.x + 0.5, y: b.y + t.y + 0.5 });
+  const fl = b.floors[u.floor];
+  const mine = (x: number, y: number) => { const ri = fl.room[y * b.w + x]; return ri >= 0 && fl.rooms[ri].unit === u.id; };
+  const furn = (kinds: string[]) => fl.furn.find((f) => kinds.includes(f.kind) && mine(f.x, f.y));
+  const at = (f: { x: number; y: number; w: number; h: number } | undefined, fb: { x: number; y: number }) => (f ? { x: b.x + f.x + f.w / 2, y: b.y + f.y + f.h / 2 } : g(fb));
+  // Things on the floor round the body, each on its own tile.
+  const taken = new Set<string>([`${bodyT.x},${bodyT.y}`, `${standT.x},${standT.y}`]);
+  const spare = () => {
+    const t = tiles.filter((q) => !taken.has(`${q.x},${q.y}`)).sort((a, c) => Math.hypot(a.x - bodyT.x, a.y - bodyT.y) - Math.hypot(c.x - bodyT.x, c.y - bodyT.y))[0] ?? bodyT;
+    taken.add(`${t.x},${t.y}`);
+    return t;
+  };
+  const weapon = rng.pick(WEAPONS);
+  const clue = (kind: ClueKind, pos: { x: number; y: number }, name: string, takeable = false): Clue => ({ kind, b: b.id, f: u.floor, x: pos.x, y: pos.y, name, seen: false, taken: false, takeable, sent: false });
+  const clues: Clue[] = [
+    // In a house the patrolman waits in the hall, beside the door; at a flat, on the landing outside it.
+    clue('patrol', g(isHouse ? { x: door.ix + (fl.room[door.iy * b.w + door.ix - 1] >= 0 && !fl.solid[door.iy * b.w + door.ix - 1] ? -1 : 1), y: door.iy } : { x: door.ox, y: door.oy }), 'Патрульный'),
+    clue('body', g(bodyT), V.name),
+    clue('door', g({ x: door.x, y: door.y }), isHouse ? 'Входная дверь' : 'Дверь квартиры'),
+    clue('weapon', g(spare()), weapon.name, true),
+    // Someone she knew sat down for a cup; a stranger was never asked in that far — he left a wet print.
+    stranger
+      ? clue('print', g(tiles.filter((q) => !taken.has(`${q.x},${q.y}`)).sort((a, c) => Math.hypot(a.x - door.ix, a.y - door.iy) - Math.hypot(c.x - door.ix, c.y - door.iy))[0] ?? spare()), 'След ботинка', true)
+      : clue('cups', at(furn(['table', 'counter']), tiles[tiles.length - 1]), 'Две чашки', true),
+  ];
+  clues.find((c) => c.kind === 'weapon')!.lab = { text: `${cap(weapon.name)}: отпечатков нет — вытерт. Волокна шерсти, ${fibreColour(K)} — как от пальто. Для сравнения нужна его одежда.`, tags: [] };
+  const cups = clues.find((c) => c.kind === 'cups');
+  if (cups) cups.lab = { text: `Вторая чашка: следы слюны. ДНК — ${he(K, 'мужчина', 'женщина')}, в базе не числится. Пригодна для сравнения с образцом.`, tags: [] };
+  const print = clues.find((c) => c.kind === 'print');
+  if (print) {
+    const size = shoeSize(K);
+    print.lab = { text: `След подошвы: ${he(K, 'мужской', 'женский')} ботинок, размер ${size}, протектор «ёлочкой», стёрт с внешней стороны пятки. Песок и соль с тротуара. Для сравнения нужна его обувь.`, tags: [] };
+  }
+
+  // What the phone, the papers and the wallet can lie on: each piece of furniture once, and the floor.
+  const SURF: [Surface, string[]][] = [['desk', ['desk']], ['coffee', ['coffee']], ['night', ['nightstand']], ['kitchen', ['table']], ['shelf', ['bookshelf', 'shelf']], ['sideboard', ['sideboard', 'dresser']],
+    ['stove', ['stove']], ['sink', ['sink']], ['fridge', ['fridge']], ['bin', ['bin']],
+    ['bathtub', ['bathtub']], ['shower', ['shower']], ['basin', ['basin']], ['toilet', ['toilet']], ['washer', ['washer']], ['hamper', ['hamper']],
+    ['bed', ['bed']], ['wardrobe', ['wardrobe', 'closet']], ['sofa', ['sofa']], ['armchair', ['armchair']], ['coats', ['coats']]];
+  const surfaces: Surf[] = [];
+  for (const [kind, kinds] of SURF) { const f = furn(kinds); if (f) surfaces.push({ kind, ...at(f, bodyT), ...(f.flip ? { flip: true } : {}) }); }
+  surfaces.push({ kind: 'floor', ...g(spare()) });
+
+  const papers = suspects.map((s) => ({ ...MOTIVES[s.motive].paper(s.p, V), tags: [{ cat: 'motive' as const, about: s.p.id }] }));
+  const phone = rng.shuffle(suspects.map((s) => ({ text: MOTIVES[s.motive].phone(s.p, V), tags: [{ cat: 'motive' as const, about: s.p.id }] })));
+
+  const spanA = rng.int(10, 45) * 60;
+  const win: [number, number] = [Math.floor((tk - spanA) / 300) * 300, Math.ceil((tk - spanA + 3600) / 300) * 300];
+  const claimStays = saved.k;
+  return {
+    n, victim: V, killer: K, suspects, unit: u, b, address: homeAddress(city, u), house: isHouse, stranger,
+    tk, dep, arr, leave, back, win, surfaces, call, caller, heard, saw, gossip, claim: claimStays, clues,
+    weapon: weapon.name, cause: weapon.cause, body: { x: bodyT.x, y: bodyT.y, side, pose }, papers, phone,
+  };
+}
+
+export const motiveSays = (m: Motive, s: Person, v: Person) => MOTIVES[m].says(s, v);
+const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
+
+// ---- cameras ------------------------------------------------------------------------------------------
+
+export interface CamRow { t: number; pid: number; text: string }
+
+function inCone(city: City, cam: Cam, x: number, y: number) {
+  const dx = x - cam.x;
+  const dy = y - cam.y;
+  const d = Math.hypot(dx, dy);
+  if (d > cam.range || d < 0.3) return false;
+  let a = Math.atan2(dy, dx) - cam.dir;
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  if (Math.abs(a) > cam.fov / 2) return false;
+  for (let s = 0.4; s < d; s += 0.25) if (blocksSight(city, cam.x + (dx / d) * s, cam.y + (dy / d) * s)) return false;
+  return true;
+}
+
+/** How a figure reads on a grainy night camera. */
+export function camLook(p: Person, cam: Cam) {
+  const est = Math.round((p.height + (((p.id * 31 + cam.id * 17) % 9) - 4)) / 5) * 5;
+  const head = headName(dressed(p)) || 'без головного убора';
+  return `фигура ~${est} см, ${p.coatName}, ${head}${p.dog ? ', с собакой' : ''}`;
+}
+
+/** Everyone who passed through a camera's view between t0 and t1, from the recording. */
+export function footage(city: City, cam: Cam, t0: number, t1: number, who: Person[] = city.people): CamRow[] {
+  const rows: CamRow[] = [];
+  for (const p of who) {
+    if (p.appears > t1) continue;
+    for (const s of realize(city, p)) {
+      if (s.t1 < t0 || s.t0 > t1) continue;
+      if (s.k === 'stay') {
+        const pl = s.place;
+        if (pl.k === 'out' && inCone(city, cam, pl.x, pl.y)) rows.push({ t: Math.max(s.t0, t0), pid: p.id, text: `${camLook(p, cam)}, стоит` });
+        continue;
+      }
+      // Cameras look at the street only.
+      if (s.k === 'iwalk' || s.k === 'ride') continue;
+      let was = false;
+      for (let i = 0; i < s.path.length; i++) {
+        const t = s.at[i];
+        if (t < t0 || t > t1) { was = false; continue; }
+        const x = (s.path[i] % MW) + 0.5 + p.ox;
+        const y = Math.floor(s.path[i] / MW) + 0.5 + p.oy;
+        if (Math.abs(x - cam.x) > cam.range + 1 || Math.abs(y - cam.y) > cam.range + 1) { was = false; continue; }
+        const now = inCone(city, cam, x, y);
+        if (now && !was) {
+          const nx = s.path[Math.min(i + 1, s.path.length - 1)];
+          rows.push({ t, pid: p.id, text: `${camLook(p, cam)}, ${way((nx % MW) - (s.path[i] % MW), Math.floor(nx / MW) - Math.floor(s.path[i] / MW))}` });
+        }
+        was = now;
+      }
+    }
+  }
+  return rows.sort((a, c) => a.t - c.t);
+}
+
+// ---- what people say -----------------------------------------------------------------------------------
+
+const PAST: Record<string, [string, string]> = {
+  tv: ['смотрел телевизор', 'смотрела телевизор'], pc: ['сидел за компьютером', 'сидела за компьютером'], read: ['читал', 'читала'],
+  cook: ['готовил ужин', 'готовила ужин'], eat: ['ужинал', 'ужинала'], bath: ['был в душе', 'была в душе'], sleep: ['спал', 'спала'],
+  phone: ['говорил по телефону', 'говорила по телефону'], music: ['слушал музыку', 'слушала музыку'], chores: ['возился по хозяйству', 'возилась по хозяйству'],
+};
+
+/** A stay as the person tells it, and what counts as «the same place» for merging. */
+function told(city: City, p: Person, pl: Place): { key: string; text: string; act?: string } | null {
+  const w = pl.what;
+  if (pl.k === 'in' && pl.unit === p.home && p.home !== null) {
+    if (!pl.act || pl.act === 'toilet') return { key: 'home', text: 'дома' };
+    return { key: 'home', text: 'дома', act: PAST[pl.act]?.[p.sex === 'm' ? 0 : 1] };
+  }
+  if (w.startsWith('на работе')) return { key: 'work', text: `на работе (${p.job?.where ?? 'работа'})` };
+  if (w.startsWith('курит у входа: ')) { const b = w.slice('курит у входа: '.length); return { key: b, text: `в ${b.replace(/^бар/, 'баре')}` }; }
+  if (w.startsWith('в гостях')) return { key: w, text: w };
+  if (w === 'гуляет с собакой') return { key: w, text: he(p, 'гулял с собакой', 'гуляла с собакой') };
+  if (w === 'сидит на скамейке') return { key: w, text: he(p, 'сидел на скамейке в сквере', 'сидела на скамейке в сквере') };
+  if (w === 'по дороге домой') return { key: w, text: he(p, 'добирался домой', 'добиралась домой') };
+  if (w.startsWith('вне района')) return { key: 'city', text: 'в городе, по своим делам' };
+  if (w.startsWith('ждёт автобус')) return { key: w, text: 'на автостанции' };
+  if (w.startsWith('ждёт приёма')) return { key: w, text: 'в больнице, ждал' + he(p, '', 'а') + ' приёма' };
+  if (w.startsWith('задержан')) return { key: w, text: 'в участке' };
+  if (w.startsWith('пациент')) return { key: w, text: 'в больнице' };
+  if (w === 'мёртв') return null;
+  if (w.startsWith('у ')) return null;
+  if (/^бар /.test(w)) return { key: w, text: `в баре ${w.slice(4)}` };
+  if (w === 'магазин «24/7»') return { key: w, text: 'в магазине «24/7»' };
+  if (w === 'прачечная') return { key: w, text: 'в прачечной' };
+  if (/^(ресторан|закусочная|торговый центр|кафе)/.test(w)) return { key: w, text: `в ${w.replace(/^ресторан/, 'ресторане').replace(/^закусочная/, 'закусочной').replace(/^торговый центр/, 'торговом центре').replace(/^кафе/, 'кафе')}` };
+  return { key: w, text: w };
+}
+
+interface Told { t0: number; t1: number; key: string; text: string; acts: string[] }
+
+/** The evening between a and b, the way the person tells it (stays merged, walks dropped). */
+export function evening(city: City, p: Person, a: number, b: number, stays?: Stay[]): Told[] {
+  const segs: Seg[] = stays ? realize(city, { ...p, stays, segs: null }) : realize(city, p);
+  const out: Told[] = [];
+  for (const s of segs) {
+    if (s.k !== 'stay' || s.t1 <= a || s.t0 >= b) continue;
+    const tl = told(city, p, s.place);
+    if (!tl) continue;
+    const prev = out[out.length - 1];
+    if (prev && prev.key === tl.key) { prev.t1 = s.t1; if (tl.act && prev.acts[prev.acts.length - 1] !== tl.act) prev.acts.push(tl.act); continue; }
+    out.push({ t0: s.t0, t1: s.t1, key: tl.key, text: tl.text, acts: tl.act ? [tl.act] : [] });
+  }
+  return out;
+}
+
+export function tellEvening(city: City, p: Person, a: number, b: number, now: number, stays?: Stay[]): string {
+  const ev = evening(city, p, a, Math.min(b, now), stays);
+  if (!ev.length) return 'Не помню толком. Был' + he(p, '', 'а') + ' в городе.';
+  return ev.map((e) => {
+    const t0 = e.t0 <= a + 60 ? `до ${about(Math.min(e.t1, now))}` : '';
+    const span = e.t0 <= a + 60 ? (e.t1 >= now ? 'весь вечер' : t0) : e.t1 >= now ? `с ${about(e.t0)}` : about(e.t0) === about(e.t1) ? `около ${about(e.t0)}, недолго` : `с ${about(e.t0)} до ${about(e.t1)}`;
+    const acts = e.acts.length ? ': ' + e.acts.join(', потом ') : '';
+    return `${cap(span)} — ${e.text}${acts}.`;
+  }).join(' ');
+}
+
+/** Who was really with p at the places p names for [a, b]. */
+export function witnessesFor(city: City, p: Person, a: number, b: number, now: number, stays?: Stay[]): Person[] {
+  const ev = evening(city, p, a, Math.min(b, now), stays);
+  const out = new Set<Person>();
+  const segs = stays ? realize(city, { ...p, stays, segs: null }) : realize(city, p);
+  for (const e of ev) {
+    const t0 = Math.max(e.t0, a);
+    const t1 = Math.min(e.t1, b, now);
+    for (let t = t0; t <= t1; t += 300) {
+      const seg = segs.find((s) => s.k === 'stay' && s.t0 <= t && t < s.t1);
+      if (!seg || seg.k !== 'stay' || seg.place.k !== 'in') continue;
+      const pl = seg.place;
+      const homeish = pl.unit >= 0 && isHome(city.units[pl.unit]);
+      const cands = homeish ? city.units[pl.unit].residents.map((id) => city.people[id]) : city.people;
+      for (const q of cands) {
+        if (q === p || out.has(q) || q.appears > t) continue;
+        const qp = stayAt(city, q, t);
+        if (!qp || qp.k !== 'in' || qp.b !== pl.b || qp.act === 'sleep') continue;
+        if (homeish ? qp.unit !== pl.unit : qp.unit >= 0 && isHome(city.units[qp.unit])) continue;
+        // Staff and people at the next table; not the whole hospital.
+        if (!homeish && Math.hypot(qp.x - pl.x, qp.y - pl.y) > 7) continue;
+        out.add(q);
+      }
+    }
+  }
+  return [...out].slice(0, 4);
+}
+
+/** What A can say of S's whereabouts between a and b: together, or S gone from the home they share. */
+export function sawOf(city: City, A: Person, S: Person, a: number, b: number, now: number, tk: number): { text: string; tags: Tag[] } | null {
+  const end = Math.min(b, now);
+  const marks: { t: number; s: 'with' | 'away' | 'asleep' | '?'; where?: string }[] = [];
+  for (let t = a; t <= end; t += 120) {
+    const ap = stayAt(city, A, t);
+    if (!ap || ap.k !== 'in') { marks.push({ t, s: '?' }); continue; }
+    if (ap.act === 'sleep') { marks.push({ t, s: 'asleep' }); continue; }
+    const sp = stayAt(city, S, t);
+    const together = !!sp && sp.k === 'in' && sp.b === ap.b && (ap.unit === sp.unit || (ap.unit >= 0 && !isHome(city.units[ap.unit])));
+    if (together) marks.push({ t, s: 'with', where: ap.unit === A.home ? 'дома' : told(city, A, ap)?.text });
+    else if (A.home !== null && A.home === S.home && ap.unit === A.home) marks.push({ t, s: 'away' });
+    else marks.push({ t, s: '?' });
+  }
+  if (!marks.some((m) => m.s === 'with' || m.s === 'away')) return null;
+  // Runs of the same state.
+  const runs: { s: string; t0: number; t1: number; where?: string }[] = [];
+  for (const m of marks) {
+    const r = runs[runs.length - 1];
+    if (r && r.s === m.s) r.t1 = m.t;
+    else runs.push({ s: m.s, t0: m.t, t1: m.t, where: m.where });
+  }
+  const parts: string[] = [];
+  const shared = A.home !== null && A.home === S.home;
+  const pr = (m: string, f: string) => he(S, m, f);
+  runs.forEach((r, i) => {
+    const prev = runs[i - 1];
+    if (r.s === 'with') {
+      if (shared) parts.push(prev?.s === 'away' ? `Около ${about(r.t0)} ${pr('вернулся', 'вернулась')}.` : `${cap(pr('он', 'она'))} ${pr('был', 'была')} дома${i === 0 ? '' : ` с ${about(r.t0)}`}.`);
+      else parts.push(`Мы были вместе — ${r.where ?? 'там же'}, примерно с ${about(r.t0)} до ${about(r.t1)}.`);
+    } else if (r.s === 'away') {
+      parts.push(prev?.s === 'with' ? `Около ${about(r.t0)} ${pr('ушёл', 'ушла')}, не ${pr('сказал', 'сказала')} куда.` : `${pr('Его', 'Её')} не было дома${i === 0 ? '' : ` с ${about(r.t0)}`}.`);
+    } else if (r.s === 'asleep' && runs.slice(0, i).some((x) => x.s === 'with' || x.s === 'away')) {
+      parts.push(`В ${about(r.t0)} я ${he(A, 'лёг', 'легла')} спать, дальше не знаю.`);
+    }
+  });
+  const gone = marks.some((m) => m.s === 'away' && Math.abs(m.t - tk) <= 25 * 60);
+  return { text: parts.join(' '), tags: gone ? [{ cat: 'opp', about: S.id }] : [] };
+}
+
+/** Where S is now, as a housemate would put it. */
+export function nowOf(city: City, A: Person, S: Person, now: number): string | null {
+  if (A.home === null || A.home !== S.home) return null;
+  const w = locate(city, S, now);
+  const homeB = city.units[S.home].b;
+  // At home, or just about the house.
+  if ((w.place?.k === 'in' && w.place.unit === S.home) || (!w.place && w.b === homeB)) return null;
+  if (!w.place) return `Сейчас ${he(S, 'его', 'её')} нет — ${he(S, 'ушёл', 'ушла')} куда-то.`;
+  const tl = told(city, S, w.place);
+  return `Сейчас ${he(S, 'его', 'её')} нет — ${tl ? tl.text : 'где-то в городе'}.`;
+}

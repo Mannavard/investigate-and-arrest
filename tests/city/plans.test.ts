@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import type { City } from '../../lab/city/gen';
+import type { City } from '../../src/city/gen';
 
 // The lab reads its options from the address bar.
 (globalThis as { location?: unknown }).location ??= { search: '' };
-const { generateCity, FT } = await import('../../lab/city/gen');
-const { TEMPLATES, roomsOf } = await import('../../lab/city/plans');
+const { generateCity, FT } = await import('../../src/city/gen');
+const { TEMPLATES, roomsOf } = await import('../../src/city/plans');
 
 /** Every door of a flat: the two rooms it joins (-1: outside the flat, the stair corridor). */
 function doors(city: City, unit: number) {
