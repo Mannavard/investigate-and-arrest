@@ -1493,7 +1493,7 @@ const appName = (w: Win) => (w.kind === 'mail' ? 'Почта' : w.kind === 'web'
 const winIcon = (w: Win) => (w.kind === 'mail' ? SVG.mail(16) : w.kind === 'web' ? SVG.web(16) : w.kind === 'view' ? SVG.file(ext(w.file!.name), 14) : SVG.folder(16));
 /** A pixel arrow pointing left, `u` screen px to its pixel, outlined dark; the lower half a shade darker. */
 const ARROW = ['.....##.....', '....###.....', '...####.....', '..##########', '.###########', '############', '.###########', '..##########', '...####.....', '....###.....', '.....##.....'];
-function pixelArrow(u: number) {
+export function pixelArrow(u: number) {
   const h = ARROW.length, w = ARROW[0].length, W = (w + 2) * u, H = (h + 2) * u;
   const on = (x: number, y: number) => ARROW[y]?.[x] === '#';
   let ink = '', fill = '';

@@ -7,6 +7,7 @@
  * Tab — the whole map (the town stands still; click to set a mark), B — the board, M — sound on/off.
  */
 import '@fontsource/ibm-plex-mono/400.css';
+import './city.css';
 import { faceCanvas } from '../../src/render/faceGen';
 import { pixelText } from './font';
 import { Rng } from '../../src/core/rng';
@@ -39,11 +40,14 @@ import { WEATHER, WINTER } from './season';
 import { CitySound, type HeardCar } from './sound';
 import { Lights, Plows, SnowField, Snowfall, Tractors, beaconOn, drawFir, drawSnowman, snowfall } from './winter';
 import { KeyHints } from './keyhints';
+import { PauseMenu, playIntro, wantsIntro } from './pause';
 
 const q = new URLSearchParams(location.search);
 const WD_SHORT = ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'];
 // The world: ?seed=N opens that city's own save (the lab), else the game in play, else a new city.
 const W0 = q.has('seed') ? openWorld(Number(q.get('seed'))) : openGame();
+/** A city never played: the game opens on its intro (?intro=1 / 0 forces it either way). */
+const introOn = q.has('intro') ? q.get('intro') === '1' : wantsIntro(!q.has('seed') && W0.day === 0 && !W0.sim && !W0.cases.length);
 setWorld(W0);
 saveWorld(W0);
 const seed = W0.seed;
@@ -109,6 +113,9 @@ let camY = det.y * T;
 const keys = new Set<string>();
 /** The soft tutorial: a key shown when it is of use, gone once used; Esc lists them all. */
 const hints = new KeyHints();
+const pause = new PauseMenu({ controls: () => hints.openHelp(), seed, label: () => `город ${seed}` });
+/** The intro is over the screen: the town has not begun yet. */
+let introUp = false;
 /** What E would do this frame, for the hint (null: nothing in reach). */
 let eWhat: string | null = null;
 /** Q is worth showing: a close-up with prints, the scanner put away. */
@@ -161,7 +168,12 @@ addEventListener('keydown', (e) => {
   if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
   // The controls (Esc with nothing else open): the game waits while they are up.
   if (!e.repeat) hints.pressed(e.code);
-  if (hints.key(e.code, menuEl.hidden && cardEl.hidden && !cityMap.open && !kase?.busy)) { e.preventDefault(); keys.clear(); return; }
+  // The pause menu (Esc with nothing else open): the game waits while it is up.
+  if (pause.open) { e.preventDefault(); keys.clear(); if (!e.repeat) pause.key(e.code); return; }
+  if (hints.key(e.code)) { e.preventDefault(); keys.clear(); return; }
+  if (e.code === 'Escape' && !e.repeat && menuEl.hidden && cardEl.hidden && !cityMap.open && !kase?.busy) {
+    e.preventDefault(); keys.clear(); hints.escUsed(); pause.show(); return;
+  }
   if (e.code === 'Tab') { e.preventDefault(); if (!e.repeat) { closeMenu(); cityMap.toggle(); if (cityMap.open) hints.used('tab'); } return; }
   if (cityMap.open) { if (e.code === 'Escape') cityMap.close(); return; }
   keys.add(e.code);
@@ -1764,7 +1776,7 @@ function frame(now: number) {
   // The whole map open: the town stands still behind it.
   if (cityMap.open) cityMap.drawBig(now / 1000);
   // The case's board open: the same, the town waits.
-  else if (!kase?.boardOpen) step(dt);
+  else if (!kase?.boardOpen && !pause.open && !hints.helpOpen && !introUp) step(dt);
   requestAnimationFrame(frame);
 }
 
@@ -2042,6 +2054,18 @@ function gatherFolk(inside: boolean, figs: ((g: Ctx) => void)[], bodyOnly: (() =
     }
     else { const lk = d.inside ? { ...look, umbrella: null } : look; figs.push((g) => drawPerson(g, px, py, lk, d.dx, d.dy, ph, d.moving, hd)); }
   }
+}
+// A new city opens on a few lines over the dark; the night starts as they fade.
+if (introOn) {
+  introUp = true;
+  playIntro([
+    'В этом городе у каждого свой распорядок: работа, дом, бар на углу, тот, кого ждут к ужину.',
+    'Люди ходят одними и теми же улицами. Камеры видят часть из них.',
+    'Иногда один из них убивает — и идёт домой той же дорогой.',
+    'Ты знаешь, как это бывает. Когда-то ты сам был по ту сторону.',
+    'Теперь ты работаешь на отдел. Здесь все знают, кем ты был.',
+    kase ? `Вызов в ${hhmm(kase.k.call)}. ${kase.k.address}.` : 'Ночь.',
+  ], () => { introUp = false; });
 }
 requestAnimationFrame(frame);
 

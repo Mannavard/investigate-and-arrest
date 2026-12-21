@@ -1,7 +1,7 @@
 /**
  * The soft tutorial: pixel keycaps on the left, shown the moment a key is of use and gone once the
  * player has used it. Nothing is said twice — what he has learned is kept in localStorage.
- * Esc (with nothing else open) brings up the full list of controls.
+ * The full list of controls opens from the pause menu (Esc).
  */
 
 // ---- the keycap, drawn in pixels ------------------------------------------------------------------
@@ -250,12 +250,15 @@ export class KeyHints {
 
   get helpOpen() { return !this.help.hidden; }
 
-  /** Esc menu: true if the key was taken. `idle`: nothing else is open that Esc would close. */
-  key(code: string, idle: boolean): boolean {
+  /** The controls list up: every key is its own, Esc puts it away. True if the key was taken. */
+  key(code: string): boolean {
     if (!this.help.hidden) { if (code === 'Escape') this.help.hidden = true; return true; }
-    if (code === 'Escape' && idle) { this.help.hidden = false; this.learn('esc'); return true; }
     return false;
   }
+  /** From the pause menu: the full list of controls. */
+  openHelp() { this.help.hidden = false; }
+  /** Esc found the menu: its keycap is taught. */
+  escUsed() { this.learn('esc'); }
 
   /** Every key the player presses: what he has tried. */
   pressed(code: string) {
