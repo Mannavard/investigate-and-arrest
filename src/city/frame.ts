@@ -103,6 +103,15 @@ export function radioSet(face: HTMLCanvasElement): HTMLCanvasElement {
   const src = sg.getImageData(0, 0, N, N).data;
   // The portrait's flat ground is not part of him.
   const isBg = (i: number) => !src[i + 3] || (src[i] === src[0] && src[i + 1] === src[1] && src[i + 2] === src[2]);
+  const lumAt = (i: number) => (src[i] * 0.35 + src[i + 1] * 0.5 + src[i + 2] * 0.15) / 255;
+  // Exposed for the face, as a camera would: dark skin is lifted off the lamp's two lowest tones, where the
+  // features sink into the ground. A face already light enough is left as it is.
+  const skin: number[] = [];
+  for (let y = 22; y < 42; y++) for (let x = 25; x < 39; x++) { const i = (y * N + x) * 4; if (!isBg(i)) skin.push(lumAt(i)); }
+  const mid = skin.sort((a, b) => a - b)[skin.length >> 1] ?? 1;
+  const lift = Math.min(1, Math.log(0.52) / Math.log(Math.min(0.99, Math.max(0.05, mid))));
+  // Lifted, the features lie closer together than the tones do: spread them about the skin (the head only, not the coat).
+  const gain = 1 + (1 - lift) * 2.6;
   const c = pixels(W, H, (p) => {
     p(9, 0, 8, 26, P.ink); p(10, 1, 6, 25, P.dusk); p(11, 1, 1, 25, P.slate); p(10, 7, 6, 1, P.ink); p(10, 14, 6, 1, P.ink);
     p(43, 16, 18, 10, P.ink); for (let x = 44; x < 60; x += 2) p(x, 17, 1, 8, P.slate);
@@ -116,7 +125,7 @@ export function radioSet(face: HTMLCanvasElement): HTMLCanvasElement {
       for (let x = 0; x < N; x++) {
         const i = (y * N + x) * 4;
         if (isBg(i)) { if (line) p(7 + x, 33 + y, 1, 1, P.night); continue; }
-        const l = (src[i] * 0.35 + src[i + 1] * 0.5 + src[i + 2] * 0.15) / 255;
+        const l = lift < 1 && y < 47 ? 0.52 + (lumAt(i) ** lift - 0.52) * gain : lumAt(i);
         const t = Math.max(0, Math.min(5, Math.floor(l * 7.2) - (x > 37 ? 1 : 0) - (y > 50 ? 1 : 0)));
         p(7 + x, 33 + y, 1, 1, ramp[Math.max(0, t - line)]);
       }
