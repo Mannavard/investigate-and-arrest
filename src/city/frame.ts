@@ -82,7 +82,7 @@ export function radioSet(face: HTMLCanvasElement): HTMLCanvasElement {
   const small = document.createElement('canvas');
   small.width = small.height = N;
   const sg = small.getContext('2d')!;
-  sg.imageSmoothingEnabled = false;
+  sg.imageSmoothingEnabled = face.width > N; // the 128 px bust, halved
   sg.drawImage(face, 0, 0, N, N);
   const src = sg.getImageData(0, 0, N, N).data;
   // The portrait's flat ground is not part of him.

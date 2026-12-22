@@ -2,7 +2,7 @@
  * The face library: one entry per drawn head. The features drawn into a head can't be swapped, so they are
  * written down here, in the genome's own words; a genome may only take a head whose card agrees with it.
  */
-import { describe, type Genome } from '../../src/render/faceGen';
+import { describe, type Genome } from '../faceGen';
 
 export interface Card {
   id: string;
@@ -100,4 +100,46 @@ export function wear(g: Genome, f: Card): Genome {
     nose: f.nose === 'широкий нос' ? 'wide' : f.nose ? 'hook' : 'small', brow: f.brows ? 'thick' : 'thin',
     ear: f.ears.startsWith('большие') ? 2 : 1, earOut: f.ears.includes('оттопыренные'),
   };
+}
+
+const byId = new Map(FACES.map((f) => [f.id, f]));
+
+function hash(s: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+  return h >>> 0;
+}
+
+/** How much two wearers of one face look alike: 1 for the face itself, more for each thing a glance would catch. */
+function alike(a: Genome, b: Genome): number {
+  return 1 + (a.skin === b.skin ? 1 : 0) + (a.hair === b.hair ? 1 : 0) + (a.hairColor === b.hairColor ? 1 : 0)
+    + (a.facial === b.facial ? 0.4 : 0) + (a.glasses === b.glasses ? 0.3 : 0);
+}
+
+/**
+ * Gives a person one of the drawn faces and writes its features into the genome. There are far fewer faces than
+ * people, so each goes to whoever is least like those already wearing it. Fixed by the people before: no dice.
+ * `crowd`: thousands of passers-by, for whom any face will do that makes them nobody's double among `others`.
+ */
+export function giveFace(g: Genome, others: Iterable<Genome>, crowd = false): Genome {
+  const pool = FACES.filter((f) => f.sex === g.sex && f.ages.includes(g.age));
+  const cost = new Map(pool.map((f) => [f.id, 0]));
+  for (const o of others) {
+    const c = cost.get(o.face ?? '');
+    if (c === undefined) continue;
+    const same = alike(g, o); // 4 and more: skin, hair and its colour all match
+    cost.set(o.face!, c + (crowd ? (same >= 4 ? 1 : 0) : same ** 2));
+  }
+  let best = pool[0];
+  let least = Infinity;
+  for (const f of pool) {
+    const c = cost.get(f.id)! + (hash(`${g.seed}${f.id}`) % 1000) / 1e4; // the seed only settles ties
+    if (c < least) { least = c; best = f; }
+  }
+  return { ...wear(g, best), face: best.id };
+}
+
+/** The card a genome wears; one made outside the town (a voice on the phone) gets a face by its seed. */
+export function faceOf(g: Genome): Card {
+  return byId.get(g.face ?? '') ?? byId.get(giveFace(g, []).face!)!;
 }

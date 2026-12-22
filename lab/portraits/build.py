@@ -1,4 +1,4 @@
-"""Cuts the Pixellab sources (src/) into layers the page can recolour (layers/).
+"""Cuts the Pixellab sources (src/) into layers the game can recolour: src/render/portrait/atlas.png + manifest.json.
 Run: python lab/portraits/build.py   (needs Pillow)
 
 A layer pixel is either a fixed colour or a KEY colour that means "tone N of this material":
@@ -112,11 +112,12 @@ def green_tones(px, keep, n=5):
     if n == 5 and hi-lo < 45: return flat_tones(px, keep, 1)
     return {q: max(0, min(n-1, int((px[q][1]-lo)/max(1, hi-lo+1)*n))) for q in keep}
 
+ATLAS = {}
 def save(name, pix):
     im = Image.new('RGBA', (N, N)); p = im.load()
     for (x, y), c in pix.items():
         if 0 <= x < N and 0 <= y < N: p[x, y] = c if len(c) == 4 else (*c, 255)
-    im.save(os.path.join(D, 'layers', name + '.png'))
+    ATLAS[name] = im
 
 EYES = {}
 # openings measured by hand where the whites mislead: first row, rows, then nearest and farthest column from the middle, left and right
@@ -312,5 +313,11 @@ for f in sorted(os.listdir(os.path.join(D, 'src', 'parts'))):
                 p, r = px[x, y], ref[x, y]
                 if p[3] and lum(p) < 48 and near((x, y), green) and (not r[3] or abs(lum(r)-lum(p)) > 22): out[x, y] = INK
     save(n, out)
-json.dump(man, open(os.path.join(D, 'layers', 'manifest.json'), 'w'), indent=1)
+# one picture of all the layers, 12 to a row, in the order of manifest.layers
+OUT = os.path.join(D, '..', '..', 'src', 'render', 'portrait'); COLS = 12
+man['cols'] = COLS; man['layers'] = sorted(ATLAS)
+sheet = Image.new('RGBA', (COLS*N, -(-len(ATLAS)//COLS)*N))
+for i, name in enumerate(man['layers']): sheet.paste(ATLAS[name], (i % COLS*N, i//COLS*N))
+sheet.save(os.path.join(OUT, 'atlas.png'), optimize=True)
+json.dump(man, open(os.path.join(OUT, 'manifest.json'), 'w', newline='\n'), indent=1)
 print(json.dumps({k: (v['skull'], v['jaw']) for k, v in man['heads'].items()}))

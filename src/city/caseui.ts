@@ -1490,12 +1490,13 @@ export class CaseUI {
     let src = this.boardFaces.get(p.id);
     if (!src) {
       const f = faceCanvas(p.genome, '#2a2440');
-      const n = Math.round(40 * dpr);
+      // The head and shoulders, cut to the photo's window: at 1:1 the bust's own pixels.
+      const k = f.width / 128, n = Math.round(78 * dpr);
       const c = document.createElement('canvas');
       c.width = c.height = n;
       const g = c.getContext('2d')!;
-      g.imageSmoothingEnabled = false;
-      g.drawImage(f, 0, 0, n, n);
+      g.imageSmoothingEnabled = !Number.isInteger(dpr);
+      g.drawImage(f, 25 * k, 16 * k, 78 * k, 78 * k, 0, 0, n, n);
       src = c.toDataURL();
       this.boardFaces.set(p.id, src);
     }

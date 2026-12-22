@@ -1,7 +1,8 @@
-/** Puts a 128×128 bust together from the layers cut by build.py and colours it by the genome. */
-import { FACE_PALETTES, uniformColour, type Genome } from '../../src/render/faceGen';
+/** Puts a 128×128 bust together from the layers cut by lab/portraits/build.py and colours it by the genome. */
+import { FACE_PALETTES, uniformColour, type Genome } from '../faceGen';
 import type { Card } from './faces';
-import manifest from './layers/manifest.json';
+import manifest from './manifest.json';
+import atlasUrl from './atlas.png';
 
 export const BUST = 128;
 const N = BUST;
@@ -12,20 +13,31 @@ const HEADS = manifest.heads as Record<string, Marks>;
 const HATS = manifest.hats as Record<string, number>; // the row where a hat's band ends at the temple
 const BASES = manifest.bases as Record<'m' | 'f' | 's', string>;
 
-const files = import.meta.glob<string>('./layers/*.png', { eager: true, query: '?url', import: 'default' });
-const layers: Record<string, Layer> = {};
-export async function loadLayers() {
-  await Promise.all(Object.entries(files).map(async ([path, url]) => {
-    const im = new Image();
-    im.src = url;
-    await im.decode();
-    const c = document.createElement('canvas');
-    c.width = c.height = N;
-    const x = c.getContext('2d', { willReadFrequently: true })!;
-    x.drawImage(im, 0, 0);
-    layers[path.slice(path.lastIndexOf('/') + 1, -4)] = x.getImageData(0, 0, N, N).data;
-  }));
+let layers: Record<string, Layer> | null = null;
+let loading: Promise<boolean> | null = null;
+/** Reads the atlas once. False: it could not be had (no picture, no browser), and faces are painted the old way. */
+export function loadLayers(): Promise<boolean> {
+  return (loading ??= (async () => {
+    if (typeof Image === 'undefined') return false;
+    try {
+      const im = new Image();
+      im.src = atlasUrl;
+      await im.decode();
+      const c = document.createElement('canvas');
+      c.width = im.width;
+      c.height = im.height;
+      const x = c.getContext('2d', { willReadFrequently: true })!;
+      x.drawImage(im, 0, 0);
+      layers = Object.fromEntries(manifest.layers.map((name, i) =>
+        [name, x.getImageData((i % manifest.cols) * N, Math.floor(i / manifest.cols) * N, N, N).data]));
+      return true;
+    } catch (e) {
+      console.warn('portraits: no atlas', e);
+      return false;
+    }
+  })());
 }
+export const layersReady = () => layers !== null;
 
 const hex = (s: string): RGB => [1, 3, 5].map((i) => parseInt(s.slice(i, i + 2), 16)) as RGB;
 const mix = (a: RGB, b: RGB, t: number): RGB => a.map((v, i) => Math.round(v + (b[i] - v) * t)) as RGB;
@@ -33,7 +45,6 @@ const INK: RGB = [13, 12, 22];
 const NIGHT: RGB = [42, 24, 48]; // shadows lean to a cold plum, not to black
 /** The game's five eye colours in its own order, clear enough to be named: dark, brown, blue, green, grey. */
 const IRIS = ['#38231c', '#8a5228', '#4f8ac8', '#559a4c', '#8b979e'];
-export const EYE_WORDS = ['тёмные', 'карие', 'голубые', 'зелёные', 'серые'];
 const WHITE: RGB = [255, 255, 255];
 
 function skinRamp(i: number): RGB[] {
@@ -61,6 +72,8 @@ function apronColour(cloth: number): string {
 }
 
 export function bust(g: Genome, face: Card): HTMLCanvasElement {
+  if (!layers) throw new Error('portrait layers are not loaded');
+  const art = layers;
   const px = new Uint8ClampedArray(N * N * 4);
   const kind = new Uint8Array(N * N); // 1 skin of the head, 2 hair, 3 clothes
   const head = HEADS[face.id];
@@ -91,7 +104,7 @@ export function bust(g: Genome, face: Card): HTMLCanvasElement {
   const at = (x: number, y: number) => (x < 0 || y < 0 || x >= N || y >= N ? 0 : kind[y * N + x]);
   /** Copies a layer; `from` says which layer pixel lands on (x, y), so scaling never blurs. */
   const put = (name: string, from: (x: number, y: number) => [number, number], k: number, green: RGB[], over?: (x: number, y: number, tone: number, c: RGB) => RGB | null) => {
-    const src = layers[name];
+    const src = art[name];
     if (!src) throw new Error(`no layer ${name}`);
     for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
       const [sx, sy] = from(x, y);
@@ -117,8 +130,8 @@ export function bust(g: Genome, face: Card): HTMLCanvasElement {
   // 1. clothes and neck
   const bodyMarks = HEADS[BASES[face.body]];
   const drop = head.chin - lift - bodyMarks.chin;
-  const outfit = g.uniform ?? (layers[`cloth_${face.body}_${g.clothes}`] ? g.clothes : 'shirt');
-  put(`cloth_${face.body}_${outfit}`, (x, y) => [x, y - drop], 3, cloth);
+  const outfit = g.uniform ?? (art[`cloth_${face.body}_${g.clothes}`] ? g.clothes : 'shirt');
+  put(`cloth_${face.body}_${outfit}`, (x, y) => [x, Math.min(N - 1, y - drop)], 3, cloth);
 
   // 2. the head
   put(`head_${face.id}`, (x, y) => [x, y + lift], 1, hair);

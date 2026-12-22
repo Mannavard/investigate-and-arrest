@@ -1,6 +1,6 @@
-import { describe, faceCanvas, makeGenome, uniformNoun, type Genome, type Uniform } from '../../src/render/faceGen';
-import { bust, EYE_WORDS, loadLayers } from './bust';
-import { FACES, mismatches, wear, type Card } from './faces';
+import { describe, EYE_WORDS, makeGenome, paintedFace, uniformNoun, type Genome, type Uniform } from '../../src/render/faceGen';
+import { bust, loadLayers } from '../../src/render/portrait/bust';
+import { FACES, mismatches, wear, type Card } from '../../src/render/portrait/faces';
 
 const $ = (id: string) => document.getElementById(id)!;
 const el = (tag: string, cls = '', text = '') => { const e = document.createElement(tag); e.className = cls; e.textContent = text; return e; };
@@ -27,14 +27,14 @@ for (const id of WANT) {
   const box = el('article');
   if (!g) { box.append(el('div', 'bad', `${id}: нет подходящего генома`)); $('people').append(box); continue; }
   const pair = el('div', 'pair');
-  const now = faceCanvas(g, undefined, true);
+  const now = paintedFace(g, undefined, true);
   const next = bust(g, card);
   const small = el('div', 'small');
   small.append(el('span', '', 'сейчас'), copy(now, 'old1'), copy(now, 'old'));
   const small2 = el('div', 'small');
   small2.append(el('span', '', 'новый'), copy(next, 'new1'));
   pair.append(small, small2, copy(next, 'new'));
-  box.append(pair, el('p', 'words', `${g.seed}: ${describe(g).join(', ')} + глаза ${EYE_WORDS[g.iris]}`));
+  box.append(pair, el('p', 'words', `${g.seed}: ${describe(g).join(', ')}`));
   $('people').append(box);
 }
 
