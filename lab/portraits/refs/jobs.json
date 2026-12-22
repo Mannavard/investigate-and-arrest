@@ -1,0 +1,15 @@
+{
+ "style": "Pixel art bust portrait of an ordinary person for a modern noir detective game. Strictly front view, head upright and centred, symmetric pose, looking straight at the viewer, neutral closed mouth. Head, neck and shoulders; the head fills about 60% of the height, with empty space above the hair; shoulders cut by the bottom edge. Hard single light from directly above: lit forehead, nose bridge, cheekbones and shoulders; eye sockets, under the nose, under the lower lip and the neck in deep shadow. Muted desaturated palette, cool shadows, warm dull skin. 3-4 flat tones per material, big clear clusters of pixels, crisp hard edges, dark one-pixel outline, no anti-aliasing, no dithering, no gradients. Realistic adult proportions, imperfect characterful face, not pretty, not cartoon, not anime. No text, no frame. Person: ",
+ "people": {
+  "a_docker": "a heavy man about 45, wide face, square heavy jaw, broad nose, thick dark eyebrows, short dark hair, stubble, tired bags under the eyes, dull blue-grey work jacket over a dark t-shirt.",
+  "b_widow": "a woman about 65, thin long face, sunken cheeks, wrinkles on the forehead and around the mouth, thin lips, small round glasses, grey hair pulled back into a bun, dark plum turtleneck.",
+  "c_clerk": "a thin young man about 27, narrow face, large protruding ears, hooked nose, dark brown skin, short curly black hair, worn white shirt and a loosened dark red tie.",
+  "d_barmaid": "a woman about 38, round face, strong nose, freckles, shoulder-length wavy reddish-brown hair parted in the middle, dull red lipstick, skeptical heavy eyelids, olive green coat with a collar."
+ },
+ "jobs": {
+  "a_docker": "c63e9938-dc61-41cf-9b42-707daae6b1ed",
+  "b_widow": "6e730ba7-c9b2-431c-beff-71a3500c02c2",
+  "c_clerk": "577004aa-2bdf-4960-a656-6dad3d641c1f",
+  "d_barmaid": "a38082e4-2f38-4543-a33a-b2e06d46c705"
+ }
+}

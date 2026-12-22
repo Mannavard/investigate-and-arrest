@@ -1,0 +1,9 @@
+import fs from 'fs';import {open,rpc} from './px.mjs';
+const d=p=>`Turn this into a clearly DIFFERENT person: ${p}. Redraw the whole face and the jaw: eyes, eyebrows, nose, mouth and face shape must all change. Keep the drawing identical in manner: same head size and position, same eye line, same dark one-pixel outline, same hard light from above with deep eye sockets and shadow planes on the cheeks, same number of tones, same amount of detail, same muted palette, same neck and clothes. Still completely bald, no beard, no glasses, no scars, moles or freckles, both ears visible. Strictly front view. Realistic adult proportions, not cute, not a cartoon, not a caricature.`;
+const D='bald/d_barmaid-2.png',C='bald/c_clerk-0.png',A='bald/a_docker-3.png',B='gen/g_oldman-0.png';
+const P=JSON.parse(fs.readFileSync(process.argv[2]));const src={D,C,A,B};
+const jobs=Object.entries(P).filter(([k])=>!fs.existsSync(`re/${k}.png`));
+await open();const T=r=>r.content.filter(c=>c.text).map(c=>c.text).join(' ');
+async function one([k,[s,p]]){const r=await rpc('tools/call',{name:'edit_image_pro_flash',arguments:{description:d(p),image_base64:fs.readFileSync(src[s]).toString('base64'),no_background:true,seed:40}});const id=T(r).match(/[0-9a-f]{8}-[0-9a-f-]{27}/)?.[0];if(!id)return console.log(k,T(r).slice(0,300));
+for(let i=0;i<50;i++){await new Promise(s=>setTimeout(s,2500));const g=await rpc('tools/call',{name:'get_image',arguments:{job_id:id}});const im=g.content.find(c=>c.type==='image');if(im){fs.writeFileSync(`re/${k}.png`,Buffer.from(im.data,'base64'));return console.log(k,'ok')}if(/status: *(failed|error|cancel)/i.test(T(g)))return console.log(k,T(g).slice(0,300))}console.log(k,'timeout',id)}
+await Promise.all(Array.from({length:9},async()=>{while(jobs.length)await one(jobs.shift()).catch(e=>console.log(String(e).slice(0,200)))}));

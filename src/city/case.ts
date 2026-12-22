@@ -525,11 +525,13 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
   const km: Motive = forced ?? motiveOf(city, K, V) ?? (['debt', 'grudge', 'ex'] as Motive[]).find((m) => can(m, K)) ?? 'debt';
   // A stranger's case: three people with a grudge, every one of them innocent; he is not among them.
   const suspects: Suspect[] = stranger ? [] : [{ p: K, motive: km, killer: true }];
+  // There are fewer drawn faces than people: nobody in one case may share a face with another.
+  const ownFace = (q: Person) => ![V, K, ...suspects.map((s) => s.p)].some((x) => x.genome.face === q.genome.face);
   // First those with a real reason: what they are to her now.
   for (const l of rng.shuffle(V.links.slice())) {
     if (suspects.length >= 3) break;
     const q = P[l.to];
-    if (!q || used.has(q.id) || !q.resident || q.gone || q.home === null || q.age < 20 || suspects.some((x) => x.p === q) || !apart(q)) continue;
+    if (!q || used.has(q.id) || !q.resident || q.gone || q.home === null || q.age < 20 || suspects.some((x) => x.p === q) || !apart(q) || !ownFace(q)) continue;
     const m = motiveOf(city, q, V);
     if (m && !suspects.some((x) => x.motive === m)) suspects.push({ p: q, motive: m, killer: false });
   }
@@ -539,7 +541,7 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
   for (const m of kinds) {
     if (suspects.length >= 3) break;
     if (suspects.some((s) => s.motive === m)) continue;
-    const s = pool.find((q) => can(m, q) && !suspects.some((x) => x.p === q) && !V.links.some((l) => l.to === q.id) && apart(q));
+    const s = pool.find((q) => can(m, q) && !suspects.some((x) => x.p === q) && !V.links.some((l) => l.to === q.id) && apart(q) && ownFace(q));
     if (s) suspects.push({ p: s, motive: m, killer: false });
   }
   for (const s of rng.shuffle(suspects)) {

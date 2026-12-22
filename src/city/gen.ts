@@ -11,6 +11,7 @@ import { GARAGE, GARAGE_POSTS, GROUND_EXTRAS, POSTS, ROUNDS, STATION, type Piece
 import { THING_DEFS } from './things';
 import { WEATHER } from './season';
 import { FACE_PALETTES, makeGenome, uniformColour, uniformFor, uniformNoun, type Genome, type Uniform } from '../render/faceGen';
+import { giveFace } from '../render/portrait/faces';
 
 export const T = 12;
 export const ROAD = 8;
@@ -3364,12 +3365,17 @@ export function headName(p: Person): string {
   return p.umbrella ? p.umbrellaName : p.capName ? p.capName : p.hat === 'hood' ? 'капюшон' : p.hat === 'hat' ? 'шляпа' : p.hat === 'cap' ? 'кепка' : p.hat === 'beanie' ? 'вязаная шапка' : '';
 }
 
-function newPerson(rng: Rng, city: City, resident: boolean, want: { sex?: 'm' | 'f'; age?: number; last?: string } = {}): Person {
+/** The district's own people so far (they come first, the rest of the town after): the ones a new face must not repeat. */
+function* district(city: City): Generator<Genome> {
+  for (const p of city.people) { if (p.town) return; yield p.genome; }
+}
+
+function newPerson(rng: Rng, city: City, resident: boolean, want: { sex?: 'm' | 'f'; age?: number; last?: string; crowd?: boolean } = {}): Person {
   const sex = want.sex ?? (rng.chance(0.5) ? 'm' : 'f');
   const age = want.age ?? rng.int(18, 84);
   const band = age < 36 ? 0 : age < 61 ? 1 : 2;
   const id = city.people.length;
-  const genome: Genome = { ...makeGenome(`city${city.seed}-${id}`, { sex, age: band }), clothes: 'coat' };
+  const genome: Genome = giveFace({ ...makeGenome(`city${city.seed}-${id}`, { sex, age: band }), clothes: 'coat' }, district(city), want.crowd);
   const um = rng.chance(UMBRELLA_CHANCE) ? rng.pick(UMBRELLAS) : null;
   const hatR = rng.next();
   const hat = um ? (hatR < 0.12 ? 'hat' : null) : hatR < 0.3 ? 'hood' : hatR < 0.42 ? 'hat' : hatR < 0.52 ? 'cap' : null;
@@ -3598,7 +3604,7 @@ function populate(rng: Rng, city: City) {
   // 3c. The rest of the town: people from the other districts, each with a name, a face, a job of his own.
   // Some of them come through here of a night (see liveNight); the same ones, night after night.
   for (let k = 0; k < TOWN; k++) {
-    const p = newPerson(rng, city, false);
+    const p = newPerson(rng, city, false, { crowd: true });
     p.town = true;
     if (p.age >= 67) p.status = 'пенсионер'; else giveOutside(p);
     people.push(p);
@@ -4411,7 +4417,7 @@ export function liveNight(city: City, day: number) {
     t += -Math.log(1 - rng.next()) * mean;
     // Someone from the rest of the town; when all of them have been by, a stranger to it.
     let p = town[nextTown++];
-    if (!p) { p = newPerson(rng, city, false); people.push(p); if (p.age >= 67) p.status = 'пенсионер'; else giveOutside(p); }
+    if (!p) { p = newPerson(rng, city, false, { crowd: true }); people.push(p); if (p.age >= 67) p.status = 'пенсионер'; else giveOutside(p); }
     p.appears = t;
     const stays: Stay[] = [{ place: edge(), until: t }];
     const r = rng.next();

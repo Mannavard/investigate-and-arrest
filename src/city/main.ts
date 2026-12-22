@@ -10,6 +10,7 @@
 import '@fontsource/ibm-plex-mono/400.css';
 import './city.css';
 import { faceCanvas } from '../render/faceGen';
+import { loadLayers } from '../render/portrait/bust';
 import { pixelText } from './font';
 import { Rng } from '../core/rng';
 import {
@@ -48,6 +49,7 @@ import { Notebook } from './notebook';
 import { PauseMenu, playIntro, wantsIntro } from './pause';
 
 const q = new URLSearchParams(location.search);
+await loadLayers(); // the portraits, before anyone can speak
 const WD_SHORT = ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'];
 // The world: ?seed=N opens that city's own save (the lab), else the game in play, else a new city.
 const W0 = q.has('seed') ? openWorld(Number(q.get('seed'))) : openGame();

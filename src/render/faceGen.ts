@@ -4,9 +4,12 @@
  * mirrored, so it is always symmetric; light, gaze, parting, scars and moles then break the symmetry
  * on purpose. Every gene also has a plain description, so the same genome gives what a witness says.
  *
- * Not wired into the game yet: see /lab/faces.html.
+ * What the game shows is the 128 px bust drawn by hand and coloured by the same genome (./portrait); the
+ * faces painted here are its stand-in when that art can't be loaded.
  */
 import { Rng } from '../core/rng';
+import { bust, BUST, layersReady } from './portrait/bust';
+import { faceOf } from './portrait/faces';
 
 export const FACE_PX = 32;
 const N = FACE_PX;
@@ -41,6 +44,8 @@ export interface Genome {
   ear: number; // 0 small … 2 big
   /** Ears that stand out from the head (seen front-on: wider, the inside shows). Old genomes lack it. */
   earOut?: boolean;
+  /** The drawn face worn (portrait/faces.ts); its features are written into the genes above. */
+  face?: string;
   eyeGap: number; // pixels from the centre to the inner corner
   eye: EyeType;
   iris: number;
@@ -1049,7 +1054,18 @@ function frontHair(p: Px, g: Genome, geo: Geo, [hs, hb, hl]: [string, string, st
 
 // ---- canvas ---------------------------------------------------------------------------------------
 
+/** A person's portrait, 128×128. `large` only matters to the stand-in: 64 px instead of 32. */
 export function faceCanvas(g: Genome, bg?: string, large = false): HTMLCanvasElement {
+  if (!layersReady()) return paintedFace(g, bg, large);
+  const c = document.createElement('canvas');
+  c.width = c.height = BUST;
+  const x = c.getContext('2d')!;
+  if (bg) { x.fillStyle = bg; x.fillRect(0, 0, BUST, BUST); }
+  x.drawImage(bust(g, faceOf(g)), 0, 0);
+  return c;
+}
+
+export function paintedFace(g: Genome, bg?: string, large = false): HTMLCanvasElement {
   const n = large ? L : N;
   const c = document.createElement('canvas');
   c.width = n;
@@ -1074,12 +1090,15 @@ const HAIR_WORDS: Record<Hair, string> = {
   long: 'длинные', bob: 'каре', bun: 'собраны в пучок', pixie: 'короткая стрижка', curlyF: 'кудрявые', wavy: 'волнистые',
 };
 
+export const EYE_WORDS = ['тёмные', 'карие', 'голубые', 'зелёные', 'серые'];
+
 export function describe(g: Genome): string[] {
   const m = g.sex === 'm';
   const out: string[] = [];
   out.push(`${m ? 'мужчина' : 'женщина'}, ${['молод' + (m ? 'ой' : 'ая'), 'средних лет', 'пожил' + (m ? 'ой' : 'ая')][g.age]}`);
   if (g.hair === 'bald') out.push(g.age === 2 ? 'лысый, седина по бокам' : 'бритая голова');
   else out.push(`волосы ${HAIR[g.hairColor].m}, ${HAIR_WORDS[g.hair]}`);
+  if (g.glasses !== 'dark') out.push(`${EYE_WORDS[g.iris]} глаза`);
   const face = g.jaw === 'square' && g.hw >= 7 ? 'широкое лицо, тяжёлый подбородок' : g.jaw === 'narrow' && g.hw <= 6 ? 'худое узкое лицо'
     : g.jaw === 'long' ? 'вытянутое лицо' : g.jaw === 'round' && g.hw >= 7 ? 'круглое лицо' : '';
   if (face) out.push(face);
