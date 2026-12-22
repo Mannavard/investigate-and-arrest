@@ -102,8 +102,14 @@ def skin_base(px, m):
         acc += v
         if acc > tot*.62: return k
 
+def flat_tones(px, keep, ch):
+    """Tones 0..4 for cloth drawn almost flat: its commonest colour is the plain cloth (3), the rest is measured from it."""
+    v = [px[q][ch] for q in keep]; mode = max(set(v), key=v.count)
+    return {q: 4 if px[q][ch] > mode*1.06 else 3 if px[q][ch] > mode*.93 else 2 if px[q][ch] > mode*.8 else 1 if px[q][ch] > mode*.6 else 0 for q in keep}
+
 def green_tones(px, keep, n=5):
     v = sorted(px[q][1] for q in keep); lo, hi = v[int(len(v)*.03)], v[int(len(v)*.97)-1]
+    if n == 5 and hi-lo < 45: return flat_tones(px, keep, 1)
     return {q: max(0, min(n-1, int((px[q][1]-lo)/max(1, hi-lo+1)*n))) for q in keep}
 
 def save(name, pix):
@@ -239,24 +245,54 @@ def near(q, s, r=1): return any((q[0]+i, q[1]+j) in s for i in range(-r, r+1) fo
 base_im = {k: load(f'heads/{v}.png').load() for k, v in BASE.items()}
 for f in sorted(os.listdir(os.path.join(D, 'src', 'parts'))):
     n = f[:-4]; kind, rest = n.split('_', 1); px = load('parts/'+f).load(); out = {}
-    if kind == 'cloth':
-        b, w = rest.split('_'); m = MARKS[BASE[b]]; path = jaw(px, m, BASE[b]); hm = head_mask(px, m, path); base = skin_base(px, m)
+    if kind == 'hat':
+        # whatever the hat changed above the eyes, less the skin it shades
+        b = rest[0]; ref = base_im[b]; m = MARKS[BASE[b]]
+        mask = set()
+        for x in range(N):
+            for y in range(m[1]-1):
+                p, q = px[x, y], ref[x, y]
+                if not p[3] or (q[3] and sum(abs(p[i]-q[i]) for i in range(3)) < 40): continue
+                gold = p[0] > 120 and p[2] < .5*p[0] and p[1] > .6*p[0] and lum(p) > 100 and abs(x-CX) < 9
+                if is_green(p) or lum(p) < 60 or gold or (not skinish(p) and y < m[1]-6): mask.add((x, y))
+        green = {q for q in mask if is_green(px[q])}; gt = green_tones(px, green)
+        low = max(y for _, y in green)
+        for q in mask:
+            if q in gt: out[q] = (0, 255, 16*gt[q])
+            elif q[1] > low+9 or not near(q, mask-{q}): continue
+            else: out[q] = INK if lum(px[q]) < 26 else tuple(int(c*.88) for c in px[q][:3])
+        side = sorted(max(y for y in range(N) if (x, y) in out) for x in range(N) if 14 < abs(x-CX) < 20)
+        man.setdefault('hats', {})[rest] = side[len(side)//2]
+    elif kind == 'cloth':
+        b, w = rest.split('_'); uniform = w not in ('shirt', 'tee', 'turtle', 'coat', 'tie', 'blouse'); m = MARKS[BASE[b]]; path = jaw(px, m, BASE[b]); hm = head_mask(px, m, path); base = skin_base(px, m)
         green = {(x, y) for x in range(N) for y in range(60, N) if is_green(px[x, y]) and lum(px[x, y]) > 22}
         gt = green_tones(px, green)
+        red = {(x, y) for x in range(N) for y in range(60, N) if is_red(px[x, y])} if uniform else set()
+        rt = flat_tones(px, red, 0) if red else {}
         for y in range(m[4]+1, N):
             for x in range(1, N-1):
                 p = px[x, y]
                 if not p[3] or ((x, y) in hm and (x, y) not in green): continue
                 if y < m[3]-9 and (x, y) not in green and not near((x, y), green): continue
                 if (x, y) in gt: out[x, y] = (0, 255, 16*gt[x, y])
-                elif is_red(p): out[x, y] = (16*(0 if p[0] < 170 else 1), 0, 255)
+                elif is_red(p): out[x, y] = (16*max(0, rt[x, y]-2) if uniform else 16*( 0 if p[0] < 170 else 1), 0, 255)
                 elif lum(p) < 34: out[x, y] = INK
+                elif uniform:  # badges, stripes and stethoscopes keep their own colour anywhere; skin only in the neck opening
+                    if abs(x-CX) < (14 if w == 'police' else 24) and y < m[3]+26 and p[0]-p[2] > .24*p[0] and p[1] < .86*p[0]: out[x, y] = (255, 0, 16*skin_tone(p, base))
+                    elif lum(p) < 95 and y < m[3]+5 and abs(x-CX) < 15 and w not in ('police', 'waiter', 'doctor', 'judge', 'hivis'): out[x, y] = (255, 0, 16*skin_tone(p, base))
+                    else: out[x, y] = tuple(int(c*.86) for c in p[:3])
                 elif lum(p) < 95 or (skinish(p) and lum(p) < base*1.25 and p[0]-p[2] > .3*p[0]): out[x, y] = (255, 0, 16*skin_tone(p, base))
                 elif abs(x-CX) > 23: out[x, y] = (0, 255, 0)
                 else: k = .84; out[x, y] = tuple(int(c*k) for c in p[:3])
         for y in range(m[4], N):  # stretch the frame's cut edge columns
             for x, s in ((0, 1), (N-1, N-2)):
                 if (s, y) in out: out[x, y] = out[s, y]
+        last = max(y for x, y in out)  # some busts were drawn a few rows short of the frame
+        solid = lambda y: sum(1 for x in range(N) if out.get((x, y), INK) != INK)
+        while solid(last) < 40: last -= 1
+        for y in range(last+1, N):
+            for x in range(N):
+                if (x, last) in out: out[x, y] = out[x, last]
         # behind the jaw: carry the neck up at its own width, outlined, so a smaller jaw shows a neck and not a hole
         nl, nr = NECK[b]
         for x in range(nl, nr+1):

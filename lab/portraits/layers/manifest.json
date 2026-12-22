@@ -392,5 +392,11 @@
   "m": "a_docker-3",
   "f": "d_barmaid-2",
   "s": "c_clerk-0"
+ },
+ "hats": {
+  "f_chef": 42,
+  "f_police": 49,
+  "m_chef": 38,
+  "m_police": 44
  }
 }

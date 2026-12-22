@@ -1,5 +1,5 @@
 /** Puts a 128×128 bust together from the layers cut by build.py and colours it by the genome. */
-import { FACE_PALETTES, type Genome } from '../../src/render/faceGen';
+import { FACE_PALETTES, uniformColour, type Genome } from '../../src/render/faceGen';
 import type { Card } from './faces';
 import manifest from './layers/manifest.json';
 
@@ -9,6 +9,7 @@ type RGB = [number, number, number];
 type Layer = Uint8ClampedArray;
 interface Marks { top: number; eye: number; mouth: number; chin: number; ear: number; skull: number; jaw: number }
 const HEADS = manifest.heads as Record<string, Marks>;
+const HATS = manifest.hats as Record<string, number>; // the row where a hat's band ends at the temple
 const BASES = manifest.bases as Record<'m' | 'f' | 's', string>;
 
 const files = import.meta.glob<string>('./layers/*.png', { eager: true, query: '?url', import: 'default' });
@@ -44,9 +45,19 @@ function hairRamp(i: number): RGB[] {
   const [s, b, l] = FACE_PALETTES.HAIR[i].c.map(hex);
   return [mix(s, INK, 0.45), s, mix(s, b, 0.6), b, mix(b, l, 0.75)];
 }
-function clothRamp(i: number): RGB[] {
-  const b = mix(hex(FACE_PALETTES.CLOTH[i]), [110, 106, 112], 0.12);
+const lum = (c: RGB) => 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
+function clothRamp(colour: string): RGB[] {
+  const b = mix(hex(colour), [110, 106, 112], 0.12);
+  if (lum(b) < 58) return [mix(b, INK, 0.6), mix(b, INK, 0.2), mix(b, WHITE, 0.04), mix(b, WHITE, 0.09), mix(b, WHITE, 0.18)]; // black cloth lives by its highlights
+  if (lum(b) > 170) return [mix(b, NIGHT, 0.52), mix(b, NIGHT, 0.32), mix(b, NIGHT, 0.14), b, mix(b, WHITE, 0.3)];
   return [mix(b, NIGHT, 0.62), mix(b, NIGHT, 0.38), mix(b, NIGHT, 0.16), b, mix(b, WHITE, 0.13)];
+}
+/** As in faceGen: only apron colours that stand apart from the shirt under them. */
+const APRONS = ['#b89c72', '#2e4a3a', '#7a2e3a', '#3e5a7e', '#1e1c22', '#c8c2b4'];
+function apronColour(cloth: number): string {
+  const own = lum(hex(FACE_PALETTES.CLOTH[cloth]));
+  const far = APRONS.filter((c) => Math.abs(lum(hex(c)) - own) > 36);
+  return (far.length ? far : APRONS)[cloth % (far.length || APRONS.length)];
 }
 
 export function bust(g: Genome, face: Card): HTMLCanvasElement {
@@ -55,8 +66,9 @@ export function bust(g: Genome, face: Card): HTMLCanvasElement {
   const head = HEADS[face.id];
   const skin = skinRamp(g.skin);
   const hair = hairRamp(g.hairColor);
-  const cloth = clothRamp(g.cloth);
-  const tie = clothRamp((g.cloth + 4) % FACE_PALETTES.CLOTH.length);
+  const cloth = clothRamp(g.uniform ? uniformColour(g.uniform, g.cloth) : FACE_PALETTES.CLOTH[g.cloth]);
+  const tie = clothRamp(g.uniform === 'apron' ? apronColour(g.cloth) : FACE_PALETTES.CLOTH[(g.cloth + 4) % FACE_PALETTES.CLOTH.length]);
+  const hat = g.cap && (g.uniform === 'police' || g.uniform === 'chef') ? `${g.sex}_${g.uniform}` : null;
   const [hs] = FACE_PALETTES.HAIR[g.hairColor].c.map(hex);
   const greyBrows = g.age === 2 || g.hairColor >= 6;
   const brow = greyBrows ? [mix(hair[1], INK, 0.35), mix(hair[1], INK, 0.15), hair[1], hair[2]] : [mix(hs, INK, 0.5), mix(hs, INK, 0.25), hs, hair[2]];
@@ -66,7 +78,7 @@ export function bust(g: Genome, face: Card): HTMLCanvasElement {
   const lips = [mix(lipBase, NIGHT, 0.55), mix(lipBase, NIGHT, 0.2), lipBase];
 
   // Long faces sit a little higher, so a bun has room, and the shoulders follow the chin.
-  const topRoom = g.hair === 'bun' ? 17 : g.hair === 'quiff' ? 13 : 9;
+  const topRoom = hat ? 14 : g.hair === 'bun' ? 17 : g.hair === 'quiff' ? 13 : 9;
   const lift = Math.min(8, Math.max(head.chin > 95 ? 4 : 0, 0)) - Math.max(0, topRoom - head.top);
 
   const set = (x: number, y: number, c: RGB, k: number) => {
@@ -92,7 +104,7 @@ export function bust(g: Genome, face: Card): HTMLCanvasElement {
       if (r === 255 && gr === 0) c = skin[b >> 4];
       else if (r === 0 && gr === 255) c = green[tone = b >> 4];
       else if (r === 1 && gr === 2) c = eyeball[b - 100];
-      else if (gr === 0 && b === 255) c = tie[r ? 3 : 1];
+      else if (gr === 0 && b === 255) c = tie[[1, 3, 4][r >> 4]];
       else if (r === 255 && gr === 255) c = brow[b >> 4];
       else if (gr === 255 && b === 255) c = lips[r >> 4];
       const out = over ? over(x, y, tone, c) : c;
@@ -105,7 +117,7 @@ export function bust(g: Genome, face: Card): HTMLCanvasElement {
   // 1. clothes and neck
   const bodyMarks = HEADS[BASES[face.body]];
   const drop = head.chin - lift - bodyMarks.chin;
-  const outfit = layers[`cloth_${face.body}_${g.clothes}`] ? g.clothes : 'shirt';
+  const outfit = g.uniform ?? (layers[`cloth_${face.body}_${g.clothes}`] ? g.clothes : 'shirt');
   put(`cloth_${face.body}_${outfit}`, (x, y) => [x, y - drop], 3, cloth);
 
   // 2. the head
@@ -135,8 +147,7 @@ export function bust(g: Genome, face: Card): HTMLCanvasElement {
   const M = HEADS[BASES.m];
   if (g.facial !== 'none') {
     // hair close to the skin's own tone would vanish on it: such a beard is drawn darker
-    const L = (c: RGB) => 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
-    const beard = Math.abs(L(hair[2]) - L(skin[5])) < 28 ? hair.map((c) => mix(c, hex('#2a150e'), 0.5)) : hair;
+    const beard = Math.abs(lum(hair[2]) - lum(skin[5])) < 28 ? hair.map((c) => mix(c, hex('#2a150e'), 0.5)) : hair;
     const wide = g.facial === 'beard' || g.facial === 'stubble' ? head.jaw / M.jaw : Math.max(0.85, head.jaw / M.jaw);
     const sx = scaled(M, wide);
     const low = (M.chin - M.mouth) / (chin - mouth);
@@ -180,7 +191,8 @@ export function bust(g: Genome, face: Card): HTMLCanvasElement {
     const sx = scaled(B, head.skull / B.skull);
     const up = (B.eye - B.top) / (eye - top);
     const down = (B.chin - B.eye) / (chin - eye);
-    put(`hair_${g.hair}`, (x, y) => [sx(x), near(y < eye ? B.top + (y - top) * (y < top ? 1 : up) : y < chin ? B.eye + (y - eye) * down : B.chin + y - chin)], 2, hair);
+    const hatEnd = hat ? near(top + (HATS[hat] - B.top) / up) - 1 : -1; // nothing sticks out over a hat's band
+    put(`hair_${g.hair}`, (x, y) => [sx(x), near(y < eye ? B.top + (y - top) * (y < top ? 1 : up) : y < chin ? B.eye + (y - eye) * down : B.chin + y - chin)], 2, hair, (_x, y, _t, c) => (y < hatEnd ? null : c));
     // the skull's own outline where hair goes past it, and the shade hair casts on the forehead
     for (let y = 1; y < N - 1; y++) for (let x = 1; x < N - 1; x++) {
       if (at(x, y) !== 1 || y > eye - 4) continue;
@@ -197,6 +209,15 @@ export function bust(g: Genome, face: Card): HTMLCanvasElement {
       while (edge < 6 && at(x === X ? X - edge - 1 : X + edge + 1, y)) edge++;
       if (edge > 0 && edge < 5 - (y % 3 === 0 ? 1 : 0) && y > eye - 15 + edge) set(X, y, hair[(x + y * 2) % 3 + 1], 1);
     }
+  }
+
+  // 8. the uniform's hat sits on the skull the way hair does
+  if (hat) {
+    const B = HEADS[BASES[g.sex]];
+    const sx = scaled(B, head.skull / B.skull);
+    const up = (B.eye - B.top) / (eye - top);
+    put(`hat_${hat}`, (x, y) => [sx(x), near(B.top + (y - top) * (y < top ? 1 : up))], 4, cloth);
+    for (let y = top; y < eye; y++) for (let x = 0; x < N; x++) if (at(x, y) === 1 && at(x, y - 1) === 4) darker(x, y, NIGHT, 0.4);
   }
 
   const c = document.createElement('canvas');

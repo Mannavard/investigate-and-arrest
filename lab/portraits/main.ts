@@ -1,4 +1,4 @@
-import { describe, faceCanvas, makeGenome, type Genome } from '../../src/render/faceGen';
+import { describe, faceCanvas, makeGenome, uniformNoun, type Genome, type Uniform } from '../../src/render/faceGen';
 import { bust, EYE_WORDS, loadLayers } from './bust';
 import { FACES, mismatches, wear, type Card } from './faces';
 
@@ -69,6 +69,19 @@ $('reveal').onclick = () => {
   $('reveal').textContent = on ? 'Скрыть' : 'Показать, у кого одно лицо';
   for (const c of captions) c.textContent = on ? c.dataset.face! : '';
 };
+
+// ---- work clothes ---------------------------------------------------------------------------------
+const UNIFORMS: [Uniform, boolean][] = [['police', true], ['police', false], ['guard', false], ['doctor', false], ['nurse', false], ['chef', true],
+  ['chef', false], ['waiter', false], ['worker', false], ['hivis', false], ['judge', false], ['apron', false], ['inmate', false]];
+UNIFORMS.forEach(([uniform, cap], i) => (['m', 'f', 's'] as const).forEach((body, k) => {
+  const pool = FACES.filter((f) => f.body === body && f.ages[0] < 2);
+  const f = pool[(i * 3 + k) % pool.length];
+  const g = { ...outfit(`форма-${uniform}-${cap}-${body}`, f), uniform, cap };
+  const fig = el('figure');
+  fig.title = describe(g).join(', ');
+  fig.append(bust(g, f), el('figcaption', '', uniformNoun(uniform) + (cap ? (uniform === 'police' ? ', фуражка' : ', колпак') : '')));
+  $('uniforms').append(fig);
+}));
 
 // ---- every head once, all else equal --------------------------------------------------------------
 for (const f of FACES) {
