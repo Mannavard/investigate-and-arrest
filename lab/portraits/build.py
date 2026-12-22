@@ -81,6 +81,31 @@ def save(name, pix):
         if 0 <= x < N and 0 <= y < N: p[x, y] = c if len(c) == 4 else (*c, 255)
     im.save(os.path.join(D, 'layers', name + '.png'))
 
+def slim(out, m, cols, bands):
+    """A head drawn too large: drop its plainest rows and columns, so eyes, nose and mouth keep every pixel."""
+    get = lambda x, y: out.get((x, y), (0, 0, 0, 0))
+    diff = lambda a, b: 0 if a == b else abs(a[2]-b[2])+8 if a[:2] == b[:2] == (255, 0) else 120
+    top, eye, mouth, chin, ear = m
+    gone = []
+    for y0, y1, n in bands:
+        cost = sorted((sum(diff(get(x, y), get(x, y+1)) + diff(get(x, y), get(x, y-1)) for x in range(N)), y) for y in range(y0, y1))
+        took = []
+        for _, y in cost:
+            if len(took) < n and all(abs(y-t) > 1 for t in took): took.append(y)
+        gone += took
+    side = sorted((sum(diff(get(X, y), get(X+1, y)) + diff(get(X, y), get(X-1, y)) for y in range(top, chin) for X in (64+d, 63-d)), d) for d in range(17, 27))
+    cut = []
+    for _, d in side:
+        if len(cut) < cols and all(abs(d-t) > 1 for t in cut): cut.append(d)
+    fy = lambda y: y - sum(g < y for g in gone)
+    new = {}
+    for (x, y), c in out.items():
+        d = x-64 if x > 63 else 63-x
+        if y in gone or d in cut: continue
+        e = d - sum(k < d for k in cut)
+        new[(64+e if x > 63 else 63-e), fy(y)] = c
+    return new, tuple(fy(v) for v in m)
+
 man = {'heads': {}, 'bases': {k: v for k, v in BASE.items()}}
 J = {}
 for n, m in MARKS.items():
@@ -90,7 +115,7 @@ for n, m in MARKS.items():
     def mirror(x0, x1, y0, y1):  # marks the generator invented (a plaster, scars): the clean side over them
         for y in range(y0, y1):
             for x in range(x0, x1): px[x, y] = px[127-x, y]
-    if n == 'c_clerk-3': mirror(74, 84, 70, 82)
+    if n == 'c_clerk-3': mirror(70, 84, 69, 83)
     if n == 'c_clerk-2': mirror(70, 80, 32, 42); mirror(76, 82, 54, 62)
     if n == 'e_young-1': mirror(70, 80, 77, 86)
     path = jaw(px, m, n); J[n] = path; mask = head_mask(px, m, path); base = skin_base(px, m); out = {}
@@ -116,10 +141,13 @@ for n, m in MARKS.items():
                     nb = [out.get((x+i, y+j)) for i in (-1, 0, 1) for j in (-1, 0, 1) if i or j]
                     lv = sorted(c[2] for c in nb if c and c[:2] == (255, 0))
                     if (len(lv) >= 7 and q[2] < lv[len(lv)//2]) or (len(lv) >= 5 and q[2] <= lv[len(lv)//2]-32): out[x, y] = (255, 0, lv[len(lv)//2])
+    if n[0] == 'b':
+        out, (top, eye, mouth, chin, ear) = slim(out, m, 4 if n != 'b_widow-3' else 5, [(top+4, eye-13, 6), (eye+7, mouth-3, 4), (mouth+3, chin-1, 2)])
     save('head_'+n, out)
-    skull = max(sum(1 for x in range(N) if (x, y) in mask) for y in range(top+14, eye-10))
-    man['heads'][n] = dict(top=top, eye=eye, mouth=mouth, chin=chin, ear=ear, skull=skull, jaw=path[0]+path[-1])
+    skull = max(sum(1 for x in range(N) if (x, y) in out) for y in range(top+12, eye-10))
+    man['heads'][n] = dict(top=top, eye=eye, mouth=mouth, chin=chin, ear=ear, skull=skull, jaw=sum(1 for x in range(N) if (x, mouth+1) in out))
 
+NECK = {'m': (41, 86), 'f': (48, 79), 's': (50, 77)}  # outline columns of the neck under the chin
 def near(q, s, r=1): return any((q[0]+i, q[1]+j) in s for i in range(-r, r+1) for j in range(-r, r+1))
 base_im = {k: load(f'heads/{v}.png').load() for k, v in BASE.items()}
 for f in sorted(os.listdir(os.path.join(D, 'src', 'parts'))):
@@ -142,13 +170,11 @@ for f in sorted(os.listdir(os.path.join(D, 'src', 'parts'))):
         for y in range(m[4], N):  # stretch the frame's cut edge columns
             for x, s in ((0, 1), (N-1, N-2)):
                 if (s, y) in out: out[x, y] = out[s, y]
-        # behind the jaw: carry the neck up, in its deepest shadow, so a smaller jaw leaves no hole
-        for x in range(N):
-            ys = [y for y in range(N) if (x, y) in out]
-            if not ys or ys[0] < m[2]: continue
-            inside = any((x, y) in hm for y in range(m[2], m[3]+1)) and abs(x-CX) < 20
-            if inside:
-                for y in range(m[2]+4, ys[0]): out[x, y] = (255, 0, 16)
+        # behind the jaw: carry the neck up at its own width, outlined, so a smaller jaw shows a neck and not a hole
+        nl, nr = NECK[b]
+        for x in range(nl, nr+1):
+            ys = [y for y in range(m[2]+3, N) if (x, y) in out]
+            for y in range(m[2]+3, ys[0] if ys else m[3]): out[x, y] = INK if x in (nl, nr) else (255, 0, 16)
     else:
         b = 'f' if n in ('hair_long','hair_bob','hair_bun','hair_pixie','hair_curlyF','hair_wavy') else 'm'
         ref = base_im[b]; m = MARKS[BASE[b]]
