@@ -520,6 +520,17 @@ const FLOORS: Record<RoomType, [string, string, Pattern]> = {
   // The bank: polished marble squares in the hall, bare steel-grey in the vault.
   bank: ['#4a4650', '#3c3842', 'check'],
   vault: ['#3a3c42', '#32343a', 'plain'],
+  // The station upstairs: carpet for the detectives, sheet vinyl in the laboratories, bare concrete behind bars.
+  bureau: ['#2e3644', '#36404f', 'carpet'],
+  chief: ['#3a2a22', '#2e2018', 'plank'],
+  briefing: ['#30384a', '#28303f', 'carpet'],
+  observe: ['#22242c', '#1c1e25', 'carpet'],
+  evidence: ['#3a3c40', '#323438', 'plain'],
+  crimelab: ['#46525a', '#3c474f', 'vinyl'],
+  ballistics: ['#3f474c', '#363d42', 'vinyl'],
+  armoury: ['#34383a', '#2c3032', 'plain'],
+  locker: ['#34424a', '#2c3840', 'smalltile'],
+  breakroom: ['#3a3a40', '#303036', 'check'],
 };
 const WALL = { base: '#4a4566', top: '#6d6794', shade: '#2a2640' };
 
@@ -659,7 +670,7 @@ export function paintFloor(b: Building, fi: number): HTMLCanvasElement {
     const unit = ri >= 0 ? f.rooms[ri].unit : -1;
     const tone = b.kind === 'flat' && unit >= 0 ? { ...toneFor(unit * 31 + b.id), seed: (unit * 7 + p.x * 13 + p.y * 17) % 97 } : undefined;
     if (paintGarageThing(g, p.kind, p.x * T, p.y * T, p.w * T, p.h * T, p.side)) continue;
-    if (!paintVenue(g, p.look ?? p.kind, p.x * T, p.y * T, p.w * T, p.h * T, p.side, tone)) paintFurniture(g, p.kind, p.x * T, p.y * T, p.w * T, p.h * T, p.side, false, tone);
+    if (!paintVenue(g, p.look ?? p.kind, p.x * T, p.y * T, p.w * T, p.h * T, p.side, tone, p.kind === 'cot' && p.flip)) paintFurniture(g, p.kind, p.x * T, p.y * T, p.w * T, p.h * T, p.side, false, tone);
   }
   return c;
 }
@@ -671,6 +682,28 @@ function paintGarageThing(g: Ctx, kind: string, x: number, y: number, w: number,
     case 'gcar': {
       const cols = ['#5a2a2a', '#26344e', '#38383e', '#6a6a62', '#2a4a3a', '#7a7468', '#4a3a2a', '#8a8a90'];
       drawCar(g, x + w / 2, y + h / 2, false, side === 'S' ? 1 : -1, cols[hash(x, y, 4) % cols.length]);
+      return true;
+    }
+    case 'gpatrol':
+      drawCarAt(g, x + w / 2, y + h / 2, side === 'S' ? Math.PI / 2 : -Math.PI / 2, MODELS.police.service!.color, 'police');
+      return true;
+    case 'glift': {
+      // Up on a two-post lift: its shadow far off to the side, the arms under the sills, the yellow posts.
+      const cx = x + w / 2, cy = y + h / 2;
+      rect(g, 'rgba(0,0,0,0.4)', x + 6, y + 6, w - 3, h - 3);
+      rect(g, '#3a3c42', x - 1, cy - 1, w + 2, 3);
+      drawCarAt(g, cx, cy, side === 'S' ? Math.PI / 2 : -Math.PI / 2, MODELS.police.service!.color, 'police');
+      for (const px of [x - 2, x + w - 2]) { rect(g, '#2a2410', px, cy - 5, 4, 10); rect(g, '#e8b828', px, cy - 5, 4, 8); rect(g, '#fbe08a', px, cy - 5, 4, 1); rect(g, '#1a1a1e', px, cy - 1, 4, 1); }
+      return true;
+    }
+    case 'gopen': {
+      // The bonnet up: the engine bare, one front wheel off and lying by the wing.
+      const nose = side === 'S' ? 1 : -1;
+      drawCarAt(g, x + w / 2, y + h / 2, nose * Math.PI / 2, '#3a4a6a');
+      const ey = nose < 0 ? y + 4 : y + h - 13;
+      rect(g, '#15161a', x + 5, ey, w - 10, 9); rect(g, '#6a6e78', x + 8, ey + 2, 8, 5); rect(g, '#9aa0a8', x + 9, ey + 3, 6, 1); rect(g, '#c83a2a', x + 6, ey + 6, 2, 2); rect(g, '#d8b040', x + 16, ey + 1, 2, 2);
+      rect(g, '#5a6c92', x + 4, nose < 0 ? ey + 9 : ey - 3, w - 8, 3); rect(g, '#8a9cc0', x + 4, nose < 0 ? ey + 9 : ey - 3, w - 8, 1);
+      disc(g, '#121214', x + 1, y + h / 2, 4); disc(g, '#8a8e96', x + 1, y + h / 2, 2); disc(g, '#2a2a2e', x + 1, y + h / 2, 1);
       return true;
     }
     case 'oilstain':
@@ -1231,53 +1264,80 @@ function umbrellaShadow(color: string): HTMLCanvasElement {
 }
 
 /**
- * Asleep: lying along the bed or sofa with the head on the pillow at `side` (the headboard wall) and
- * the rest a long hump under the cover. The hump is only light and shade laid over whatever bed is
- * drawn there, so it takes the blanket's own colour. `span` is the bed's length in tiles; (px, py) is
- * the middle of the sleeper's half of it. Every half minute or so he turns over: on his back the face
- * shows, on his side only hair and a shoulder.
+ * How a sleeper lies under the cover, as rows from the shoulders to the feet, each [from, to] across the
+ * bed (+ is the side he is turned to): on his back; on his side with the knees bent; curled up.
  */
-export function drawLying(g: Ctx, px: number, py: number, p: Look, side: 'N' | 'S' | 'W' | 'E', t = 0, n = 0, span = 3) {
+const ASLEEP: [number, number][][] = [
+  [[-3, 3], [-4, 4], [-4, 4], [-3, 3], [-3, 3], [-3, 3], [-3, 3], [-3, 3], [-3, 3], [-2, 2], [-2, 2], [-2, 2], [-2, 2], [-3, 3], [-3, 3]],
+  [[-2, 2], [-3, 3], [-3, 3], [-3, 2], [-3, 2], [-4, 2], [-4, 3], [-3, 5], [-2, 5], [-2, 5], [-3, 3], [-4, 1], [-4, 0], [-4, 0]],
+  [[-2, 2], [-3, 3], [-4, 3], [-4, 3], [-4, 4], [-4, 5], [-3, 5], [-3, 5], [-4, 3], [-4, 1]],
+];
+/**
+ * Asleep in a bed: the head on the pillow at `side` (toward the headboard), a shoulder and an arm out of
+ * the cover, the body a shape under it no longer than he is, whatever the bed. The shape is light and
+ * shade laid over the bed as drawn, so it takes the blanket's own colour; `throwOver` is a blanket of his
+ * own, for a sofa. `span` is the bed's length in tiles, (px, py) the middle of his place on it. The coat's
+ * colour is what he sleeps in. Every half minute or so he turns over.
+ */
+export function drawLying(g: Ctx, px: number, py: number, p: Look, side: 'N' | 'S' | 'W' | 'E', t = 0, n = 0, span = 3, throwOver: string | null = null) {
   if (pass !== 'all' && pass !== 'body') return;
   const X = Math.round(px);
   const Y = Math.round(py);
   // (ux, uy): toward the head; (vx, vy): across the bed.
   const [ux, uy] = side === 'N' ? [0, -1] : side === 'S' ? [0, 1] : side === 'W' ? [-1, 0] : [1, 0];
   const [vx, vy] = [-uy, ux];
-  const half = (span * T) / 2;
   const prev = g.globalAlpha;
-  /** A pixel at `a` along (toward the head) and `b` across, from the bed's middle. */
-  const px1 = (a: number, b: number, c: string, al = 1) => { g.globalAlpha = prev * al; rect(g, c, X + ux * a + vx * b, Y + uy * a + vy * b, 1, 1); };
-  const area = (a0: number, a1: number, b0: number, b1: number, c: string, al = 1) => { for (let a = a0; a <= a1; a++) for (let b = b0; b <= b1; b++) px1(a, b, c, al); };
-  const headA = Math.round(half - 7); // head centre, a pillow's depth from the headboard
-  const turn = Math.floor((t + n * 7.3) / 30) % 3; // 0 on the back, 1 / 2 on either side
-  const lean = turn === 0 ? 0 : turn === 1 ? -1 : 1;
-  const breath = Math.sin(t * 1.4 + n) > 0 ? 1 : 0;
-  const foot = -Math.round(half - 4);
-  // The hump: shoulders to feet, a shadow down one flank and light along the ridge.
-  area(foot, headA - 4, -3 + lean, 3 + lean, '#000', 0.24);
-  area(foot + 1, headA - 4, -2 + lean, 2 + lean, '#fff', 0.12);
-  area(foot + 2, headA - 6, -1 + lean, -1 + lean + breath, '#fff', 0.1);
-  // Feet: two small bumps at the far end.
-  px1(foot, -2 + lean, '#fff', 0.14); px1(foot, 1 + lean, '#fff', 0.14);
-  // The turned-down edge of the cover across the chest.
-  area(headA - 4, headA - 4, -4, 4, '#fff', 0.22);
-  area(headA - 5, headA - 5, -4, 4, '#000', 0.18);
-  g.globalAlpha = prev;
-  // Shoulder above the cover, on the side he's turned to.
-  if (lean) area(headA - 3, headA - 2, lean * 2, lean * 3, shade(p.skin, -0.1));
-  // Head on the pillow: a dent of shadow, then hair, and the face if he's on his back.
-  const hair = p.bald ? shade(p.skin, -0.05) : p.hair;
-  area(headA - 3, headA + 3, -3 + lean, 3 + lean, '#000', 0.12);
-  g.globalAlpha = prev;
-  area(headA - 2, headA + 2, -2 + lean, 2 + lean, hair);
-  area(headA + 1, headA + 2, -1 + lean, 0 + lean, shade(hair, 0.2));
+  const turn = Math.floor((t + n * 7.3) / 30) % 5; // 0 on the back, 1 / 2 on either side, 3 / 4 curled up
+  const lean = turn % 2 ? -1 : 1;
+  const pose = (turn + 1) >> 1;
+  // On a full-length bed he stretches out a little more: the same shape, drawn out at the legs and the waist.
+  const rows = span >= 3 && !throwOver ? ASLEEP[pose].flatMap((r, i) => ([[8, 10, 11, 12], [4, 5, 8], [4, 6]][pose].includes(i) ? [r, r] : [r])) : ASLEEP[pose];
+  /** A pixel at `a` along (toward the head, from the bed's middle) and `b` across, toward the side he is turned to. */
+  const dot = (a: number, b: number, c: string, al = 1) => { g.globalAlpha = prev * al; rect(g, c, X + ux * a + vx * b * lean, Y + uy * a + vy * b * lean, 1, 1); g.globalAlpha = prev; };
+  const area = (a0: number, a1: number, b0: number, b1: number, c: string, al = 1) => { for (let a = a0; a <= a1; a++) for (let b = b0; b <= b1; b++) dot(a, b, c, al); };
+  // The middle of the head, on the pillow; the edge of the cover, below the shoulders.
+  const h = Math.round((span * T) / 2) - (span >= 3 ? 7 : 5);
+  const top = h - 3;
+  const edge = span >= 3 ? top - 3 : top - 2;
+  const inBody = (a: number, b: number) => { const r = rows[top - a]; return !!r && b >= r[0] && b <= r[1]; };
+  const shirt = p.coat, shirtLo = shade(p.coat, -0.3);
+  if (throwOver) area(top - rows.length - 1, edge, -5, 5, throwOver);
+  rows.forEach(([b0, b1], i) => {
+    const a = top - i;
+    for (let b = b0 - 1; b <= b1 + 1; b++) {
+      // Lit from the upper left of the screen: which edge of the shape this pixel is on.
+      const at = (sx: number, sy: number) => inBody(a + sx * ux + sy * uy, b + (sx * vx + sy * vy) * lean);
+      if (!inBody(a, b)) { if (Math.abs(b) <= 5 && (at(-1, 0) || at(0, -1))) dot(a, b, '#000', 0.3); continue; }
+      const lo = !at(1, 0) || !at(0, 1), hi = !at(-1, 0) || !at(0, -1);
+      if (a > edge) dot(a, b, lo ? shirtLo : shirt);
+      else dot(a, b, lo ? '#000' : '#fff', lo ? 0.34 : hi ? 0.3 : 0.13);
+    }
+  });
+  // The chest rises and falls.
+  if (Math.sin(t * 1.4 + n) > 0) area(edge - 3, edge - 2, -1, 1, '#fff', 0.1);
+  // The cover's turned-down edge.
+  for (let b = -5; b <= 5; b++) { dot(edge, b, '#fff', 0.35); dot(edge - 1, b, '#000', 0.2); }
+  const skinLo = shade(p.skin, -0.2);
   if (turn === 0) {
-    area(headA - 2, headA, -1, 1, p.skin);
-    px1(headA - 1, -1, shade(p.skin, -0.3)); px1(headA - 1, 1, shade(p.skin, -0.3));
-    g.globalAlpha = prev;
-  } else area(headA - 1, headA, lean * 2, lean * 2, p.skin);
-  g.globalAlpha = prev;
+    // An arm out over the cover, the hand on the chest.
+    area(edge - 1, edge, 3, 4, shirt); area(edge - 2, edge - 2, 2, 4, shirt); area(edge - 3, edge - 3, 2, 3, shirtLo);
+    area(edge - 3, edge - 2, 0, 1, p.skin); dot(edge - 3, 0, skinLo);
+  } else {
+    // The arm bent in front of him, the hand by the face.
+    area(top - 1, top, 3, 4, shirtLo); dot(top + 1, 4, p.skin); dot(top + 1, 3, skinLo);
+  }
+  // The head: a dent in the pillow, hair, the face up or to the side.
+  const hair = p.bald ? shade(p.skin, -0.05) : p.hair;
+  area(h - 2, h + 2, -3, 3, '#000', 0.14);
+  area(h - 2, h + 2, -1, 1, hair); area(h - 1, h + 1, -2, 2, hair);
+  dot(h + 1, 0, shade(hair, 0.22)); dot(h + 1, -1, shade(hair, 0.22));
+  if (turn === 0) {
+    area(h - 2, h, -1, 1, p.skin);
+    dot(h, -1, shade(p.skin, -0.4)); dot(h, 1, shade(p.skin, -0.4)); dot(h - 2, 0, skinLo);
+  } else {
+    area(h - 1, h + 1, 2, 2, p.skin); dot(h - 1, 1, p.skin); dot(h - 2, 1, p.skin);
+    dot(h, 2, shade(p.skin, -0.4));
+  }
 }
 
 /** A body on the floor, lying across: arms flung out, a dark pool spreading from the head. */

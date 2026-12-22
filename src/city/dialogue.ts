@@ -5,7 +5,11 @@
  * choices.
  */
 
-export interface Speaker { name: string; sub?: string; face?: HTMLCanvasElement | null }
+import { capCanvas } from './keyhints';
+import { frame, radioSet, tail } from './frame';
+
+/** `radio`: he is not here, his voice comes over the set. */
+export interface Speaker { name: string; sub?: string; face?: HTMLCanvasElement | null; radio?: boolean }
 /** One page: who speaks (null — the detective's own eye: no portrait), what, and what was asked. */
 export interface Page { who: Speaker | null; text: string; asked?: string }
 export interface Choice { text: string; done?: boolean; run: () => void }
@@ -13,23 +17,30 @@ export interface Choice { text: string; done?: boolean; run: () => void }
 const CPS = 70;
 
 const CSS = `
-#dlg { position: fixed; left: 14px; right: 344px; bottom: 14px; min-height: 124px; background: rgba(10,9,22,0.96); border: 1px solid #4a4260; box-shadow: 0 0 0 1px #14122a, 0 6px 24px rgba(0,0,0,0.5); display: flex; gap: 14px; padding: 12px 14px; box-sizing: border-box; font-size: 14px; line-height: 1.5; }
+#dlg { position: fixed; z-index: 5; left: calc(var(--u) * 4); right: calc(var(--u) * 4); bottom: calc(var(--u) * 6); max-width: calc(var(--u) * 340); display: flex; align-items: flex-end; gap: calc(var(--u) * 3); pointer-events: none; font: calc(var(--u) * 3.75)/2.8 'Head', monospace; letter-spacing: .5px; color: #f4e6c8; }
 #dlg[hidden] { display: none; }
-#dlg.wide { right: 14px; }
-#dlg .face { width: 96px; height: 96px; image-rendering: pixelated; flex: none; border: 1px solid #2f2b48; }
-#dlg .col { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-#dlg .nm { color: #ffe2a8; }
-#dlg .sub { color: #8a86a0; }
-#dlg .asked { color: #8fb8ff; margin-top: 4px; }
-#dlg .txt { color: #ebe6f6; margin-top: 4px; white-space: pre-wrap; }
-#dlg .more { position: absolute; right: 12px; bottom: 6px; color: #ffe2a8; animation: dlgblink 1s steps(2) infinite; }
-@keyframes dlgblink { 50% { opacity: 0; } }
-#dlg .ch { display: flex; flex-direction: column; margin-top: 4px; }
-#dlg .ci { cursor: pointer; color: #cfcae0; }
-#dlg .ci:hover { color: #ffe2a8; }
-#dlg .ci .k { color: #ffe2a8; display: inline-block; min-width: 2.2em; }
-#dlg .ci.done { color: #6a6684; }
-body.dlg-open #toast { bottom: 156px; }
+#dlg canvas { image-rendering: pixelated; display: block; }
+#dlg .bub { pointer-events: auto; position: relative; flex: 0 1 calc(var(--u) * 250); min-width: 0; min-height: calc(var(--u) * 34); box-sizing: border-box; padding: calc(var(--u) * 6) calc(var(--u) * 24) calc(var(--u) * 7) calc(var(--u) * 10); cursor: pointer; }
+#dlg .bub.pick { cursor: default; padding-right: calc(var(--u) * 8); }
+#dlg .bub > .tail { position: absolute; left: calc(var(--u) * -7); bottom: calc(var(--u) * 13); width: calc(var(--u) * 9); }
+#dlg .pic { flex: none; padding: calc(var(--u) * 3); }
+#dlg .pic .face { width: calc(var(--u) * 48); height: calc(var(--u) * 48); }
+#dlg .set { flex: none; width: calc(var(--u) * 78); margin-bottom: calc(var(--u) * -30); }
+#dlg .nm { color: #f7cb7c; }
+#dlg .sub { color: #aaa5b4; font-size: calc(var(--u) * 3); }
+#dlg .asked { color: #aaa5b4; }
+#dlg .txt { white-space: pre-wrap; text-wrap: pretty; }
+#dlg .hid { visibility: hidden; }
+#dlg .fact { color: #f7cb7c; }
+#dlg .more { position: absolute; right: calc(var(--u) * 6); bottom: calc(var(--u) * 6); filter: sepia(.55) brightness(.82); }
+#dlg .more[hidden] { display: none; }
+#dlg .ch { display: grid; line-height: 2.5; margin-top: calc(var(--u) * 1); }
+#dlg .ch.two { grid-template-columns: 1fr 1fr; column-gap: calc(var(--u) * 6); }
+#dlg .ci { display: flex; cursor: pointer; }
+#dlg .ci:hover { background: #55303a; }
+#dlg .ci .k { color: #e0a050; flex: none; min-width: 3.2em; }
+#dlg .ci.done { color: #9a94a8; }
+body.dlg-open #toast { bottom: auto; top: 24px; }
 body.dlg-open #keys { display: none; }
 `;
 
@@ -46,6 +57,8 @@ export class Dialogue {
   private more: HTMLElement | null = null;
   private raf = 0;
   private last = 0;
+  /** The set with each caller's face on it, made once. */
+  private sets = new Map<HTMLCanvasElement, HTMLCanvasElement>();
 
   constructor() {
     const style = document.createElement('style');
@@ -53,14 +66,11 @@ export class Dialogue {
     document.head.append(style);
     this.el.id = 'dlg';
     this.el.hidden = true;
-    this.el.style.position = 'fixed';
     this.el.addEventListener('click', (e) => { if (!this.choices && !(e.target as HTMLElement).closest('.ci')) this.next(); });
     document.body.append(this.el);
   }
 
   get open() { return !this.el.hidden; }
-  /** The box spans the screen when nothing sits at its right. */
-  set wide(v: boolean) { this.el.classList.toggle('wide', v); }
 
   /** Pages one after another; then `then` (another choice, say). Esc: `esc`, or just closes. */
   show(pages: Page[], then: (() => void) | null = null, esc: (() => void) | null = null) {
@@ -109,6 +119,8 @@ export class Dialogue {
   private setOpen(v: boolean) {
     this.el.hidden = !v;
     document.body.classList.toggle('dlg-open', v);
+    // The plates want a size: only once it is up.
+    if (v) for (const [q, thread] of [['.bub', true], ['.pic', false]] as const) { const n = this.el.querySelector<HTMLElement>(q); if (n) frame(n, thread); }
   }
 
   /** A press: finish the line, or on to the next page, or done. */
@@ -145,36 +157,54 @@ export class Dialogue {
   private render() {
     const p = this.page!;
     this.el.innerHTML = '';
-    if (p.who?.face) { p.who.face.className = 'face'; this.el.append(p.who.face); }
-    const col = div('col');
+    const face = p.who?.face;
+    let pic: HTMLElement | null = null;
+    if (face && p.who!.radio) {
+      let set = this.sets.get(face);
+      if (!set) this.sets.set(face, (set = radioSet(face)));
+      this.el.append(set);
+    } else if (face) {
+      face.className = 'face';
+      pic = div('pic');
+      pic.append(face);
+      this.el.append(pic);
+    }
+    const col = div(`bub${this.choices ? ' pick' : ''}`);
+    if (face) { const t = tail(); t.className = 'tail'; col.append(t); }
     if (p.who) col.append(div('', `<span class="nm">${esc(p.who.name)}</span>${p.who.sub ? ` <span class="sub">· ${esc(p.who.sub)}</span>` : ''}`));
     if (p.asked) col.append(div('asked', `— ${esc(p.asked)}`));
     this.txt = div('txt');
     if (p.text) col.append(this.txt);
     if (this.choices) {
-      const ch = div('ch');
+      const ch = div(`ch${this.choices.length > 7 ? ' two' : ''}`);
       this.choices.forEach((c, i) => {
-        const row = div(`ci${c.done ? ' done' : ''}`, `<span class="k">${i + 1}</span>${esc(c.text)}`);
+        const row = div(`ci${c.done ? ' done' : ''}`, `<span class="k">${i + 1}</span><span>${esc(c.text)}</span>`);
         row.addEventListener('click', () => c.run());
         ch.append(row);
       });
-      const bye = div('ci', `<span class="k">Esc</span>${esc(this.escText)}`);
+      const bye = div('ci', `<span class="k">Esc</span><span>${esc(this.escText)}</span>`);
       bye.addEventListener('click', () => this.key('Escape'));
       ch.append(bye);
       col.append(ch);
     }
     this.el.append(col);
-    this.more = div('more', '▼');
-    this.el.append(this.more);
+    this.more = div('more');
+    this.more.append(capCanvas('E', 1, false, 2));
+    col.append(this.more);
     this.paint();
   }
 
   private paint() {
     const p = this.page;
     if (!p || !this.txt) return;
-    const t = p.text.slice(0, this.shown);
-    // Someone speaking (a face): the line starts with a dash. A paper, the detective's eye: plain.
-    this.txt.textContent = p.who?.face ? `— ${t}` : t;
+    // The whole line is laid out from the start (the rest unseen), so words never jump to the next row as they
+    // are typed. The hours are lit: they are what a case is put together from.
+    let at = 0;
+    this.txt.innerHTML = p.text.split(/(\d{1,2}:\d{2})/).map((x, i) => {
+      const n = Math.max(0, Math.min(x.length, this.shown - at));
+      at += x.length;
+      return `<span${i % 2 ? ' class="fact"' : ''}>${esc(x.slice(0, n))}<span class="hid">${esc(x.slice(n))}</span></span>`;
+    }).join('');
     if (this.more) this.more.hidden = !!this.choices || this.shown < p.text.length;
   }
 }

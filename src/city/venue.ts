@@ -5,6 +5,7 @@
  */
 import type { Side } from '../core/types';
 import { toned, type Tone } from '../render/furniture';
+import { STATION_THINGS } from './stationthings';
 import { THINGS } from './things';
 
 type Ctx = CanvasRenderingContext2D;
@@ -329,11 +330,22 @@ const water = (g: Ctx, W: number, D: number) => {
 };
 /** A cell's steel toilet with its little basin on top. */
 const steelwc = (g: Ctx, W: number, D: number) => {
-  R(g, 'rgba(0,0,0,0.35)', 3, 1, W - 5, D - 2);
-  R(g, STEEL_LO, 3, 0, W - 6, 3); R(g, STEEL_HI, 3, 0, W - 6, 1); // the basin block on the wall
-  R(g, '#2a3038', W / 2 - 1, 1, 2, 1);
-  R(g, STEEL, 3, 3, W - 6, 6); R(g, STEEL, 4, 9, W - 8, 1); // the bowl, rounded at the front
-  R(g, '#3a424c', 5, 4, W - 10, 4);
+  // One steel fixture, as cells have: the washbasin in the top of the block on the wall, the bowl before it.
+  const m = W / 2;
+  R(g, 'rgba(0,0,0,0.35)', m - 3, 1, 8, D - 1);
+  R(g, STEEL_LO, m - 4, 0, 8, 5); R(g, STEEL, m - 4, 0, 8, 4); R(g, STEEL_HI, m - 4, 0, 8, 1);
+  R(g, '#4a5560', m - 2, 1, 4, 3); R(g, '#86a4b4', m - 1, 2, 2, 1); R(g, STEEL_HI, m - 1, 0, 1, 2); // basin, water, tap
+  R(g, STEEL, m - 3, 5, 6, 4); R(g, STEEL, m - 2, 9, 4, 1); R(g, STEEL_HI, m - 3, 5, 1, 4); // the bowl, rounded at the front
+  R(g, '#2a3038', m - 2, 6, 4, 2); R(g, '#7f9cac', m - 1, 6, 2, 1);
+};
+/** A cell's writing table: a steel shelf bolted to the wall, a book and a paper cup on it, its round stool fixed to the floor. */
+const celltable = (g: Ctx, W: number, D: number) => {
+  const m = W / 2;
+  R(g, 'rgba(0,0,0,0.35)', 2, 1, W - 2, 6);
+  R(g, STEEL_LO, 1, 0, W - 2, 6); R(g, STEEL, 1, 0, W - 2, 5); R(g, STEEL_HI, 1, 0, W - 2, 1);
+  R(g, '#7a3a34', 2, 2, 3, 2); R(g, '#d8d2c0', 4, 2, 1, 2); R(g, '#e8e4da', W - 4, 2, 2, 2); R(g, '#5a3a22', W - 4, 2, 1, 1);
+  R(g, 'rgba(0,0,0,0.35)', m - 1, D - 4, 4, 4);
+  R(g, STEEL_LO, m - 2, D - 4, 4, 3); R(g, STEEL, m - 1, D - 4, 2, 3); R(g, STEEL_HI, m - 1, D - 4, 1, 1);
 };
 /** Cell bars along the corridor edge (canonical: the edge at the top), with their stripes of shadow. */
 const barsAt = (g: Ctx, W: number, door: boolean) => {
@@ -620,16 +632,17 @@ const safebox = (g: Ctx, W: number, D: number) => {
   for (let x = 1; x + 3 <= W; x += 4) for (let y = 2; y + 2 <= D - 3; y += 3) { R(g, '#7a7e88', x, y, 3, 2); R(g, '#c9a24a', x + 1, y + 1, 1, 1); }
 };
 
-/** Draws a venue piece; false if `kind` isn't one of them (the game's painter takes it). */
-export function paintVenue(g: Ctx, kind: string, x: number, y: number, w: number, h: number, side: Side, tone?: Tone): boolean {
+/** Draws a venue piece (`flip`: mirrored along its wall); false if `kind` isn't one of them (the game's painter takes it). */
+export function paintVenue(g: Ctx, kind: string, x: number, y: number, w: number, h: number, side: Side, tone?: Tone, flip = false): boolean {
   const thing = THINGS[kind];
   if (thing) { const t = toned(tone); framed(g, x, y, w, h, side, (W, D) => thing(g, W, D, t)); return true; }
   const F: Record<string, (g: Ctx, W: number, D: number) => void> = {
+    ...STATION_THINGS,
     range, ssink, cfridge, prep, odesk, pcdesk, filing, ochair, rchair, cooler, gondola, checkout, barcounter, dcounter, scounter, crates2, shelving,
-    wcstall, urinal, vanity, backbar, till, espresso, piecase, taps, stall, crates, rack, kiosk, board, timetable, vending, gurney, hbed, cot, medcab, pdesk, pdeskL, pdeskR, fdesk, gate, mat, printer, coffeept, water, steelwc, bars, bardoor, itable, camera, wctoilet, wcbasin, xray, judge, witness, ctable, pew, teller, atm, safebox,
+    wcstall, urinal, vanity, backbar, till, espresso, piecase, taps, stall, crates, rack, kiosk, board, timetable, vending, gurney, hbed, cot, medcab, pdesk, pdeskL, pdeskR, fdesk, gate, mat, printer, coffeept, water, steelwc, celltable, bars, bardoor, itable, camera, wctoilet, wcbasin, xray, judge, witness, ctable, pew, teller, atm, safebox,
     mbench: bench('#6a5a7a', '#4a3e58'), sbench: bench('#8a8e98', '#5a5e68'), wbench: bench('#4a6a7a', '#34505e'),
   };
-  if (F[kind]) { framed(g, x, y, w, h, side, (W, D) => F[kind](g, W, D)); return true; }
+  if (F[kind]) { framed(g, x, y, w, h, side, (W, D) => { if (flip) { g.translate(W, 0); g.scale(-1, 1); } F[kind](g, W, D); }); return true; }
   switch (kind) {
     case 'ticket': register(g, x, y, w, h); return true;
     case 'cross': R(g, '#a83a3a', x + 4, y + 1, 4, 10); R(g, '#a83a3a', x + 1, y + 4, 10, 4); return true;

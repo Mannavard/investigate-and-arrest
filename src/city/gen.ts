@@ -7,6 +7,7 @@ import { Rng } from '../core/rng';
 import { HOUSES, houseCells, houseMirror, planFits, planFlat, roomsOf, type Laid } from './plans';
 import type { Side } from '../core/types';
 import { FURNITURE } from '../data/furniture';
+import { GARAGE, GARAGE_POSTS, GROUND_EXTRAS, POSTS, ROUNDS, STATION, type Piece, type Post, type StationFloor } from './precinct';
 import { THING_DEFS } from './things';
 import { WEATHER } from './season';
 import { FACE_PALETTES, makeGenome, uniformColour, uniformFor, uniformNoun, type Genome, type Uniform } from '../render/faceGen';
@@ -141,13 +142,17 @@ export function nextWalk(horiz: boolean, t: number): number {
 }
 
 export type Kind = 'flat' | 'office' | 'bar' | 'shop' | 'laundry' | 'cafe' | 'restaurant' | 'diner'
-  | 'mall' | 'market' | 'bus' | 'hospital' | 'police' | 'court' | 'house' | 'prison' | 'bank' | 'warehouse';
+  | 'mall' | 'market' | 'bus' | 'hospital' | 'police' | 'court' | 'house' | 'prison' | 'bank' | 'warehouse'
+  /** The police garage behind the station's car park (see addPoliceGarage). */
+  | 'depot';
 export type RoomType =
   | 'living' | 'bedroom' | 'kitchen' | 'bathroom' | 'studio' | 'office' | 'hall' | 'storage'
   | 'bar' | 'shop' | 'laundry' | 'cafe' | 'restaurant' | 'diner'
   | 'mall' | 'market' | 'station' | 'reception' | 'ward' | 'precinct' | 'cells' | 'interview' | 'lobby' | 'courtroom' | 'wc'
   // The jail: one cell, the tier (the walkway in front of the cells), the visiting room.
   | 'cell' | 'tier' | 'visit'
+  // The police station above the ground floor (precinct.ts).
+  | 'bureau' | 'chief' | 'briefing' | 'observe' | 'evidence' | 'crimelab' | 'ballistics' | 'armoury' | 'locker' | 'breakroom'
   // A house's garage, built in at the front beside the hall.
   | 'garage'
   // A house's dining room: the table and its chairs, a sideboard.
@@ -166,7 +171,8 @@ export interface Room extends Rect { type: RoomType; unit: number }
 /** `look`: how it is drawn where it stands (a restaurant's stove is a steel range), when not as `kind`. */
 export interface Furn extends Rect {
   kind: string; side: Side; blocks: boolean; look?: string;
-  /** A nightstand with its bed on the right as one faces the wall (its close-up is drawn mirrored). */
+  /** Mirrored: a nightstand with its bed on the right as one faces the wall (its close-up); a bunk with its
+   *  pillow at the right end as one faces the wall, not the left. */
   flip?: boolean;
 }
 export interface Floor { t: Uint8Array; room: Int16Array; rooms: Room[]; furn: Furn[]; solid: Uint8Array }
@@ -285,6 +291,8 @@ export interface Person {
   hurt?: number;
   /** His bar, if he has one: where he goes of an evening, more on a Friday or a Saturday. */
   haunt?: number;
+  /** On the station's roster upstairs, every shift of it (see dutyCrew). */
+  crew?: boolean;
   /** From the rest of the town: passes through the district on some nights (see liveNight). */
   town?: boolean;
   /** His bunk in the county jail, for as long as he is in. */
@@ -970,6 +978,8 @@ const LISTS: Record<RoomType, string[]> = {
   visit: ['plant'], // the booths come from furnishJailCells
   bank: ['plant', 'plant'], // the tellers' line and the waiting benches come from furnishHall
   vault: [], // laid by furnishVault
+  // The station's upper floors, laid by layStation.
+  bureau: [], chief: [], briefing: [], observe: [], evidence: [], crimelab: [], ballistics: [], armoury: [], locker: [], breakroom: [],
 };
 /** Lab pieces the game's furniture set doesn't have, for the plain wall-placement in `furnish`. */
 /** Things that lie flat on the floor: walked over, never in the way. */
@@ -1560,7 +1570,10 @@ function furnishCells(f: Floor, w: number, h: number) {
         if (blocks) for (let j = yy; j < yy + hh; j++) for (let i = x; i < x + ww; i++) f.solid[j * w + i] = 1;
       };
       put('cot', back, y, 1, Math.min(2, ch), east ? 'W' : 'E');
-      if (cw >= 3) put('steelwc', inner, y, 1, 1, 'N');
+      // The pillow at the end away from the toilet, whichever wall the bunk is on.
+      if (!east) f.furn[f.furn.length - 1].flip = true;
+      // The toilet by the bars, clear of the door and of the bunk.
+      if (cw >= 3) put('steelwc', cw >= 4 ? (east ? front - 1 : front + 1) : inner, y, 1, 1, 'N');
       for (let j = 0; j < ch; j++) put(j === ch - 1 ? 'bardoor' : 'bars', front, y + j, 1, 1, east ? 'E' : 'W', j !== ch - 1);
       y += ch + 1;
     }
@@ -1568,9 +1581,10 @@ function furnishCells(f: Floor, w: number, h: number) {
 }
 
 /**
- * The jail's cells: a cot along one side wall at the back, a steel toilet beside its head, the barred
- * front on the row by the tier with its door shut. Laid last: a cell is closed, and `furnish` wants every
- * room reachable.
+ * The jail's cells, as real ones are planned: the bunk along a side wall at the back, the head away from
+ * the bars; a table with its stool beside it at the back wall; the steel toilet-and-basin at the front,
+ * by the bars, where the pipes run and nobody sleeps next to it; the barred front on the row by the tier
+ * with its door shut. Laid last: a cell is closed, and `furnish` wants every room reachable.
  */
 /**
  * The vault: deposit boxes along the walls, floor to ceiling, the wall the door is in left clear; a cash
@@ -1604,7 +1618,10 @@ function furnishJailCells(f: Floor, w: number) {
       for (let j = y; j < y + hh; j++) for (let i = x; i < x + ww; i++) f.solid[j * w + i] = 1;
     };
     put('cot', r.x, tierAbove ? back - 1 : back, 1, 2, 'W');
-    put('steelwc', r.x + 1, back, 1, 1, tierAbove ? 'S' : 'N');
+    // Every bunk the same way to the bars: the head at the back wall, the feet toward the tier.
+    if (!tierAbove) f.furn[f.furn.length - 1].flip = true;
+    put('celltable', r.x + 1, back, 1, 1, tierAbove ? 'S' : 'N');
+    put('steelwc', r.x, tierAbove ? bars + 1 : bars - 1, 1, 1, 'W');
     put('bars', r.x, bars, 1, 1, tierAbove ? 'N' : 'S');
     put('bardoor', r.x + 1, bars, 1, 1, tierAbove ? 'N' : 'S');
   });
@@ -1741,6 +1758,34 @@ function alongWalls(f: Floor, w: number, h: number, r: Room, ri: number, want: s
 }
 
 /**
+ * What only a home has, by the room it would stand in: nobody leaves shoes, umbrellas and a mirror in the
+ * corridor of a police station, takes a bath in a shop's back room or keeps a bicycle in a hospital's store.
+ */
+const HOME_ONLY: Partial<Record<RoomType, ReadonlySet<string>>> = {
+  hall: new Set(['coats', 'shoes', 'umbrella', 'hallbench', 'mirror', 'bike', 'rug']),
+  bathroom: new Set(['shower', 'bathtub', 'bathmat', 'washer', 'towels', 'cabinet', 'hamper', 'mirror']),
+  storage: new Set(['bike', 'jars']),
+};
+/** Whether `kind` has no business in room `r` (`home`: whether a unit is somebody's home). */
+export function outOfPlace(f: Floor, r: Room, kind: string, home: (unit: number) => boolean): boolean {
+  // A stairwell is nobody's: it goes by who lives off it (a neighbour's bike on the landing is fine).
+  const lived = r.unit >= 0 ? home(r.unit) : f.rooms.some((q) => q.unit >= 0 && home(q.unit));
+  return !lived && !!HOME_ONLY[r.type]?.has(kind);
+}
+/**
+ * Takes the home things out of workplaces and public buildings. Done after `furnish`, not by giving it
+ * other lists: the dice fall as they did, so a saved city stays the same city.
+ */
+function clearHomeThings(f: Floor, w: number, home: (unit: number) => boolean) {
+  f.furn = f.furn.filter((p) => {
+    const ri = f.room[p.y * w + p.x];
+    if (ri < 0 || !outOfPlace(f, f.rooms[ri], p.kind, home)) return true;
+    if (p.blocks) for (let y = p.y; y < p.y + p.h; y++) for (let x = p.x; x < p.x + p.w; x++) f.solid[y * w + x] = 0;
+    return false;
+  });
+}
+
+/**
  * The same piece is not the same thing everywhere: a stove in a restaurant kitchen is a steel range, a
  * fridge in a shop a glass-door cooler, a desk in an office grey with a monitor and a phone. Homes keep
  * the game's own furniture; elsewhere each piece gets the look of its place. Only the look changes: the
@@ -1749,11 +1794,13 @@ function alongWalls(f: Floor, w: number, h: number, r: Room, ri: number, want: s
 const COMMERCIAL_KITCHEN: Record<string, string> = { stove: 'range', sink: 'ssink', fridge: 'cfridge', counter: 'prep', table: 'prep' };
 const WORKPLACE: Record<string, string> = { desk: 'odesk', bookshelf: 'filing', chair: 'ochair' };
 const SHOPFLOOR: Record<string, string> = { fridge: 'cooler', bookshelf: 'gondola', counter: 'checkout' };
-function restyle(f: Floor, w: number, kind: Kind) {
+function restyle(f: Floor, w: number, kind: Kind, home: (unit: number) => boolean) {
   if (kind === 'flat' || kind === 'house') return;
   for (const p of f.furn) {
     if (p.look) continue;
     const ri = f.room[p.y * w + p.x];
+    // The flats over a shop or a restaurant are homes like any other.
+    if (ri >= 0 && home(f.rooms[ri].unit)) continue;
     const rt = ri >= 0 ? f.rooms[ri].type : null;
     let look: string | undefined;
     if (rt === 'kitchen') look = COMMERCIAL_KITCHEN[p.kind];
@@ -1766,6 +1813,57 @@ function restyle(f: Floor, w: number, kind: Kind) {
     if (p.kind === 'boxes' && rt === 'storage') look = kind === 'market' || isEatery(kind) ? 'crates2' : 'shelving';
     if (look) p.look = look;
   }
+}
+
+/**
+ * A floor of the police station as precinct.ts draws it, in place of the offices `f`; the ground floor
+ * keeps its set and gets a few things more, each only where it stands clear and leaves the way through.
+ */
+function layStation(f: Floor, w: number, h: number, lot: Lot, level: number, grid: Grid): Floor {
+  const flip = lot.front === 'N';
+  const S = STATION[level];
+  if (!S) {
+    for (const q of GROUND_EXTRAS) {
+      const p = placed(q, h, flip);
+      const on = tilesOf(p, w);
+      if (on.some((i) => f.t[i] !== FT.FLOOR || f.solid[i] || (p.blocks && [i - 1, i + 1, i - w, i + w].some((j) => f.t[j] === FT.DOOR)))) continue;
+      if (p.blocks) { on.forEach((i) => (f.solid[i] = 1)); if (!reachable(f, w, h)) { on.forEach((i) => (f.solid[i] = 0)); continue; } }
+      f.furn.push(p);
+    }
+    return f;
+  }
+  return planned(S, w, h, flip, f.rooms.find((r) => r.unit >= 0)?.unit ?? -1, (n) => layWindows(n, w, h, level, false, lot.touchL, lot.touchR, grid));
+}
+/** A piece of a drawn plan as it stands in the building (`flip`: turned over to face north). */
+function placed([kind, x, y, side, pw = 1, ph = 1, flat = false]: Piece, h: number, flip: boolean): Furn {
+  const base = kind.startsWith('cubicle') ? 'cubicle' : kind;
+  return {
+    kind: base, x, y: flip ? h - y - ph : y, w: pw, h: ph, side: flip && side === 'N' ? 'S' : flip && side === 'S' ? 'N' : side, blocks: !flat,
+    look: kind === 'chair' ? 'ochair' : kind === 'desk' ? 'odesk' : kind === 'bookshelf' ? 'filing' : kind === 'boxes' ? 'shelving' : base !== kind ? kind : undefined,
+  };
+}
+const tilesOf = (p: Furn, w: number) => { const out: number[] = []; for (let y = p.y; y < p.y + p.h; y++) for (let x = p.x; x < p.x + p.w; x++) out.push(y * w + x); return out; };
+/** A floor laid as drawn: walls, rooms, windows, then the furniture. */
+function planned(S: StationFloor, w: number, h: number, flip: boolean, unit: number, windows?: (f: Floor) => void): Floor {
+  let n = newFloor(w, h);
+  const at = (x: number, y: number) => S.plan[y][x];
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const v = at(x, y); n.t[y * w + x] = v === '#' ? FT.WALL : v === '+' ? FT.DOOR : v === 'w' ? FT.WIN : v === 'S' ? FT.STAIRS : FT.FLOOR; }
+  for (const [ch, type] of Object.entries(S.rooms)) {
+    const xs: number[] = [], ys: number[] = [];
+    // The hall takes in the stairs, as on every floor.
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (at(x, y) === ch) { xs.push(x); ys.push(y); }
+    const x0 = Math.min(...xs), y0 = type === 'hall' ? 1 : Math.min(...ys);
+    addRoom(n, w, { x: x0, y: y0, w: Math.max(...xs) - x0 + 1, h: Math.max(...ys) - y0 + 1 }, type, unit);
+  }
+  windows?.(n);
+  if (flip) n = flipFloor(n, w, h);
+  for (const q of S.pieces) {
+    const p = placed(q, h, flip);
+    n.furn.push(p);
+    if (p.blocks) for (const i of tilesOf(p, w)) n.solid[i] = 1;
+  }
+  furnishWCs(n, w, h);
+  return n;
 }
 
 // ---- buildings --------------------------------------------------------------------------------------
@@ -1910,10 +2008,14 @@ function makeBuilding(rng: Rng, city: City, lot: Lot, kind: Kind, id: number, nu
     furnishInterview(f, w, h);
     if (level === 0 && (kind === 'restaurant' || kind === 'diner')) furnishCommercialKitchen(f, w, h);
     furnish(rng, f, w, h);
+    const home = (unit: number) => isHome(city.units[unit]);
+    clearHomeThings(f, w, home);
     if (kind === 'prison') furnishJailCells(f, w);
     if (kind === 'bank' && level === 0) furnishVault(f, w);
     if (kind === 'house' && level === 0 && lot.garage) furnishGarage(rng, f, w, lot.front);
-    restyle(f, w, kind);
+    restyle(f, w, kind, home);
+    // Drawn to a plan after the dice have fallen as they always did: a saved city stays the same city.
+    if (kind === 'police') f = layStation(f, w, h, lot, level, grid);
     list.push(f);
   }
   const stairs: Pt[] = [];
@@ -2139,6 +2241,7 @@ export function generateCity(seed: number, day = 0, world?: (city: City) => void
   placeCams(rng.fork('cams'), city);
   for (let x = 0; x < MW; x++) for (const y of [0, MH - 1]) if (ground[at(x, y)] === GD.WALK) city.exits.push({ x, y });
   for (let y = 0; y < MH; y++) for (const x of [0, MW - 1]) if (ground[at(x, y)] === GD.WALK) city.exits.push({ x, y });
+  addPoliceGarage(city);
   populate(rng.fork('people'), city);
   world?.(city);
   liveNight(city, day);
@@ -2167,6 +2270,43 @@ function keepCrownsOffRoofs(city: City) {
     t.r = Math.floor(room);
     return true;
   });
+}
+
+/**
+ * The police garage across the far end of the station's car park. Put up when the rest of the town stands,
+ * last on every list and without its dice: the numbers of the houses in a saved game stay theirs.
+ */
+function addPoliceGarage(city: City) {
+  const s = city.buildings.find((b) => b.kind === 'police');
+  if (!s) return;
+  const w = GARAGE.plan[0].length, h = GARAGE.plan.length;
+  const bi = Array.from({ length: NX }, (_, i) => i).find((i) => { const r = blockRect(i, 0); return s.x >= r.x && s.x < r.x + r.w; });
+  const bj = Array.from({ length: NY }, (_, j) => j).find((j) => { const r = blockRect(0, j); return s.y >= r.y && s.y < r.y + r.h; });
+  if (bi === undefined || bj === undefined) return;
+  const r = blockRect(bi, bj);
+  const x = s.x === r.x ? s.x + s.w : r.x;
+  const y = s.front === 'S' ? r.y : r.y + r.h - h;
+  if (r.w - s.w < w || r.h < h + 8) return;
+  const id = city.buildings.length;
+  const unit: Unit = { id: city.units.length, b: id, floor: 0, label: '', kind: 'biz', residents: [] };
+  city.units.push(unit);
+  const flip = s.front === 'N';
+  city.buildings.push({
+    id, x, y, w, h, front: s.front, kind: 'depot', floors: [planned(GARAGE, w, h, flip, unit.id)],
+    door: { x: x + GARAGE.door, y: flip ? y : y + h - 1 }, stairs: [], stair: null, name: 'полицейский гараж', address: s.address,
+    sign: { text: 'GARAGE', color: '#6a9aff' }, roof: s.roof, open: [0, 48 * 3600], units: [unit.id], garage: GARAGE.gate,
+  });
+  fill(city.ground, x, y, w, h, GD.BLD);
+  for (let j = y; j < y + h; j++) for (let i = x; i < x + w; i++) city.bidx[at(i, j)] = id;
+  // The bays it stands on are gone, and those right before the gate and the door.
+  const CLEAR = 3;
+  const y0 = (flip ? y - CLEAR : y) * T, y1 = (flip ? y + h : y + h + CLEAR) * T;
+  const on = (p: { x: number; y: number }, m = 0) => p.x > x * T - m && p.x < (x + w) * T + m && p.y > y0 - m && p.y < y1 + m;
+  city.parked = city.parked.filter((p) => !on(p, 8));
+  city.stripes = city.stripes.filter((p) => !on({ x: p.x + p.w / 2, y: p.y }));
+  city.trees = city.trees.filter((t) => !on(t));
+  city.puddles = city.puddles.filter((p) => !on(p));
+  keepCrownsOffRoofs(city);
 }
 
 type Fixed = { lot: Lot; kind: Kind }[];
@@ -2986,6 +3126,23 @@ function sleepPlacesOf(furn: readonly (Furn & { f: number })[]): SleepPlace[] {
   }
   return out;
 }
+/** What someone lies on, and how: the middle of his place on it, `side` toward the pillow, its length in tiles. */
+export interface Rest { kind: 'bed' | 'sofa' | 'cot' | 'hbed'; x: number; y: number; side: Side; span: number }
+/**
+ * The bed under a lying person. A place at home carries its side and length already; a bunk or a hospital
+ * bed is kept by its first tile only, and is measured here. Null: he lies on no bed (the floor).
+ */
+export function restOn(b: Building, pl: Place & { k: 'in' }): Rest | null {
+  const on = b.floors[pl.f].furn.find((q) => ['bed', 'sofa', 'cot', 'hbed'].includes(q.kind)
+    && pl.x + 0.5 > q.x && pl.x + 0.5 < q.x + q.w && pl.y + 0.5 > q.y && pl.y + 0.5 < q.y + q.h);
+  if (!on) return null;
+  const kind = on.kind as Rest['kind'];
+  if (pl.span !== undefined) return { kind, x: pl.x, y: pl.y, side: pl.side ?? on.side, span: pl.span };
+  // A bunk hangs on the wall by its long side, the pillow at its left end as one faces the wall (`flip`: the right).
+  const left = ({ N: 'W', W: 'S', S: 'E', E: 'N' } as const)[on.side];
+  const side: Side = kind !== 'cot' ? on.side : on.flip ? opp(left) : left;
+  return { kind, x: on.x + on.w / 2 - 0.5, y: on.y + on.h / 2 - 0.5, side, span: side === 'N' || side === 'S' ? on.h : on.w };
+}
 /** A home's places to sleep, every floor of it. */
 function homeSleep(city: City, unitId: number): SleepPlace[] {
   const u = city.units[unitId];
@@ -3567,6 +3724,7 @@ function worksTonight(p: Person, day: number): boolean {
 }
 /** Whether his shift that starts on `day` is one he works (`j`: his job, even when put by for a night off). */
 function worksOn(p: Person, j: Job, day: number): boolean {
+  if (p.crew) return true;
   const wd = weekday(day);
   const B = j.b;
   // Day jobs (over by seven in the evening) are Monday to Friday; the night ones go by rota.
@@ -3577,6 +3735,55 @@ function worksOn(p: Person, j: Job, day: number): boolean {
   const off = (p.id * 2654435761) >>> 0;
   const a = off % 7, b = (a + 1 + ((off >>> 8) % 6)) % 7;
   return wd !== a && wd !== b;
+}
+
+/**
+ * The station's upper floors and its garage, manned: two shifts, seven to seven, each at its own place (precinct.ts), the
+ * same people every day. Built last and from dice of its own, so everybody else's evening stays as it was.
+ */
+function dutyCrew(city: City, b: Building, posts: Post[], tag: string) {
+  const rng = new Rng(city.seed * 1_000_003 + city.day * 7919).fork(`station${tag}`);
+  const turn = (y: number) => (b.front === 'N' ? b.h - 1 - y : y);
+  const back = (s: Side): Side => (b.front === 'N' ? (s === 'N' ? 'S' : s === 'S' ? 'N' : s) : s);
+  const spot = (f: number, x: number, y: number, side: Side, what: string): InPlace => {
+    const ri = b.floors[f].room[turn(y) * b.w + x];
+    return { k: 'in', b: b.id, f, x, y: turn(y), unit: ri >= 0 ? b.floors[f].rooms[ri].unit : -1, what, side: back(side) };
+  };
+  posts.forEach((post, k) => {
+    for (const night of post.day ? [false] : [false, true]) {
+      const key = `${tag}${k}${night ? 'n' : 'd'}`;
+      const who = new Rng(city.seed).fork(`crew${key}`);
+      const p = newPerson(who, city, false, { age: who.int(27, 58) });
+      // His face goes by his place on the roster, not by how many people the night has.
+      p.genome = { ...makeGenome(`city${city.seed}-crew${key}`, { sex: p.sex, age: p.age < 36 ? 0 : 1 }), clothes: 'coat' };
+      p.coat = FACE_PALETTES.CLOTH[p.genome.cloth]; p.coatName = COAT_NAMES[p.genome.cloth] ?? 'пальто';
+      p.hair = FACE_PALETTES.HAIR[p.genome.hairColor].c[1]; p.skin = FACE_PALETTES.SKIN[p.genome.skin][1]; p.bald = p.genome.hair === 'bald';
+      p.crew = true;
+      const title = he(p, post.he, post.she);
+      p.job = { title, where: b.name, b: null, from: hm(night ? 19 : 7), to: hm(night ? 31 : 19) };
+      const what = `на работе: ${title}, ${b.name}`;
+      const seat: Place = { ...spot(post.f, post.x, post.y, post.side, what), act: post.act, ...(post.sit ? { pose: 'sit' as const } : {}) };
+      const e = rng.pick(city.exits);
+      const away: Place = { k: 'edge', x: e.x, y: e.y, what: 'вне района' };
+      const stays: Stay[] = [];
+      const shift = (from: number, to: number) => {
+        let t = from;
+        while (post.rounds && t + 5400 < to) {
+          t += rng.int(35, 80) * 60;
+          stays.push({ place: seat, until: t });
+          const r = rng.pick(ROUNDS);
+          stays.push({ place: spot(post.f, r.x, r.y, r.side, what), until: (t += rng.int(4, 9) * 60) });
+        }
+        stays.push({ place: seat, until: to });
+      };
+      if (night) { shift(SIM0, hm(7)); stays.push({ place: away, until: hm(19) }); shift(hm(19), hm(31)); stays.push({ place: away, until: hm(43) }); shift(hm(43), hm(54)); }
+      else { stays.push({ place: away, until: hm(7) }); shift(hm(7), hm(19)); stays.push({ place: away, until: hm(31) }); shift(hm(31), hm(43)); stays.push({ place: away, until: Infinity }); }
+      stays[stays.length - 1].until = Infinity;
+      p.stays = stays;
+      p.appears = SIM0;
+      city.people.push(p);
+    }
+  });
 }
 
 /**
@@ -4247,6 +4454,10 @@ export function liveNight(city: City, day: number) {
     stays.push({ place: edge(), until: Infinity });
     p.stays = stays;
   }
+
+  if (police) dutyCrew(city, police, POSTS, '');
+  const depot = one('depot');
+  if (depot) dutyCrew(city, depot, GARAGE_POSTS, 'g');
 
   for (const [p, j] of kept) p.job = j;
   // Work clothes, once every job is given (passers-by included). Worn on shift only: see faceAt, lookAt.
