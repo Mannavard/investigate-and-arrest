@@ -4,6 +4,7 @@
  * R — floor plans of every building, 1/2/3 — clock speed, wheel — zoom, click a person — his card,
  * E — action (pet the stray beside you, else open/shut the door), F — context menu of whatever is beside you
  * (an animal: pet, feed, send away; a door: key, lockpick, kick, knock). Every kind of thing gets one. 4 — a whole day in minutes. Public doors open by themselves.
+ * F1 — the detective's notebook: how the work is done (the town stands still).
  * Tab — the whole map (the town stands still; click to set a mark), B — the board, M — sound on/off.
  */
 import '@fontsource/ibm-plex-mono/400.css';
@@ -40,6 +41,7 @@ import { WEATHER, WINTER } from './season';
 import { CitySound, type HeardCar } from './sound';
 import { Lights, Plows, SnowField, Snowfall, Tractors, beaconOn, drawFir, drawSnowman, snowfall } from './winter';
 import { KeyHints } from './keyhints';
+import { Notebook } from './notebook';
 import { PauseMenu, playIntro, wantsIntro } from './pause';
 
 const q = new URLSearchParams(location.search);
@@ -113,6 +115,7 @@ let camY = det.y * T;
 const keys = new Set<string>();
 /** The soft tutorial: a key shown when it is of use, gone once used; Esc lists them all. */
 const hints = new KeyHints();
+const notebook = new Notebook();
 const pause = new PauseMenu({ controls: () => hints.openHelp(), seed, label: () => `город ${seed}` });
 /** The intro is over the screen: the town has not begun yet. */
 let introUp = false;
@@ -164,6 +167,14 @@ addEventListener('resize', resize);
 resize();
 
 addEventListener('keydown', (e) => {
+  // The notebook: over anything but the menus, and from a text field too.
+  if (e.code === 'F1') {
+    e.preventDefault();
+    if (e.repeat || introUp || pause.open || hints.helpOpen) return;
+    keys.clear(); notebook.toggle(); hints.used('f1');
+    return;
+  }
+  if (notebook.open) { if (notebook.key(e.code)) e.preventDefault(); return; }
   // Typing in the board's fields is not walking.
   if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
   // The controls (Esc with nothing else open): the game waits while they are up.
@@ -1729,6 +1740,7 @@ function hud() {
 // ---- sound ----------------------------------------------------------------------------------------
 
 const sound = new CitySound();
+notebook.sfx = (n) => sound.fx(n);
 const heardShots = new WeakSet<object>();
 const heardBarks = new WeakSet<object>();
 function listen(dt: number) {
@@ -1776,7 +1788,7 @@ function frame(now: number) {
   // The whole map open: the town stands still behind it.
   if (cityMap.open) cityMap.drawBig(now / 1000);
   // The case's board open: the same, the town waits.
-  else if (!kase?.boardOpen && !pause.open && !hints.helpOpen && !introUp) step(dt);
+  else if (!kase?.boardOpen && !pause.open && !hints.helpOpen && !notebook.open && !introUp) step(dt);
   requestAnimationFrame(frame);
 }
 

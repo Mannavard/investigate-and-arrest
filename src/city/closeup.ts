@@ -1057,8 +1057,8 @@ export class Closeup {
       err.innerHTML = `Неверный пароль.<br>Подсказка: ${esc(pc.hint)}`;
       lock.classList.remove('shake'); void lock.offsetWidth; lock.classList.add('shake');
     });
-    // Typing goes to the field, not the city; Esc still steps back.
-    input.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Escape') this.back(); });
+    // Typing goes to the field, not the city; Esc still steps back, F1 is the notebook.
+    input.addEventListener('keydown', (e) => { if (e.key === 'F1') return; e.stopPropagation(); if (e.key === 'Escape') this.back(); });
     os.append(lock);
     requestAnimationFrame(() => input.focus());
   }

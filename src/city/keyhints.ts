@@ -213,7 +213,7 @@ export interface HintState {
   outside: boolean;
 }
 
-type Id = 'move' | 'run' | 'e' | 'f' | 'b' | 'q' | 't' | 'tab' | 'esc';
+type Id = 'move' | 'run' | 'e' | 'f' | 'b' | 'q' | 't' | 'tab' | 'f1' | 'esc';
 const STORE = 'city.learned';
 
 export class KeyHints {
@@ -273,12 +273,12 @@ export class KeyHints {
   released(code: string) { const cap = this.capFor(code); if (cap) press(cap, false); }
   private capFor(code: string) {
     const m: Record<string, string> = { KeyW: 'W', ArrowUp: 'W', KeyA: 'A', ArrowLeft: 'A', KeyS: 'S', ArrowDown: 'S', KeyD: 'D', ArrowRight: 'D',
-      ShiftLeft: 'SHIFT', ShiftRight: 'SHIFT', KeyE: 'E', KeyF: 'F', KeyB: 'B', KeyQ: 'Q', KeyT: 'T', Tab: 'TAB', Escape: 'ESC' };
+      ShiftLeft: 'SHIFT', ShiftRight: 'SHIFT', KeyE: 'E', KeyF: 'F', KeyB: 'B', KeyQ: 'Q', KeyT: 'T', Tab: 'TAB', F1: 'F1', Escape: 'ESC' };
     return m[code] ? this.caps.get(m[code]) : undefined;
   }
 
-  /** A key used for what it is for: E acted, F's menu opened, the board, the scanner, the torch, the map. */
-  used(id: 'e' | 'f' | 'b' | 'q' | 't' | 'tab') {
+  /** A key used for what it is for: E acted, F's menu opened, the board, the scanner, the torch, the map, the notebook. */
+  used(id: 'e' | 'f' | 'b' | 'q' | 't' | 'tab' | 'f1') {
     if (id === 'e') { if (++this.eUses >= 2) this.learn('e'); return; }
     this.learn(id);
   }
@@ -304,6 +304,7 @@ export class KeyHints {
     if (!L.has('e') && s.e) return 'e';
     if (!L.has('f') && s.f && L.has('e')) return 'f';
     if (!L.has('b') && s.board) return 'b';
+    if (!L.has('f1') && this.played > 12 && L.has('run')) return 'f1';
     if (!L.has('t') && s.dark) return 't';
     if (!L.has('tab') && s.outside && this.played > 45 && L.has('run')) return 'tab';
     if (!L.has('esc') && this.played > 25 && L.has('run')) return 'esc';
@@ -347,6 +348,7 @@ export class KeyHints {
       case 'q': row(['Q']); text = 'Сканер отпечатков'; break;
       case 't': row(['T']); text = 'Фонарь'; break;
       case 'tab': row(['TAB', 2]); text = 'Карта'; break;
+      case 'f1': row(['F1']); text = 'Памятка детектива'; break;
       case 'esc': row(['ESC']); text = 'Управление'; break;
     }
     this.sayEl = document.createElement('div');
@@ -391,6 +393,7 @@ export class KeyHints {
     line([['Q']], 'Сканер отпечатков');
     sub('РАССЛЕДОВАНИЕ');
     line([['B']], 'Доска расследования');
+    line([['F1']], 'Памятка детектива');
     line([['TAB', 2]], 'Карта');
     line([['M']], 'Звук');
     sub('ЗА РУЛЁМ');
