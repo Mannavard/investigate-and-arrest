@@ -1,5 +1,5 @@
 import { describe, faceCanvas, makeGenome, type Genome } from '../../src/render/faceGen';
-import { bust, loadLayers } from './bust';
+import { bust, EYE_WORDS, loadLayers } from './bust';
 import { FACES, mismatches, wear, type Card } from './faces';
 
 const $ = (id: string) => document.getElementById(id)!;
@@ -34,7 +34,7 @@ for (const id of WANT) {
   const small2 = el('div', 'small');
   small2.append(el('span', '', 'новый'), copy(next, 'new1'));
   pair.append(small, small2, copy(next, 'new'));
-  box.append(pair, el('p', 'words', `${g.seed}: ${describe(g).join(', ')}`));
+  box.append(pair, el('p', 'words', `${g.seed}: ${describe(g).join(', ')} + глаза ${EYE_WORDS[g.iris]}`));
   $('people').append(box);
 }
 
@@ -69,6 +69,15 @@ $('reveal').onclick = () => {
   $('reveal').textContent = on ? 'Скрыть' : 'Показать, у кого одно лицо';
   for (const c of captions) c.textContent = on ? c.dataset.face! : '';
 };
+
+// ---- every head once, all else equal --------------------------------------------------------------
+for (const f of FACES) {
+  const g = { ...outfit(`библиотека-${f.id}`, f), skin: 1, clothes: 'tee' as const, cloth: 7, glasses: 'none' as const, facial: 'none' as const, scar: false, mole: null, freckles: false, lipstick: false, iris: FACES.indexOf(f) % 5 };
+  const fig = el('figure');
+  fig.title = f.id;
+  fig.append(bust(g, f), el('figcaption', '', `${f.id}: ${EYE_WORDS[g.iris]}`));
+  $('library').append(fig);
+}
 
 // ---- a crowd ------------------------------------------------------------------------------------
 let round = 0;

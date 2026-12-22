@@ -161,6 +161,231 @@
    "ear": 69,
    "skull": 46,
    "jaw": 34
+  },
+  "k_f2": {
+   "top": 22,
+   "eye": 55,
+   "mouth": 74,
+   "chin": 86,
+   "ear": 67,
+   "skull": 43,
+   "jaw": 29
+  },
+  "k_f4": {
+   "top": 22,
+   "eye": 55,
+   "mouth": 73,
+   "chin": 93,
+   "ear": 67,
+   "skull": 46,
+   "jaw": 44
+  },
+  "k_f5": {
+   "top": 22,
+   "eye": 55,
+   "mouth": 75,
+   "chin": 88,
+   "ear": 67,
+   "skull": 45,
+   "jaw": 40
+  },
+  "k_f6": {
+   "top": 22,
+   "eye": 55,
+   "mouth": 75,
+   "chin": 88,
+   "ear": 67,
+   "skull": 45,
+   "jaw": 34
+  },
+  "k_m1": {
+   "top": 16,
+   "eye": 51,
+   "mouth": 71,
+   "chin": 85,
+   "ear": 66,
+   "skull": 48,
+   "jaw": 35
+  },
+  "k_m2": {
+   "top": 16,
+   "eye": 51,
+   "mouth": 70,
+   "chin": 87,
+   "ear": 66,
+   "skull": 47,
+   "jaw": 41
+  },
+  "k_m3": {
+   "top": 18,
+   "eye": 52,
+   "mouth": 69,
+   "chin": 94,
+   "ear": 68,
+   "skull": 51,
+   "jaw": 55
+  },
+  "k_m4": {
+   "top": 18,
+   "eye": 52,
+   "mouth": 75,
+   "chin": 93,
+   "ear": 68,
+   "skull": 49,
+   "jaw": 50
+  },
+  "l_f1": {
+   "top": 22,
+   "eye": 55,
+   "mouth": 73,
+   "chin": 88,
+   "ear": 67,
+   "skull": 45,
+   "jaw": 39
+  },
+  "l_f2": {
+   "top": 22,
+   "eye": 55,
+   "mouth": 76,
+   "chin": 87,
+   "ear": 67,
+   "skull": 43,
+   "jaw": 29
+  },
+  "l_f3": {
+   "top": 22,
+   "eye": 55,
+   "mouth": 73,
+   "chin": 85,
+   "ear": 67,
+   "skull": 45,
+   "jaw": 34
+  },
+  "l_f4": {
+   "top": 19,
+   "eye": 55,
+   "mouth": 73,
+   "chin": 87,
+   "ear": 67,
+   "skull": 44,
+   "jaw": 33
+  },
+  "l_f5": {
+   "top": 22,
+   "eye": 55,
+   "mouth": 73,
+   "chin": 88,
+   "ear": 67,
+   "skull": 47,
+   "jaw": 40
+  },
+  "l_f6": {
+   "top": 22,
+   "eye": 55,
+   "mouth": 75,
+   "chin": 87,
+   "ear": 67,
+   "skull": 43,
+   "jaw": 30
+  },
+  "l_f7": {
+   "top": 22,
+   "eye": 55,
+   "mouth": 73,
+   "chin": 88,
+   "ear": 67,
+   "skull": 45,
+   "jaw": 42
+  },
+  "l_f8": {
+   "top": 22,
+   "eye": 55,
+   "mouth": 73,
+   "chin": 88,
+   "ear": 67,
+   "skull": 46,
+   "jaw": 39
+  },
+  "l_f0": {
+   "top": 22,
+   "eye": 55,
+   "mouth": 75,
+   "chin": 88,
+   "ear": 67,
+   "skull": 45,
+   "jaw": 35
+  },
+  "l_m1": {
+   "top": 16,
+   "eye": 51,
+   "mouth": 74,
+   "chin": 86,
+   "ear": 66,
+   "skull": 44,
+   "jaw": 28
+  },
+  "l_m2": {
+   "top": 16,
+   "eye": 51,
+   "mouth": 72,
+   "chin": 85,
+   "ear": 66,
+   "skull": 47,
+   "jaw": 33
+  },
+  "l_m4": {
+   "top": 16,
+   "eye": 51,
+   "mouth": 73,
+   "chin": 87,
+   "ear": 66,
+   "skull": 45,
+   "jaw": 31
+  },
+  "l_m5": {
+   "top": 17,
+   "eye": 51,
+   "mouth": 73,
+   "chin": 87,
+   "ear": 66,
+   "skull": 48,
+   "jaw": 38
+  },
+  "l_m6": {
+   "top": 18,
+   "eye": 52,
+   "mouth": 72,
+   "chin": 89,
+   "ear": 68,
+   "skull": 48,
+   "jaw": 46
+  },
+  "l_m7": {
+   "top": 18,
+   "eye": 52,
+   "mouth": 71,
+   "chin": 91,
+   "ear": 68,
+   "skull": 50,
+   "jaw": 48
+  },
+  "l_m9": {
+   "top": 20,
+   "eye": 54,
+   "mouth": 74,
+   "chin": 90,
+   "ear": 69,
+   "skull": 46,
+   "jaw": 40
+  },
+  "l_m0": {
+   "top": 19,
+   "eye": 54,
+   "mouth": 73,
+   "chin": 90,
+   "ear": 69,
+   "skull": 45,
+   "jaw": 42
   }
  },
  "bases": {

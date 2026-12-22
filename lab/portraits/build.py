@@ -16,11 +16,42 @@ MARKS = {
  'b_widow-0': (19,62,89,104,82), 'b_widow-1': (18,63,90,104,82), 'b_widow-2': (15,58,84,98,78), 'b_widow-3': (16,57,86,99,78),
  'c_clerk-0': (16,51,73,87,66), 'c_clerk-1': (15,50,74,87,66), 'c_clerk-2': (20,51,74,88,68), 'c_clerk-3': (17,52,74,88,68),
  'd_barmaid-2': (21,55,76,89,67), 'e_young-0': (20,54,75,87,67), 'e_young-1': (20,54,75,87,67), 'f_mid-0': (20,54,75,88,67),
- 'g_oldman-0': (20,54,77,90,69), 'g_oldman-3': (21,55,77,90,69)}
+ 'g_oldman-0': (20,54,77,90,69), 'g_oldman-3': (21,55,77,90,69),
+ # other people redrawn over an approved face (src/redraw.mjs), so size, light and line stay the same
+ 'k_f2': (22, 55, 74, 86, 67),
+ 'k_f4': (22, 55, 73, 93, 67),
+ 'k_f5': (22, 55, 75, 88, 67),
+ 'k_f6': (22, 55, 75, 88, 67),
+ 'k_m1': (16, 51, 71, 85, 66),
+ 'k_m2': (16, 51, 70, 87, 66),
+ 'k_m3': (18, 52, 69, 94, 68),
+ 'k_m4': (18, 52, 75, 93, 68),
+ 'l_f1': (22, 55, 73, 88, 67),
+ 'l_f2': (22, 55, 76, 87, 67),
+ 'l_f3': (22, 55, 73, 85, 67),
+ 'l_f4': (19, 55, 73, 87, 67),
+ 'l_f5': (22, 55, 73, 88, 67),
+ 'l_f6': (22, 55, 75, 87, 67),
+ 'l_f7': (22, 55, 73, 88, 67),
+ 'l_f8': (22, 55, 73, 88, 67),
+ 'l_f0': (22, 55, 75, 88, 67),
+ 'l_m1': (16, 51, 74, 86, 66),
+ 'l_m2': (16, 51, 72, 85, 66),
+ 'l_m4': (16, 51, 73, 87, 66),
+ 'l_m5': (17, 51, 73, 87, 66),
+ 'l_m6': (18, 52, 72, 89, 68),
+ 'l_m7': (18, 52, 71, 91, 68),
+ 'l_m9': (20, 54, 74, 90, 69),
+ 'l_m0': (19, 54, 73, 90, 69),
+}
+WOMAN = lambda n: n[0] in 'def' or n[1:3] == '_f'
+GREY = {'g_oldman-0', 'g_oldman-3', 'l_f8', 'l_f0', 'l_m9', 'l_m0'}  # drawn with grey brows
+JAW = {'k_m3': 25, 'k_m4': 23.5, 'l_m6': 22, 'l_m7': 23}
 BASE = {'m': 'a_docker-3', 'f': 'd_barmaid-2', 's': 'c_clerk-0'}
 
 HALF = {'a': 22.5, 'b': 19, 'c': 15.5, 'd': 17, 'e': 17, 'f': 17, 'g': 16.5}  # half width of the jaw at the mouth
 def jaw(px, m, who):
+    half = JAW.get(who) or HALF.get(who[0]) or sum(1 for x in range(N) if px[x, m[2]-3][3])/2-.5
     """Distance from the mouth to the dark outline of the jaw, by angle: the darkest smooth path, forced through the chin."""
     top, eye, mouth, chin, ear = m
     A = 61; R = range(10, 40); INF = 1e9
@@ -28,7 +59,7 @@ def jaw(px, m, who):
         t = math.pi*a/(A-1); x = round(CX + r*math.cos(t)); y = round(mouth + r*math.sin(t)*1.0)
         if not (0 <= x < N and 0 <= y < N): return 300
         if a == (A-1)//2 and abs(r-(chin-mouth)) > 1: return INF
-        h, v = HALF[who[0]], chin-mouth; e = 1/math.hypot(math.cos(t)/h, math.sin(t)/v)  # a rounded guess to stay near
+        h, v = half, chin-mouth; e = 1/math.hypot(math.cos(t)/h, math.sin(t)/v)  # a rounded guess to stay near
         p = px[x, y]; return (lum(p) if p[3] else 160) + 7*abs(r-e)*(1.6 if r > e+2 else 1) + (150 if y > chin else 0)
     best = {r: cost(0, r) for r in R}; back = []
     for a in range(1, A):
@@ -81,6 +112,55 @@ def save(name, pix):
         if 0 <= x < N and 0 <= y < N: p[x, y] = c if len(c) == 4 else (*c, 255)
     im.save(os.path.join(D, 'layers', name + '.png'))
 
+EYES = {}
+# openings measured by hand where the whites mislead: first row, rows, then nearest and farthest column from the middle, left and right
+OPEN = {'a_docker-0': (51, 2, (7, 14), (7, 14)), 'a_docker-1': (51, 3, (7, 15), (7, 15)), 'b_widow-0': (62, 2, (8, 15), (9, 16)),
+ 'b_widow-3': (58, 2, (8, 15), (10, 17)), 'l_f8': (54, 2, (7, 13), (7, 13)), 'l_m1': (49, 3, (6, 14), (5, 13)),
+ 'l_f7': (54, 2, (6, 13), (7, 14)), 'k_f5': (54, 2, (7, 14), (7, 14))}
+def eyes(px, m, base, out, name):
+    """Every eye drawn one way. The generator's lids stay; the opening is found by its whites and painted anew:
+    a neutral white, an iris of 3-4 px in the genome's colour, a pupil, a glint on the left. Keys (1,2,100+n)."""
+    def white(p): return p[3] and p[0]-p[2] < .27*p[0] and lum(p) > max(88, .5*base)
+    rep = []
+    for side in (0, 1):
+        if name in OPEN:
+            y0, k, *lr = OPEN[name]; lo, hi = lr[side]; ys = list(range(y0, y0+k))
+            rep.append((ys, {y: [lo+(k > 2 and y != ys[1]), hi-(k > 2 and y != ys[1])] for y in ys}, (lo+hi)/2, hi-lo+1)); continue
+        X = (lambda d: 63-d) if side == 0 else (lambda d: 64+d)
+        rows = {}
+        for y in range(m[1]-3, m[1]+4):
+            ds = [d for d in range(5, 19) if white(px[X(d), y])]
+            if ds: rows[y] = [min(ds), max(ds)]
+        # the row with most white leads; keep rows touching it, three at most
+        lead = max(rows, key=lambda y: rows[y][1]-rows[y][0]+.1*sum(white(px[X(d), y]) for d in range(5, 19)))
+        ys = [lead]
+        for step in (-1, 1):
+            y = lead+step
+            while y in rows and len(ys) < 3: ys.append(y); y += step
+        ys.sort(); lo, hi = rows[lead]
+        c = (lo+hi)/2
+        if len(ys) == 1: ys = [lead-1, lead]
+        span = {}
+        for y in ys:
+            a, b = rows.get(y, [lo+1, hi-1])
+            span[y] = [max(lo, min(a, round(c-2))), min(hi, max(b, round(c+2)))]
+        rep.append((ys, span, c, hi-lo+1))
+    wide = min(e[3] for e in rep)
+    for side, (ys, span, c, w) in enumerate(rep):
+        n = 4 if wide >= 8 else 3
+        i0 = round(c-(n-1)/2)
+        for k, y in enumerate(ys):
+            for d in range(span[y][0], span[y][1]+1):
+                x = 63-d if side == 0 else 64+d; i = d-i0
+                if 0 <= i < n:
+                    pupil = (i in (1, 2) if n == 4 else i == 1) and (k < len(ys)-1)
+                    t = 5 if pupil else 0 if k == 0 else 1
+                else: t = 3 if k == 0 else 4
+                out[x, y] = (1, 2, 100+t)
+        if len(ys) > 2:
+            left = min((63-d if side == 0 else 64+d) for d in range(i0, i0+n)); out[left, ys[0]] = (1, 2, 106)
+    return [(e[0][0], len(e[0]), e[3], e[2]) for e in rep]
+
 def slim(out, m, cols, bands):
     """A head drawn too large: drop its plainest rows and columns, so eyes, nose and mouth keep every pixel."""
     get = lambda x, y: out.get((x, y), (0, 0, 0, 0))
@@ -124,13 +204,13 @@ for n, m in MARKS.items():
         r = p[0]-p[1]
         if L < 30: out[x, y] = INK; continue
         if abs(y-eye) <= 3 and 4 < a < 19 and not skinish(p):
-            k = min(1, 196/max(p[:3])); out[x, y] = tuple(int(c*k) for c in p[:3]); continue
-        if eye-13 <= y <= eye-3 and 2 < a < 18.6 and (L < base*.45 or (not skinish(p) and L > 60) or (n[0] == 'g' and p[0]-p[2] < .3*p[0] and L > 70)):
+            out[x, y] = INK if L < base*.38 else (255, 0, 16*min(3, skin_tone(p, base))); continue
+        if eye-13 <= y <= eye-3 and 2 < a < 18.6 and (L < base*.45 or (not skinish(p) and L > 60) or (n in GREY and p[0]-p[2] < .3*p[0] and L > 70)):
             out[x, y] = (255, 255, 16*(0 if L < 45 else 1 if L < 90 else 2 if L < 130 else 3)); continue
-        if n[0] in 'def' and abs(y-mouth) <= 5 and a < 11 and r > .36*p[0]:
+        if WOMAN(n) and abs(y-mouth) <= 5 and a < 11 and r > .36*p[0]:
             out[x, y] = (16*(0 if L < 55 else 1 if L < 75 else 2), 255, 255); continue
         out[x, y] = (255, 0, 16*skin_tone(p, base))
-    if n[0] in 'def':  # freckles are a gene of their own: clear lone darker dots off the cheeks
+    if WOMAN(n):  # freckles are a gene of their own: clear lone darker dots off the cheeks
         for q in [q for q, c in out.items() if c[1:3] == (255, 255) and c[0] < 200 and sum(out.get((q[0]+i, q[1]+j), (0, 0, 0))[1:3] == (255, 255) for i in (-1, 0, 1) for j in (-1, 0, 1)) < 4]:
             out[q] = (255, 0, 16*6)
         for _ in range(4):
@@ -141,6 +221,13 @@ for n, m in MARKS.items():
                     nb = [out.get((x+i, y+j)) for i in (-1, 0, 1) for j in (-1, 0, 1) if i or j]
                     lv = sorted(c[2] for c in nb if c and c[:2] == (255, 0))
                     if (len(lv) >= 7 and q[2] < lv[len(lv)//2]) or (len(lv) >= 5 and q[2] <= lv[len(lv)//2]-32): out[x, y] = (255, 0, lv[len(lv)//2])
+    EYES[n] = eyes(px, m, base, out, n)
+    # one lamp for everybody: sockets drawn too light get the shade under the brow they lack
+    box = [(x, y) for y in range(eye-6, eye+7) for x in range(N) if 3 < abs(x-CX) < 18 and px[x, y][3]]
+    if 1-sum(lum(px[q])/base for q in box)/len(box) < .32:
+        for x, y in box:
+            c = out.get((x, y))
+            if c and c[:2] == (255, 0) and eye-5 <= y <= eye-1 and abs(x-CX) < 17 and c[2] > 48: out[x, y] = (255, 0, c[2]-32 if y >= eye-3 else c[2]-16)
     if n[0] == 'b':
         out, (top, eye, mouth, chin, ear) = slim(out, m, 4 if n != 'b_widow-3' else 5, [(top+4, eye-13, 6), (eye+7, mouth-3, 4), (mouth+3, chin-1, 2)])
     save('head_'+n, out)

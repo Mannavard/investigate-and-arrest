@@ -30,6 +30,9 @@ const hex = (s: string): RGB => [1, 3, 5].map((i) => parseInt(s.slice(i, i + 2),
 const mix = (a: RGB, b: RGB, t: number): RGB => a.map((v, i) => Math.round(v + (b[i] - v) * t)) as RGB;
 const INK: RGB = [13, 12, 22];
 const NIGHT: RGB = [42, 24, 48]; // shadows lean to a cold plum, not to black
+/** The game's five eye colours in its own order, clear enough to be named: dark, brown, blue, green, grey. */
+const IRIS = ['#38231c', '#8a5228', '#4f8ac8', '#559a4c', '#8b979e'];
+export const EYE_WORDS = ['тёмные', 'карие', 'голубые', 'зелёные', 'серые'];
 const WHITE: RGB = [255, 255, 255];
 
 function skinRamp(i: number): RGB[] {
@@ -57,6 +60,8 @@ export function bust(g: Genome, face: Card): HTMLCanvasElement {
   const [hs] = FACE_PALETTES.HAIR[g.hairColor].c.map(hex);
   const greyBrows = g.age === 2 || g.hairColor >= 6;
   const brow = greyBrows ? [mix(hair[1], INK, 0.35), mix(hair[1], INK, 0.15), hair[1], hair[2]] : [mix(hs, INK, 0.5), mix(hs, INK, 0.25), hs, hair[2]];
+  const iris = hex(IRIS[g.iris]);
+  const eyeball: RGB[] = [mix(iris, INK, 0.22), iris, iris, hex('#a7a29d'), hex('#d3cec5'), INK, hex('#e9e5dc')];
   const lipBase = g.lipstick ? hex('#a8303a') : mix(skin[3], hex('#8a3038'), 0.4);
   const lips = [mix(lipBase, NIGHT, 0.55), mix(lipBase, NIGHT, 0.2), lipBase];
 
@@ -86,6 +91,7 @@ export function bust(g: Genome, face: Card): HTMLCanvasElement {
       let tone = -1;
       if (r === 255 && gr === 0) c = skin[b >> 4];
       else if (r === 0 && gr === 255) c = green[tone = b >> 4];
+      else if (r === 1 && gr === 2) c = eyeball[b - 100];
       else if (gr === 0 && b === 255) c = tie[r ? 3 : 1];
       else if (r === 255 && gr === 255) c = brow[b >> 4];
       else if (gr === 255 && b === 255) c = lips[r >> 4];
