@@ -43,7 +43,7 @@ import { CitySound, type HeardCar } from './sound';
 import { Lights, Plows, SnowField, Snowfall, Tractors, beaconOn, drawFir, drawSnowman, snowfall } from './winter';
 import { KeyHints } from './keyhints';
 import { Grade } from './grade';
-import { frame as plate } from './frame';
+import { onPlate } from './frame';
 import { Notebook } from './notebook';
 import { PauseMenu, playIntro, wantsIntro } from './pause';
 
@@ -140,7 +140,7 @@ const sg = screen.getContext('2d')!;
 /** The town's colour, laid over the finished picture. */
 const grade = new Grade();
 const clockEl = document.getElementById('clock')!;
-plate(document.getElementById('hud')!);
+onPlate(document.getElementById('hud')!);
 // The city's seed, in the corner: to reproduce a bug, open the lab with ?seed=N.
 document.getElementById('seed')!.textContent = `seed ${seed}`;
 const whereEl = document.getElementById('where')!;
@@ -196,7 +196,7 @@ addEventListener('keydown', (e) => {
   if (e.code === 'Tab') { e.preventDefault(); if (!e.repeat) { closeMenu(); cityMap.toggle(); if (cityMap.open) hints.used('tab'); } return; }
   if (cityMap.open) { if (e.code === 'Escape') cityMap.close(); return; }
   // The colour's strength: at any moment, over a talk too.
-  if (e.code === 'KeyG' && !e.repeat && grade.works) { grade.next(); cityMap.regrade(); say(grade.strength ? `Цвет: ${grade.strength}%` : 'Цвет: как нарисовано'); return; }
+  if (e.code === 'KeyG' && !e.repeat && grade.works) { grade.next(); say(grade.strength ? `Цвет: ${grade.strength}%` : 'Цвет: как нарисовано'); return; }
   keys.add(e.code);
   if (!menuEl.hidden) {
     const n = Number(e.code.replace('Digit', ''));
@@ -366,8 +366,13 @@ function say(text: string) { toastEl.textContent = text; toastEl.hidden = false;
 
 /** Game seconds still to play out fast: what an action (a question, a search) took. */
 let skip = 0;
-const kase: CaseUI | null = caseOn ? startCase({ city, now: () => gameT + skip, advance: (s) => { skip += s; }, det, say, sfx: (n) => sound.fx(n), doorAsk, inDoorway: (p) => answer?.p === p, sit: (x, y, dx, dy) => { if (!det.seat) det.seat = { x: det.x, y: det.y }; det.x = x + 0.5; det.y = y + 0.5; det.dx = dx; det.dy = dy; }, doorOnly: (p) => answer?.p === p && !answer.intro, doorHello }, caseN) : null;
-const cityMap = new CityMap({ city, det, kase: () => kase, grade });
+/** Where someone in the picture (or a spot, in tiles) is on the screen, in its px. */
+function onScreen(who: Person | { x: number; y: number }): { x: number; y: number } | null {
+  const d = 'genome' in who ? drawn.find((e) => e.p === who) : who;
+  return d ? { x: (d.x * T - vx) * zoom, y: (d.y * T - vy) * zoom } : null;
+}
+const kase: CaseUI | null = caseOn ? startCase({ city, now: () => gameT + skip, advance: (s) => { skip += s; }, det, say, onScreen, sfx: (n) => sound.fx(n), doorAsk, inDoorway: (p) => answer?.p === p, sit: (x, y, dx, dy) => { if (!det.seat) det.seat = { x: det.x, y: det.y }; det.x = x + 0.5; det.y = y + 0.5; det.dx = dx; det.dy = dy; }, doorOnly: (p) => answer?.p === p && !answer.intro, doorHello }, caseN) : null;
+const cityMap = new CityMap({ city, det, kase: () => kase });
 // A murder at a house brings the patrol car and the ambulance to its kerb: paint them in.
 if (kase?.k.house) { ground = paintGround(city, WINTER ? 'base' : 'all'); if (WINTER) groundTop = paintGround(city, 'top'); }
 let caseTarget: Target | null = null;

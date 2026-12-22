@@ -1,14 +1,12 @@
 /**
- * The town's own plate, one for everything that lies over the picture: the map with the clock, the case, what is
- * said. A dark indigo set with a worn steel edge — the line breaks here and there and is brighter at the corners —
- * and, where it is about the case, the red thread down its left side. Still: nothing on it moves or flickers.
+ * What lies over the town's picture — the clock and the map, the case, what is said — on one plate: a plain dark
+ * indigo rectangle, a dark outline, one thin light line along its top.
  */
 export const P = {
   ink: '#15121f', night: '#201c33', dusk: '#2b2743', slate: '#4a4768', steel: '#837f9c', ash: '#aaa5b4', bone: '#f4e6c8',
   soot: '#35222e', rust: '#55303a', brown: '#8a4a3a', copper: '#bf6f48', amber: '#e0a050', glow: '#f7cb7c', red: '#a8383a', alarm: '#d9574a',
 };
 export type Px = (x: number, y: number, w: number, h: number, c: string) => void;
-const noise = (x: number, y: number) => { const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return n - Math.floor(n); };
 
 /** One pixel of the plates' art, in screen px: 2 to 4 by the window's height. */
 export const unit = () => Math.max(2, Math.min(4, Math.round(innerHeight / 270)));
@@ -24,54 +22,72 @@ export function pixels(w: number, h: number, f: (p: Px) => void): HTMLCanvasElem
   return c;
 }
 
-function plate(p: Px, w: number, h: number, thread: boolean) {
-  p(1, 0, w - 2, h, P.ink); p(0, 1, w, h - 2, P.ink);
-  p(2, 1, w - 4, h - 2, P.night); p(1, 2, w - 2, h - 4, P.night);
-  // The edge: whole near the corners, worn through along the way.
-  const worn = (i: number, n: number, side: number) => i > 9 && i < n - 10 && noise(i >> 2, side) > 0.86;
-  for (let x = 2; x < w - 2; x++) {
-    const c = x < 7 || x > w - 8 ? P.ash : P.steel;
-    if (!worn(x, w, 1)) p(x, 1, 1, 1, c);
-    if (!worn(x, w, 2)) p(x, h - 2, 1, 1, c === P.ash ? P.steel : P.slate);
-  }
-  for (let y = 2; y < h - 2; y++) {
-    const c = y < 5 || y > h - 6 ? P.ash : P.steel;
-    if (!worn(y, h, 4)) p(w - 2, y, 1, 1, c === P.ash ? P.steel : P.slate);
-    if (!thread && !worn(y, h, 3)) p(1, y, 1, 1, c);
-  }
-  // The thread, twisted: a darker turn every few pixels, a knot where it is tied on.
-  if (thread) {
-    for (let y = 1; y < h - 1; y++) p(1, y, 1, 1, y % 5 ? P.alarm : P.red);
-    p(0, 4, 3, 3, P.alarm); p(1, 4, 1, 1, P.bone); p(0, 6, 3, 1, P.red);
-  }
+const redo: (() => void)[] = [];
+const tell = () => { for (const f of redo) f(); };
+addEventListener('resize', tell);
+// The words take their real width once the font is in.
+void document.fonts?.ready.then(tell);
+/** Called when the size of a pixel changes, or the words' width. */
+export const onSize = (f: () => void) => { redo.push(f); };
+
+/** A canvas behind the words of `el`, reaching `pad` art px past its edges, painted by `f`. */
+export function behind(el: HTMLElement, pad: number, f: (p: Px, w: number, h: number) => void) {
+  el.querySelector(':scope > .art')?.remove();
+  const u = unit(), w = Math.round(el.offsetWidth / u), h = Math.round(el.offsetHeight / u);
+  if (w < 4 || h < 4) return;
+  const c = pixels(w + 2 * pad, h + 2 * pad, (p) => f((x, y, ww, hh, col) => p(x + pad, y + pad, ww, hh, col), w, h));
+  c.className = 'art';
+  c.style.cssText = `position:absolute;z-index:-1;pointer-events:none;image-rendering:pixelated;left:${-pad * u}px;top:${-pad * u}px;width:${c.width * u}px;height:${c.height * u}px`;
+  el.prepend(c);
 }
 
-const made = new Map<string, string>();
-/** Paints the plate behind `el` and keeps it to the element's size. */
-export function frame(el: HTMLElement, thread = false) {
-  const paint = () => {
-    const u = unit(), w = Math.round(el.offsetWidth / u), h = Math.round(el.offsetHeight / u);
-    if (w < 12 || h < 12) return;
-    const key = `${w}:${h}:${thread}`;
-    let url = made.get(key);
-    if (!url) {
-      if (made.size > 60) made.clear();
-      made.set(key, (url = pixels(w, h, (p) => plate(p, w, h, thread)).toDataURL()));
-    }
-    if (el.dataset.plate === key) return;
-    el.dataset.plate = key;
-    el.style.background = `url(${url}) 0 0 / 100% 100% no-repeat`;
-  };
-  el.style.imageRendering = 'pixelated';
-  new ResizeObserver(paint).observe(el);
-  paint();
-  return paint;
+const box = (p: Px, x: number, y: number, w: number, h: number, c: string) => { p(x + 1, y, w - 2, h, c); p(x, y + 1, w, h - 2, c); };
+/** The plate; its outline lies one px outside. `tail`: where along the bottom it points down, at the man below. */
+export function plate(p: Px, w: number, h: number, tail: number | null = null) {
+  box(p, -1, -1, w + 2, h + 2, P.ink);
+  box(p, 0, 0, w, h, P.night);
+  p(1, 0, w - 2, 1, P.slate);
+  if (tail !== null) for (let i = -6; i <= 6; i++) {
+    const n = 6 - Math.abs(i);
+    p(tail + i, h, 1, n + 1, P.ink);
+    if (n) p(tail + i, h, 1, n, P.night);
+  }
+}
+/** Rows of a drawing: each letter a colour, a dot nothing. */
+export function sprite(p: Px, x: number, y: number, rows: string[], c: Record<string, string>) {
+  rows.forEach((r, j) => { for (let i = 0; i < r.length; i++) if (r[i] !== '.') p(x + i, y + j, 1, 1, c[r[i]]); });
+}
+const WAY = [
+  '........rrr..',
+  '.......rrrrr.',
+  '.......rrbrr.',
+  '.......rrrrr.',
+  '........rrr..',
+  '.kk......r...',
+  '.kk..........',
+  '...k.....k...',
+  '....k.k.k....',
+];
+/** The key that lays the way: a raised amber button, a pin at the end of a dotted track. `on`: pushed in, lit. */
+export function wayButton(on: boolean): HTMLCanvasElement {
+  const W = 21, H = 18, d = on ? 2 : 0;
+  return pixels(W, H, (p) => {
+    p(1, d, W - 2, H - d, P.ink); p(0, d + 1, W, H - 2 - d, P.ink);
+    p(1, d + 1, W - 2, H - 2 - d, on ? P.copper : P.brown);
+    p(1, d + 1, W - 2, 13, on ? P.bone : P.amber);
+    p(1, d + 1, W - 2, 1, on ? '#fff8e6' : P.glow); p(1, d + 1, 1, 13, on ? '#fff8e6' : P.glow);
+    sprite(p, 4, d + 3, WAY, { r: P.red, b: P.bone, k: P.ink });
+  });
 }
 
-/** The plate's tail, to the one who speaks at its left. */
-export const tail = () => pixels(9, 13, (p) => {
-  for (let i = 0; i < 7; i++) { p(1 + i, 6 - i, 8 - i, 1, P.night); p(1 + i, 6 + i, 8 - i, 1, P.night); p(i, 6 - i, 1, 1, P.steel); p(i, 6 + i, 1, 1, P.slate); }
-});
+/** Keeps a plate behind `el`. */
+export function onPlate(el: HTMLElement) {
+  const draw = () => behind(el, 1, (p, w, h) => plate(p, w, h));
+  onSize(draw);
+  new ResizeObserver(draw).observe(el);
+  draw();
+  return draw;
+}
 
 /**
  * The radio: a worn set with an amber screen. The face on it goes into the lamp's six tones, so any portrait

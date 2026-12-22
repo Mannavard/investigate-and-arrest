@@ -3,7 +3,7 @@
  * the scene in the flat, the lab, camera recordings, the arrest and the court.
  */
 import { faceCanvas, makeGenome, type Genome } from '../render/faceGen';
-import { frame as plate } from './frame';
+import { onPlate, wayButton } from './frame';
 import { Dialogue, type Choice, type Page, type Speaker } from './dialogue';
 import { Closeup, type ThingShot } from './closeup';
 import { SURFACES, things, type Ev, type Things } from './devices';
@@ -31,6 +31,8 @@ export interface Host {
   advance(sec: number): void;
   det: { x: number; y: number; b: number; f: number; half: boolean };
   say(text: string): void;
+  /** Where on the screen someone (or a spot, in tiles) is; null: not in the picture. */
+  onScreen?(who: Person | { x: number; y: number }): { x: number; y: number } | null;
   /** A sound of the hands: a click, a paper. */
   sfx?(n: 'ui-click' | 'paper'): void;
   /** Questions for whoever stands in his own doorway: who the detective is, whom he is after, to call them, to come in. */
@@ -68,18 +70,21 @@ const UPGRADES: { id: string; name: string; what: string; cost: number; has: () 
 // ---- styles & DOM -------------------------------------------------------------------------------------
 
 const CSS = `
-#bannerWrap { position: fixed; left: calc(var(--u) * 4); top: calc(var(--u) * 61); width: calc(var(--u) * 100); pointer-events: none; }
-/* The thread runs down to the case from the map above it. */
-#bannerWrap::before { content: ''; position: absolute; left: var(--u); top: calc(var(--u) * -3); width: var(--u); height: calc(var(--u) * 4); background: #d9574a; }
-#bannerWrap:has(#banner[hidden])::before { display: none; }
-#banner { pointer-events: auto; box-sizing: border-box; padding: calc(var(--u) * 4) calc(var(--u) * 6) calc(var(--u) * 5) calc(var(--u) * 8); font: calc(var(--u) * 3.25)/2.2 'Head', monospace; color: #f4e6c8; letter-spacing: .5px; }
+/* The case, low and wide in the top right corner: what and where, what he is after, the key that lays the way. */
+#bannerWrap { position: fixed; right: calc(var(--u) * 5); top: calc(var(--u) * 5); max-width: calc(100vw - var(--u) * 10); pointer-events: none; }
+#banner { pointer-events: auto; position: relative; isolation: isolate; box-sizing: border-box; display: flex; align-items: center; gap: calc(var(--u) * 6); padding: calc(var(--u) * 3) calc(var(--u) * 5) calc(var(--u) * 4) calc(var(--u) * 6); font: calc(var(--u) * 2.9)/calc(var(--u) * 7.5) 'Head', monospace; color: #f4e6c8; letter-spacing: .5px; }
 #banner[hidden] { display: none; }
 #banner .red { color: #ef8070; letter-spacing: 1px; }
-#banner .addr { font-size: calc(var(--u) * 5); line-height: 1.9; text-wrap: balance; }
+#banner .addr { font-size: calc(var(--u) * 4.5); line-height: calc(var(--u) * 10.5); }
 #banner .dim { color: #b9b3bd; }
-#banner .rt { display: inline-block; margin-top: calc(var(--u) * 2); padding: 0 calc(var(--u) * 3); background: #e0a050; color: #201c33; cursor: pointer; }
-#banner .rt:hover, #banner .rt.on { background: #f4e6c8; }
-#banner.small .addr { font-size: calc(var(--u) * 4); } #banner.small .where { display: none; }
+#banner .now { max-width: calc(var(--u) * 66); padding-left: calc(var(--u) * 6); border-left: var(--u) solid #4a4768; text-wrap: balance; }
+#banner .way { position: relative; flex: none; padding: 0; border: 0; background: none; cursor: pointer; }
+#banner .way canvas { display: block; width: calc(var(--u) * 21); height: calc(var(--u) * 18); image-rendering: pixelated; }
+#banner .way:hover canvas, #banner .way:focus-visible canvas { filter: brightness(1.15); }
+#banner .way:active canvas { transform: translateY(var(--u)); }
+#banner .way:focus { outline: none; }
+#banner .way::after { content: attr(aria-label); position: absolute; right: 0; top: calc(100% + var(--u) * 6); padding: 0 calc(var(--u) * 4); background: #201c33; box-shadow: 0 0 0 var(--u) #15121f; color: #f7cb7c; font: calc(var(--u) * 2.9)/calc(var(--u) * 9) 'Head', monospace; white-space: nowrap; visibility: hidden; }
+#banner .way:hover::after, #banner .way:focus-visible::after { visibility: visible; }
 #verdict .dim, #shop .dim { color: #8a86a0; }
 .btn { color: #8fb8ff; cursor: pointer; border: 1px solid #2f3a5a; padding: 0 6px; background: rgba(20,24,44,0.8); font: inherit; }
 .btn:hover { background: #2a2f52; }
@@ -205,6 +210,7 @@ export class CaseUI {
   private withPros = false;
 
   private banner = el('div');
+  private bannerPlate: () => void = () => {};
   board = el('div');
   /** Everything said and seen comes up here, at the bottom; the board on the right is the log. */
   private dlg = new Dialogue();
@@ -254,7 +260,7 @@ export class CaseUI {
     const wrap = el('div');
     wrap.id = 'bannerWrap';
     wrap.append(this.banner);
-    plate(this.banner, true);
+    this.bannerPlate = onPlate(this.banner);
     document.body.append(wrap, this.board, this.verdictEl, this.shopEl);
     const log = document.getElementById('log');
     if (log) log.style.display = 'none';
@@ -1167,7 +1173,7 @@ export class CaseUI {
     const now = this.h.now();
     const key = onShift(p, now) && p.work ? p.id + 0.5 : p.id;
     let s = this.faces.get(key);
-    if (!s) { s = { name: p.name, sub: p.job ? `${p.job.title}, ${p.job.where}` : p.status, face: faceCanvas(faceAt(p, now), '#2a2440', true) }; this.faces.set(key, s); }
+    if (!s) { s = { name: p.name, sub: p.job ? `${p.job.title}, ${p.job.where}` : p.status, face: faceCanvas(faceAt(p, now), '#2a2440', true), at: () => this.h.onScreen?.(p) ?? null }; this.faces.set(key, s); }
     return s;
   }
   /** People of the job, not of the city: a face made from a name. */
@@ -1180,7 +1186,7 @@ export class CaseUI {
   private get cop() { return this.staff('cop', 'Патрульный', 'первым на месте', 'm', 1, { uniform: 'police', cap: true }); }
   private get medic() { return this.staff('medic', 'Судмедэксперт', 'на месте', 'f', 1, { uniform: 'doctor' }); }
   private get labMan() { return this.staff('lab', 'Лаборатория', 'по телефону', 'm', 0); }
-  private get prosecutor() { return this.staff('pros', 'Прокурор', 'дежурный', 'm', 2, { clothes: 'tie', cloth: 4 }); }
+  private get prosecutor() { return Object.assign(this.staff('pros', 'Прокурор', 'дежурный', 'm', 2, { clothes: 'tie', cloth: 4 }), { at: () => this.h.onScreen?.(this.pros) ?? null }); }
 
   /** The questions, under the person's last line. */
   private talkMenu(p: Person, line: string | null) {
@@ -1464,12 +1470,9 @@ export class CaseUI {
     this.banner.innerHTML = '';
     // Which floor, and whose door one goes in by when the flat is over a shop.
     const where = k.house ? 'частный дом' : `${k.unit.floor + 1} этаж${k.b.kind !== 'flat' ? ` · здание: ${k.b.name}` : ''}`;
-    this.banner.append(el('div', '', `<span class="red">Убийство</span> <span class="dim">· вызов ${hhmm(k.call)}</span>`), el('div', 'addr', esc(k.address)), el('div', 'dim where', esc(where)));
-    if (!this.banner.classList.contains('small')) {
-      const r = el('div', `rt${this.route?.label === 'scene' ? ' on' : ''}`, this.route?.label === 'scene' ? 'Убрать маршрут' : 'Маршрут');
-      r.addEventListener('click', () => { if (this.route?.label === 'scene') this.route = null; else this.routeToScene(); this.renderBanner(); });
-      this.banner.append(r);
-    }
+    // At the scene it is known where: the floor and the house go.
+    const small = this.banner.classList.contains('small');
+    this.banner.append(el('div', 'what', `<span class="red">Убийство</span> <span class="dim">· вызов ${hhmm(k.call)}${small ? '' : ` · ${esc(where)}`}</span><div class="addr">${esc(k.address)}</div>`));
     // What the detective is after now: the first open question on the board; a click opens it.
     const q = currentQ(this);
     if (q) {
@@ -1477,6 +1480,16 @@ export class CaseUI {
       line.addEventListener('click', () => { this.tab = 'case'; this.toggleBoard(true); });
       this.banner.append(line);
     }
+    const on = this.route?.label === 'scene', way = document.createElement('button');
+    way.className = 'way';
+    way.setAttribute('aria-label', on ? 'Убрать маршрут' : 'Проложить маршрут');
+    way.setAttribute('aria-pressed', String(on));
+    way.append(wayButton(on));
+    // The keys stay the detective's: the button never keeps the focus a click gives it.
+    way.addEventListener('mousedown', (e) => e.preventDefault());
+    way.addEventListener('click', () => { if (this.route?.label === 'scene') this.route = null; else this.routeToScene(); this.renderBanner(); });
+    this.banner.append(way);
+    this.bannerPlate();
   }
 
   /**

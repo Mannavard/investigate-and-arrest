@@ -340,9 +340,9 @@ body.board-open #hud, body.board-open #bannerWrap, body.board-open #keys, body.b
 #board .pinit:hover { color: #a01020; }
 #board .pinit.on { color: #8a5a00; }
 #board .empty { color: #b8a890; text-align: center; margin-top: 40px; font: 15px/1.7 'Head', monospace; letter-spacing: 1px; }
-#banner .now { margin-top: calc(var(--u) * 3); padding-top: calc(var(--u) * 2); border-top: var(--u) solid #35304f; color: #f7cb7c; line-height: 1.9; cursor: pointer; }
+#banner .now { color: #f7cb7c; cursor: pointer; }
 #banner .now:hover { color: #f4e6c8; }
-#banner .now .h { display: block; color: #aaa5b4; }
+#banner .now .h { display: block; color: #b9b3bd; font-size: calc(var(--u) * 2.6); line-height: calc(var(--u) * 6); }
 `;
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', html = ''): HTMLElementTagNameMap[K] {

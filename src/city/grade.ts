@@ -6,7 +6,7 @@
  */
 const VERT = 'attribute vec2 p; varying vec2 uv; void main() { uv = p * .5 + .5; gl_Position = vec4(p, 0., 1.); }';
 const FRAG = `precision highp float;
-varying vec2 uv; uniform sampler2D t; uniform float k; uniform float edge;
+varying vec2 uv; uniform sampler2D t; uniform float k;
 vec3 lin(vec3 c) { return mix(c / 12.92, pow((c + .055) / 1.055, vec3(2.4)), step(.04045, c)); }
 vec3 srgb(vec3 c) { return mix(c * 12.92, 1.055 * pow(max(c, 1e-5), vec3(1. / 2.4)) - .055, step(.0031308, c)); }
 void main() {
@@ -25,7 +25,7 @@ void main() {
   vec3 o = srgb(clamp(vec3(dot(q, vec3(4.0767416621, -3.3077115913, .2309699292)), dot(q, vec3(-1.2684380046, 2.6097574011, -.3413193965)), dot(q, vec3(-.0041960863, -.7034186147, 1.7076147010))), 0., 1.));
   // The corners sink a little, to violet.
   float d = length((uv - vec2(.5, .54)) * 1.38);
-  o = mix(o, vec3(.11, .08, .165), edge * .45 * clamp((d - .55) / .45, 0., 1.));
+  o = mix(o, vec3(.11, .08, .165), .45 * clamp((d - .55) / .45, 0., 1.));
   gl_FragColor = vec4(mix(s, o, k), 1.);
 }`;
 
@@ -38,7 +38,7 @@ export class Grade {
   strength: number;
   private c = document.createElement('canvas');
   private gl: WebGLRenderingContext | null;
-  private at: { k: WebGLUniformLocation | null; edge: WebGLUniformLocation | null } | null = null;
+  private at: { k: WebGLUniformLocation | null } | null = null;
 
   constructor() {
     const q = new URLSearchParams(location.search).get('grade');
@@ -74,18 +74,17 @@ export class Grade {
     gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
     for (const [n, v] of [[gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST]]) gl.texParameteri(gl.TEXTURE_2D, n, v);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
-    this.at = { k: gl.getUniformLocation(pr, 'k'), edge: gl.getUniformLocation(pr, 'edge') };
+    this.at = { k: gl.getUniformLocation(pr, 'k') };
   }
 
-  /** The picture in the town's colour, same size; good until the next call. `edge`: the corners sink too. */
-  apply(src: HTMLCanvasElement, edge = true): HTMLCanvasElement {
+  /** The picture in the town's colour, same size; good until the next call. */
+  apply(src: HTMLCanvasElement): HTMLCanvasElement {
     const gl = this.gl;
     if (!gl || !this.at || !this.strength) return src;
     if (this.c.width !== src.width || this.c.height !== src.height) { this.c.width = src.width; this.c.height = src.height; }
     gl.viewport(0, 0, src.width, src.height);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, src);
     gl.uniform1f(this.at.k, this.strength / 100);
-    gl.uniform1f(this.at.edge, edge ? 1 : 0);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     return this.c;
   }

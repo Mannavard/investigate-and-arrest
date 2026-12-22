@@ -7,14 +7,12 @@
 import { aveX, aveY, blockRole, GD, inHRoad, inVRoad, MH, MW, NX, NY, roadWX, roadWY, roadX, roadY, streetLabel, T, type Building, type City, type Kind, type Role } from './gen';
 import { findPath } from './move';
 import type { CaseUI } from './caseui';
-import type { Grade } from './grade';
-import { unit } from './frame';
+import { P, sprite, unit, type Px } from './frame';
 
 interface Host {
   city: City;
   det: { x: number; y: number; b: number; dx: number; dy: number };
   kase: () => CaseUI | null;
-  grade: Grade;
 }
 
 // ---- the picture ----------------------------------------------------------------------------------
@@ -62,18 +60,23 @@ function fillOf(k: Kind): string {
 
 const rgb = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
 
-export function paintMap(city: City): HTMLCanvasElement {
+/** The corner map's own colours, for a glance: light streets, dark houses, only the places that matter in colour. */
+const QUIET: Partial<Record<Kind, string>> = { police: '#4a78c4', depot: '#4a78c4', court: '#c49a3c', hospital: '#c0566a', prison: '#77778a' };
+const SMALL: Record<string, string> = { [BLOCK]: '#272240', [ROADC]: '#77729a', [AVEC]: '#9d97bb', [GREEN]: '#2c4a48', '#363349': '#322c4e' };
+
+export function paintMap(city: City, small = false): HTMLCanvasElement {
+  const hue = (c: string) => (small && SMALL[c]) || c;
   const c = document.createElement('canvas');
   c.width = MW;
   c.height = MH;
   const g = c.getContext('2d')!;
   const img = g.createImageData(MW, MH);
-  const fills = city.buildings.map((b) => rgb(fillOf(b.kind)));
+  const fills = city.buildings.map((b) => rgb(small ? QUIET[b.kind] ?? '#4b4469' : fillOf(b.kind)));
   // Which columns and rows the avenues run on.
   const aveCol = new Uint8Array(MW), aveRow = new Uint8Array(MH);
   for (let i = 0; i <= NX; i++) if (aveX(i)) for (let x = roadX(i); x < roadX(i) + roadWX(i); x++) aveCol[x] = 1;
   for (let j = 0; j <= NY; j++) if (aveY(j)) for (let y = roadY(j); y < roadY(j) + roadWY(j); y++) aveRow[y] = 1;
-  const road = rgb(ROADC), ave = rgb(AVEC);
+  const road = rgb(hue(ROADC)), ave = rgb(hue(AVEC));
   for (let y = 0; y < MH; y++)
     for (let x = 0; x < MW; x++) {
       const i = y * MW + x;
@@ -86,7 +89,7 @@ export function paintMap(city: City): HTMLCanvasElement {
         const edge = rim(x - 1, y) || rim(x + 1, y) || rim(x, y - 1) || rim(x, y + 1);
         px = edge ? fills[bi].map((v) => v * 0.6) : fills[bi];
       } else if (ROADS.has(gd)) px = aveCol[x] || aveRow[y] ? ave : road;
-      else px = rgb(GROUND[gd] ?? '#131126');
+      else px = rgb(hue(GROUND[gd] ?? '#131126'));
       img.data.set([px[0], px[1], px[2], 255], i * 4);
     }
   g.putImageData(img, 0, 0);
@@ -205,14 +208,32 @@ const pedOk = (v: number) => v === GD.WALK || v === GD.CROSS || v === GD.YARD ||
 
 // ---- the maps -------------------------------------------------------------------------------------
 
-/** Screen px per tile on the small map. */
-const MZ = 2;
+/** The marks on the map, drawn over a dark edge; `at` is the px that stands on the spot. */
+interface Mark { rows: string[]; at: [number, number]; c: Record<string, string> }
+const MARKS = {
+  crime: { rows: ['..#####..', '.#######.', '####o####', '####o####', '####o####', '#########', '.###o###.', '..#####..', '...###...', '....#....'], at: [4, 9], c: { '#': P.alarm, o: P.bone } },
+  home: { rows: ['....#....', '...###...', '..#####..', '.#######.', '#########', '.##o#oo#.', '.##o#oo#.', '.##o####.'], at: [4, 4], c: { '#': P.bone, o: P.brown } },
+  flag: { rows: ['o###.....', 'o#####...', 'o########', 'o#####...', 'o###.....', 'o........', 'o........', 'o........'], at: [0, 7], c: { '#': P.glow, o: P.bone } },
+  police: { rows: ['###.###', '#######', '###o###', '#ooooo#', '##ooo##', '.#o#o#.', '..###..', '...#...'], at: [3, 4], c: { '#': '#5f92e6', o: P.bone } },
+} satisfies Record<string, Mark>;
+
+/** A mark on the spot (x, y), `s` px to one of its own. */
+function drawMark(g: CanvasRenderingContext2D, m: Mark, x: number, y: number, s: number) {
+  const p: Px = (px, py, w, h, c) => { g.fillStyle = c; g.fillRect(Math.round(x) + px * s, Math.round(y) + py * s, w * s, h * s); };
+  const ink = Object.fromEntries(Object.keys(m.c).map((k) => [k, P.ink]));
+  for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1], [-1, -1], [1, 1], [-1, 1], [1, -1]]) sprite(p, dx - m.at[0], dy - m.at[1], m.rows, ink);
+  sprite(p, -m.at[0], -m.at[1], m.rows, m.c);
+}
+
 const BRASS = '#ffd678';
 const CREAM = '#ffe2a8';
 const RED = '#ff5050';
+/** Screen px to a tile (and to a px of the marks) on the corner map. */
+const CELL = 2;
 
 export class CityMap {
   readonly base: HTMLCanvasElement;
+  private small: HTMLCanvasElement;
   open = false;
   private mini: HTMLCanvasElement;
   private mg: CanvasRenderingContext2D;
@@ -226,6 +247,7 @@ export class CityMap {
 
   constructor(private h: Host) {
     this.base = paintMap(h.city);
+    this.small = paintMap(h.city, true);
     this.mini = document.getElementById('mini') as HTMLCanvasElement;
     this.mg = this.mini.getContext('2d')!;
     this.wrap = document.getElementById('map') as HTMLDivElement;
@@ -299,116 +321,72 @@ export class CityMap {
   }
 
   /** Places worth a mark of their own: where the body lies, his home. */
-  private pins(): { x: number; y: number; color: string; label: string }[] {
+  private pins(): { x: number; y: number; color: string; label: string; mark: Mark }[] {
     const k = this.h.kase();
     if (!k) return [];
     const out = [];
-    if (!k.closed) out.push({ x: k.k.b.x + k.k.b.w / 2, y: k.k.b.y + k.k.b.h / 2, color: RED, label: 'Убийство' });
-    if (k.home) out.push({ x: k.home.b.x + k.home.b.w / 2, y: k.home.b.y + k.home.b.h / 2, color: CREAM, label: 'Дом' });
+    if (!k.closed) out.push({ x: k.k.b.x + k.k.b.w / 2, y: k.k.b.y + k.k.b.h / 2, color: RED, label: 'Убийство', mark: MARKS.crime });
+    if (k.home) out.push({ x: k.home.b.x + k.home.b.w / 2, y: k.home.b.y + k.home.b.h / 2, color: CREAM, label: 'Дом', mark: MARKS.home });
     return out;
   }
 
   // ---- drawing ----
 
-  /** The district in the town's colour, for the corner map: made once, and again when the strength changes. */
-  private tinted: HTMLCanvasElement | null = null;
-  regrade() { this.tinted = null; }
-  private graded(): HTMLCanvasElement {
-    if (this.tinted) return this.tinted;
-    const from = this.h.grade.apply(this.base, false);
-    const c = document.createElement('canvas');
-    c.width = this.base.width; c.height = this.base.height;
-    c.getContext('2d')!.drawImage(from, 0, 0);
-    return (this.tinted = c);
-  }
-
-  /** The detective: an arrow the way he faces. Centre (x, y) in canvas px. */
-  private arrow(g: CanvasRenderingContext2D, x: number, y: number, r: number) {
-    const d = this.h.det;
-    const a = Math.atan2(d.dy, d.dx);
-    const p = (ang: number, len: number) => [x + Math.cos(a + ang) * len, y + Math.sin(a + ang) * len];
-    g.beginPath();
-    const pts = [p(0, r), p(2.5, r * 0.85), p(Math.PI, r * 0.35), p(-2.5, r * 0.85)];
-    pts.forEach(([px, py], i) => (i ? g.lineTo(px, py) : g.moveTo(px, py)));
-    g.closePath();
-    g.fillStyle = CREAM;
-    g.strokeStyle = '#120f22';
-    g.lineWidth = 1.5;
-    g.fill();
-    g.stroke();
-  }
-
-  private diamond(g: CanvasRenderingContext2D, x: number, y: number, r: number, color: string) {
-    g.beginPath();
-    g.moveTo(x, y - r); g.lineTo(x + r, y); g.lineTo(x, y + r); g.lineTo(x - r, y);
-    g.closePath();
-    g.fillStyle = color;
-    g.strokeStyle = '#120f22';
-    g.lineWidth = 1.5;
-    g.fill();
-    g.stroke();
-  }
-
-  /** Every frame the town runs: the corner map, centred on him. */
-  drawMini(t: number) {
-    const dpr = devicePixelRatio || 1, MINI = 44 * unit();
-    const size = Math.round(MINI * dpr);
-    if (this.mini.width !== size) { this.mini.width = size; this.mini.height = size; }
-    const g = this.mg;
-    const d = this.h.det;
-    g.setTransform(1, 0, 0, 1, 0, 0);
-    g.fillStyle = '#0d0b1c';
-    g.fillRect(0, 0, size, size);
-    g.imageSmoothingEnabled = false;
-    const z = Math.max(1, Math.round(MZ * dpr));
-    const ox = Math.round(size / 2 - d.x * z);
-    const oy = Math.round(size / 2 - d.y * z);
-    g.drawImage(this.graded(), ox, oy, MW * z, MH * z);
-    g.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const X = (tx: number) => (ox + tx * z) / dpr;
-    const Y = (ty: number) => (oy + ty * z) / dpr;
-    const c = MINI / 2;
-    // The route: dots every other tile, running toward the end.
-    const path = this.routePath();
-    const ph = Math.floor(t * 4) % 2;
-    if (path) {
-      g.fillStyle = BRASS;
-      for (let i = 1; i < path.length; i++) {
-        if ((i + ph) % 2) continue;
-        const x = X((path[i] % MW) + 0.5), y = Y(Math.floor(path[i] / MW) + 0.5);
-        if (x > -2 && y > -2 && x < MINI + 2 && y < MINI + 2) g.fillRect(Math.round(x) - 1, Math.round(y) - 1, 2, 2);
-      }
+  /** The detective: a pixel arrow the way he faces, its middle at (x, y), `s` px to one of its own. */
+  private arrow(g: CanvasRenderingContext2D, x: number, y: number, s: number) {
+    const { dx, dy } = this.h.det, n = Math.hypot(dx, dy) || 1, c = dx / n, v = dy / n;
+    // Along the way he faces (a) and across it (b): a dart with a notch at the back.
+    const inside = (i: number, j: number) => { const a = i * c + j * v, b = Math.abs(j * c - i * v); return a > -4.4 + Math.max(0, 2.6 - b) && a < 5.6 - b * 2.1 && b < 4.4; };
+    for (let pass = 0; pass < 2; pass++) for (let j = -7; j <= 7; j++) for (let i = -7; i <= 7; i++) {
+      const on = inside(i, j);
+      if (pass ? !on : on || !(inside(i - 1, j) || inside(i + 1, j) || inside(i, j - 1) || inside(i, j + 1) || inside(i - 1, j - 1) || inside(i + 1, j + 1) || inside(i + 1, j - 1) || inside(i - 1, j + 1))) continue;
+      g.fillStyle = pass ? '#fff6dc' : P.ink;
+      g.fillRect(Math.round(x) + i * s, Math.round(y) + j * s, s, s);
     }
-    // Pins off the map sit on its rim, a tick pointing out toward them.
-    const edge = (tx: number, ty: number, color: string, ring: boolean) => {
-      let x = X(tx), y = Y(ty);
-      const m = 9;
-      const out = x < m || y < m || x > MINI - m || y > MINI - m;
-      if (out) {
-        const vx = x - c, vy = y - c;
-        const k = (c - m) / Math.max(Math.abs(vx), Math.abs(vy));
-        x = c + vx * k; y = c + vy * k;
-        const a = Math.atan2(vy, vx);
-        g.beginPath();
-        g.moveTo(x + Math.cos(a) * 8, y + Math.sin(a) * 8);
-        g.lineTo(x + Math.cos(a + 2.2) * 4, y + Math.sin(a + 2.2) * 4);
-        g.lineTo(x + Math.cos(a - 2.2) * 4, y + Math.sin(a - 2.2) * 4);
-        g.closePath();
-        g.fillStyle = color;
-        g.fill();
+  }
+
+  /** Every frame the town runs: the corner map, centred on him, a px to a tile, all of it in whole px. */
+  drawMini(t: number) {
+    const N = Math.round((42 * unit()) / CELL), g = this.mg, d = this.h.det, k = this.h.kase();
+    if (this.mini.width !== N) { this.mini.width = N; this.mini.height = N; }
+    g.fillStyle = '#131126';
+    g.fillRect(0, 0, N, N);
+    const c = N >> 1, ox = c - Math.floor(d.x), oy = c - Math.floor(d.y);
+    g.drawImage(this.small, ox, oy);
+    // The way: a dark bed, dashes running along it to the end.
+    const path = this.routePath();
+    if (path) {
+      const at = (i: number) => [ox + (path[i] % MW), oy + Math.floor(path[i] / MW)];
+      g.fillStyle = P.ink;
+      for (let i = 1; i < path.length; i++) { const [x, y] = at(i); g.fillRect(x - 1, y - 1, 3, 3); }
+      g.fillStyle = P.glow;
+      const run = Math.floor(t * 6);
+      for (let i = 1; i < path.length; i++) if ((((i - run) % 4) + 4) % 4 < 3) { const [x, y] = at(i); g.fillRect(x, y, 1, 1); }
+    }
+    // A mark past the edge waits at it, a tick beside it pointing out.
+    const put = (tx: number, ty: number, m: Mark, bob = 0) => {
+      const w = m.rows[0].length, h = m.rows.length, x = ox + Math.floor(tx), y = oy + Math.floor(ty);
+      const lo = 4, X = Math.max(lo + m.at[0], Math.min(N - 1 - lo - (w - 1 - m.at[0]), x)), Y = Math.max(lo + m.at[1], Math.min(N - 1 - lo - (h - 1 - m.at[1]), y));
+      if (x < 0 || y < 0 || x >= N || y >= N) {
+        const mx = X - m.at[0] + (w >> 1), my = Y - m.at[1] + (h >> 1), side = Math.abs(x - c) > Math.abs(y - c);
+        g.fillStyle = m.c['#'];
+        for (let i = 0; i < 3; i++) {
+          if (side) g.fillRect(x < c ? i : N - 1 - i, my - i, 1, 2 * i + 1);
+          else g.fillRect(mx - i, y < c ? i : N - 1 - i, 2 * i + 1, 1);
+        }
       }
-      if (ring && !out) {
-        g.strokeStyle = color;
-        g.lineWidth = 1.5;
-        g.beginPath();
-        g.arc(x, y, 4 + (Math.sin(t * 4) + 1) * 1.5, 0, Math.PI * 2);
-        g.stroke();
-      } else this.diamond(g, x, y, 4, color);
+      drawMark(g, m, X, Y - bob, 1);
     };
-    for (const p of this.pins()) edge(p.x, p.y, p.color, false);
-    const r = this.h.kase()?.route;
-    if (r) edge(r.x + 0.5, r.y + 0.5, BRASS, true);
-    this.arrow(g, c, c, 7);
+    for (const b of this.h.city.buildings) {
+      if (b.kind !== 'police') continue;
+      const x = ox + b.x + (b.w >> 1), y = oy + b.y + (b.h >> 1);
+      if (x > 6 && y > 6 && x < N - 6 && y < N - 6) drawMark(g, MARKS.police, x, y, 1);
+    }
+    const r = k?.route, bob = Math.floor(t * 3) % 2;
+    this.arrow(g, c, c, 1);
+    for (const p of this.pins()) put(p.x, p.y, p.mark, r?.label === 'scene' && p.mark === MARKS.crime ? bob : 0);
+    // On the way to the scene its own mark is the end.
+    if (r && r.label !== 'scene') put(r.x, r.y, MARKS.flag, bob);
   }
 
   /** While open, instead of the town: the whole district. */
@@ -529,8 +507,8 @@ export class CityMap {
       return true;
     };
     const pins = this.pins();
-    for (const p of pins) taken.push({ x0: X(p.x) - 7, y0: Y(p.y) - 6, x1: X(p.x) + 7, y1: Y(p.y) + 7 });
-    for (const p of pins) label(p.label, Math.round(X(p.x)), Math.round(Y(p.y)) - 17, p.color, true);
+    for (const p of pins) taken.push({ x0: X(p.x) - 11, y0: Y(p.y) - 20, x1: X(p.x) + 11, y1: Y(p.y) + 10 });
+    for (const p of pins) label(p.label, Math.round(X(p.x)), Math.round(Y(p.y)) - 31, p.color, true);
     for (const b of city.buildings) {
       const name = PLACE[b.kind];
       // On the house, else just above or below it.
@@ -589,14 +567,14 @@ export class CityMap {
       g.arc(X(r.x + 0.5), Y(r.y + 0.5), 6 + (Math.sin(t * 4) + 1) * 2, 0, Math.PI * 2);
       g.stroke();
     }
-    for (const p of pins) this.diamond(g, X(p.x), Y(p.y), 6, p.color);
+    for (const p of pins) drawMark(g, p.mark, X(p.x), Y(p.y), 2);
     const d = this.h.det;
     g.strokeStyle = 'rgba(255,226,168,0.5)';
     g.lineWidth = 1;
     g.beginPath();
     g.arc(X(d.x), Y(d.y), 10 + (t * 12) % 8, 0, Math.PI * 2);
     g.stroke();
-    this.arrow(g, X(d.x), Y(d.y), 9);
+    this.arrow(g, X(d.x), Y(d.y), 2);
 
     // Under the map, a legend of what the colours mean.
     {

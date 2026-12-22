@@ -2,19 +2,19 @@
 :root { color-scheme: dark; }
 html, body { margin: 0; height: 100%; overflow: hidden; background: #07061a; color: #ebe6f6; font: 12px/1.5 'IBM Plex Mono', monospace; }
 canvas#screen { display: block; image-rendering: pixelated; cursor: crosshair; }
-/* The corner: the map, the clock and the street on one plate (frame.ts paints it; --u is one pixel of its art). */
-#hud { position: fixed; left: calc(var(--u) * 4); top: calc(var(--u) * 4); width: calc(var(--u) * 100); height: calc(var(--u) * 54); box-sizing: border-box; padding: calc(var(--u) * 4) calc(var(--u) * 5) calc(var(--u) * 4) calc(var(--u) * 54); display: flex; flex-direction: column; justify-content: space-between; pointer-events: none; }
-#clock { font: calc(var(--u) * 6)/1.7 'Head', monospace; color: #f4e6c8; letter-spacing: 1px; white-space: nowrap; }
-#clock i { display: block; font-style: normal; font-size: calc(var(--u) * 3.25); line-height: 1.7; color: #aaa5b4; }
-#where { font: calc(var(--u) * 3.25)/2.2 'Head', monospace; color: #f7cb7c; text-wrap: pretty; overflow: hidden; }
-#seed { position: fixed; right: 12px; top: 6px; color: #5a5674; font-size: 10px; letter-spacing: 1px; pointer-events: none; }
+/* The bottom right corner: the clock, the place, the map under them on one plate (frame.ts; --u is one pixel of its art). */
+#hud { position: fixed; isolation: isolate; right: calc(var(--u) * 5); bottom: calc(var(--u) * 5); width: calc(var(--u) * 52); box-sizing: border-box; padding: calc(var(--u) * 2) calc(var(--u) * 5) calc(var(--u) * 50); pointer-events: none; }
+#clock { font: calc(var(--u) * 4.5)/calc(var(--u) * 10) 'Head', monospace; color: #f4e6c8; letter-spacing: 1px; white-space: nowrap; }
+#clock i { float: right; font-style: normal; font-size: calc(var(--u) * 2.9); color: #b9b3bd; }
+#where { font: calc(var(--u) * 2.75)/calc(var(--u) * 6.5) 'Head', monospace; color: #f7cb7c; text-wrap: pretty; }
+#seed { position: fixed; left: 12px; top: 6px; color: #5a5674; font-size: 10px; letter-spacing: 1px; pointer-events: none; }
 #log { position: fixed; right: 0; top: 0; bottom: 0; width: 250px; background: rgba(10,9,22,0.82); border-left: 1px solid #2a2740; padding: 10px 12px; box-sizing: border-box; overflow: hidden; display: flex; flex-direction: column; }
 #log b { color: #ff8a8a; font-weight: normal; letter-spacing: 1px; margin-bottom: 6px; }
 #entries { overflow: auto; flex: 1; }
 .entry { padding: 5px 0; border-bottom: 1px solid #1e1c30; color: #cfcae0; }
 .entry .t { color: #ffe2a8; }
 .entry .c { color: #8fb8ff; }
-#card { position: fixed; right: 14px; bottom: 40px; width: 500px; max-height: calc(100vh - 80px); overflow: auto; background: rgba(10,9,22,0.92); border: 1px solid #2f2b48; padding: 12px; display: flex; gap: 12px; }
+#card { position: fixed; left: 14px; bottom: 40px; width: 500px; max-height: calc(100vh - 80px); overflow: auto; background: rgba(10,9,22,0.92); border: 1px solid #2f2b48; padding: 12px; display: flex; gap: 12px; }
 #card[hidden] { display: none; }
 #card .face { width: 128px; height: 128px; image-rendering: pixelated; flex: none; }
 #card .info { flex: 1; min-width: 0; }
@@ -38,7 +38,7 @@ canvas#screen { display: block; image-rendering: pixelated; cursor: crosshair; }
 #menu .k { color: #ffe2a8; }
 #menu .n { color: #8a86a0; }
 #toast { position: fixed; left: 50%; bottom: 70px; transform: translateX(calc(-50% - 125px)); color: #ebe6f6; background: rgba(10,9,22,0.85); padding: 4px 12px; border: 1px solid #2f2b48; pointer-events: none; }
-#mini { position: fixed; z-index: 1; left: calc(var(--u) * 9); top: calc(var(--u) * 9); width: calc(var(--u) * 44); height: calc(var(--u) * 44); image-rendering: pixelated; box-shadow: 0 0 0 var(--u) #15121f, 0 0 0 calc(var(--u) * 2) #4a4768; pointer-events: none; }
+#mini { position: fixed; z-index: 1; right: calc(var(--u) * 10); bottom: calc(var(--u) * 10); width: calc(var(--u) * 42); height: calc(var(--u) * 42); image-rendering: pixelated; box-shadow: 0 0 0 var(--u) #837f9c, 0 0 0 calc(var(--u) * 2) #15121f; pointer-events: none; }
 #mini[hidden], #map[hidden] { display: none; }
 #map { position: fixed; inset: 0; z-index: 20; cursor: crosshair; }
 #map canvas { display: block; }

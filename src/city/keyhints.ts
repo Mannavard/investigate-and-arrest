@@ -33,8 +33,8 @@ const GL: Record<string, string[]> = {
   ' ': ['..', '..', '..', '..', '..'],
 };
 
-/** The reference's five colours and its ink. */
-const K = { ink: '#000000', top: '#ffffff', side: '#aab6bb', rim: '#dceaef', face: '#fbfbfb', bottom: '#8e979b' };
+/** The reference's five colours and its ink, warmed to the town's cream. */
+const K = { ink: '#0c0a14', top: '#f6eeda', side: '#aca28e', rim: '#dad1bc', face: '#dfd7c4', bottom: '#877d6a' };
 
 /**
  * One keycap, a pixel copy of the reference: 21×22 for a letter key (a wide one 43, as two keys and the
