@@ -7,11 +7,14 @@
 import { aveX, aveY, blockRole, GD, inHRoad, inVRoad, MH, MW, NX, NY, roadWX, roadWY, roadX, roadY, streetLabel, T, type Building, type City, type Kind, type Role } from './gen';
 import { findPath } from './move';
 import type { CaseUI } from './caseui';
+import type { Grade } from './grade';
+import { unit } from './frame';
 
 interface Host {
   city: City;
   det: { x: number; y: number; b: number; dx: number; dy: number };
   kase: () => CaseUI | null;
+  grade: Grade;
 }
 
 // ---- the picture ----------------------------------------------------------------------------------
@@ -47,7 +50,7 @@ function fillOf(k: Kind): string {
     case 'flat': return USE.flat.color;
     case 'house': return USE.house.color;
     case 'office': return USE.office.color;
-    case 'police': return '#3a66b4';
+    case 'police': case 'depot': return '#3a66b4';
     case 'court': return '#ad8a2e';
     case 'prison': return '#6a6a76';
     case 'hospital': return '#b44a5e';
@@ -202,7 +205,6 @@ const pedOk = (v: number) => v === GD.WALK || v === GD.CROSS || v === GD.YARD ||
 
 // ---- the maps -------------------------------------------------------------------------------------
 
-const MINI = 176;
 /** Screen px per tile on the small map. */
 const MZ = 2;
 const BRASS = '#ffd678';
@@ -308,6 +310,18 @@ export class CityMap {
 
   // ---- drawing ----
 
+  /** The district in the town's colour, for the corner map: made once, and again when the strength changes. */
+  private tinted: HTMLCanvasElement | null = null;
+  regrade() { this.tinted = null; }
+  private graded(): HTMLCanvasElement {
+    if (this.tinted) return this.tinted;
+    const from = this.h.grade.apply(this.base, false);
+    const c = document.createElement('canvas');
+    c.width = this.base.width; c.height = this.base.height;
+    c.getContext('2d')!.drawImage(from, 0, 0);
+    return (this.tinted = c);
+  }
+
   /** The detective: an arrow the way he faces. Centre (x, y) in canvas px. */
   private arrow(g: CanvasRenderingContext2D, x: number, y: number, r: number) {
     const d = this.h.det;
@@ -337,7 +351,7 @@ export class CityMap {
 
   /** Every frame the town runs: the corner map, centred on him. */
   drawMini(t: number) {
-    const dpr = devicePixelRatio || 1;
+    const dpr = devicePixelRatio || 1, MINI = 44 * unit();
     const size = Math.round(MINI * dpr);
     if (this.mini.width !== size) { this.mini.width = size; this.mini.height = size; }
     const g = this.mg;
@@ -349,7 +363,7 @@ export class CityMap {
     const z = Math.max(1, Math.round(MZ * dpr));
     const ox = Math.round(size / 2 - d.x * z);
     const oy = Math.round(size / 2 - d.y * z);
-    g.drawImage(this.base, ox, oy, MW * z, MH * z);
+    g.drawImage(this.graded(), ox, oy, MW * z, MH * z);
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     const X = (tx: number) => (ox + tx * z) / dpr;
     const Y = (ty: number) => (oy + ty * z) / dpr;

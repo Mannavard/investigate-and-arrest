@@ -58,3 +58,31 @@ The generator works on a canonical plan; for other plot sizes the same rules sca
 ## Iterations
 Each round: draw → plan view (`lab/plan.html?kind=police`) and in game (`lab/city.html?start=police`)
 → compare with this blueprint → list what's wrong → change → again.
+
+# Upper floors
+
+Drawn tile by tile in `src/city/precinct.ts` (plan, furniture, who is on duty); laid by `layStation` in
+`gen.ts` after the building's dice have fallen, so cities under old saves stay the same.
+
+**Second, the detectives:** the bureau (eight cubicles in fours, one of them the player's own; the case
+board, files, coffee), the chief behind a glass wall, the briefing room, an interview room with an
+observation room behind one-way glass, closed cases, WCs.
+
+**Third, support:** the property room (temporary lockers, a counter, the cage, racks), the crime
+laboratory, the firearms bench (water tank, comparison microscope), the armoury with its issue counter
+behind bars, lockers, the staff's kitchen, a WC.
+
+Room list after the Portsmouth, NH police space needs assessment (2023): roll call, report writing,
+lockers, detectives' workstations, interview suite with observation equipment, evidence drop and
+storage, weapons vault, crime scene laboratory. No morgue there: that is the medical examiner's. Its
+fleet is a department of its own, which this building doesn't have.
+
+## The garage
+
+A separate one-storey building, 14×12, across the far end of the station's car park (`GARAGE` in
+`src/city/precinct.ts`, put up by `addPoliceGarage` in `src/city/gen.ts`). Fleet upkeep is its own block in
+a real programme too. The gate looks down the drive between the bays, the staff door beside it. Inside: a
+patrol car on the two-post lift, one ready by the gate, one with its bonnet up and the engine hoist by it;
+workbench, tool chests, tyre rack, compressor and drums along the back; a desk; a WC. A mechanic is on
+round the clock, a second one by day. It is added last, without the city's dice, so existing cities keep
+their building numbers, people and cases.

@@ -3,11 +3,13 @@
  * the scene in the flat, the lab, camera recordings, the arrest and the court.
  */
 import { faceCanvas, makeGenome, type Genome } from '../render/faceGen';
+import { frame as plate } from './frame';
 import { Dialogue, type Choice, type Page, type Speaker } from './dialogue';
 import { Closeup, type ThingShot } from './closeup';
 import { SURFACES, things, type Ev, type Things } from './devices';
 import { fingersOf, latents, PRINTED, type Latent } from './prints';
-import { FT, MW, T, T0, weekday, faceAt, homeAddress, lookAt, onShift, sceneCars, type Building, type Cam, type City, type Person, type Place, type Pt, type Seg } from './gen';
+import { USES, type StationUse } from './precinct';
+import { FT, MW, T, T0, weekday, faceAt, homeAddress, lookAt, onShift, sceneCars, type Building, type Cam, type City, type Furn, type Person, type Place, type Pt, type Seg } from './gen';
 import { Rng } from '../core/rng';
 import { cutAt, findPath, hold, indoorPath, iwalk, letGo, locate, runTo, stayAt, walkInto, walkOut, type Spot } from './move';
 import type { Squad, Unit } from './game/squad';
@@ -39,10 +41,14 @@ export interface Host {
   doorHello?(p: Person): string | null;
   /** Whether he stands in his own doorway, answering the knock: spoken to across the threshold. */
   inDoorway?(p: Person): boolean;
+  /** The detective sits down on the chair at this tile, facing (dx, dy); he gets up by walking off. */
+  sit?(x: number, y: number, dx: number, dy: number): void;
 }
 export type Target = { k: 'clue'; c: Clue; d: number } | { k: 'person'; p: Person; d: number; x: number; y: number }
   /** The prosecutor on duty, at his desk in the court. */
-  | { k: 'pros'; d: number; x: number; y: number };
+  | { k: 'pros'; d: number; x: number; y: number }
+  /** What he uses in the station: his own desk, the case board, the property counter. */
+  | { k: 'use'; use: StationUse; d: number; x: number; y: number; p: Furn };
 export interface MenuItem { text: string; ok: boolean; note?: string; run: () => void }
 
 // ---- what carries over between cases ------------------------------------------------------------------
@@ -62,14 +68,19 @@ const UPGRADES: { id: string; name: string; what: string; cost: number; has: () 
 // ---- styles & DOM -------------------------------------------------------------------------------------
 
 const CSS = `
-#bannerWrap { position: fixed; left: 290px; right: 290px; top: 10px; display: flex; justify-content: center; pointer-events: none; }
-#banner { pointer-events: auto; max-width: 640px; background: rgba(24,8,14,0.92); border: 1px solid #7a2a34; padding: 6px 14px; display: flex; flex-wrap: wrap; justify-content: center; column-gap: 14px; align-items: baseline; }
-#banner > * { white-space: nowrap; }
+#bannerWrap { position: fixed; left: calc(var(--u) * 4); top: calc(var(--u) * 61); width: calc(var(--u) * 100); pointer-events: none; }
+/* The thread runs down to the case from the map above it. */
+#bannerWrap::before { content: ''; position: absolute; left: var(--u); top: calc(var(--u) * -3); width: var(--u); height: calc(var(--u) * 4); background: #d9574a; }
+#bannerWrap:has(#banner[hidden])::before { display: none; }
+#banner { pointer-events: auto; box-sizing: border-box; padding: calc(var(--u) * 4) calc(var(--u) * 6) calc(var(--u) * 5) calc(var(--u) * 8); font: calc(var(--u) * 3.25)/2.2 'Head', monospace; color: #f4e6c8; letter-spacing: .5px; }
 #banner[hidden] { display: none; }
-#banner .red { color: #ff6a6a; letter-spacing: 2px; }
-#banner .addr { color: #ffe2a8; }
-#banner .dim, #verdict .dim, #shop .dim { color: #8a86a0; }
-#banner.small { padding: 3px 10px; opacity: 0.85; }
+#banner .red { color: #ef8070; letter-spacing: 1px; }
+#banner .addr { font-size: calc(var(--u) * 5); line-height: 1.9; text-wrap: balance; }
+#banner .dim { color: #b9b3bd; }
+#banner .rt { display: inline-block; margin-top: calc(var(--u) * 2); padding: 0 calc(var(--u) * 3); background: #e0a050; color: #201c33; cursor: pointer; }
+#banner .rt:hover, #banner .rt.on { background: #f4e6c8; }
+#banner.small .addr { font-size: calc(var(--u) * 4); } #banner.small .where { display: none; }
+#verdict .dim, #shop .dim { color: #8a86a0; }
 .btn { color: #8fb8ff; cursor: pointer; border: 1px solid #2f3a5a; padding: 0 6px; background: rgba(20,24,44,0.8); font: inherit; }
 .btn:hover { background: #2a2f52; }
 .btn.on { color: #ffe2a8; border-color: #6a5a30; }
@@ -210,7 +221,7 @@ export class CaseUI {
   private letters = new Map<number, string>();
   /** Calls waiting for the box to be free (the lab ringing back). */
   private calls: Page[] = [];
-  private get harris() { return this.staff('harris', 'Полковник Харрис', 'по рации', 'm', 2, { clothes: 'tie', cloth: 2 }); }
+  private get harris() { return Object.assign(this.staff('harris', 'Полковник Харрис', 'по рации', 'm', 2, { clothes: 'tie', cloth: 2 }), { radio: true }); }
   private faces = new Map<number, Speaker>();
   private verdictEl = el('div');
   private shopEl = el('div');
@@ -243,6 +254,7 @@ export class CaseUI {
     const wrap = el('div');
     wrap.id = 'bannerWrap';
     wrap.append(this.banner);
+    plate(this.banner, true);
     document.body.append(wrap, this.board, this.verdictEl, this.shopEl);
     const log = document.getElementById('log');
     if (log) log.style.display = 'none';
@@ -355,6 +367,16 @@ export class CaseUI {
       const dist = Math.hypot(this.pros.x - d.x, this.pros.y - d.y);
       if (dist < 1.5 && (!best || dist < best.d)) best = { k: 'pros', d: dist, x: this.pros.x, y: this.pros.y };
     }
+    if (d.b === this.police.id && !d.half) {
+      const b = this.police;
+      for (const p of b.floors[d.f].furn) {
+        const use = USES[p.kind];
+        if (!use) continue;
+        const [x0, y0] = [b.x + p.x, b.y + p.y];
+        const dist = Math.hypot(d.x - Math.max(x0, Math.min(x0 + p.w, d.x)), d.y - Math.max(y0, Math.min(y0 + p.h, d.y)));
+        if (dist < 1.2 && this.facesUse(p) && (!best || dist < best.d)) best = { k: 'use', use, d: dist, x: x0 + p.w / 2, y: y0 + p.h / 2, p };
+      }
+    }
     // Through the bars of a cell he can be spoken to from the tier, a step further off.
     const B = d.b >= 0 ? this.h.city.buildings[d.b] : null;
     const inCell = (x: number, y: number) => {
@@ -373,8 +395,29 @@ export class CaseUI {
     return best;
   }
 
+  /** Whether he stands before the piece in its own room: not behind a wall or over the partition. */
+  private facesUse(p: Furn): boolean {
+    const d = this.h.det, b = this.police, y = b.y + p.y, room = b.floors[d.f].room;
+    if (room[(Math.floor(d.y) - b.y) * b.w + Math.floor(d.x) - b.x] !== room[p.y * b.w + p.x]) return false;
+    return p.side === 'N' ? d.y > y + p.h - 0.3 : d.y < y + 0.3;
+  }
+  private use(t: Target & { k: 'use' }) {
+    if (t.use === 'evidence') {
+      if (this.k.clues.some((c) => c.taken && !c.sent)) this.sendLab(); else this.h.say('Сдавать нечего.');
+      return;
+    }
+    if (t.use === 'desk') this.h.sit?.(this.police.x + t.p.x + 1, this.police.y + t.p.y + (t.p.side === 'N' ? 1 : -1), 0, t.p.side === 'N' ? -1 : 1);
+    this.toggleBoard(true);
+  }
+  /** What E does with it, in a word. */
+  eText(t: Target): string {
+    if (t.k === 'use') return t.use === 'desk' ? 'Сесть за свой стол' : t.use === 'board' ? 'Доска расследования' : 'Сдать улики';
+    return t.k === 'clue' ? 'Осмотреть' : 'Поговорить';
+  }
+
   /** E: the plain thing. */
   act(t: Target) {
+    if (t.k === 'use') { this.use(t); return; }
     if (t.k === 'person') this.openTalk(t.p);
     else if (t.k === 'pros') this.prosDesk();
     else this.examine(t.c);
@@ -382,6 +425,7 @@ export class CaseUI {
 
   /** F: everything that can be done with it. */
   menu(t: Target): MenuItem[] {
+    if (t.k === 'use') return [...(t.use === 'evidence' ? [] : [{ text: this.eText(t), ok: true, run: () => this.use(t) }]), ...this.placeMenu()];
     if (t.k === 'person') {
       const p = t.p;
       const items: MenuItem[] = [{ text: 'Поговорить', ok: true, run: () => this.openTalk(p) }];
@@ -1420,16 +1464,16 @@ export class CaseUI {
     this.banner.innerHTML = '';
     // Which floor, and whose door one goes in by when the flat is over a shop.
     const where = k.house ? 'частный дом' : `${k.unit.floor + 1} этаж${k.b.kind !== 'flat' ? ` · здание: ${k.b.name}` : ''}`;
-    this.banner.append(el('span', 'red', 'УБИЙСТВО'), el('span', 'addr', esc(k.address)), el('span', 'dim', esc(where)), el('span', 'dim', `вызов ${hhmm(k.call)}`));
+    this.banner.append(el('div', '', `<span class="red">Убийство</span> <span class="dim">· вызов ${hhmm(k.call)}</span>`), el('div', 'addr', esc(k.address)), el('div', 'dim where', esc(where)));
     if (!this.banner.classList.contains('small')) {
-      const r = el('span', `btn${this.route?.label === 'scene' ? ' on' : ''}`, 'Маршрут');
+      const r = el('div', `rt${this.route?.label === 'scene' ? ' on' : ''}`, this.route?.label === 'scene' ? 'Убрать маршрут' : 'Маршрут');
       r.addEventListener('click', () => { if (this.route?.label === 'scene') this.route = null; else this.routeToScene(); this.renderBanner(); });
       this.banner.append(r);
     }
     // What the detective is after now: the first open question on the board; a click opens it.
     const q = currentQ(this);
     if (q) {
-      const line = el('span', 'now', `<span class="k">?</span> ${esc(q.q)}${q.hint ? ` <span class="h">— ${esc(q.hint)}</span>` : ''}`);
+      const line = el('div', 'now', `${esc(q.q)}${q.hint ? `<span class="h">${esc(q.hint)}</span>` : ''}`);
       line.addEventListener('click', () => { this.tab = 'case'; this.toggleBoard(true); });
       this.banner.append(line);
     }
@@ -1463,7 +1507,7 @@ export class CaseUI {
   }
 
   renderBoard() {
-    this.dlg.wide = true;
+
     if (!this.board.hidden) drawBoard(this, this.board);
     this.renderBanner();
     this.coach();

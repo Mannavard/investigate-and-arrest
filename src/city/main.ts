@@ -15,7 +15,7 @@ import { Rng } from '../core/rng';
 import {
   ACT_TEXT, FT, GD, weekday, MH, MW, NX, NY, T, T0, blocksSight, homeAddress, inMap, litAt, aveX, aveY, roadWX, roadWY, roadX, roadY, streetLabel, streetNear,
   type Building, type Cam, type Person, type Place,
-  dressed, faceAt, headName, lookAt, onShift, pedAt, signalAt,
+  dressed, faceAt, headName, lookAt, onShift, pedAt, signalAt, restOn,
 } from './gen';
 import { fromDoor, locate, realize, stairStep, stairZone, stayAt, toDoor, type Spot as Tile } from './move';
 import { Squad } from './game/squad';
@@ -24,6 +24,7 @@ import { drawMark } from './mark';
 import { actionsFor, drawAnimals, nearest, pet, spawnAnimals, stepAnimals, type Animal } from './animals';
 import { LAMP_ARM, drawCorner, drawHedge, drawLamp, drawParkLamp, drawTree, lift, type Glint, type Ped, type Signal } from './props';
 import { drawSlab, facadeSig, paintFacade, specFor, type Env, type Face, type Facade, type Lit, type Shape, type Slab, type Spot } from './relief';
+import { STATION_ROOMS } from './precinct';
 import { startCase, type CaseUI, type MenuItem, type Target } from './caseui';
 import { World, type Body } from './engine/world';
 import { aabb, circle } from './engine/shapes';
@@ -41,6 +42,8 @@ import { WEATHER, WINTER } from './season';
 import { CitySound, type HeardCar } from './sound';
 import { Lights, Plows, SnowField, Snowfall, Tractors, beaconOn, drawFir, drawSnowman, snowfall } from './winter';
 import { KeyHints } from './keyhints';
+import { Grade } from './grade';
+import { frame as plate } from './frame';
 import { Notebook } from './notebook';
 import { PauseMenu, playIntro, wantsIntro } from './pause';
 
@@ -92,6 +95,8 @@ const bar0 = city.buildings.find((b) => b.kind === 'bar')!;
 const det = {
   x: bar0.door.x + 0.5 + 2, y: bar0.front === 'S' ? bar0.door.y + 2.5 : bar0.door.y - 1.5,
   b: -1, f: 0, half: false, dx: 0, dy: 1, phase: 0, moving: false, torch: false,
+  /** On a chair (his own desk at the station): where he stood before, to get up to. */
+  seat: null as { x: number; y: number } | null,
 };
 // ?start=police (any building kind): begin inside that building, just past its street door.
 // The case (?case=0 turns it off): the day begins at the detective's office.
@@ -132,7 +137,10 @@ const DARK_LUM = 20;
 
 const screen = document.getElementById('screen') as HTMLCanvasElement;
 const sg = screen.getContext('2d')!;
+/** The town's colour, laid over the finished picture. */
+const grade = new Grade();
 const clockEl = document.getElementById('clock')!;
+plate(document.getElementById('hud')!);
 // The city's seed, in the corner: to reproduce a bug, open the lab with ?seed=N.
 document.getElementById('seed')!.textContent = `seed ${seed}`;
 const whereEl = document.getElementById('where')!;
@@ -187,6 +195,8 @@ addEventListener('keydown', (e) => {
   }
   if (e.code === 'Tab') { e.preventDefault(); if (!e.repeat) { closeMenu(); cityMap.toggle(); if (cityMap.open) hints.used('tab'); } return; }
   if (cityMap.open) { if (e.code === 'Escape') cityMap.close(); return; }
+  // The colour's strength: at any moment, over a talk too.
+  if (e.code === 'KeyG' && !e.repeat && grade.works) { grade.next(); cityMap.regrade(); say(grade.strength ? `Цвет: ${grade.strength}%` : 'Цвет: как нарисовано'); return; }
   keys.add(e.code);
   if (!menuEl.hidden) {
     const n = Number(e.code.replace('Digit', ''));
@@ -356,8 +366,8 @@ function say(text: string) { toastEl.textContent = text; toastEl.hidden = false;
 
 /** Game seconds still to play out fast: what an action (a question, a search) took. */
 let skip = 0;
-const kase: CaseUI | null = caseOn ? startCase({ city, now: () => gameT + skip, advance: (s) => { skip += s; }, det, say, sfx: (n) => sound.fx(n), doorAsk, inDoorway: (p) => answer?.p === p, doorOnly: (p) => answer?.p === p && !answer.intro, doorHello }, caseN) : null;
-const cityMap = new CityMap({ city, det, kase: () => kase });
+const kase: CaseUI | null = caseOn ? startCase({ city, now: () => gameT + skip, advance: (s) => { skip += s; }, det, say, sfx: (n) => sound.fx(n), doorAsk, inDoorway: (p) => answer?.p === p, sit: (x, y, dx, dy) => { if (!det.seat) det.seat = { x: det.x, y: det.y }; det.x = x + 0.5; det.y = y + 0.5; det.dx = dx; det.dy = dy; }, doorOnly: (p) => answer?.p === p && !answer.intro, doorHello }, caseN) : null;
+const cityMap = new CityMap({ city, det, kase: () => kase, grade });
 // A murder at a house brings the patrol car and the ambulance to its kerb: paint them in.
 if (kase?.k.house) { ground = paintGround(city, WINTER ? 'base' : 'all'); if (WINTER) groundTop = paintGround(city, 'top'); }
 let caseTarget: Target | null = null;
@@ -877,6 +887,7 @@ function moveDetective(dt: number) {
   if (keys.has('KeyD') || keys.has('ArrowRight')) vx += 1;
   det.moving = vx !== 0 || vy !== 0;
   if (!det.moving) return;
+  if (det.seat) { det.x = det.seat.x; det.y = det.seat.y; det.seat = null; }
   const n = Math.hypot(vx, vy);
   const v = (keys.has('ShiftLeft') || keys.has('ShiftRight') ? 6 : 3.2) * dt;
   vx = (vx / n) * v;
@@ -1113,6 +1124,8 @@ const roomLit = (b: Building, f: number, ri: number): false | 'warm' | 'tv' => {
   const r = b.floors[f].rooms[ri];
   // The duty prosecutor works all night: his office is lit.
   if (kase && b.id === kase.pros.b && f === kase.pros.f && b.floors[f].room[(Math.floor(kase.pros.y) - b.y) * b.w + Math.floor(kase.pros.x) - b.x] === ri) return 'warm';
+  // The station never sleeps: its corridors and the detectives' floor are lit all night.
+  if (b.kind === 'police' && (r.type === 'hall' || r.type === 'bureau')) return 'warm';
   if (r.unit < 0) return (det.b === b.id && det.f === f) || (f === 0 && openNow(b)) ? 'warm' : litRooms.get(`${b.id}:${f}:${ri}`) ?? false;
   if (b.open && f === 0) return openNow(b) ? 'warm' : false;
   return litRooms.get(`${b.id}:${f}:${ri}`) ?? false;
@@ -1725,16 +1738,20 @@ function streetName(): string {
   return streetLabel(streetNear(city, det.x, det.y));
 }
 
+let clockWas = '';
 function hud() {
   // After midnight it is already the next day of the week.
-  clockEl.textContent = `${WD_SHORT[weekday(city.day + Math.floor(gameT / (24 * 3600)))]} ${hhmm(gameT)}  ×${speed / 2}`;
+  const day = WD_SHORT[weekday(city.day + Math.floor(gameT / (24 * 3600)))], html = `<i>${day}${speed === 2 ? '' : ` ×${speed / 2}`}</i>${hhmm(gameT)}`;
+  if (html !== clockWas) clockEl.innerHTML = clockWas = html;
   if (det.b < 0) { whereEl.textContent = streetName(); return; }
   const b = city.buildings[det.b];
   const fl = b.floors[det.f];
   const ri = fl.room[(Math.floor(det.y) - b.y) * b.w + (Math.floor(det.x) - b.x)];
   const unit = ri >= 0 && fl.rooms[ri].unit >= 0 ? city.units[fl.rooms[ri].unit] : null;
   const level = det.half ? `лестница, ${det.f}–${det.f + 1} эт.` : `${det.f + 1} эт. из ${b.floors.length}`;
-  whereEl.textContent = `${b.name}${unit?.label ? `, ${unit.label}` : ''} · ${level}`;
+  // In the station, the room by its name.
+  const room = b.kind === 'police' && ri >= 0 ? STATION_ROOMS[fl.rooms[ri].type] : undefined;
+  whereEl.textContent = `${b.name}${room ? `, ${room}` : b.kind !== 'police' && unit?.label ? `, ${unit.label}` : ''} · ${level}`;
 }
 
 // ---- sound ----------------------------------------------------------------------------------------
@@ -1884,7 +1901,7 @@ function step(dt: number) {
     kase?.drawFloor(S, vx, vy, (x, y, who) => drawPerson(S, x, y, who === 'pros' ? PROS_LOOK : COP_LOOK, 0, 1, 0, false));
   };
   // The detective goes into the same passes as the people round him (his shadow and theirs one layer).
-  const detFig = (): ((g: Ctx) => void)[] => taxi.hidesDet || garage.hidesDet ? [] : [(g) => drawPerson(g, det.x * T - vx, det.y * T - vy, DET_LOOK, det.dx, det.dy, det.phase, det.moving)];
+  const detFig = (): ((g: Ctx) => void)[] => taxi.hidesDet || garage.hidesDet ? [] : det.seat ? [(g) => drawBusy(g, det.x * T - vx, det.y * T - vy, DET_LOOK, det.dx, det.dy, 'pc', 'sit', realT, 0, undefined, [Math.sign(det.dx), Math.sign(det.dy)])] : [(g) => drawPerson(g, det.x * T - vx, det.y * T - vy, DET_LOOK, det.dx, det.dy, det.phase, det.moving)];
   const drawArm = () => { if (!taxi.hidesDet && !garage.hidesDet) taxi.drawArm(S, vx, vy, realT); };
   spots = [];
   shapes = [];
@@ -1948,7 +1965,7 @@ function step(dt: number) {
     const m = kase?.markAt(caseTarget);
     const car = garage.target();
     const d = !a && !m && !car ? doorInReach() : null;
-    eWhat = a ? 'Погладить' : m ? (caseTarget?.k === 'clue' ? 'Осмотреть' : 'Поговорить') : car ? 'Сесть в машину' : d ? (d.open ? 'Закрыть дверь' : 'Открыть дверь') : null;
+    eWhat = a ? 'Погладить' : m && caseTarget ? kase!.eText(caseTarget) : car ? 'Сесть в машину' : d ? (d.open ? 'Закрыть дверь' : 'Открыть дверь') : null;
     scanQ = !!kase?.scanHint;
     // How dark it really is round him: the finished picture's light, a couple of tiles square, sampled
     // twice a second; the torch hint waits for it to stay dark a while.
@@ -1978,7 +1995,7 @@ function step(dt: number) {
   else if (WEATHER === 'rain') rain(dt);
 
   sg.imageSmoothingEnabled = false;
-  sg.drawImage(scene, 0, 0, sw, sh, 0, 0, sw * zoom, sh * zoom);
+  sg.drawImage(grade.apply(scene), 0, 0, sw, sh, 0, 0, sw * zoom, sh * zoom);
   hud();
   cityMap.drawMini(realT);
   placeMenu();
@@ -2028,7 +2045,7 @@ function drawFolk(inside: boolean, extra: ((g: Ctx) => void)[] = []) {
   for (const f of figs) f(S);
   figurePass('all');
 }
-const DESKS = /^(desk|pdesk|odesk|pdeskL|pdeskR)$/;
+const DESKS = /^(desk|pdesk|odesk|pdeskL|pdeskR|cubicle|chiefdesk)$/;
 /** At a computer: the side his desk is on (a unit step), if there is one next to his seat; else he has it on his lap. */
 function deskAhead(pl: Place): [number, number] | null {
   if (pl.k !== 'in') return null;
@@ -2041,6 +2058,9 @@ function deskAhead(pl: Place): [number, number] | null {
   }
   return null;
 }
+/** Pyjamas and old T-shirts; the blankets people sleep under on a sofa. */
+const NIGHTWEAR = ['#b9c0d0', '#7f92b4', '#b08e92', '#5f7284', '#a8a08c', '#8a9a84'];
+const THROWS = ['#6a3f3a', '#3f5a62', '#6b5a3a', '#4c4a6a'];
 function gatherFolk(inside: boolean, figs: ((g: Ctx) => void)[], bodyOnly: (() => void)[]) {
   const dtTurn = Math.min(0.1, Math.max(0, realT - lastTurnT));
   if (!inside) lastTurnT = realT;
@@ -2059,7 +2079,13 @@ function gatherFolk(inside: boolean, figs: ((g: Ctx) => void)[], bodyOnly: (() =
     if (kase && p === kase.k.victim && pl?.what === 'мёртв') { const k = kase; bodyOnly.push(() => k.drawCorpse(S, px, py, p)); continue; }
     const hd = turnTo(p.id, headingOf(d.dx, d.dy), dtTurn || 1 / 60);
     const look = lookAt(p, gameT); // in uniform on shift, as on the card's portrait
-    if (pl && pl.pose === 'lie') figs.push((g) => drawLying(g, px, py, look, pl.k === 'in' ? pl.side ?? 'N' : 'N', realT, p.id, pl.k === 'in' ? pl.span ?? 3 : 1));
+    const rest = pl?.k === 'in' && pl.pose === 'lie' ? restOn(city.buildings[pl.b], pl) : null;
+    if (rest && pl?.k === 'in') {
+      // In the middle of his place on the bed, in what he sleeps in: a gown in the ward, his own (or the jail's) clothes on a bunk.
+      const wear = rest.kind === 'cot' ? look.coat : rest.kind === 'hbed' ? '#a9c6c4' : NIGHTWEAR[p.id % NIGHTWEAR.length];
+      const mx = px + (rest.x - pl.x) * T, my = py + (rest.y - pl.y) * T;
+      figs.push((g) => drawLying(g, mx, my, { ...look, coat: wear }, rest.side, realT, p.id, rest.span, rest.kind === 'sofa' ? THROWS[p.id % THROWS.length] : null));
+    }
     else if (!d.moving && pl && (pl.pose || pl.act)) {
       const reach = pl.act === 'pc' && pl.pose === 'sit' ? deskAhead(pl) : null;
       figs.push((g) => drawBusy(g, px, py, look, d.dx, d.dy, pl.act, pl.pose === 'sit' ? 'sit' : 'stand', realT, p.id, reach ? headingOf(reach[0], reach[1]) : hd, reach));

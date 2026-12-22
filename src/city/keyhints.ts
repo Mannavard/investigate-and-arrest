@@ -171,7 +171,7 @@ function press(c: HTMLCanvasElement, on: boolean) {
 // ---- styles ---------------------------------------------------------------------------------------
 
 const CSS = `
-#hint { position: fixed; left: 18px; top: 50%; transform: translateY(-50%); display: flex; align-items: center; gap: 14px;
+#hint { position: fixed; left: 18px; bottom: 28px; display: flex; align-items: center; gap: 14px;
   pointer-events: none; opacity: 0; transition: opacity .45s ease; z-index: 35; }
 #hint.on { opacity: 1; }
 #hint .caps { display: grid; gap: 3px; justify-items: center; }
@@ -408,6 +408,7 @@ export class KeyHints {
     line([['C']], 'Конусы камер');
     line([['R']], 'Планы домов');
     line([['V']], 'Плоско / объём');
+    line([['G']], 'Цвет города');
     line([['1'], '–', ['4']], 'Скорость времени');
     const close = document.createElement('div');
     close.className = 'close';

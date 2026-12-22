@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <title>Лаборатория: спящие в кроватях</title>
+  <style>
+    :root { color-scheme: dark; }
+    body { margin: 0; padding: 12px; background: #07061a; color: #ebe6f6; font: 11px/1.4 'IBM Plex Mono', monospace; }
+    h2 { font-size: 13px; font-weight: normal; color: #ffe2a8; margin: 14px 0 6px; }
+    .grid { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
+    .cell { display: flex; flex-direction: column; align-items: center; gap: 3px; }
+    .cell canvas { image-rendering: pixelated; display: block; }
+    .cell span { color: #a8a4bc; max-width: 160px; text-align: center; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="module" src="./sleep/main.ts"></script>
+</body>
+</html>

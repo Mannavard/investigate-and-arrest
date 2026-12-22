@@ -80,7 +80,7 @@ const GROUPS: [string, Entry[]][] = [
     E('board', 'precinct', 3, 1, 'доска', { bk: 'police' }), E('pdesk', 'precinct', 2, 1, 'стол полицейского', { bk: 'police' }),
     E('fdesk', 'precinct', 1, 1, 'дежурный за стойкой', { bk: 'police' }), E('scounter', 'precinct', 1, 1, 'стойка приёма', { bk: 'police' }),
     E('gate', 'precinct', 1, 1, 'калитка', { bk: 'police' }), E('mat', 'precinct', 1, 1, 'коврик у двери', { bk: 'police' }),
-    E('cot', 'cells', 2, 1, 'нары', { bk: 'police' }), E('steelwc', 'cells', 1, 1, 'стальной унитаз', { bk: 'police' }),
+    E('cot', 'cells', 2, 1, 'нары', { bk: 'police' }), E('steelwc', 'cells', 1, 1, 'унитаз с умывальником', { bk: 'police' }), E('celltable', 'cell', 1, 1, 'стол с табуретом в камере', { bk: 'prison' }),
     E('bars', 'cells', 1, 1, 'решётка', { bk: 'police' }), E('bardoor', 'cells', 1, 1, 'дверь камеры', { bk: 'police' }),
     E('itable', 'interview', 2, 1, 'стол допроса', { bk: 'police' }), E('camera', 'interview', 1, 1, 'камера', { bk: 'police' }),
     E('hbed', 'ward', 1, 2, 'больничная койка', { bk: 'hospital' }), E('gurney', 'reception', 2, 1, 'каталка', { bk: 'hospital' }),
@@ -97,6 +97,17 @@ const GROUPS: [string, Entry[]][] = [
     E('meeting', 'office', 2, 2, 'стол переговоров', { bk: 'office' }), E('safe', 'office', 1, 1, 'сейф', { bk: 'office' }),
     E('lockers', 'office', 2, 1, 'шкафчики', { bk: 'office' }), E('freezer', 'shop', 2, 1, 'морозильный ларь', { bk: 'shop' }),
     E('baskets', 'shop', 1, 1, 'корзины для покупок', { bk: 'shop' }), E('wheelchair', 'ward', 1, 1, 'кресло-каталка', { bk: 'hospital' }),
+  ]],
+  ['Участок: детективы, улики, лаборатория, оружейная', [
+    ...([['cubicle', 'bureau', 3, 1, 'место детектива'], ['cubicle2', 'bureau', 3, 1, 'место детектива 2'], ['cubicle3', 'bureau', 3, 1, 'место детектива 3'], ['mydesk', 'bureau', 3, 1, 'свой стол'],
+      ['cubside', 'bureau', 1, 1, 'перегородка с тумбой'], ['caseboard', 'bureau', 4, 1, 'доска расследования'], ['chiefdesk', 'chief', 3, 1, 'стол шефа'], ['glasswall', 'chief', 2, 1, 'стеклянная стена'],
+      ['mirrorglass', 'interview', 3, 1, 'зеркало допросной'], ['obsdesk', 'observe', 3, 1, 'пульт записи'], ['folders', 'storage', 5, 1, 'архив дел'], ['citymap', 'briefing', 3, 1, 'карта района'],
+      ['wanted', 'precinct', 2, 1, 'розыск'], ['heightwall', 'precinct', 2, 1, 'ростомер'], ['gunrack', 'armoury', 3, 1, 'стойка с оружием'], ['ammobox', 'armoury', 2, 1, 'патроны'],
+      ['guncounter', 'armoury', 1, 1, 'выдача оружия'], ['vests', 'armoury', 1, 1, 'бронежилеты'], ['lockbench', 'locker', 2, 1, 'скамья раздевалки'], ['labbench', 'crimelab', 4, 1, 'лабораторный стол'],
+      ['fumehood', 'crimelab', 2, 1, 'вытяжной шкаф'], ['drycab', 'crimelab', 1, 1, 'сушка улик'], ['examtable', 'crimelab', 2, 2, 'стол осмотра'], ['labpc', 'crimelab', 2, 1, 'анализатор'],
+      ['watertank', 'ballistics', 2, 1, 'бак для отстрела'], ['compmicro', 'ballistics', 2, 1, 'сравнительный микроскоп'], ['gunbench', 'ballistics', 3, 1, 'стол оружейника'], ['evlockers', 'evidence', 3, 1, 'ячейки для улик'],
+      ['evcounter', 'evidence', 2, 1, 'приём улик'], ['evcounter2', 'evidence', 2, 1, 'приём улик 2'], ['evrack', 'evidence', 4, 1, 'стеллаж улик'], ['evrack2', 'evidence', 3, 1, 'стеллаж улик 2']] as [string, RoomType, number, number, string][])
+      .map(([k, room, w, d, name]) => E(k, room, w, d, name, { bk: 'police' })),
   ]],
 ];
 
