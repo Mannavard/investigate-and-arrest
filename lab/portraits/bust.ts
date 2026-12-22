@@ -1,0 +1,200 @@
+/** Puts a 128×128 bust together from the layers cut by build.py and colours it by the genome. */
+import { FACE_PALETTES, type Genome } from '../../src/render/faceGen';
+import type { Card } from './faces';
+import manifest from './layers/manifest.json';
+
+export const BUST = 128;
+const N = BUST;
+type RGB = [number, number, number];
+type Layer = Uint8ClampedArray;
+interface Marks { top: number; eye: number; mouth: number; chin: number; ear: number; skull: number; jaw: number }
+const HEADS = manifest.heads as Record<string, Marks>;
+const BASES = manifest.bases as Record<'m' | 'f' | 's', string>;
+
+const files = import.meta.glob<string>('./layers/*.png', { eager: true, query: '?url', import: 'default' });
+const layers: Record<string, Layer> = {};
+export async function loadLayers() {
+  await Promise.all(Object.entries(files).map(async ([path, url]) => {
+    const im = new Image();
+    im.src = url;
+    await im.decode();
+    const c = document.createElement('canvas');
+    c.width = c.height = N;
+    const x = c.getContext('2d', { willReadFrequently: true })!;
+    x.drawImage(im, 0, 0);
+    layers[path.slice(path.lastIndexOf('/') + 1, -4)] = x.getImageData(0, 0, N, N).data;
+  }));
+}
+
+const hex = (s: string): RGB => [1, 3, 5].map((i) => parseInt(s.slice(i, i + 2), 16)) as RGB;
+const mix = (a: RGB, b: RGB, t: number): RGB => a.map((v, i) => Math.round(v + (b[i] - v) * t)) as RGB;
+const INK: RGB = [13, 12, 22];
+const NIGHT: RGB = [42, 24, 48]; // shadows lean to a cold plum, not to black
+const WHITE: RGB = [255, 255, 255];
+
+function skinRamp(i: number): RGB[] {
+  const [s, b, l] = FACE_PALETTES.SKIN[i].map(hex);
+  const base = mix(b, s, 0.22); // the small portraits are lit flat; here the light is a lamp overhead
+  return [mix(s, NIGHT, 0.72), mix(s, NIGHT, 0.55), mix(s, NIGHT, 0.34), mix(s, NIGHT, 0.14), mix(s, base, 0.35), mix(s, base, 0.72), base, mix(base, l, 0.6)];
+}
+function hairRamp(i: number): RGB[] {
+  const [s, b, l] = FACE_PALETTES.HAIR[i].c.map(hex);
+  return [mix(s, INK, 0.45), s, mix(s, b, 0.6), b, mix(b, l, 0.75)];
+}
+function clothRamp(i: number): RGB[] {
+  const b = mix(hex(FACE_PALETTES.CLOTH[i]), [110, 106, 112], 0.12);
+  return [mix(b, NIGHT, 0.62), mix(b, NIGHT, 0.38), mix(b, NIGHT, 0.16), b, mix(b, WHITE, 0.13)];
+}
+
+export function bust(g: Genome, face: Card): HTMLCanvasElement {
+  const px = new Uint8ClampedArray(N * N * 4);
+  const kind = new Uint8Array(N * N); // 1 skin of the head, 2 hair, 3 clothes
+  const head = HEADS[face.id];
+  const skin = skinRamp(g.skin);
+  const hair = hairRamp(g.hairColor);
+  const cloth = clothRamp(g.cloth);
+  const tie = clothRamp((g.cloth + 4) % FACE_PALETTES.CLOTH.length);
+  const [hs] = FACE_PALETTES.HAIR[g.hairColor].c.map(hex);
+  const greyBrows = g.age === 2 || g.hairColor >= 6;
+  const brow = greyBrows ? [mix(hair[1], INK, 0.35), mix(hair[1], INK, 0.15), hair[1], hair[2]] : [mix(hs, INK, 0.5), mix(hs, INK, 0.25), hs, hair[2]];
+  const lipBase = g.lipstick ? hex('#a8303a') : mix(skin[3], hex('#8a3038'), 0.4);
+  const lips = [mix(lipBase, NIGHT, 0.55), mix(lipBase, NIGHT, 0.2), lipBase];
+
+  // Long faces sit a little higher, so a bun has room, and the shoulders follow the chin.
+  const topRoom = g.hair === 'bun' ? 17 : g.hair === 'quiff' ? 13 : 9;
+  const lift = Math.min(8, Math.max(head.chin > 95 ? 4 : 0, 0)) - Math.max(0, topRoom - head.top);
+
+  const set = (x: number, y: number, c: RGB, k: number) => {
+    if (x < 0 || y < 0 || x >= N || y >= N) return;
+    const i = y * N + x;
+    px.set(c, i * 4);
+    px[i * 4 + 3] = 255;
+    kind[i] = k;
+  };
+  const at = (x: number, y: number) => (x < 0 || y < 0 || x >= N || y >= N ? 0 : kind[y * N + x]);
+  /** Copies a layer; `from` says which layer pixel lands on (x, y), so scaling never blurs. */
+  const put = (name: string, from: (x: number, y: number) => [number, number], k: number, green: RGB[], over?: (x: number, y: number, tone: number, c: RGB) => RGB | null) => {
+    const src = layers[name];
+    if (!src) throw new Error(`no layer ${name}`);
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      const [sx, sy] = from(x, y);
+      if (sx < 0 || sy < 0 || sx >= N || sy >= N) continue;
+      const i = (sy * N + sx) * 4;
+      if (!src[i + 3]) continue;
+      const [r, gr, b] = [src[i], src[i + 1], src[i + 2]];
+      let c: RGB = [r, gr, b];
+      let tone = -1;
+      if (r === 255 && gr === 0) c = skin[b >> 4];
+      else if (r === 0 && gr === 255) c = green[tone = b >> 4];
+      else if (gr === 0 && b === 255) c = tie[r ? 3 : 1];
+      else if (r === 255 && gr === 255) c = brow[b >> 4];
+      else if (gr === 255 && b === 255) c = lips[r >> 4];
+      const out = over ? over(x, y, tone, c) : c;
+      if (out) set(x, y, out, k);
+    }
+  };
+  const near = (v: number) => Math.round(v);
+  const scaled = (base: Marks, ratio: number) => (x: number) => near((x - 63.5) / ratio + 63.5);
+
+  // 1. clothes and neck
+  const bodyMarks = HEADS[BASES[face.body]];
+  const drop = head.chin - lift - bodyMarks.chin;
+  const outfit = layers[`cloth_${face.body}_${g.clothes}`] ? g.clothes : 'shirt';
+  put(`cloth_${face.body}_${outfit}`, (x, y) => [x, y - drop], 3, cloth);
+
+  // 2. the head
+  put(`head_${face.id}`, (x, y) => [x, y + lift], 1, hair);
+  const eye = head.eye - lift;
+  const mouth = head.mouth - lift;
+  const chin = head.chin - lift;
+  const top = head.top - lift;
+
+  // 3. marks a witness would name
+  const darker = (x: number, y: number, c: RGB, t: number) => {
+    if (at(x, y) !== 1) return;
+    const i = (y * N + x) * 4;
+    set(x, y, mix([px[i], px[i + 1], px[i + 2]], c, t), 1);
+  };
+  if (g.freckles) for (const [dx, dy] of [[8, 7], [11, 6], [14, 7], [9, 10], [12, 9], [15, 10], [11, 12], [6, 9]]) {
+    darker(63 - dx, eye + dy, hex('#6a3418'), 0.5);
+    darker(64 + dx, eye + dy + (dx % 2), hex('#6a3418'), 0.5);
+  }
+  if (g.mole) {
+    const left = (g.mole[0] + g.mole[1]) % 2 === 0;
+    const x = left ? 50 : 76;
+    for (const [dx, dy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) if (at(x + dx, mouth - 5 + dy)) set(x + dx, mouth - 5 + dy, mix(skin[0], hex('#24120a'), 0.6), 1);
+  }
+
+  // 4. beard and moustache, fitted between the mouth and the chin
+  const M = HEADS[BASES.m];
+  if (g.facial !== 'none') {
+    // hair close to the skin's own tone would vanish on it: such a beard is drawn darker
+    const L = (c: RGB) => 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
+    const beard = Math.abs(L(hair[2]) - L(skin[5])) < 28 ? hair.map((c) => mix(c, hex('#2a150e'), 0.5)) : hair;
+    const wide = g.facial === 'beard' || g.facial === 'stubble' ? head.jaw / M.jaw : Math.max(0.85, head.jaw / M.jaw);
+    const sx = scaled(M, wide);
+    const low = (M.chin - M.mouth) / (chin - mouth);
+    put(`facial_${g.facial}`, (x, y) => [sx(x), y > mouth ? near(M.mouth + (y - mouth) * low) : y - mouth + M.mouth], 1, beard, (x, y, tone, c) => {
+      if (!at(x, y) || (y < mouth + 4 && at(x, y) !== 1)) return null; // never off the face
+      if (g.facial !== 'stubble') return c;
+      if (tone < 0) return null;
+      const i = (y * N + x) * 4;
+      return mix([px[i], px[i + 1], px[i + 2]], mix(hs, hex('#4a5466'), 0.45), tone < 2 ? 0.42 : 0.3);
+    });
+  }
+
+  // 5. a scar cuts the left brow
+  if (g.scar) {
+    const c = g.skin <= 2 ? mix(skin[6], hex('#9a3434'), 0.6) : mix(skin[6], hex('#f2d6c0'), 0.55);
+    for (let i = 0; i < 13; i++) {
+      const x = 49 + Math.floor(i / 4);
+      set(x, eye - 15 + i, c, 1);
+      if (i > 2 && i < 10) set(x + 1, eye - 15 + i, mix(c, skin[2], 0.5), 1);
+    }
+  }
+
+  // 6. glasses
+  if (g.glasses === 'round') {
+    const gold = hex('#b8944a');
+    for (const cx of [52, 75]) for (let y = -8; y <= 8; y++) for (let x = -8; x <= 8; x++) {
+      const d = Math.hypot(x, y);
+      if (d > 6.6 && d <= 7.6) set(cx + x, eye + y, y < -3 ? mix(gold, WHITE, 0.25) : y > 3 ? mix(gold, INK, 0.35) : gold, 1);
+    }
+    for (let x = 60; x <= 67; x++) set(x, eye - 2, gold, 1);
+    for (let x = 0; x < 44; x++) for (const X of [x, 127 - x]) if (at(X, eye - 1) === 1 && x > 63 - head.skull / 2) set(X, eye - 1, mix(gold, INK, 0.45), 1);
+  } else if (g.glasses !== 'none') {
+    const frame: RGB[] = [[14, 13, 20], [20, 18, 27], [30, 27, 38], [44, 40, 54], [70, 66, 84]];
+    const sx = scaled(M, head.skull / M.skull);
+    put(`glasses_${g.glasses}`, (x, y) => [sx(x), y - eye + M.eye], 1, frame, (x, y, _t, c) => (at(x, y) === 1 ? c : null));
+  }
+
+  // 7. hair: stretched to the skull, following the eyes and then the chin down
+  if (g.hair !== 'bald') {
+    const B = HEADS[BASES[g.sex]];
+    const sx = scaled(B, head.skull / B.skull);
+    const up = (B.eye - B.top) / (eye - top);
+    const down = (B.chin - B.eye) / (chin - eye);
+    put(`hair_${g.hair}`, (x, y) => [sx(x), near(y < eye ? B.top + (y - top) * (y < top ? 1 : up) : y < chin ? B.eye + (y - eye) * down : B.chin + y - chin)], 2, hair);
+    // the skull's own outline where hair goes past it, and the shade hair casts on the forehead
+    for (let y = 1; y < N - 1; y++) for (let x = 1; x < N - 1; x++) {
+      if (at(x, y) !== 1 || y > eye - 4) continue;
+      const i = (y * N + x) * 4;
+      const dark = px[i] + px[i + 1] + px[i + 2] < 60;
+      if (dark && at(x, y - 1) === 2 && (at(x - 1, y) === 2 || at(x + 1, y) === 2)) set(x, y, hair[1], 2);
+      else if (!dark && at(x, y - 1) === 2) darker(x, y, NIGHT, 0.3);
+    }
+  } else if (g.age === 2) {
+    // an old bald man keeps a fringe above the ears
+    for (let y = eye - 14; y < eye - 2; y++) for (let x = 0; x < 64; x++) for (const X of [x, 127 - x]) {
+      if (at(X, y) !== 1) continue;
+      let edge = 0;
+      while (edge < 6 && at(x === X ? X - edge - 1 : X + edge + 1, y)) edge++;
+      if (edge > 0 && edge < 5 - (y % 3 === 0 ? 1 : 0) && y > eye - 15 + edge) set(X, y, hair[(x + y * 2) % 3 + 1], 1);
+    }
+  }
+
+  const c = document.createElement('canvas');
+  c.width = c.height = N;
+  c.getContext('2d')!.putImageData(new ImageData(px, N, N), 0, 0);
+  return c;
+}

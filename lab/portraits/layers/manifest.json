@@ -1,0 +1,171 @@
+{
+ "heads": {
+  "a_docker-0": {
+   "top": 18,
+   "eye": 52,
+   "mouth": 73,
+   "chin": 91,
+   "ear": 68,
+   "skull": 48,
+   "jaw": 44
+  },
+  "a_docker-1": {
+   "top": 17,
+   "eye": 52,
+   "mouth": 74,
+   "chin": 91,
+   "ear": 68,
+   "skull": 52,
+   "jaw": 45
+  },
+  "a_docker-2": {
+   "top": 17,
+   "eye": 51,
+   "mouth": 72,
+   "chin": 90,
+   "ear": 68,
+   "skull": 52,
+   "jaw": 47
+  },
+  "a_docker-3": {
+   "top": 18,
+   "eye": 52,
+   "mouth": 73,
+   "chin": 91,
+   "ear": 68,
+   "skull": 50,
+   "jaw": 45
+  },
+  "b_widow-0": {
+   "top": 19,
+   "eye": 62,
+   "mouth": 89,
+   "chin": 104,
+   "ear": 82,
+   "skull": 57,
+   "jaw": 41
+  },
+  "b_widow-1": {
+   "top": 18,
+   "eye": 63,
+   "mouth": 90,
+   "chin": 104,
+   "ear": 82,
+   "skull": 58,
+   "jaw": 37
+  },
+  "b_widow-2": {
+   "top": 15,
+   "eye": 58,
+   "mouth": 84,
+   "chin": 98,
+   "ear": 78,
+   "skull": 58,
+   "jaw": 41
+  },
+  "b_widow-3": {
+   "top": 16,
+   "eye": 57,
+   "mouth": 86,
+   "chin": 99,
+   "ear": 78,
+   "skull": 60,
+   "jaw": 37
+  },
+  "c_clerk-0": {
+   "top": 16,
+   "eye": 51,
+   "mouth": 73,
+   "chin": 87,
+   "ear": 66,
+   "skull": 46,
+   "jaw": 31
+  },
+  "c_clerk-1": {
+   "top": 15,
+   "eye": 50,
+   "mouth": 74,
+   "chin": 87,
+   "ear": 66,
+   "skull": 47,
+   "jaw": 30
+  },
+  "c_clerk-2": {
+   "top": 20,
+   "eye": 51,
+   "mouth": 74,
+   "chin": 88,
+   "ear": 68,
+   "skull": 43,
+   "jaw": 31
+  },
+  "c_clerk-3": {
+   "top": 17,
+   "eye": 52,
+   "mouth": 74,
+   "chin": 88,
+   "ear": 68,
+   "skull": 45,
+   "jaw": 31
+  },
+  "d_barmaid-2": {
+   "top": 21,
+   "eye": 55,
+   "mouth": 76,
+   "chin": 89,
+   "ear": 67,
+   "skull": 45,
+   "jaw": 34
+  },
+  "e_young-0": {
+   "top": 20,
+   "eye": 54,
+   "mouth": 75,
+   "chin": 87,
+   "ear": 67,
+   "skull": 45,
+   "jaw": 34
+  },
+  "e_young-1": {
+   "top": 20,
+   "eye": 54,
+   "mouth": 75,
+   "chin": 87,
+   "ear": 67,
+   "skull": 45,
+   "jaw": 34
+  },
+  "f_mid-0": {
+   "top": 20,
+   "eye": 54,
+   "mouth": 75,
+   "chin": 88,
+   "ear": 67,
+   "skull": 45,
+   "jaw": 34
+  },
+  "g_oldman-0": {
+   "top": 20,
+   "eye": 54,
+   "mouth": 77,
+   "chin": 90,
+   "ear": 69,
+   "skull": 46,
+   "jaw": 33
+  },
+  "g_oldman-3": {
+   "top": 21,
+   "eye": 55,
+   "mouth": 77,
+   "chin": 90,
+   "ear": 69,
+   "skull": 46,
+   "jaw": 32
+  }
+ },
+ "bases": {
+  "m": "a_docker-3",
+  "f": "d_barmaid-2",
+  "s": "c_clerk-0"
+ }
+}

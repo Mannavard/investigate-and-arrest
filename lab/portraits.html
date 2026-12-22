@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Лаборатория: портреты из слоёв</title>
+<link rel="stylesheet" href="/src/styles/fonts.css">
+<style>
+  html, body { margin: 0; background: #14131c; color: #ddd8e6; font: 14px/1.5 'Segoe UI', system-ui, sans-serif; }
+  main { max-width: 1500px; margin: 0 auto; padding: 24px 28px 80px; }
+  h1, h2 { font-family: 'Head', monospace; font-weight: normal; color: #c8a060; margin: 0; }
+  h1 { font-size: 24px; } h2 { font-size: 19px; margin-top: 48px; }
+  p { max-width: 70ch; color: #a8a3b6; margin: 6px 0 20px; }
+  canvas { image-rendering: pixelated; display: block; background: #2a2937; }
+  .people { display: grid; grid-template-columns: repeat(auto-fill, minmax(530px, 1fr)); gap: 28px 24px; }
+  .pair { display: flex; gap: 8px; align-items: flex-end; }
+  .old1 { width: 64px; height: 64px; } .old { width: 128px; height: 128px; }
+  .new { width: 256px; height: 256px; } .new1 { width: 128px; height: 128px; }
+  .small { display: flex; flex-direction: column; gap: 8px; }
+  .small span { font-size: 12px; color: #8d889c; }
+  .words { margin: 8px 0 0; font-size: 13px; max-width: 420px; }
+  .ok { color: #8fb58a; } .bad { color: #e07a6a; }
+  .twins { display: grid; grid-template-columns: repeat(auto-fill, 192px); gap: 14px; }
+  .twins canvas { width: 192px; height: 192px; }
+  .twins figure { margin: 0; } .twins figcaption { font-size: 13px; height: 20px; }
+  button { font: inherit; padding: 7px 16px; background: #c8a060; border: 0; color: #14131c; cursor: pointer; margin-bottom: 16px; }
+  button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+  @media (max-width: 600px) { main { padding: 16px; } .people { grid-template-columns: 1fr; } .new { width: 128px; height: 128px; } .new1 { width: 64px; height: 64px; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Портреты из слоёв</h1>
+  <p>Слева нынешний портрет 64×64, справа новый 128×128 по тому же геному. Мелкие картинки показаны 1×, крупные 2×.</p>
+  <div class="people" id="people"></div>
+  <h2>Найди близнецов</h2>
+  <p>Двенадцать человек, а нарисованных лиц всего четыре, по трое на каждое.</p>
+  <button id="reveal" aria-pressed="false">Показать, у кого одно лицо</button>
+  <div class="twins" id="twins"></div>
+  <h2>Случайные жители</h2>
+  <p>Геном любой, лицо берётся из библиотеки, а его черты записываются обратно в геном. Так это работало бы в игре.</p>
+  <button id="again">Ещё 24 жителя</button>
+  <div class="twins" id="crowd"></div>
+  <p id="cover"></p>
+</main>
+<script type="module" src="./portraits/main.ts"></script>
+</body>
+</html>
