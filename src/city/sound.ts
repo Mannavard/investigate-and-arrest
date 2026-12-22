@@ -210,10 +210,10 @@ export class CitySound {
   }
 
   /**
-   * A sound of his own hands or near him: a door he or someone in sight opens or shuts, a paper picked up,
+   * A sound of his own hands or near him: a door he or someone in sight opens or shuts, his knock or kick, a paper picked up,
    * a click of a phone. `d` — how far off, in tiles (duller and quieter further away).
    */
-  fx(name: 'door-open' | 'door-close' | 'paper' | 'ui-click', d = 0, vol = 0.5) {
+  fx(name: 'door-open' | 'door-close' | 'door-knock' | 'door-kick' | 'door-break' | 'paper' | 'ui-click', d = 0, vol = 0.5) {
     if (!this.ac || !this.on) return;
     const n = name === 'paper' ? pick(['paper-1', 'paper-2']) : name;
     if (d > 14) return;

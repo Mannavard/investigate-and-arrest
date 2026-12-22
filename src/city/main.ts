@@ -450,8 +450,8 @@ function finishBusy() {
   const chance = d.lock === 2 ? 0.18 : d.lock === 1 ? 0.4 : 0.6;
   const n = (kicks.get(d.id) ?? 0) + 1;
   kicks.set(d.id, n);
-  if (roll(1, idOf(d.id), n) < chance) { d.broken = true; d.open = true; d.hours = false; d.locked = false; say('Дверь распахнулась, косяк в щепках.'); }
-  else say('Дверь выдержала. Грохот на весь этаж.');
+  if (roll(1, idOf(d.id), n) < chance) { d.broken = true; d.open = true; d.hours = false; d.locked = false; sound.fx('door-break', 0, 1.2); say('Дверь распахнулась, косяк в щепках.'); }
+  else { sound.fx('door-kick', 0, 1.1); say('Дверь выдержала. Грохот на весь этаж.'); }
 }
 
 const knocked = new Set<string>();
@@ -682,6 +682,7 @@ function doorAsk(p: Person) {
 }
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 function knock(d: Door) {
+  sound.fx('door-knock', 0, 0.9);
   if (kase) {
     const b = city.buildings[d.b];
     // In the house (walking its stairs counts), or in that flat.
@@ -824,11 +825,11 @@ const wasOpen = new Map<Door, boolean>();
 function tickDoors(dt: number) {
   for (const d of doors.values()) {
     stepDoorSwing(d, dt);
-    // A door heard: on his floor, not the shops' sliding glass.
+    // A door heard: on his floor, not the shops' sliding glass; one kicked in has its own crash.
     const was = wasOpen.get(d);
     if (was !== d.open) {
       wasOpen.set(d, d.open);
-      if (was !== undefined && !d.auto && (det.b === d.b ? det.f === d.f : det.b < 0 && d.f === 0)) {
+      if (was !== undefined && !d.auto && !d.broken && (det.b === d.b ? det.f === d.f : det.b < 0 && d.f === 0)) {
         sound.fx(d.open ? 'door-open' : 'door-close', Math.hypot(det.x - d.gx - 0.5, det.y - d.gy - 0.5), 0.55);
       }
     }

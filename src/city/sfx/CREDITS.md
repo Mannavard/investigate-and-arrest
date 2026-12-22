@@ -31,6 +31,9 @@ levelled and looped with ffmpeg (loops are seamless wav).
 | gunshot | [377789](https://freesound.org/s/377789/) | johanwestling | 9 mm, 15 m |
 | step-hard-* | [459964](https://freesound.org/s/459964/) | florianreichelt | footsteps on concrete |
 | step-snow-* | [559459](https://freesound.org/s/559459/) | mshahen | footsteps in hard crunchy snow |
-| door-open, door-close | [637482](https://freesound.org/s/637482/) | kyles | wooden apartment door, interior, open and close (cut in two) |
+| door-open, door-close | [637482](https://freesound.org/s/637482/) | kyles | wooden apartment door, interior, open and slam shut (cut in two) |
+| door-knock | [725660](https://freesound.org/s/725660/) | bakejt | three knocks on a wood door |
+| door-kick | [362633](https://freesound.org/s/362633/) | iamadam19 | banging on a closed door (the last bang) |
+| door-break | [160213](https://freesound.org/s/160213/) | qubodup | a wooden door kicked in |
 | paper-1, paper-2 | [265020](https://freesound.org/s/265020/) | sethlind | paper handling (two short handlings cut out) |
 | ui-click | [528561](https://freesound.org/s/528561/) | Jummit | soft UI button click |
