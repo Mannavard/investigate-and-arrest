@@ -15,6 +15,7 @@ import {
   FT, GD, MW, SIM0, SPEED, T, T0, crossingOf, litAt, nextWalk,
   type Building, type City, type Person, type Place, type Pt, type Seg,
 } from './gen';
+import type { Side } from '../core/types';
 
 // ---- the street ----------------------------------------------------------------------------------
 
@@ -449,9 +450,10 @@ function shiftBy(s: Seg, d: number): Seg {
 
 /**
  * From where he is at t0, through the flat to `at` (inside, by his door): he stands there till fromDoor.
+ * `at.side` is where his back is, as for any place: away from the door, so he faces whoever knocked.
  * The same for one woken by the knock who gets up and stands by his bed (`what` says which).
  */
-export function toDoor(city: City, p: Person, t0: number, b: Building, at: Spot, unit: number, what = 'у двери') {
+export function toDoor(city: City, p: Person, t0: number, b: Building, at: Spot & { side?: Side }, unit: number, what = 'у двери') {
   const segs = realize(city, p);
   if (!p.away) p.away = segs;
   const w = locate(city, p, t0);
@@ -461,7 +463,7 @@ export function toDoor(city: City, p: Person, t0: number, b: Building, at: Spot,
     const ip = indoorPath(b, { f: w.f, x: Math.floor(w.x) - b.x, y: Math.floor(w.y) - b.y }, at);
     if (ip && ip.length > 1) { const s = iwalk(b, ip, t); out.push(s); t = s.t1; }
   }
-  out.push({ k: 'stay', place: { k: 'in', b: b.id, f: at.f, x: at.x, y: at.y, unit, what }, t0: t, t1: Infinity });
+  out.push({ k: 'stay', place: { k: 'in', b: b.id, f: at.f, x: at.x, y: at.y, unit, what, side: at.side }, t0: t, t1: Infinity });
   p.segs = out;
 }
 

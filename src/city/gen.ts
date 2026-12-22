@@ -2868,6 +2868,21 @@ function layPockets(city: City) {
 
 // ---- cameras --------------------------------------------------------------------------------------
 
+/** Pieces drawn much shallower than the tile they stand on: how far they reach from the wall, in tiles. */
+const THIN: Record<string, number> = { radiator: 4 / T, tv: 7 / T };
+/**
+ * Whether the point (building coords, tiles) is on a tile taken by a thin piece but in front of it, on
+ * bare floor. The tile stays taken for furnishing and for people's paths; the detective, who moves
+ * freely, is stopped by the piece itself.
+ */
+export function clearOfThin(b: Building, f: number, x: number, y: number): boolean {
+  const q = b.floors[f].furn.find((p) => p.blocks && x >= p.x && x < p.x + p.w && y >= p.y && y < p.y + p.h);
+  const deep = q && THIN[q.look ?? q.kind];
+  if (!q || !deep) return false;
+  const out = q.side === 'N' ? y - q.y : q.side === 'S' ? q.y + q.h - y : q.side === 'W' ? x - q.x : q.x + q.w - x;
+  return out >= deep;
+}
+
 export const blocksSight = (city: City, x: number, y: number) => {
   const tx = Math.floor(x);
   const ty = Math.floor(y);
