@@ -227,7 +227,7 @@ export class CaseUI {
   private letters = new Map<number, string>();
   /** Calls waiting for the box to be free (the lab ringing back). */
   private calls: Page[] = [];
-  private get harris() { return Object.assign(this.staff('harris', 'Полковник Харрис', 'по рации', 'm', 2, { clothes: 'tie', cloth: 2 }), { radio: true }); }
+  private get harris() { return Object.assign(this.staff('harris', 'Полковник Харрис', '', 'm', 2, { clothes: 'tie', cloth: 2 }), { radio: true }); }
   private faces = new Map<number, Speaker>();
   private verdictEl = el('div');
   private shopEl = el('div');
@@ -1183,7 +1183,7 @@ export class CaseUI {
     if (!s) { s = { name, sub, face: faceCanvas({ ...makeGenome(`${key}${this.h.city.seed}`, { sex, age }), ...dress }, '#2a2440', true) }; this.faces.set(id, s); }
     return s;
   }
-  private get cop() { return this.staff('cop', 'Патрульный', 'первым на месте', 'm', 1, { uniform: 'police', cap: true }); }
+  private get cop() { return this.staff('cop', 'Патрульный', '', 'm', 1, { uniform: 'police', cap: true }); }
   private get medic() { return this.staff('medic', 'Судмедэксперт', 'на месте', 'f', 1, { uniform: 'doctor' }); }
   private get labMan() { return this.staff('lab', 'Лаборатория', 'по телефону', 'm', 0); }
   private get prosecutor() { return Object.assign(this.staff('pros', 'Прокурор', 'дежурный', 'm', 2, { clothes: 'tie', cloth: 4 }), { at: () => this.h.onScreen?.(this.pros) ?? null }); }

@@ -25,6 +25,10 @@ const CSS = `
 #dlg .bub.radio { left: calc(var(--u) * 98); width: min(calc(var(--u) * 250), calc(100vw - var(--u) * 164)); }
 #dlg .bub.face { width: calc(var(--u) * 195); }
 #dlg .bub.eye { left: 0; right: 0; margin: 0 auto; width: min(calc(var(--u) * 220), calc(100vw - var(--u) * 128)); }
+/* Whoever stands here, seen: the portrait on the left in the map's own frame, the words beside it. */
+#dlg .bub.seen { padding-left: calc(var(--u) * 82); min-height: calc(var(--u) * 82); }
+#dlg .bub.seen.face, #dlg .bub.seen.eye { width: min(calc(var(--u) * 232), calc(100vw - var(--u) * 128)); }
+#dlg .por { position: absolute; left: calc(var(--u) * 9); top: calc(var(--u) * 9); width: calc(var(--u) * 64); height: calc(var(--u) * 64); box-shadow: 0 0 0 var(--u) #837f9c, 0 0 0 calc(var(--u) * 2) #15121f; }
 #dlg .set { position: absolute; left: calc(var(--u) * 12); bottom: min(0px, calc(100vh - var(--u) * 248)); width: calc(var(--u) * 78); }
 #dlg .nm { color: #f7cb7c; }
 #dlg .sub { color: #aaa5b4; font-size: calc(var(--u) * 3); }
@@ -198,6 +202,17 @@ export class Dialogue {
     this.raf = requestAnimationFrame(step);
   }
 
+  /** The portrait at 64 px of the art. Where its own 128 px would not fall on whole screen px, halved first. */
+  private portrait(face: HTMLCanvasElement): HTMLCanvasElement {
+    const n = unit() % 2 ? 64 : 128, c = document.createElement('canvas');
+    c.width = c.height = n;
+    c.className = 'por';
+    const g = c.getContext('2d')!;
+    g.imageSmoothingEnabled = face.width > n;
+    g.drawImage(face, 0, 0, n, n);
+    return c;
+  }
+
   private render() {
     const p = this.page!;
     this.el.innerHTML = '';
@@ -208,6 +223,7 @@ export class Dialogue {
       this.el.append(set);
     }
     const col = div(`bub ${p.who?.radio ? 'radio' : 'eye'}${this.choices ? ' pick' : ''}`);
+    if (face && !p.who!.radio) { col.classList.add('seen'); col.append(this.portrait(face)); }
     if (p.who) col.append(div('', `<span class="nm">${esc(p.who.name)}</span>${p.who.sub ? ` <span class="sub">· ${esc(p.who.sub)}</span>` : ''}`));
     if (p.asked) col.append(div('asked', `— ${esc(p.asked)}`));
     this.txt = div('txt');

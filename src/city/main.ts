@@ -16,8 +16,9 @@ import { Rng } from '../core/rng';
 import {
   ACT_TEXT, FT, GD, weekday, MH, MW, NX, NY, T, T0, blocksSight, homeAddress, inMap, litAt, aveX, aveY, roadWX, roadWY, roadX, roadY, streetLabel, streetNear,
   type Building, type Cam, type Person, type Place,
-  dressed, faceAt, headName, lookAt, onShift, pedAt, signalAt, restOn,
+  dressed, faceAt, headName, lookAt, onShift, pedAt, signalAt, restOn, clearOfThin,
 } from './gen';
+import type { Side } from '../core/types';
 import { fromDoor, locate, realize, stairStep, stairZone, stayAt, toDoor, type Spot as Tile } from './move';
 import { Squad } from './game/squad';
 import { canvas, corners, drawBusy, drawCarAt, drawFlash, figurePass, headingOf, drawCar, drawDog, drawLying, drawPerson, paintFloor, SHADOW_ALPHA, paintGround, paintOverlay, paintRoofs, shade, signAt, type Look } from './paint';
@@ -44,7 +45,7 @@ import { CitySound, type HeardCar } from './sound';
 import { Lights, Plows, SnowField, Snowfall, Tractors, beaconOn, drawFir, drawSnowman, snowfall } from './winter';
 import { KeyHints } from './keyhints';
 import { Grade } from './grade';
-import { onPlate } from './frame';
+import { onPlate, unit } from './frame';
 import { Notebook } from './notebook';
 import { PauseMenu, playIntro, wantsIntro } from './pause';
 
@@ -254,6 +255,10 @@ function walkTile(tx: number, ty: number): boolean {
   return det.b < 0 && tx === b.door.x && ty === b.door.y && !!doors.get(dkey(bi, 0, tx - b.x, ty - b.y))?.open;
 }
 
+/** The same for a point: on a tile with a thin piece (a radiator, a TV) the floor in front of it is free. */
+const walkPoint = (x: number, y: number) => walkTile(Math.floor(x), Math.floor(y))
+  || (det.b >= 0 && clearOfThin(city.buildings[det.b], det.f, x - city.buildings[det.b].x, y - city.buildings[det.b].y));
+
 /** Cars are solid: parked ones and those on the move. Tile coords in, px compared. */
 function carAt(x: number, y: number): boolean {
   if (det.b >= 0) return false;
@@ -266,8 +271,7 @@ function canStand(x: number, y: number) {
   const r = 0.28;
   // Already pressed against a car (it braked late): let him step away.
   if (carAt(x, y) && !carAt(det.x, det.y)) return false;
-  return walkTile(Math.floor(x - r), Math.floor(y - r)) && walkTile(Math.floor(x + r), Math.floor(y - r))
-    && walkTile(Math.floor(x - r), Math.floor(y + r)) && walkTile(Math.floor(x + r), Math.floor(y + r));
+  return walkPoint(x - r, y - r) && walkPoint(x + r, y - r) && walkPoint(x - r, y + r) && walkPoint(x + r, y + r);
 }
 
 /**
@@ -289,7 +293,7 @@ function stairBody(b: Building, x: number, y: number, z: ReturnType<typeof stair
     // A shoulder over the stairwell is no wall: on the top floor flight A is walled in the plan, and
     // checking it stopped him at the landing. Which flight he is on, stairStep has already said.
     if (zc !== null) continue;
-    if (!walkTile(tx, ty)) return false;
+    if (!walkPoint(cx, cy)) return false;
   }
   return true;
 }
@@ -309,7 +313,7 @@ function tryStep(nx: number, ny: number): boolean {
       det.half = st.half;
       // His body as well as his feet: it keeps clear of the walls and the banister between the flights,
       // so he never sinks into them and comes off the stairs where he can walk on.
-      if (!walkTile(Math.floor(nx), Math.floor(ny)) || !stairBody(b, nx, ny, z1)) { det.f = was.f; det.half = was.half; return false; }
+      if (!walkPoint(nx, ny) || !stairBody(b, nx, ny, z1)) { det.f = was.f; det.half = was.half; return false; }
       det.x = nx;
       det.y = ny;
       return true;
@@ -460,17 +464,17 @@ let answer: { d: Door; p: Person; unit: number; at: Tile; let: boolean; shut: bo
 /** Woken by the knock: up and standing by their beds until the detective is gone. */
 let roused: { unit: number; b: number; f: number; ps: Person[] } | null = null;
 const g = (p: Person, m: string, f: string) => (p.sex === 'm' ? m : f);
-/** The tile just inside a flat's door, on the flat's side. */
-function insideOf(d: Door, unit: number): Tile | null {
+/** The tile just inside a flat's door, on the flat's side; `side`: the back of whoever stands there, turned from the door. */
+function insideOf(d: Door, unit: number): (Tile & { side: Side }) | null {
   const b = city.buildings[d.b];
   const fl = b.floors[d.f];
-  const sides = d.horiz ? [[0, 1], [0, -1]] : [[1, 0], [-1, 0]];
-  for (const [dx, dy] of sides) {
+  const sides: [number, number, Side][] = d.horiz ? [[0, 1, 'S'], [0, -1, 'N']] : [[1, 0, 'E'], [-1, 0, 'W']];
+  for (const [dx, dy, side] of sides) {
     const x = d.x + dx, y = d.y + dy;
     if (x < 0 || y < 0 || x >= b.w || y >= b.h) continue;
     const i = y * b.w + x;
     const ri = fl.room[i];
-    if (ri >= 0 && fl.rooms[ri].unit === unit && fl.t[i] === FT.FLOOR && !fl.solid[i]) return { f: d.f, x, y };
+    if (ri >= 0 && fl.rooms[ri].unit === unit && fl.t[i] === FT.FLOOR && !fl.solid[i]) return { f: d.f, x, y, side };
   }
   return null;
 }
@@ -721,6 +725,7 @@ function knock(d: Door) {
 // ---- F: what can be done with it ----------------------------------------------------------------
 
 const menuEl = document.getElementById('menu')!;
+const menuPlate = onPlate(menuEl);
 let menuDoor: Door | null = null;
 let menuAnimal: Animal | null = null;
 let menuItems: { text: string; ok: boolean; note?: string; run: () => void }[] = [];
@@ -766,11 +771,13 @@ function showMenu(): boolean {
   menuItems.forEach((it, i) => {
     const row = document.createElement('div');
     row.className = it.ok ? 'mi' : 'mi off';
-    row.innerHTML = `<span class="k">${i + 1}</span> ${it.text}${it.note ? ` <span class="n">${it.note}</span>` : ''}`;
+    row.innerHTML = `<span class="k">${i + 1}</span><span>${it.text}</span>${it.note ? `<span class="n">${it.note}</span>` : ''}`;
     row.addEventListener('click', (e) => { e.stopPropagation(); pick(i); });
     menuEl.append(row);
   });
   menuEl.hidden = false;
+  menuPlate();
+  placeMenu();
   return true;
 }
 function closeMenu() { menuEl.hidden = true; menuDoor = null; menuAnimal = null; menuCase = null; }
@@ -780,6 +787,15 @@ function pick(i: number) {
   closeMenu();
   it.run();
 }
+/** Beside the thing, all of it on the screen and off the map's plate. */
+function putMenu(x: number, y: number) {
+  const m = 5 * unit(), w = menuEl.offsetWidth, h = menuEl.offsetHeight, hud = document.getElementById('hud')!.getBoundingClientRect();
+  let left = Math.min(x, innerWidth - m - w);
+  const top = Math.max(m, Math.min(y, innerHeight - m - h));
+  if (hud.width && top + h > hud.top - m) left = Math.min(left, hud.left - m - w);
+  menuEl.style.left = `${Math.round(Math.max(m, left))}px`;
+  menuEl.style.top = `${Math.round(top)}px`;
+}
 function placeMenu() {
   if (menuCase) {
     const m = menuCase;
@@ -788,20 +804,17 @@ function placeMenu() {
     const same = (a: Target, z: Target) => a.k === z.k && (a.k === 'clue' ? a.c === (z as typeof a).c : a.k === 'person' ? a.p === (z as typeof a).p : true);
     const gone = m.target ? !caseTarget || !same(caseTarget, m.target) : Math.hypot(det.x - m.x, det.y - m.y) > 1;
     if (gone) { closeMenu(); return; }
-    menuEl.style.left = `${Math.round(((m.x + 0.8) * T - vx) * zoom)}px`;
-    menuEl.style.top = `${Math.round(((m.y - 0.8) * T - vy) * zoom)}px`;
+    putMenu(((m.x + 0.8) * T - vx) * zoom, ((m.y - 0.8) * T - vy) * zoom);
     return;
   }
   if (menuAnimal) {
     if (nearest(animals, who()) !== menuAnimal) { closeMenu(); return; }
-    menuEl.style.left = `${Math.round(((menuAnimal.x + 0.8) * T - vx) * zoom)}px`;
-    menuEl.style.top = `${Math.round(((menuAnimal.y - 0.8) * T - vy) * zoom)}px`;
+    putMenu(((menuAnimal.x + 0.8) * T - vx) * zoom, ((menuAnimal.y - 0.8) * T - vy) * zoom);
     return;
   }
   if (!menuDoor) return;
   if (doorInReach() !== menuDoor) { closeMenu(); return; }
-  menuEl.style.left = `${Math.round(((menuDoor.gx + 1.2) * T - vx) * zoom)}px`;
-  menuEl.style.top = `${Math.round(((menuDoor.gy - 0.2) * T - vy) * zoom)}px`;
+  putMenu(((menuDoor.gx + 1.2) * T - vx) * zoom, ((menuDoor.gy - 0.2) * T - vy) * zoom);
 }
 
 /** Doors a passer-by opened to walk through: shut again once they are past (they have the keys). */

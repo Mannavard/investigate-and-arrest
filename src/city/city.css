@@ -30,13 +30,16 @@ canvas#screen { display: block; image-rendering: pixelated; cursor: crosshair; }
 #card .links { margin-top: 8px; max-height: 110px; overflow: auto; }
 #card .link { color: #8fb8ff; cursor: pointer; }
 #card .link:hover { text-decoration: underline; }
-#menu { position: fixed; min-width: 190px; background: rgba(10,9,22,0.94); border: 1px solid #4a4260; padding: 4px 0; }
+/* What can be done with the thing in reach: the same plate and letters as the talk. */
+#menu { position: fixed; z-index: 2; isolation: isolate; box-sizing: border-box; min-width: calc(var(--u) * 60); padding: calc(var(--u) * 3) 0 calc(var(--u) * 4); font: calc(var(--u) * 3.5)/calc(var(--u) * 10) 'Head', monospace; letter-spacing: .5px; color: #f4e6c8; }
 #menu[hidden], #toast[hidden] { display: none; }
-#menu .mi { padding: 2px 10px; cursor: pointer; color: #ebe6f6; white-space: nowrap; }
-#menu .mi:hover { background: #2a2440; }
-#menu .mi.off { color: #6a6684; cursor: default; background: none; }
-#menu .k { color: #ffe2a8; }
-#menu .n { color: #8a86a0; }
+#menu .mi { display: flex; padding: 0 calc(var(--u) * 7); cursor: pointer; white-space: nowrap; }
+#menu .mi:hover { background: #55303a; }
+#menu .mi.off { color: #837f9c; cursor: default; background: none; }
+#menu .k { flex: none; width: calc(var(--u) * 8); color: #e0a050; }
+#menu .off .k { color: inherit; }
+#menu .n { margin-left: auto; padding-left: calc(var(--u) * 6); font-size: calc(var(--u) * 2.9); color: #aaa5b4; }
+#menu .off .n { color: #837f9c; }
 #toast { position: fixed; left: 50%; bottom: 70px; transform: translateX(calc(-50% - 125px)); color: #ebe6f6; background: rgba(10,9,22,0.85); padding: 4px 12px; border: 1px solid #2f2b48; pointer-events: none; }
 #mini { position: fixed; z-index: 1; right: calc(var(--u) * 10); bottom: calc(var(--u) * 10); width: calc(var(--u) * 42); height: calc(var(--u) * 42); image-rendering: pixelated; box-shadow: 0 0 0 var(--u) #837f9c, 0 0 0 calc(var(--u) * 2) #15121f; pointer-events: none; }
 #mini[hidden], #map[hidden] { display: none; }
