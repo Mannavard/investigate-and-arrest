@@ -14,7 +14,7 @@ import { Rng } from '../core/rng';
 import type { Building, City, Person } from './gen';
 
 /** What reaches the board once it is looked at. The key keeps a thing from being noted twice. */
-export interface Ev { key: string; title: string; text: string; tags: Tag[] }
+export interface Ev { key: string; title: string; text: string; tags: Tag[]; /** The paper itself, when it is one: the board pins it as it is. */ doc?: Doc }
 
 /** A paper as it is printed or written: its look, its letterhead, the words. */
 export interface Doc {

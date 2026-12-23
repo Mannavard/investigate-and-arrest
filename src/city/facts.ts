@@ -143,8 +143,7 @@ export const FACT_CSS = `
 .fx:hover { background: color-mix(in srgb, var(--c) 28%, transparent); }
 .fx.on { text-decoration-style: solid; text-decoration-thickness: 2px; }
 .fx.hid { visibility: hidden; }
-#board .fx, .factc .big { --c: #8a4a00; font-weight: 600; }
-#board .fx.place, .factc.place .big { --c: #11605c; } #board .fx.time, .factc.time .big { --c: #a8330f; }
-#board .fx.look, .factc.look .big { --c: #7a2a72; } #board .fx.thing, .factc.thing .big { --c: #46600f; }
-#board .bits .fx { --c: #f7cb7c; } #board .bits .fx.place { --c: #86cfc4; } #board .bits .fx.time { --c: #f2a06c; } #board .bits .fx.look { --c: #d9a4d0; } #board .bits .fx.thing { --c: #b3cf83; }
+.wc .fx, .factc .big { --c: #8a4a00; }
+.wc .fx.place, .factc.place .big { --c: #11605c; } .wc .fx.time, .factc.time .big { --c: #a8330f; }
+.wc .fx.look, .factc.look .big { --c: #7a2a72; } .wc .fx.thing, .factc.thing .big { --c: #46600f; }
 `;

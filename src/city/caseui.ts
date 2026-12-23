@@ -5,7 +5,7 @@
 import type { Tone } from './toast';
 import { faceCanvas, makeGenome, type Genome } from '../render/faceGen';
 import { FACT_CSS, litHtml, spansOf, type Fact, type Span } from './facts';
-import { onPlate, wayButton } from './frame';
+import { onPlate, unit, wayButton } from './frame';
 import { Dialogue, type Choice, type Page, type Speaker } from './dialogue';
 import { Closeup, type ThingShot } from './closeup';
 import { SURFACES, things, type Ev, type Things } from './devices';
@@ -19,7 +19,8 @@ import { cotOf, gapAfter, newGame, saveWorld, world } from './world';
 import { nameIn, placeIn } from './speech';
 import { dossier, hasDos, learnField, learnLink, learnTold } from './dossier';
 import { drawCorpse } from './paint';
-import { BOARD_CSS, currentQ, drawBoard, pinTo, unpin, type BoardTab, type SignId, type Signs } from './board';
+import { taskOf } from './tasks';
+import { BOARD_CSS, PHOTO_H, PHOTO_W, currentQ, drawBoard, pinTo, stepTab, unpin, type BoardTab, type SignId, type Signs } from './board';
 import {
   fibreColour, footage, he, hhmm, makeCase, motiveSays, nowOf, sawOf, tellEvening, tellWitnesses, evening, unitDoor, witnessesFor,
   type Case, type Cat, type Clue, type CamRow, type Motive, type Note, type Tag,
@@ -162,6 +163,8 @@ export class CaseUI {
   private nid = 1;
   known = new Set<number>();
   marks = new Map<number, { m: number; a: number }>();
+  /** The note the player laid under a suspect's motive or chance: `<person>:m`, `<person>:a` → the note. */
+  proofs = new Map<string, number>();
   /** The signs strip: what the player has marked of the killer; `locked`: what the lab's paper says. */
   signs: Signs = { sex: null, tall: null, tone: null, colour: null };
   locked = new Set<SignId>();
@@ -181,7 +184,7 @@ export class CaseUI {
   warrants = new Set<number>();
   searched = new Set<number>();
   private lab: { c: Clue; ready: number }[] = [];
-  private tapes: Tape[] = [];
+  tapes: Tape[] = [];
   private pinned = new Map<string, number>();
   arrested: Person | null = null;
   /** The car taking each detainee somewhere: on its way to him, with him in it, or done. */
@@ -655,10 +658,13 @@ export class CaseUI {
   /** A paper, a file, a letter or a chat read in the close-up: it goes to the board. */
   private read(ev: Ev) {
     if (ev.key.startsWith('ident')) { this.identify(ev.key === 'ident:web'); this.renderBoard(); return; }
-    this.note('paper', ev.title, ev.text, ev.tags, ev.key);
+    const n = this.note('paper', ev.title, ev.text, ev.tags, ev.key);
+    if (n) n.doc = ev.doc;
     this.renderBoard();
   }
 
+  /** A paper on the board, taken up to be read. */
+  readAgain(n: Note) { if (n.doc) this.eyeOn.paper(n.doc, n.src); }
   private examine(c: Clue) {
     const k = this.k;
     const V = k.victim;
@@ -1002,7 +1008,7 @@ export class CaseUI {
   }
 
   /** The accused's state, for the board: on the run, in the car, in the cell. */
-  private whereHeld(p: Person): string {
+  whereHeld(p: Person): string {
     if (this.chase?.p === p) return 'бежит';
     if (this.pickup?.p === p) return 'в розыске';
     if (this.standoff?.p === p) return 'отстреливается';
@@ -1501,8 +1507,8 @@ export class CaseUI {
     }
     if (this.eyeOn.key(code)) return true;
     if (code === 'KeyB' && !this.dlg.open) { this.toggleBoard(); return true; }
-    // The board open: Esc closes it, nothing walks.
-    if (!this.board.hidden) { if (code === 'Escape' || code === 'KeyB') this.toggleBoard(false); return true; }
+    // The board open: Esc closes it, Q and E go through its tabs, nothing walks.
+    if (!this.board.hidden) { if (code === 'Escape' || code === 'KeyB') this.toggleBoard(false); else if (!repeat && (code === 'KeyQ' || code === 'KeyE')) stepTab(this, code === 'KeyE' ? 1 : -1); return true; }
     return this.dlg.key(code);
   }
   get busy() { return this.dlg.open || this.eyeOn.open || !this.verdictEl.hidden || !this.shopEl.hidden || !this.board.hidden; }
@@ -1666,10 +1672,10 @@ export class CaseUI {
     // At the scene it is known where: the floor and the house go.
     const small = this.banner.classList.contains('small');
     this.banner.append(el('div', 'what', `<span class="red">Убийство</span> <span class="dim">· вызов ${hhmm(k.call)}${small ? '' : ` · ${esc(where)}`}</span><div class="addr">${esc(k.address)}</div>`));
-    // What the detective is after now: the first open question on the board; a click opens it.
+    // What he is to do now: the task on the board; a click opens it.
     const q = currentQ(this);
     if (q) {
-      const line = el('div', 'now', `${esc(q.q)}${q.hint ? `<span class="h">${esc(q.hint)}</span>` : ''}`);
+      const line = el('div', 'now', esc(taskOf(this, q).title));
       line.addEventListener('click', () => { this.tab = 'case'; this.toggleBoard(true); });
       this.banner.append(line);
     }
@@ -1686,25 +1692,47 @@ export class CaseUI {
   }
 
   /**
-   * A face for the board: scaled once to the screen's own pixels and kept as a picture, so the browser
-   * never rescales it again. A small canvas stretched by CSS at a fractional screen scale shimmers while
-   * the town behind the half-clear board keeps moving.
+   * A face for the board, a picture made once a size: `bust` as in a talk, `head` the head and shoulders cut out
+   * of it, `small` the same for a list. Its pixels fall on whole screen px at any size of the art's own.
    */
-  private boardFaces = new Map<number, string>();
-  boardFace(p: Person): HTMLImageElement {
-    const dpr = window.devicePixelRatio || 1;
-    let src = this.boardFaces.get(p.id);
+  private boardFaces = new Map<string, string>();
+  boardFace(p: Person, size: 'bust' | 'head' | 'small'): HTMLImageElement {
+    const w = { bust: 64, head: 39, small: 26 }[size];
+    // The 128 px bust as drawn where two of its px make one of the art's evenly, else halved.
+    const n = size !== 'small' && unit() % 2 === 0 ? w * 2 : w, key = `${p.id}:${size}:${n}`;
+    let src = this.boardFaces.get(key);
     if (!src) {
-      const f = faceCanvas(p.genome, '#2a2440');
-      // The head and shoulders, cut to the photo's window: at 1:1 the bust's own pixels.
-      const k = f.width / 128, n = Math.round(78 * dpr);
+      const f = faceCanvas(p.genome, '#3a3558'), k = f.width / 128;
+      const [x, y, s] = size === 'bust' ? [0, 0, 128] : [25, 16, 78];
       const c = document.createElement('canvas');
       c.width = c.height = n;
       const g = c.getContext('2d')!;
-      g.imageSmoothingEnabled = !Number.isInteger(dpr);
-      g.drawImage(f, 25 * k, 16 * k, 78 * k, 78 * k, 0, 0, n, n);
+      g.imageSmoothingEnabled = n < s;
+      g.imageSmoothingQuality = 'high';
+      g.drawImage(f, x * k, y * k, s * k, s * k, 0, 0, n, n);
       src = c.toDataURL();
-      this.boardFaces.set(p.id, src);
+      this.boardFaces.set(key, src);
+    }
+    const img = document.createElement('img');
+    img.src = src;
+    img.alt = '';
+    img.draggable = false;
+    img.style.cssText = `width:calc(var(--u) * ${w});height:calc(var(--u) * ${w})`;
+    return img;
+  }
+
+  /** A photo for the wall's polaroid: the bust's own pixels, one to one. */
+  private photos = new Map<number, string>();
+  photo(p: Person): HTMLImageElement {
+    let src = this.photos.get(p.id);
+    if (!src) {
+      const f = faceCanvas(p.genome, '#4a446c'), k = f.width / 128, c = document.createElement('canvas');
+      c.width = PHOTO_W; c.height = PHOTO_H;
+      const g = c.getContext('2d')!;
+      g.imageSmoothingEnabled = false;
+      g.drawImage(f, 14 * k, 10 * k, PHOTO_W * k, PHOTO_H * k, 0, 0, PHOTO_W, PHOTO_H);
+      src = c.toDataURL();
+      this.photos.set(p.id, src);
     }
     const img = document.createElement('img');
     img.src = src;
@@ -1756,33 +1784,36 @@ export class CaseUI {
     if (text) this.calls = [...this.calls.filter((c) => c.who !== this.harris), { who: this.harris, text }];
   }
 
+  /** When the lab will have done with it; null — it is not there. */
+  labReady(c: Clue): number | null { return this.lab.find((j) => j.c === c)?.ready ?? null; }
+  clock(t: number) { return hhmm(t); }
+  /** The way to a place of the case or to someone's home (`p<id>`): taken, or let go when it is the one he is on. */
+  toggleWay(label: string) {
+    const p = /^p\d+$/.test(label) ? this.h.city.people[Number(label.slice(1))] : null;
+    if (this.route?.label === label) this.route = null;
+    else if (label === 'scene') this.routeToScene();
+    else if (label === 'pros') this.routeToPros();
+    else if (label === 'jail' && this.jailed) { const j = this.jailed; this.routeTo(j.b.door.x, j.b.door.y, 'jail', { b: j.b.id, ...j.tier }); }
+    else if (label === 'home' && this.home) this.routeToB(this.home.b, label, this.home.unit);
+    else if (label === 'office') this.routeToB(this.police, label);
+    else if (p && p.home !== null) { const u = this.h.city.units[p.home]; this.routeToB(this.h.city.buildings[u.b], label, u.id); }
+    this.renderBoard(); this.renderBanner();
+  }
   private placeRow(body: HTMLElement, name: string, b: Building, label: string, extra = '') {
-    const row = el('div', 'row', `${esc(name)} <span class="dim">${esc(extra || b.address)}</span> `);
-    const r = el('span', `btn${this.route?.label === label ? ' on' : ''}`, 'маршрут');
-    r.addEventListener('click', () => {
-      if (this.route?.label === label) this.route = null;
-      else if (label === 'scene') this.routeToScene();
-      else if (label === 'pros') this.routeToPros();
-      else if (label === 'jail' && this.jailed) { const j = this.jailed; this.routeTo(j.b.door.x, j.b.door.y, 'jail', { b: j.b.id, ...j.tier }); }
-      else this.routeToB(b, label, label === 'home' && this.home ? this.home.unit : -1);
-      this.renderBoard(); this.renderBanner();
-    });
+    const row = el('div', 'row', `<div><span class="dim">${esc(name)}</span><br>${esc(extra || b.address)}</div>`);
+    const r = el('span', `btn${this.route?.label === label ? ' on' : ''}`, this.route?.label === label ? 'маршрут ✓' : 'маршрут');
+    r.addEventListener('click', () => this.toggleWay(label));
     row.append(r);
     body.append(row);
   }
 
+  /** Beside the task: where to go, what is in the bag and at the lab, the earlier cases, the week's news. */
   boardCase(body: HTMLElement) {
     const k = this.k;
-    const V = k.victim;
-    body.append(el('h3', '', 'Дело'));
-    if (this.known.has(V.id)) {
-      const who = el('div', 'who');
-      const f = this.boardFace(V);
-      who.append(f, el('div', '', `<span class="nm">${esc(V.name)}</span>, ${V.age}<br><span class="dim">${esc(V.job ? `${V.job.title}, ${V.job.where}` : V.status)}</span>`));
-      body.append(who);
-    } else body.append(el('div', 'row dim', 'Личность не установлена.'));
-    const bodyClue = k.clues.find((c) => c.kind === 'body')!;
-    if (bodyClue.seen) body.append(el('div', 'row', `${esc(k.cause)}. Смерть: <span class="t">${hhmm(k.win[0])}–${hhmm(k.win[1])}</span>`));
+    const all = body, two = el('div', 'two'), found = el('div');
+    body = el('div');
+    two.append(body, found);
+    all.append(two);
     body.append(el('h3', '', 'Места'));
     this.placeRow(body, 'Место преступления', k.b, 'scene', k.address);
     this.placeRow(body, 'Отдел', this.police, 'office');
@@ -1793,13 +1824,14 @@ export class CaseUI {
     if (this.identified || this.notes.some((n) => n.key === 'card:bank')) {
       const bk = this.things().bank;
       const got = this.notes.some((n) => n.key === 'bank:statement');
-      const row = el('div', 'row', `${esc(bk.name)} <span class="dim">карта *${bk.last4}</span> `);
-      const r = el('span', 'btn', got ? 'выписка' : 'запросить выписку');
+      const row = el('div', 'row', `<div><span class="dim">Карта *${bk.last4}</span><br>${esc(bk.name)}</div>`);
+      const r = el('span', 'btn', got ? 'выписка' : 'запросить');
       r.addEventListener('click', () => {
         if (!got) {
           this.h.advance(1800);
           const lines = bk.statement.map((t) => `${t.date} ${t.time} — ${t.what}${t.sum ? `: ${t.sum > 0 ? '+' : ''}${t.sum.toFixed(2).replace('.', ',')} $` : ''}`);
-          this.note('paper', `Выписка · ${bk.name}`, `${lines.join('\n')}\nОстаток: ${bk.balance.toFixed(2).replace('.', ',')} $`, [], 'bank:statement');
+          const n = this.note('paper', `Выписка · ${bk.name}`, `${lines.join('\n')}\nОстаток: ${bk.balance.toFixed(2).replace('.', ',')} $`, [], 'bank:statement');
+          if (n) n.doc = { paper: 'a4', body: '', st: { ...bk, holder: this.k.victim.name } };
           this.h.say('Банк прислал выписку по счёту.', 'news');
         }
         this.eyeOn.statement(bk, this.k.victim.name);
@@ -1808,6 +1840,7 @@ export class CaseUI {
       row.append(r);
       body.append(row);
     }
+    body = all;
     // The district's earlier cases: whom it lost, and where the ones put away sit now. A lost case names no one.
     const city = this.h.city;
     const past = world().cases.filter((e) => e.n < k.n && e.verdict);
@@ -1819,7 +1852,7 @@ export class CaseUI {
         const K0 = city.people[e.killer];
         if (!V0) continue;
         if (e.verdict === 'guilty' && K0 && jail && e.tier) {
-          const row = el('div', 'row', `${esc(V0.name)} <span class="dim">— закрыто: ${esc(K0.name)}, ${esc(jail.name)}</span> `);
+          const row = el('div', 'row', `<div>${esc(V0.name)}<br><span class="dim">закрыто: ${esc(K0.name)}, ${esc(jail.name)}</span></div>`);
           const label = `past${e.n}`;
           const r = el('span', `btn${this.route?.label === label ? ' on' : ''}`, 'маршрут');
           const tier = e.tier;
@@ -1830,7 +1863,7 @@ export class CaseUI {
           });
           row.append(r);
           body.append(row);
-        } else body.append(el('div', 'row', `${esc(V0.name)} <span class="dim">— отложено</span>`));
+        } else body.append(el('div', 'row', `${esc(V0.name)}<span class="dim">отложено</span>`));
       }
     }
     // The bulletin: what the city did since the last case (the week before, on the first).
@@ -1838,15 +1871,15 @@ export class CaseUI {
     const news = world().events.filter((e): e is Extract<typeof e, { k: 'news' }> => e.k === 'news' && e.day >= since && e.day < city.day);
     if (news.length) {
       body.append(el('h3', '', 'Сводка'));
-      for (const e of news.slice(-12)) body.append(el('div', 'row', `<span class="dim">${WD_SHORT[weekday(e.day)]}</span> ${esc(e.text)}`));
+      for (const e of news.slice(-12)) body.append(el('div', 'row', `<div><span class="dim">${WD_SHORT[weekday(e.day)]}</span> ${esc(e.text)}</div>`));
     }
     const bag = k.clues.filter((c) => c.taken);
     if (bag.length || this.lab.length) {
-      body.append(el('h3', '', 'Улики'));
+      found.append(el('h3', '', 'Улики'));
       for (const c of bag) {
         const j = this.lab.find((x) => x.c === c);
         const st = j ? `в лаборатории, к ${hhmm(j.ready)}` : c.sent ? 'готово' : 'с собой';
-        body.append(el('div', 'row', `${esc(cap(c.name))} <span class="dim">— ${st}</span>`));
+        found.append(el('div', 'row', `<div>${esc(cap(c.name))}<br><span class="dim">${st}</span></div>`));
       }
     }
   }
@@ -1854,26 +1887,25 @@ export class CaseUI {
   private camFrom = '';
   private camTo = '';
   private camLook = '';
-  boardCams(body: HTMLElement) {
+  boardCams(side: HTMLElement, body: HTMLElement) {
     if (!this.tapes.length) { body.append(el('div', 'dim', 'Записей нет.')); return; }
     const k = this.k;
     const bodySeen = k.clues.find((c) => c.kind === 'body')!.seen;
     if (!this.camFrom) { this.camFrom = bodySeen ? hhmm(k.win[0] - 3600) : '20:00'; this.camTo = bodySeen ? hhmm(k.win[1] + 3600) : '06:00'; }
-    const filt = el('div', 'row', '<span class="dim">с</span> ');
+    const field = (name: string, i: HTMLElement) => { const l = el('label', '', name); l.append(i); side.append(l); };
     const i0 = el('input'); i0.type = 'time'; i0.value = this.camFrom;
     const i1 = el('input'); i1.type = 'time'; i1.value = this.camTo;
     i0.addEventListener('change', () => { this.camFrom = i0.value; this.renderBoard(); });
     i1.addEventListener('change', () => { this.camTo = i1.value; this.renderBoard(); });
-    filt.append(i0, el('span', 'dim', ' до '), i1);
+    field('С', i0);
+    field('До', i1);
     // A word of the look: «коричнев», «185», «зонт».
     const look = el('input');
     look.type = 'search';
-    look.placeholder = 'приметы';
+    look.placeholder = 'зонт, 185…';
     look.value = this.camLook;
-    look.style.cssText = 'width:100%;margin-top:4px;background:#14122a;color:#ebe6f6;border:1px solid #2f2b48;font:inherit';
     look.addEventListener('input', () => { this.camLook = look.value; this.renderBoard(); const again = this.board.querySelector<HTMLInputElement>('input[type=search]'); again?.focus(); again?.setSelectionRange(look.value.length, look.value.length); });
-    filt.append(look);
-    body.append(filt);
+    field('Приметы', look);
     const sec = (s: string) => { const [h, m] = s.split(':').map(Number); const v = h * 3600 + m * 60; return v < 12 * 3600 ? v + 86400 : v; };
     const a = sec(this.camFrom);
     const b = sec(this.camTo);
@@ -1885,7 +1917,7 @@ export class CaseUI {
       for (const r of rows) {
         const key = `cam:${tp.cam.id}:${r.t}:${r.pid}`;
         const pin = this.pinned.has(key);
-        const row = el('div', `row cam${pin ? ' pin' : ''}`, `<span class="t">${hhmm(r.t)}</span> ${pin ? '★ ' : ''}${esc(r.text)}`);
+        const row = el('div', 'nt cam', `<span class="t">${hhmm(r.t)}</span><div>${esc(r.text)}</div><span class="btn${pin ? ' on' : ''}">${pin ? 'в записях' : 'в записи'}</span>`);
         row.addEventListener('click', () => {
           if (pin) { const id = this.pinned.get(key)!; this.notes = this.notes.filter((x) => x.id !== id); this.pinned.delete(key); }
           else {
@@ -1905,9 +1937,6 @@ export class CaseUI {
     const acc = this.arrested;
     if (this.closed) { body.append(el('div', 'dim', 'Дело закрыто.')); return; }
     if (!acc) { body.append(el('div', 'dim', 'Задержанных нет.')); return; }
-    const who = el('div', 'who');
-    who.append(this.boardFace(acc), el('div', '', `<span class="nm">${esc(acc.name)}</span>, ${acc.age}<br><span class="dim">${esc(this.whereHeld(acc))}</span>`));
-    body.append(who);
     const cats: [Cat, string][] = [['motive', 'Мотив'], ['opp', 'Возможность'], ['phys', 'Экспертиза']];
     for (const [cat, name] of cats) {
       body.append(el('h3', '', name));
@@ -1922,7 +1951,7 @@ export class CaseUI {
     }
     // The case is handed over in person, at the prosecutor's desk.
     if (!this.withPros) this.placeRow(body, 'Прокурор', this.courthouse, 'pros', this.courthouse.name);
-    const acts = el('div', 'marks');
+    const acts = el('div', 'acts');
     if (this.withPros) {
       const go = el('span', 'btn', 'Передать дело в суд');
       go.addEventListener('click', () => this.court());

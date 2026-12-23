@@ -1,0 +1,73 @@
+/**
+ * The open questions of the case as things to do: what, why, and where. The board's «Дело» shows the one he
+ * works on as a card with a way there, the banner over the town its title.
+ *
+ * A task says no more than the notes do: who called is named only once the patrolman has said it.
+ */
+import { he, type Clue } from './case';
+import { homeAddress } from './gen';
+import type { CaseUI } from './caseui';
+import type { BoardTab, Question } from './board';
+
+export interface Task {
+  title: string; why: string;
+  /** Where it is done; `route` is the label the way goes by (CaseUI.toggleWay). */
+  where?: { text: string; route: string };
+  /** Or the tab it is done in. */
+  tab?: { text: string; to: BoardTab };
+}
+
+export function taskOf(ui: CaseUI, q: Question): Task {
+  const k = ui.k;
+  const scene = { text: k.address, route: 'scene' };
+  const office = { text: ui.police.address, route: 'office' };
+  const [id, about] = q.id.split(':');
+  const homeOf = (pid: number) => {
+    const p = ui.h.city.people[pid];
+    return p.home === null ? undefined : { text: homeAddress(ui.h.city, ui.h.city.units[p.home]), route: `p${pid}` };
+  };
+  switch (id) {
+    case 'what': return { title: 'Осмотри тело', why: 'Патрульный на месте. Узнай, как и когда это случилось.', where: scene };
+    case 'door': return { title: 'Осмотри входную дверь', why: 'Узнай, как убийца попал внутрь.', where: scene };
+    case 'motive': return { title: 'Найди, у кого был повод', why: 'Посмотри бумаги и телефон на месте преступления.', where: scene };
+    case 'heard': {
+      const c = k.caller;
+      if (!ui.notes.some((n) => n.key === 'patrol')) return { title: 'Поговори с соседями', why: 'Узнай, что и во сколько они слышали.', where: scene };
+      return { title: `Поговори с ${he(c, 'соседом', 'соседкой')}: ${c.name}`, why: he(c, 'Он вызвал полицию. Узнай, что и во сколько он слышал.', 'Она вызвала полицию. Узнай, что и во сколько она слышала.'), where: homeOf(c.id) };
+    }
+    case 'lab': return traces(ui, scene, office);
+    case 'look': return { title: 'Узнай, как выглядит убийца', why: 'Расспроси соседей, посмотри камеры и отметь приметы.', tab: { text: 'приметы', to: 'people' } };
+    case 'where': {
+      const p = ui.h.city.people[Number(about)];
+      return { title: `Проверь, где в это время ${he(p, 'был', 'была')} ${p.name}`, why: 'Спроси и сверь с камерами. На слово не верь.', where: homeOf(p.id) };
+    }
+    case 'proof': return proof(ui, office, homeOf);
+    case 'court': return { title: 'Передай дело прокурору', why: `Нужны мотив, возможность и экспертиза. Готово ${Object.values(ui.charge).filter(Boolean).length} из 3.`, where: { text: ui.courthouse.name, route: 'pros' } };
+    default: return { title: 'Реши, кто это сделал', why: 'Сравни подозреваемых и задержи того, на ком всё сходится.', tab: { text: 'подозреваемые', to: 'people' } };
+  }
+}
+
+type Where = NonNullable<Task['where']>;
+const waiting = (ui: CaseUI, list: Clue[]): Task => {
+  const at = list.map((c) => ui.labReady(c)).filter(Boolean).sort((a, b) => a! - b!)[0];
+  return { title: 'Дождись лаборатории', why: at ? `Ответ будет к ${ui.clock(at)}. Пока займись другим.` : 'Ответ скоро будет. Пока займись другим.' };
+};
+
+/** What was left at the scene: still there, in his bag, or at the lab. */
+function traces(ui: CaseUI, scene: Where, office: Where): Task {
+  const list = ui.k.clues.filter((c) => (c.takeable || c.kind === 'nails') && c.seen);
+  if (list.some((c) => c.taken && !c.sent)) return { title: 'Сдай улики в лабораторию', why: 'Они у тебя с собой. Приём улик в Отделе.', where: office };
+  if (list.some((c) => c.takeable && !c.taken && !c.sent)) return { title: 'Забери улики с места', why: 'Лаборатория скажет, что на них осталось.', where: scene };
+  return waiting(ui, list);
+}
+
+/** What will stand in court: a sample, or the things out of his home by a warrant. */
+function proof(ui: CaseUI, office: Where, homeOf: (pid: number) => Where | undefined): Task {
+  const own = ui.k.clues.filter((c) => c.kind === 'sample' || c.kind === 'coat' || c.kind === 'shoes');
+  if (own.some((c) => !c.sent)) return { title: 'Сдай образцы в лабораторию', why: 'Их сравнят со следами с места.', where: office };
+  const out = own.filter((c) => ui.labReady(c));
+  if (out.length) return waiting(ui, out);
+  const open = [...ui.warrants].find((id) => !ui.searched.has(id));
+  if (open !== undefined) return { title: `Обыщи дом: ${ui.h.city.people[open].name}`, why: 'Ордер подписан. Ищи пальто и обувь.', where: homeOf(open) };
+  return { title: 'Добудь улику для суда', why: 'Попроси у подозреваемого образец ДНК. Откажется — проси у прокурора ордер.', tab: { text: 'подозреваемые', to: 'people' } };
+}

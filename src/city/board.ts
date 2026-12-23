@@ -1,12 +1,13 @@
 /**
- * Lab (dev only): the case's board, as the main game draws it — paper on pins over cork.
+ * The case's board (B): one dark window over the town, its tabs on top and the keys at the foot.
  *
- * ДЕЛО: what happened, the places, and the open questions of the case (the first unanswered one is
- * what the banner shows: it is what the detective is after now). ПОДОЗРЕВАЕМЫЕ: everyone met, a card
- * each, read against the signs the player has marked in the strip on top; a picked card opens the
- * file beside. ЗАПИСИ: every note, on the paper it came on, by where it came from. ВЕРСИЯ: the player's own
- * wall — the victim pinned at the top, and only what he chooses to pin up under her, with red thread
- * between. КАМЕРЫ and СУД as before. Paper, photos, pins and cork are Pixellab art (paper.ts).
+ * ДЕЛО: the task he works on now with the way to it (tasks.ts; the banner shows the same one), the ones after
+ * it, and beside them all that is known. ПОДОЗРЕВАЕМЫЕ: everyone met, a line each — motive, chance, signs, the
+ * lab; a cell opened on the right takes the player's word and the note it stands on. ЗАПИСИ: every note, by
+ * whom it came from. ВЕРСИЯ alone is a cork board: the player's own wall — the victim pinned at the top, and
+ * only what he chooses to pin up, with red thread between; what is not up yet lies in the drawer under the
+ * cork, and papers are pinned as they are. Paper, photos, pins and cork are Pixellab art (paper.ts).
+ * КАМЕРЫ and СУД come up once there is something in them.
  *
  * The signs are the player's: he marks what a witness said. Only the lab's paper marks itself.
  */
@@ -15,7 +16,15 @@ import type { Person } from './gen';
 import { fibreColour, he, hhmm, lightCoat, type Note } from './case';
 import type { CaseUI } from './caseui';
 import { FACT_NAME, type Fact } from './facts';
-import { artUrl, dress, PX, type Paper } from './paper';
+import { paperEl } from './closeup';
+import { behind, onSize, plate, unit } from './frame';
+import { capCanvas, mouseCanvas } from './keyhints';
+import { artUrl, dress, PHOTO, POLAROID, type Paper } from './paper';
+import { taskOf } from './tasks';
+
+/** The polaroid's art px in screen px, and its photo's size. */
+const POL = 4;
+export const PHOTO_W = PHOTO.w * POL, PHOTO_H = PHOTO.h * POL;
 
 const PRINT_URL = import.meta.glob('./prints/*.png', { eager: true, import: 'default' }) as Record<string, string>;
 /**
@@ -153,154 +162,159 @@ export function currentQ(ui: CaseUI): Question | null {
 
 // ---- the board ----------------------------------------------------------------------------------------
 
-export const BOARD_CSS = `
-#board { position: fixed; inset: 0; z-index: 30; background: rgba(8,6,20,0.97); display: flex; flex-direction: column; gap: 10px; padding: 12px 22px 18px; box-sizing: border-box; font: 13px/1.45 'IBM Plex Mono', monospace; color: #ebe6f6; }
-#board[hidden] { display: none; }
-body.board-open #hud, body.board-open #bannerWrap, body.board-open #keys, body.board-open #mini, body.board-open #toast, body.board-open #dlg { visibility: hidden; }
-#board > .cork, #board > .prow { flex: 1; }
-#board .bh { display: flex; align-items: flex-end; gap: 6px; border-bottom: 2px solid #3a3468; flex: none; min-width: 0; }
-#board .bh h1 { font: 21px/1.7 'Head', monospace; white-space: nowrap; color: #ff3d55; margin: 0 18px 0 0; letter-spacing: 1px; font-weight: normal; }
-#board .tab { font: 15px/1.7 'Head', monospace; white-space: nowrap; padding: 2px 12px 0; border: 2px solid #3a3468; border-bottom: 0; color: #8e88b2; background: #14112b; cursor: pointer; letter-spacing: 1px; }
-#board .tab:hover { color: #ebe6f6; }
-#board .tab.on { color: #ebe6f6; background: #1c1840; border-color: #ebe6f6; }
-#board .tab .n { display: inline-block; background: #8e88b2; color: #0a0818; padding: 0 5px; margin-left: 6px; line-height: 1.3; }
-#board .tab.on .n { background: #f0c050; }
-#board .tab .dot { color: #ff3d55; margin-left: 4px; }
-#board .bh .sp { flex: 1; }
-#board .bh .clock { color: #8e88b2; margin-bottom: 6px; }
-#board .bh .x { background: none; border: 0; color: #8e88b2; font: 20px monospace; cursor: pointer; margin: 0 0 4px 12px; }
-#board .bh .x:hover { color: #ebe6f6; }
-#board .signs { flex: none; display: flex; gap: 22px; flex-wrap: wrap; background: #14112b; border: 2px solid #3a3468; padding: 6px 12px 8px; }
-#board .signs[hidden] { display: none; }
-#board .sg h5 { font: 10px/1.7 'Head', monospace; color: #8e88b2; margin: 0; font-weight: normal; letter-spacing: 1px; }
-#board .chips { display: flex; gap: 4px; flex-wrap: wrap; }
-#board .chip { border: 2px solid #3a3468; padding: 1px 8px; cursor: pointer; color: #ebe6f6; background: #0a0818; user-select: none; }
-#board .chip:hover { border-color: #8e88b2; }
-#board .chip.yes { border-color: #a8d67c; color: #a8d67c; }
-#board .chip.lock { border-color: #f0c050; color: #f0c050; cursor: default; }
-#board .chip.no { color: #5a5478; border-color: #24203e; }
-#board .cork { min-height: 0; overflow: auto; background: #be8067 url(${artUrl('cork')}) 0 0 / 256px 256px; border: 12px solid #5b4026; border-color: #654730 #4f3720 #463019 #5b4026; box-shadow: 0 0 0 1px #2a1c10, inset 0 0 0 1px #2e1f12, inset 0 2px 10px rgba(0,0,0,.35), inset 0 0 90px rgba(30,14,8,.3); padding: 20px 18px; box-sizing: border-box; }
-#board .prow { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-height: 0; }
-#board .prow > .cork { min-height: 0; }
-#board .prow.withfile { grid-template-columns: minmax(0, 1fr) 380px; }
-#board .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 22px 16px; align-content: start; }
-#board .card { position: relative; display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 12px 8px 9px; background: #e6dfcc; color: #15121c; box-shadow: 3px 4px 0 rgba(0,0,0,.6); cursor: pointer; transform: rotate(var(--tilt, 0deg)); transition: transform .12s; text-align: center; font-size: 12px; line-height: 1.3; }
-#board .card:hover { transform: rotate(0deg) scale(1.03); z-index: 1; }
-#board .card img { width: 64px; height: 64px; background: #2a2440; image-rendering: pixelated; margin-bottom: 4px; }
-#board .card b { font-size: 13px; }
-#board .card small { color: #5a5468; font-size: 11px; }
-#board .card.struck { --f: brightness(.42); }
-#board .card.sel { outline: 3px solid #f0c050; outline-offset: 3px; z-index: 2; }
-#board .card.sel .pin { background-image: url(${artUrl('pin-brass')}); }
-#board .pin { position: absolute; top: -18px; left: 50%; width: 28px; height: 34px; margin-left: -14px; background: url(${artUrl('pin-red')}) 0 0 / 28px 34px no-repeat; image-rendering: pixelated; z-index: 1; filter: drop-shadow(-3px 3px 1px rgba(0,0,0,.5)); transform: rotate(var(--pt, -6deg)); }
-#board .tr { color: #3a3448; }
-#board .tr.ok { color: #2d6a1a; font-weight: 600; }
-#board .tr.bad { color: #a01020; text-decoration: line-through; }
-#board .stamp { position: absolute; right: -6px; top: 22px; padding: 0 5px; border: 2px solid #a01020; color: #a01020; font: 10px/1.7 'Head', monospace; transform: rotate(12deg); background: rgba(230,223,204,.88); letter-spacing: 1px; }
-#board .stamp.ok { border-color: #2d6a1a; color: #2d6a1a; transform: rotate(-12deg); top: 46px; }
-#board .stamp.held { border-color: #15121c; color: #15121c; transform: rotate(-6deg); top: 4px; right: auto; left: -6px; }
-#board .cols { display: flex; gap: 22px; align-items: flex-start; padding: 0 6px; }
-#board .col { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 24px; }
-#board .col > h4 { font: 12px/1.7 'Head', monospace; color: #e6dfcc; margin: 0 0 -8px; letter-spacing: 1px; font-weight: normal; text-shadow: 1px 1px 0 #000; }
-#board .col > h4 .n { color: #8e88b2; }
-#board .pp { position: relative; background: #e6dfcc; color: #0e0c14; font-size: 14px; line-height: 1.45; box-shadow: 3px 4px 0 rgba(0,0,0,.6); padding: 12px 12px 10px; transform: rotate(var(--tilt, 0deg)); }
-#board .pp.y { background: #f2e3a6; }
-#board .pp .hd { font: 12px/1.7 'Head', monospace; letter-spacing: 1px; padding-top: 3px; display: flex; gap: 6px; align-items: baseline; }
-#board .pp .hd i { display: inline-block; width: 9px; height: 9px; flex: none; }
-#board .pp .hd .tm { margin-left: auto; color: #6a6478; font: 11px 'IBM Plex Mono', monospace; }
-#board .pp .tx { margin-top: 2px; }
-#board .pp h3 { font: 13px/1.7 'Head', monospace; color: #a01020; margin: 10px 0 0; font-weight: normal; letter-spacing: 1px; }
-#board .pp h3:first-child { margin-top: 0; }
-#board .pp .row { padding: 4px 0; border-bottom: 1px solid #cfc6ad; color: #15121c; }
-#board .pp .row:last-child { border-bottom: 0; }
-#board .pp .dim { color: #5a5468; }
-#board .pp .t { color: #8a5a00; }
-#board .pp .nm { color: #15121c; font-weight: 600; }
-#board .pp .who { display: flex; gap: 10px; align-items: flex-start; }
-#board .pp .who img { width: 48px; height: 48px; flex: none; image-rendering: pixelated; background: #2a2440; }
-#board .pp .btn { color: #1d3f8a; border: 1px solid #8a90b0; background: #efe9d8; padding: 0 6px; cursor: pointer; white-space: nowrap; }
-#board .pp .btn:hover { background: #fff; }
-#board .pp .btn.on { color: #8a5a00; border-color: #c08000; }
-#board .qs { padding: 16px 16px 10px; }
-#board .qs .q { position: relative; display: grid; grid-template-columns: 22px 1fr; column-gap: 6px; padding: 7px 6px; border-bottom: 1px solid #cfc6ad; cursor: pointer; }
-#board .qs .q:last-child { border-bottom: 0; }
-#board .qs .q.done { cursor: default; }
-#board .qs .q:not(.done):hover { background: rgba(240,192,80,.18); }
-#board .qs .q .mk { grid-row: span 2; font: 15px/1.4 'Head', monospace; }
-#board .qs .q .qa, #board .qs .q .qh { grid-column: 2; }
-#board .qs .q.now { background: rgba(240,192,80,.28); outline: 2px solid #c08000; outline-offset: -2px; }
-#board .q { position: relative; }
-#board .q .qq { font-weight: 600; }
-#board .q .qa { color: #2d4a1a; margin-top: 2px; }
-#board .q .qh { color: #8a5a00; margin-top: 2px; font-size: 12px; }
-#board .q.done { --f: brightness(.8); }
-#board .q.done .qa { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-#board .q.done .qq { color: #5a5468; }
+const U = (n: number) => `calc(var(--u) * ${n})`;
+/** The window's edge to the screen's, art px. */
+const EDGE = 5;
 
-#board .q.done .mk { color: #2d6a1a; }
-#board .q.now .mk { color: #c08000; }
-#board .file { min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 8px; background: rgba(20,17,43,.98); border: 2px solid #f0c050; padding: 12px 14px; box-sizing: border-box; }
-#board .file .top { display: flex; gap: 12px; align-items: flex-start; }
-#board .file .top img { width: 72px; height: 72px; image-rendering: pixelated; background: #2a2440; flex: none; }
-#board .file .top h2 { font: 16px/1.7 'Head', monospace; color: #ff3d55; margin: -4px 0 0; font-weight: normal; letter-spacing: 1px; }
-#board .file .top .s { color: #8e88b2; }
-#board .file .top .x { margin-left: auto; background: none; border: 0; color: #8e88b2; font: 18px monospace; cursor: pointer; }
-#board .file table { border-collapse: collapse; width: 100%; }
-#board .file th { font: 10px/1.7 'Head', monospace; color: #8e88b2; font-weight: normal; text-align: left; letter-spacing: 1px; }
-#board .file td { padding: 3px 4px 3px 0; border-top: 1px solid #2a2550; }
-#board .file td.k { color: #8e88b2; }
-#board .fp { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-#board .fp .fingers { display: flex; gap: 4px; background: #efe6d2; padding: 4px; border: 1px solid #b9ab8a; }
-#board .fp .finger { width: 34px; height: 51px; background: #1c1a2a; -webkit-mask: center/contain no-repeat; mask: center/contain no-repeat; }
-#board .fp .lt { color: #ffe2a8; }
-#board .fp .lt .L { font: 14px/1.7 'Head', monospace; color: #ff3d55; font-weight: normal; }
-#board .fp .s { color: #8e88b2; flex-basis: 100%; }
+export const BOARD_CSS = `
+
+#board { position: fixed; inset: 0; z-index: 30; background: rgba(7,6,26,.72); font: ${U(3.6)}/${U(8)} 'Head', monospace; letter-spacing: .5px; color: #f4e6c8; }
+#board[hidden] { display: none; }
+body.board-open #hud, body.board-open #bannerWrap, body.board-open #keys, body.board-open #mini, body.board-open #toast, body.board-open #dlg, body.board-open #doorplate { visibility: hidden; }
+#board .win { position: absolute; isolation: isolate; left: ${U(EDGE)}; top: ${U(EDGE)}; display: flex; flex-direction: column; }
+#board .bh { display: flex; flex: none; margin: ${U(1)} ${U(1)} 0; padding: 0 ${U(8)} 0 ${U(3)}; border-bottom: var(--u) solid #37324f; line-height: ${U(15)}; }
+#board .tab { position: relative; padding: 0 ${U(7)}; white-space: nowrap; color: #aaa5b4; cursor: pointer; }
+#board .tab:hover { color: #f4e6c8; }
+#board .tab.on { color: #f7cb7c; box-shadow: inset 0 ${U(-2)} 0 #e0a050; }
+#board .tab .n { margin-left: ${U(2)}; color: #837f9c; }
+#board .tab .dot { position: absolute; right: ${U(2.5)}; top: ${U(4)}; width: ${U(2)}; height: ${U(2)}; background: #f7cb7c; }
+#board .bh .clock { margin-left: auto; color: #aaa5b4; }
+#board .ft { display: flex; justify-content: flex-end; flex: none; gap: ${U(9)}; margin: 0 ${U(1)} ${U(1)}; padding: 0 ${U(9)}; background: #17142a; color: #aaa5b4; font-size: ${U(3.4)}; line-height: ${U(12)}; white-space: nowrap; }
+#board .ft > div { display: flex; align-items: center; gap: ${U(3)}; }
+#board .ft .tip { margin-right: auto; }
+#board .ft .k { cursor: pointer; }
+#board .ft .k:hover { color: #f7cb7c; }
+#board .ft canvas { height: ${U(9)}; image-rendering: pixelated; }
+
+/* The dark tabs: columns with a line between. */
+#board .cols { flex: 1; display: grid; grid-template: minmax(0, 1fr) / ${U(88)} minmax(0, 1fr); margin: 0 ${U(1)}; min-height: 0; }
+#board .cols.case { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); }
+#board .cols.people { grid-template-columns: minmax(0, 1fr) ${U(112)}; }
+#board .cols > * { min-width: 0; overflow: auto; box-sizing: border-box; scrollbar-width: thin; scrollbar-color: #4a4768 transparent; padding: ${U(7)} ${U(8)}; }
+#board .cols > * + * { border-left: var(--u) solid #37324f; }
+#board h3 { margin: ${U(7)} 0 ${U(3)}; font: inherit; color: #f7cb7c; }
+#board h3:first-child { margin-top: 0; }
+#board h3 .n { color: #837f9c; }
+#board .cols .dim { color: #aaa5b4; }
+#board .t { color: #f2a06c; }
+#board .cols .ok { color: #b3cf83; }
+#board .cols .bad { color: #e8776a; }
+#board .cols .warn { color: #f7cb7c; }
+#board .cols .empty { color: #aaa5b4; padding: ${U(8)} 0; }
+#board .btn { flex: none; align-self: center; padding: 0 ${U(4)}; background: #37324f; color: #d9d0c4; cursor: pointer; white-space: nowrap; }
+#board .btn:hover { background: #4a4470; color: #fff3d6; }
+#board .btn.on { background: #e0a050; color: #201c33; }
+#board .btn.lock { background: #b3cf83; color: #201c33; cursor: default; }
+#board .btn.big { margin: var(--u); line-height: ${U(9)}; background: #e0a050; color: #201c33; box-shadow: inset 0 var(--u) 0 #f7cb7c, 0 0 0 var(--u) #15121f; }
+#board .btn.big:hover { background: #f7cb7c; }
+#board .acts, #board .chips { display: flex; flex-wrap: wrap; gap: ${U(2)}; }
+#board .acts { margin-top: ${U(2)}; }
+#board .row { display: flex; gap: ${U(4)}; justify-content: space-between; }
+#board .row + .row { margin-top: ${U(3)}; }
+#board .row > div { min-width: 0; text-wrap: pretty; }
+#board .photo { flex: none; align-self: start; width: max-content; margin: ${U(2)}; background: #3a3558; box-shadow: 0 0 0 var(--u) #837f9c, 0 0 0 ${U(2)} #15121f; }
+#board .photo img { display: block; image-rendering: pixelated; }
+#board .photo.none { width: ${U(64)}; height: ${U(64)}; }
+#board .plq { width: max-content; padding: ${U(1)} ${U(5)}; color: #201c33; background: #e0a050; box-shadow: inset 0 var(--u) 0 #f7cb7c, 0 0 0 var(--u) #15121f; }
+#board .plq.no { color: #d9d0c4; background: #37324f; box-shadow: 0 0 0 var(--u) #15121f; }
+
+/* The task he works on, the rest under it. */
+#board .task { position: relative; margin: ${U(6)} var(--u) 0; padding: ${U(9)} ${U(7)} ${U(4)}; background: #4a4470; box-shadow: inset 0 var(--u) 0 #837f9c, 0 0 0 var(--u) #15121f; }
+#board .task > .plq { position: absolute; left: ${U(6)}; top: ${U(-5)}; }
+#board .task .ti, #board .ask .ti { color: #fff3d6; font-size: ${U(5)}; line-height: ${U(10)}; }
+#board .task .why { color: #d9d0c4; }
+#board .task .wh { display: flex; justify-content: space-between; align-items: center; gap: ${U(4)}; margin-top: ${U(4)}; padding-top: ${U(3)}; border-top: var(--u) solid #6b6590; }
+#board .task .dim { color: #b9b3bd; margin-right: ${U(2)}; }
+#board .todo { display: flex; gap: ${U(5)}; align-items: baseline; padding: ${U(1)} 0; cursor: pointer; }
+#board .todo:hover { color: #f7cb7c; }
+#board .todo i { flex: none; width: ${U(5)}; height: ${U(5)}; box-sizing: border-box; border: var(--u) solid #837f9c; transform: translateY(var(--u)); }
+#board .todo:hover i { border-color: #f7cb7c; }
+#board .found + .found { margin-top: ${U(3)}; }
+#board .vic { display: flex; gap: ${U(6)}; }
+#board .vic > :last-child { min-width: 0; padding-top: ${U(2)}; }
+#board .vic .plq { margin-bottom: ${U(2)}; }
+#board .kv { display: grid; grid-template-columns: ${U(34)} minmax(0, 1fr); gap: ${U(2)} 0; margin-top: ${U(3)}; }
+#board .kv > :nth-child(odd) { color: #aaa5b4; }
+#board .faces { display: flex; flex-wrap: wrap; gap: ${U(3)} ${U(9)}; }
+#board .fc { display: flex; gap: ${U(3)}; cursor: pointer; line-height: ${U(7.5)}; }
+#board .fc:hover { color: #f7cb7c; }
+#board .two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 ${U(12)}; margin-top: ${U(7)}; }
+
+/* The suspects, a line each. */
+#board .ask { padding: ${U(3)} ${U(6)}; background: #4a4470; box-shadow: inset ${U(2)} 0 0 #f7cb7c; color: #d9d0c4; cursor: pointer; }
+#board .ask:hover, #board .ask.on { background: #565081; }
+#board .tbl { margin-top: ${U(3)}; }
+#board .tbl .tr { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr) minmax(0, 1.05fr) minmax(0, 1fr) minmax(0, .95fr); border-top: var(--u) solid #37324f; cursor: pointer; line-height: ${U(7.5)}; }
+#board .tbl .hdr { border: 0; cursor: default; color: #aaa5b4; }
+#board .tbl .hdr > *, #board .cell { padding: ${U(3)} ${U(3)}; }
+#board .tbl .tr:not(.hdr):hover { background: #28233f; }
+#board .tbl .tr.sel { background: #322d4d; }
+#board .cell { min-width: 0; overflow-wrap: anywhere; }
+#board .cell:hover { background: #3b3659; }
+#board .cell.on { background: #4a4470; box-shadow: inset 0 0 0 var(--u) #f7cb7c; }
+#board .cell > .dim { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+#board .tr.out > * { opacity: .45; }
+#board .man { display: flex; gap: ${U(4)}; padding: ${U(2)}; min-width: 0; }
+#board .man > :last-child { min-width: 0; padding-top: ${U(2)}; }
+#board .tag { padding: 0 ${U(2)}; background: #a8383a; color: #f4e6c8; font-size: ${U(3)}; }
+#board .file .top { display: flex; gap: ${U(5)}; }
+#board .file .top > :last-child { min-width: 0; }
+#board .file .nm { color: #f7cb7c; }
+#board .file h3 { padding-top: ${U(4)}; border-top: var(--u) solid #37324f; }
+#board .file h3:first-child { padding-top: 0; border: 0; }
+#board .file .sg { margin: ${U(3)} 0 ${U(1)}; }
+#board .pt { line-height: ${U(7.5)}; text-wrap: pretty; }
+#board .pt + .pt { margin-top: ${U(4)}; }
+#board .lay { margin: 0 ${U(-3)}; padding: ${U(2)} ${U(3)}; line-height: ${U(7.5)}; cursor: pointer; }
+#board .lay:hover { background: #2b2743; }
+#board .lay.on { background: #4a4470; box-shadow: inset var(--u) 0 0 #f7cb7c; }
+#board .fp { display: flex; align-items: center; gap: ${U(3)}; flex-wrap: wrap; }
+#board .fp .fingers { display: flex; gap: ${U(1)}; background: #efe6d2; padding: ${U(1)}; }
+#board .fp .finger { width: ${U(12)}; height: ${U(18)}; background: #1c1a2a; -webkit-mask: center/contain no-repeat; mask: center/contain no-repeat; }
+#board .fp .L { color: #f7cb7c; }
+#board .fp .s { flex-basis: 100%; color: #aaa5b4; }
+
+/* What was found and said. */
+#board .pick { display: flex; justify-content: space-between; padding: ${U(1.5)} ${U(4)}; color: #d9d0c4; cursor: pointer; }
+#board .pick:hover { background: #2b2743; }
+#board .pick.on { background: #4a4470; box-shadow: inset var(--u) 0 0 #f7cb7c; color: #fff3d6; }
+#board .pick .n { color: #aaa5b4; }
+#board .grp { display: grid; grid-template-columns: ${U(66)} minmax(0, 1fr); gap: 0 ${U(6)}; padding: ${U(3)} 0; }
+#board .grp + .grp { border-top: var(--u) solid #2b2743; }
+#board .grp .src { color: #d9d0c4; }
+#board .nt { display: grid; grid-template-columns: ${U(20)} minmax(0, 1fr) auto; gap: ${U(4)}; }
+#board .nt > .btn { align-self: start; }
+#board .nt + .nt { margin-top: ${U(4)}; }
+#board .nt .tx { white-space: pre-line; text-wrap: pretty; }
+#board .nt .tm { color: #837f9c; }
+#board .said0 { display: block; color: #aaa5b4; }
+#board .cam { cursor: pointer; padding: ${U(1)} ${U(3)}; }
+#board .cam:hover { background: #2b2743; }
+#board input, #board select { box-sizing: border-box; width: 100%; background: #17142a; color: #f4e6c8; border: var(--u) solid #37324f; font: inherit; padding: ${U(1)} ${U(2)}; color-scheme: dark; }
+#board input:focus, #board select:focus { outline: none; border-color: #e0a050; }
+#board .cols.charge .plq { margin: ${U(5)} 0 ${U(3)} var(--u); }
+#board .cols.charge .row { margin-top: ${U(4)}; }
+#board .cols.charge .acts { margin-top: ${U(8)}; }
+#board label { display: block; color: #aaa5b4; margin-bottom: ${U(4)}; }
+
+/* The wall: cork, and what is pinned to it. */
+#board .cork { min-height: 0; overflow: auto; background: radial-gradient(ellipse 75% 85% at 50% 35%, transparent 35%, rgba(18,10,26,.5)), linear-gradient(#b4b096, #b4b096), #8a6242 url(${artUrl('cork')}) 0 0 / 256px 256px; background-blend-mode: normal, multiply, normal; background-attachment: local, local, local; border: 12px solid #5b4026; border-color: #654730 #4f3720 #463019 #5b4026; box-shadow: 0 0 0 1px #2a1c10, inset 0 0 0 1px #2e1f12, inset 0 2px 10px rgba(0,0,0,.35), inset 0 0 90px rgba(30,14,8,.3); padding: 20px 18px; box-sizing: border-box; }
+#board .pin { position: absolute; top: -18px; left: 50%; width: 28px; height: 34px; margin-left: -14px; background: url(${artUrl('pin-red')}) 0 0 / 28px 34px no-repeat; image-rendering: pixelated; z-index: 1; filter: drop-shadow(-3px 3px 1px rgba(0,0,0,.5)); transform: rotate(var(--pt, -6deg)); }
+#board .stamp { position: absolute; right: -6px; top: 22px; padding: 0 5px; border: 2px solid #a01020; color: #a01020; font: 10px/1.7 'Head', monospace; transform: rotate(12deg); background: rgba(230,223,204,.88); letter-spacing: 1px; }
+#board .stamp.held { border-color: #15121c; color: #15121c; transform: rotate(-6deg); top: 4px; right: auto; left: -6px; }
 #board .fp.small { gap: 4px; justify-content: center; margin-top: 3px; flex-wrap: nowrap; }
 #board .fp.small .fingers { padding: 2px; gap: 2px; }
 #board .fp.small .finger { width: 12px; height: 18px; }
 #board .fp.small .lt { color: #3a2a20; font-size: 11px; }
 #board .fp.small .lt .L { font-size: 11px; color: #a01020; }
-#board .file .ok { color: #a8d67c; }
-#board .file .bad { color: #ff3d55; }
-#board .file h4 { font: 11px/1.7 'Head', monospace; color: #ff3d55; margin: 4px 0 0; font-weight: normal; letter-spacing: 1px; }
-#board .file .mini { background: #e6dfcc; color: #15121c; padding: 6px 8px; font-size: 12px; }
-#board .file .mini .s { color: #6a6478; }
-#board .marks { display: flex; gap: 6px; flex-wrap: wrap; }
-#board .mark { cursor: pointer; border: 2px solid #3a3468; padding: 0 8px; color: #8e88b2; }
-#board .mark.yes { color: #a8d67c; border-color: #3a6a3a; }
-#board .mark.no { color: #ff3d55; border-color: #6a2a34; }
-#board .file .btn { color: #8fb8ff; border: 1px solid #2f3a5a; background: rgba(20,24,44,.8); padding: 0 8px; cursor: pointer; }
-#board .dark { max-width: 820px; margin: 0 auto; background: rgba(20,17,43,.98); border: 2px solid #3a3468; padding: 12px 16px; }
-#board .dark h3 { margin: 10px 0 4px; font: 14px/1.7 'Head', monospace; color: #ff3d55; letter-spacing: 1px; font-weight: normal; }
-#board .dark h3:first-child { margin-top: 0; }
-#board .dark .row { padding: 5px 0; border-bottom: 1px solid #1e1c30; color: #cfcae0; }
-#board .dark .t { color: #ffe2a8; }
-#board .dark .src { color: #8fb8ff; }
-#board .dark .dim { color: #8a86a0; }
-#board .dark .who { display: flex; gap: 8px; align-items: flex-start; }
-#board .dark .who img { width: 40px; height: 40px; flex: none; }
-#board .dark .who .nm { color: #ffe2a8; }
-#board .dark .cam { cursor: pointer; }
-#board .dark .cam:hover { background: #16142a; }
-#board .dark .cam.pin { color: #ffe2a8; }
-#board .dark select { width: 100%; background: #14122a; color: #ebe6f6; border: 1px solid #2f2b48; font: inherit; margin: 2px 0 8px; }
-#board .dark input[type=time] { background: #14122a; color: #ebe6f6; border: 1px solid #2f2b48; font: inherit; }
-@media (max-width: 1280px) { #board .bh h1 { font-size: 17px; margin-right: 10px; } #board .tab { font-size: 13px; padding: 2px 8px 0; } #board .bh .clock { display: none; } }
-#board .wallc { padding: 0; position: relative; }
+#board .wallc { flex: 1; margin: ${U(4)}; padding: 0; position: relative; scrollbar-width: thin; scrollbar-color: #5b4026 #2e1f12; }
 #board .wall { position: relative; min-width: 100%; min-height: 100%; }
 #board .wall > [data-key] { position: absolute; cursor: grab; user-select: none; box-shadow: 3px 4px 0 rgba(0,0,0,.55); }
-#board .wall > .wc { width: 232px; box-sizing: border-box; font-size: 13px; line-height: 1.4; }
-#board .wall > .wc.photo { background: #d9d4c8; border: 6px solid #f2efe6; border-bottom-width: 14px; }
-#board .wall > .wp { width: 122px; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; text-align: center; padding: 12px 6px 7px; background: #e6dfcc; color: #15121c; font-size: 12px; line-height: 1.25; transform: rotate(var(--tilt, 0deg)); }
-#board .wall > .wp img { width: 48px; height: 48px; image-rendering: pixelated; background: #2a2440; margin-bottom: 3px; }
-#board .wall > .wp small { color: #5a5468; font-size: 11px; }
-#board .wall > .wp.victim { background: #efd9d0; padding-bottom: 26px; }
-#board .wall > .wp.victim .stamp { top: auto; bottom: 3px; right: 50%; margin-right: -32px; transform: rotate(-7deg); }
 #board .wall > .pol.struck { --f: brightness(.5); }
 #board .wall > .lift { cursor: grabbing; box-shadow: 8px 12px 10px rgba(0,0,0,.55); }
 #board .wall > .pin { cursor: crosshair; background: none; margin: 0; z-index: 3; box-shadow: none; }
 #board .wall .pin:hover { filter: brightness(1.35); }
-#board .threads { position: absolute; left: 0; top: 0; pointer-events: none; }
+#board .threads { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; }
 #board .threads .th { fill: none; stroke: #c4182c; stroke-width: 2.2; }
 #board .threads .th.pull { stroke-dasharray: 6 4; }
 #board .threads .sh { fill: none; stroke: rgba(0,0,0,.45); stroke-width: 2.2; transform: translate(2px, 3px); }
@@ -309,17 +323,21 @@ body.board-open #hud, body.board-open #bannerWrap, body.board-open #keys, body.b
 #board .threads .pn { fill: #ff3d55; stroke: #000; stroke-width: 1; }
 #board .paper { background-color: transparent !important; box-shadow: none !important; background-repeat: no-repeat; image-rendering: pixelated; filter: var(--f, brightness(1)) drop-shadow(3px 4px 0 rgba(0,0,0,.5)); box-sizing: border-box; }
 #board .paper .tx, #board .paper .qq, #board .paper .qa, #board .paper .qh, #board .paper .row { image-rendering: auto; }
-#board .wc { width: 238px; font-size: 13.5px; line-height: 1.42; color: #0e0c14; position: relative; transform: rotate(var(--tilt, 0deg)); }
-#board .wc .hd { font: 12px/1.7 'Head', monospace; letter-spacing: 1px; display: flex; gap: 6px; align-items: baseline; color: #3a3448; }
-#board .wall > .wc.factc { width: 180px; }
-#board .factc .big { color: var(--c); font: 17px/1.55 'Head', monospace; }
-#board .factc .said { margin-top: 4px; color: #5a5468; font-size: 11px; line-height: 1.3; }
-#board .wc .hd .tm { margin-left: auto; color: #6a6478; font: 11px 'IBM Plex Mono', monospace; }
-#board .pol { position: relative; width: ${32 * PX}px; height: ${41 * PX}px; background: url(${artUrl('polaroid')}) 0 0 / 100% 100% no-repeat; image-rendering: pixelated; color: #15121c; text-align: center; transform: rotate(var(--tilt, 0deg)); filter: var(--f, brightness(1)) drop-shadow(3px 4px 0 rgba(0,0,0,.5)); }
-#board .pol .ph { position: absolute; left: ${3 * PX}px; top: ${3 * PX}px; width: ${25 * PX}px; height: ${26 * PX}px; object-fit: cover; image-rendering: pixelated; filter: sepia(.18) contrast(1.05); }
-#board .pol b, #board .pol small { position: absolute; left: 6px; right: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.2; }
-#board .pol b { top: ${30 * PX}px; font-size: 11px; }
-#board .pol small { top: ${30 * PX + 15}px; font-size: 10px; color: #5a5468; }
+#board .wc { width: calc(var(--u) * 88); font: calc(var(--u) * 3.3)/calc(var(--u) * 7) 'Head', monospace; letter-spacing: .3px; color: #0e0c14; position: relative; transform: rotate(var(--tilt, 0deg)); }
+#board .wc .hd { font: inherit; letter-spacing: inherit; display: flex; gap: 6px; align-items: baseline; color: #6a4a3a; }
+#board .wc.factc { width: calc(var(--u) * 66); }
+#board .factc .big { color: var(--c); font-size: calc(var(--u) * 4); font-weight: 400; }
+#board .factc .said { color: #5a5468; font-size: calc(var(--u) * 2.8); line-height: calc(var(--u) * 6); }
+#board .wc .hd .tm { margin-left: auto; color: #6a6478; font: inherit; }
+#board .wc .fx { font-weight: 400; }
+#board .pol { position: relative; width: ${POLAROID.w * POL}px; height: ${POLAROID.h * POL}px; background: url(${artUrl('polaroid')}) 0 0 / 100% 100% no-repeat; image-rendering: pixelated; color: #15121c; text-align: center; font-family: 'Head', monospace; transform: rotate(var(--tilt, 0deg)); filter: var(--f, brightness(1)) drop-shadow(3px 4px 0 rgba(0,0,0,.5)); }
+#board .pol .ph { position: absolute; left: ${PHOTO.x * POL}px; top: ${PHOTO.y * POL}px; width: ${PHOTO_W}px; height: ${PHOTO_H}px; image-rendering: pixelated; filter: sepia(.18) contrast(1.05); }
+#board .pol b, #board .pol small { position: absolute; left: 4px; right: 4px; white-space: nowrap; font-weight: 400; }
+#board .pol b { top: ${30 * POL}px; font-size: 8.5px; line-height: 18px; }
+#board .pol small { top: ${30 * POL + 17}px; font-size: 8px; line-height: 15px; color: #5a5468; }
+/* A paper pinned as it is: a receipt, a statement, a letter. */
+#board .sheet { position: relative; transform: rotate(var(--tilt, 0deg)); filter: drop-shadow(3px 4px 0 rgba(0,0,0,.5)); }
+#board .sheet .pdoc { position: absolute; left: 0; top: 0; transform-origin: 0 0; pointer-events: none; }
 /* The rolled card clipped under the photo. */
 #board .pol .fp.small { position: absolute; left: 50%; top: calc(100% + 3px); transform: translateX(-50%); margin: 0; background: #efe6d2; padding: 3px 6px; border: 1px solid #b9ab8a; box-shadow: 2px 3px 0 rgba(0,0,0,.45); white-space: nowrap; }
 #board .pol .fp.small .fingers { background: none; border: 0; padding: 0; }
@@ -327,26 +345,20 @@ body.board-open #hud, body.board-open #bannerWrap, body.board-open #keys, body.b
 #board .wall > .pol { box-shadow: none; }
 #board .wall .un { position: absolute; right: -8px; top: -8px; width: 18px; height: 18px; line-height: 16px; text-align: center; background: #15121c; color: #e6dfcc; border: 1px solid #8e88b2; border-radius: 50%; font-size: 11px; cursor: pointer; display: none; z-index: 2; }
 #board .wall > [data-key]:hover .un { display: block; }
-#board .wrow { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 270px; gap: 12px; }
-#board .tray { min-height: 0; overflow: auto; background: rgba(20,17,43,.98); border: 2px solid #3a3468; padding: 8px 10px; box-sizing: border-box; }
-#board .tray h4 { font: 11px/1.7 'Head', monospace; color: #ff3d55; margin: 6px 0 2px; font-weight: normal; letter-spacing: 1px; }
-#board .tray h4:first-child { margin-top: 0; }
-#board .ti { display: flex; gap: 8px; align-items: center; padding: 4px 4px; border-bottom: 1px solid #24203e; cursor: grab; user-select: none; font-size: 12px; line-height: 1.3; }
-#board .ti:hover { background: #1c1840; }
-#board .ti img { width: 28px; height: 28px; image-rendering: pixelated; flex: none; }
-#board .ti .s { color: #8e88b2; }
-#board .ti i { flex: none; width: 22px; height: 28px; background-size: 100% 100%; image-rendering: pixelated; }
-#board .bits { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px 4px 8px 34px; border-bottom: 1px solid #24203e; }
-#board .bits .fx { padding: 0 6px; border: 1px solid #3a3468; text-decoration: none; font-weight: normal; font-size: 12px; }
-#board .bits .fx:hover { border-color: var(--c); }
-#board .ghost { position: fixed; z-index: 50; pointer-events: none; opacity: .85; transform: rotate(-3deg); }
-#board .heap { display: flex; flex-wrap: wrap; gap: 26px 18px; align-items: flex-start; margin-bottom: 18px; padding: 14px 4px 0; }
-#board .heaph { font: 12px/1.7 'Head', monospace; color: #e6dfcc; letter-spacing: 1px; text-shadow: 1px 1px 0 #000; }
-#board .heaph .n { color: #b8a890; }
-#board .pinit { display: block; margin-top: 6px; text-align: right; font: 10px/1.7 'Head', monospace; letter-spacing: 1px; color: #1d3f8a; cursor: pointer; }
-#board .pinit:hover { color: #a01020; }
-#board .pinit.on { color: #8a5a00; }
-#board .empty { color: #b8a890; text-align: center; margin-top: 40px; font: 15px/1.7 'Head', monospace; letter-spacing: 1px; }
+/* The drawer under the cork: what is not up yet sticks out of it. */
+#board .drawer { flex: none; margin: 0 ${U(1)}; background: #201c33; box-shadow: 0 calc(var(--u) * -1) 0 #15121f, inset 0 var(--u) 0 #4a4768; font: calc(var(--u) * 3.4)/calc(var(--u) * 11) 'Head', monospace; letter-spacing: .5px; }
+#board .drawer.off { background: #4a2a35; }
+#board .dh { display: flex; padding: var(--u) calc(var(--u) * 5) 0; }
+#board .dh > span { padding: 0 calc(var(--u) * 5); color: #aaa5b4; cursor: pointer; white-space: nowrap; }
+#board .dh > span:hover { color: #f4e6c8; }
+#board .dh > .on { background: #4a4470; color: #fff3d6; }
+#board .dh i { font-style: normal; color: #837f9c; margin-left: calc(var(--u) * 2); }
+#board .strip { display: flex; gap: calc(var(--u) * 6); height: calc(var(--u) * 46); box-sizing: border-box; padding: calc(var(--u) * 6) calc(var(--u) * 10) 0; background: #17142a; box-shadow: inset 0 calc(var(--u) * 2) 0 #15121f; overflow: auto hidden; scrollbar-width: thin; scrollbar-color: #4a4768 #17142a; }
+#board .th { flex: none; position: relative; cursor: grab; user-select: none; transition: transform .1s; }
+#board .th:hover { transform: translateY(calc(var(--u) * -3)); }
+#board .th > * { transform-origin: 0 0; pointer-events: none; }
+#board .strip .none { color: #837f9c; padding-top: calc(var(--u) * 8); }
+#board .ghost { position: fixed !important; z-index: 50; pointer-events: none; transform: rotate(-2deg); }
 #banner .now { color: #f7cb7c; cursor: pointer; }
 #banner .now:hover { color: #f4e6c8; }
 #banner .now .h { display: block; color: #b9b3bd; font-size: calc(var(--u) * 2.6); line-height: calc(var(--u) * 6); }
@@ -361,227 +373,337 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', html = ''):
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
 /** A slight tilt per card, the same every time it is drawn. */
 const tilt = (e: HTMLElement, seed: number) => e.style.setProperty('--tilt', `${(((seed * 7919) % 9) - 4) * 0.35}deg`);
-/** A push pin, each at its own small angle. */
-/** A pin, turned its own way: by what it holds, so a redraw leaves every pin as it was. */
-const pin = (seed: number) => { const p = el('span', 'pin'); p.style.setProperty('--pt', `${(((seed + 3) * 37) % 25) - 12}deg`); return p; };
+const framed = (img: HTMLElement) => { const f = el('div', 'photo'); f.append(img); return f; };
+/** What he is to the victim, else what he does. */
+const tie = (ui: CaseUI, p: Person) => ui.k.victim.links.find((x) => x.to === p.id)?.kind ?? (p.job ? p.job.title : p.status);
+
+/** The tabs there are: the cameras and the court come up once there is something in them. */
+function tabsOf(ui: CaseUI): [BoardTab, string][] {
+  const t: [BoardTab, string][] = [['case', 'Дело'], ['people', 'Подозреваемые'], ['notes', 'Записи']];
+  if (ui.tapes.length || ui.tab === 'cams') t.push(['cams', 'Камеры']);
+  t.push(['wall', 'Версия']);
+  if (ui.arrested || ui.closed || ui.tab === 'charge') t.push(['charge', 'Суд']);
+  return t;
+}
+/** The next tab over, or the one before. */
+export function stepTab(ui: CaseUI, d: 1 | -1) {
+  if (drag) return;
+  const t = tabsOf(ui), i = t.findIndex(([id]) => id === ui.tab);
+  ui.tab = t[(i + d + t.length) % t.length][0];
+  ui.renderBoard();
+}
+/** What the mouse does in a tab. */
+const TIP: Record<BoardTab, string> = {
+  case: 'Выбрать другую задачу',
+  people: 'Щёлкни по клетке, чтобы подложить под неё запись',
+  notes: 'Щёлкни по цветному слову, чтобы отправить его на версию',
+  cams: 'Щёлкни по строке, чтобы она попала в записи',
+  wall: 'Тяни бумаги на доску. От булавки к булавке — нить. Обратно в ящик — снять',
+  charge: 'К каждому пункту нужна одна запись',
+};
+
+/** The window on whole art px, or its outline comes out uneven. */
+function place(win: HTMLElement) {
+  const u = unit();
+  win.style.width = `${(Math.floor(innerWidth / u) - 2 * EDGE) * u}px`;
+  win.style.height = `${(Math.floor(innerHeight / u) - 2 * EDGE) * u}px`;
+  behind(win, 1, (p, w, h) => plate(p, w, h));
+}
+let shown: CaseUI | null = null;
+onSize(() => { if (shown?.boardOpen) shown.renderBoard(); });
+
+type Col = (keep: string, cls?: string) => HTMLElement;
 
 /** The board, drawn whole into `root` from the case's state. */
 export function drawBoard(ui: CaseUI, root: HTMLElement) {
   // Mid-drag the board waits: it is drawn again when the mouse lets go.
   if (drag) { pending = true; return; }
-  const prev = root.querySelector('.cork');
-  const fileTop = root.querySelector('.file')?.scrollTop ?? 0, fileOf = root.dataset.file;
-  root.dataset.file = String(ui.sel);
-  const scroll = root.dataset.tab === ui.tab && prev ? [prev.scrollLeft, prev.scrollTop] : null;
-  root.dataset.tab = ui.tab;
+  shown = ui;
+  // Each column keeps its scroll while what it shows is the same.
+  const was = new Map([...root.querySelectorAll<HTMLElement>('[data-keep]')].map((e) => [e.dataset.keep!, [e.scrollLeft, e.scrollTop]]));
   root.innerHTML = '';
   ui.fresh.delete(ui.tab);
-  // Head: the title, the tabs, the clock, close.
-  const bh = el('div', 'bh');
-  bh.append(el('h1', '', 'ДОСКА РАССЛЕДОВАНИЯ'));
+  // Head: the tabs, the clock. Foot: what the mouse does here, the keys.
+  const win = el('div', 'win'), bh = el('div', 'bh'), ft = el('div', 'ft');
   const count: Partial<Record<BoardTab, number>> = { people: people(ui).length, notes: ui.notes.length };
-  const tabs: [BoardTab, string][] = [['case', 'ДЕЛО'], ['people', 'ПОДОЗРЕВАЕМЫЕ'], ['notes', 'ЗАПИСИ'], ['cams', 'КАМЕРЫ'], ['wall', 'ВЕРСИЯ'], ['charge', 'СУД']];
-  for (const [id, name] of tabs) {
+  for (const [id, name] of tabsOf(ui)) {
     const n = count[id];
-    const t = el('div', `tab${ui.tab === id ? ' on' : ''}`, `${name}${n ? `<span class="n">${n}</span>` : ''}${ui.fresh.has(id) ? '<span class="dot">•</span>' : ''}`);
+    const t = el('div', `tab${ui.tab === id ? ' on' : ''}`, `${name}${n ? `<span class="n">${n}</span>` : ''}${ui.fresh.has(id) ? '<span class="dot"></span>' : ''}`);
     t.addEventListener('click', () => { ui.tab = id; ui.renderBoard(); });
     bh.append(t);
   }
-  bh.append(el('span', 'sp'), el('span', 'clock', hhmm(ui.h.now())));
-  const x = el('button', 'x', '✕');
-  x.addEventListener('click', () => ui.toggleBoard(false));
-  bh.append(x);
-  root.append(bh);
+  bh.append(el('span', 'clock', hhmm(ui.h.now())));
+  const key = (caps: string[], text: string, run: () => void) => {
+    const k = el('div', 'k');
+    k.append(...caps.map((c) => capCanvas(c, 1, false, 1)), text);
+    k.addEventListener('click', run);
+    return k;
+  };
+  const tip = el('div', 'tip');
+  if (ui.tab !== 'charge') tip.append(mouseCanvas(false, 1));
+  tip.append(TIP[ui.tab]);
+  ft.append(tip, key(['Q', 'E'], 'Вкладки', () => stepTab(ui, 1)), key(['ESC'], 'Закрыть', () => ui.toggleBoard(false)));
+  win.append(bh);
+  root.append(win);
+  place(win);
+  if (ui.tab === 'wall') drawWall(ui, win);
+  else {
+    const cols = el('div', `cols ${ui.tab}`);
+    win.append(cols);
+    /** A column; `keep` names what it shows. */
+    const col: Col = (keep, cls = '') => { const c = el('div', cls); c.dataset.keep = keep; cols.append(c); return c; };
+    if (ui.tab === 'case') drawCase(ui, col);
+    if (ui.tab === 'people') drawPeople(ui, col);
+    if (ui.tab === 'notes') drawRecords(ui, col);
+    if (ui.tab === 'cams') ui.boardCams(col('cams:side'), col('cams'));
+    if (ui.tab === 'charge') {
+      const side = col('charge:side'), acc = ui.arrested;
+      if (acc) side.append(framed(ui.boardFace(acc, 'bust')), nameTab(acc.name), el('div', 'dim', esc(ui.whereHeld(acc))));
+      ui.boardCharge(col('charge'));
+    }
+  }
+  win.append(ft);
+  for (const e of root.querySelectorAll<HTMLElement>('[data-keep]')) {
+    const s = was.get(e.dataset.keep!);
+    if (s) { e.scrollLeft = s[0]; e.scrollTop = s[1]; }
+  }
+}
+const nameTab = (name: string, known = true) => el('div', `plq${known ? '' : ' no'}`, esc(name));
+/** A button that takes a way or lets it go. */
+function wayBtn(ui: CaseUI, route: string, cls = '') {
+  const on = ui.route?.label === route;
+  const b = el('span', `btn ${cls}${on ? ' on' : ''}`, on ? 'маршрут ✓' : 'маршрут');
+  b.addEventListener('click', (e) => { e.stopPropagation(); ui.toggleWay(route); });
+  return b;
+}
 
-  // The signs strip, over the people and the notes.
-  const signs = el('div', 'signs');
-  signs.hidden = ui.tab !== 'people' && ui.tab !== 'notes';
+// ---- ДЕЛО: what to do now, and all that is known --------------------------------------------------------
+
+function drawCase(ui: CaseUI, col: Col) {
+  const k = ui.k, V = k.victim, P = ui.h.city.people;
+  const left = col('case'), right = col('case:right');
+  const qs = questions(ui), cur = currentQ(ui), now = qs.find((q) => q.id === cur?.id);
+  if (now) {
+    const t = taskOf(ui, now), card = el('div', 'task');
+    card.append(nameTab('Задача'), el('div', 'ti', esc(t.title)), el('div', 'why', esc(t.why)));
+    if (t.where || t.tab) {
+      const w = el('div', 'wh');
+      if (t.where) w.append(el('span', '', `<span class="dim">Где</span> ${esc(t.where.text)}`), wayBtn(ui, t.where.route, 'big'));
+      else {
+        const b = el('span', 'btn big', t.tab!.text);
+        b.addEventListener('click', () => { ui.tab = t.tab!.to; if (now.id === 'look') cell = 'look'; ui.renderBoard(); });
+        w.append(el('span', 'dim', 'На доске'), b);
+      }
+      card.append(w);
+    }
+    left.append(card);
+  }
+  const open = qs.filter((q) => q.a === null && q !== now);
+  if (open.length) left.append(el('h3', '', 'Потом'));
+  for (const q of open) {
+    const r = el('div', 'todo', `<i></i>${esc(taskOf(ui, q).title)}`);
+    r.addEventListener('click', () => { ui.focusQ = q.id; ui.renderBoard(); ui.renderBanner(); });
+    left.append(r);
+  }
+  // What the right side does not show already.
+  const done = qs.filter((q) => q.a !== null && !['what', 'door', 'motive'].includes(q.id));
+  if (done.length) left.append(el('h3', '', 'Выяснено'));
+  for (const q of done) left.append(el('div', 'found', `<div class="dim">${esc(q.q)}</div>${esc(q.a!)}`));
+
+  // The victim.
+  const seen = !!k.clues.find((c) => c.kind === 'body')?.seen, door = qs.find((q) => q.id === 'door')?.a;
+  const he0 = el('div', 'vic'), ph = el('div', 'photo'), info = el('div');
+  if (seen) ph.append(ui.boardFace(V, 'bust')); else ph.classList.add('none');
+  info.append(nameTab(ui.identified ? V.name : seen ? he(V, 'Неизвестный', 'Неизвестная') : 'Жертва', ui.identified));
+  info.append(el('div', 'dim', ui.identified ? `жертва · ${V.age} · ${esc(V.job ? V.job.title : V.status)}` : seen ? 'личность не установлена' : 'тело ещё не осмотрено'));
+  const kv = el('div', 'kv');
+  const put = (a: string, b: string | null, cls = '') => kv.append(el('span', '', a), b ? el('span', cls, esc(b)) : el('span', 'dim', 'неизвестно'));
+  put('Причина', seen ? k.cause : null);
+  put('Время', seen ? `${hhmm(k.win[0])}–${hhmm(k.win[1])}` : null, 't');
+  put('Вход', door ? 'без взлома, дверь открыли сами' : null);
+  info.append(kv);
+  he0.append(ph, info);
+  right.append(he0);
+  // Who had a reason.
+  const why = [...new Set(ui.notes.flatMap((n) => n.tags.filter((t) => t.cat === 'motive').map((t) => t.about)))].filter((id) => id !== V.id);
+  if (why.length) {
+    right.append(el('h3', '', 'У кого был повод'));
+    const row = el('div', 'faces');
+    for (const id of why) {
+      const f = el('div', 'fc');
+      f.append(framed(ui.boardFace(P[id], 'small')), el('div', '', `${esc(P[id].name)}<div class="dim">${esc(tie(ui, P[id]))}</div>`));
+      f.addEventListener('click', () => { ui.sel = id; ui.tab = 'people'; cell = null; ui.renderBoard(); });
+      row.append(f);
+    }
+    right.append(row);
+  }
+  ui.boardCase(right);
+}
+
+// ---- ПОДОЗРЕВАЕМЫЕ: a line each, what stands against him and what for ------------------------------------
+
+/** The cell opened on the right; null — the file of the one picked. */
+let cell: 'm' | 'a' | 'look' | null = null;
+interface Cell { st: string; cls: 'ok' | 'warn' | 'bad' | 'dim'; sub: string; note?: Note }
+const KIN: Partial<Record<string, string>> = { sample: 'образец ДНК', coat: 'пальто', shoes: 'обувь' };
+const said = (n: Note) => shortT(n.key.startsWith('talk:') ? after(n.text) : n.text.replace(/\n+/g, ' '), 100);
+const from = (n: Note) => (n.kind === 'talk' ? `со слов: ${n.src}` : n.src.toLowerCase());
+const laid = (ui: CaseUI, p: Person, c: 'm' | 'a') => ui.notes.find((n) => n.id === ui.proofs.get(`${p.id}:${c}`));
+
+/** His own word on a cell stands over what the notes say by themselves. */
+function motiveCell(ui: CaseUI, p: Person): Cell {
+  const m = ui.marks.get(p.id)?.m, mine = laid(ui, p, 'm');
+  const n = mine ?? ui.notes.find((x) => x.tags.some((t) => t.cat === 'motive' && t.about === p.id));
+  if (m === 2) return { st: 'нет', cls: 'bad', sub: mine ? from(mine) : 'так ты решил', note: mine };
+  if (m === 1 || n) return { st: 'есть', cls: 'ok', sub: n ? from(n) : 'пока без записи', note: n };
+  return { st: 'не найден', cls: 'dim', sub: '' };
+}
+function chanceCell(ui: CaseUI, p: Person): Cell {
+  const a = ui.marks.get(p.id)?.a, mine = laid(ui, p, 'a');
+  const near = ui.notes.find((n) => n.who?.includes(p.id) && n.tags.some((t) => t.cat === 'opp' && t.about === p.id));
+  const told = ui.notes.find((x) => x.kind === 'talk' && talkOf(x).pid === p.id && talkOf(x).key === 'where');
+  if (a === 1) return { st: 'алиби', cls: 'bad', sub: mine ? from(mine) : 'пока без записи', note: mine };
+  if (a === 2 || near) { const n = mine ?? near; return { st: he(p, 'был рядом', 'была рядом'), cls: 'ok', sub: n ? from(n) : 'пока без записи', note: n }; }
+  const n = mine ?? told;
+  if (n) return { st: 'не проверено', cls: 'warn', sub: mine ? from(mine) : he(p, 'только его слова', 'только её слова'), note: n };
+  return { st: he(p, 'не спрошен', 'не спрошена'), cls: 'dim', sub: '' };
+}
+function labCell(ui: CaseUI, p: Person): Cell {
+  const own = ui.k.clues.filter((c) => c.pid === p.id && KIN[c.kind]);
+  const done = ui.notes.filter((n) => n.kind === 'lab' && own.some((c) => n.key === `lab:${c.kind}:${p.id}`));
+  const hit = done.find((n) => n.tags.some((t) => t.cat === 'phys'));
+  if (hit) return { st: 'совпало', cls: 'ok', sub: KIN[hit.key.split(':')[1]]!, note: hit };
+  const out = own.find((c) => ui.labReady(c));
+  if (own.some((c) => !c.sent)) return { st: 'с собой', cls: 'warn', sub: 'сдать в Отделе' };
+  if (out) return { st: 'в лаборатории', cls: 'warn', sub: `к ${hhmm(ui.labReady(out)!)}` };
+  if (done.length) return { st: 'не совпало', cls: 'bad', sub: KIN[done[0].key.split(':')[1]]!, note: done[0] };
+  if (ui.refused.has(p.id)) return { st: 'отказ', cls: 'warn', sub: he(p, 'не дал образец', 'не дала образец') };
+  return { st: 'образца нет', cls: 'dim', sub: '' };
+}
+
+const signCls = (ui: CaseUI, p: Person, s: SignId) => { const f = fits(ui, p, s); return f === null ? 'dim' : f ? 'ok' : 'bad'; };
+const tallWord = (p: Person) => ({ high: he(p, 'высокий', 'высокая'), low: he(p, 'невысокий', 'невысокая'), mid: 'среднего роста' })[tallKey(p.height)];
+const coatSign = (ui: CaseUI): SignId => (ui.signs.colour !== null ? 'colour' : 'tone');
+/** The marked signs in words. */
+function lookOf(ui: CaseUI): string {
+  const out: string[] = [];
+  for (const s of SIGN_IDS) if (ui.signs[s] !== null && !(s === 'tone' && ui.signs.colour !== null)) out.push(chipName(ui, s, ui.signs[s]!) + (s === 'tone' || s === 'colour' ? ' пальто' : ''));
+  return out.join(', ');
+}
+
+function drawPeople(ui: CaseUI, col: Col) {
+  const list = people(ui), mid = col('people');
+  const sel = list.find((p) => p.id === ui.sel) ?? list[0];
+  const k = ui.k, look = lookOf(ui), body = k.clues.find((c) => c.kind === 'body')!.seen;
+  const top = el('div', `ask${cell === 'look' ? ' on' : ''}`, `<div class="ti">${ui.arrested ? `${he(ui.arrested, 'Задержан', 'Задержана')}: ${esc(ui.arrested.name)}` : 'Кто это сделал?'}</div>`
+    + `${look ? `убийца: ${esc(look)}` : 'приметы убийцы пока не отмечены'}${body ? ` · смерть между ${hhmm(k.win[0])} и ${hhmm(k.win[1])}` : ''}`);
+  top.addEventListener('click', () => { cell = cell === 'look' ? null : 'look'; ui.renderBoard(); });
+  mid.append(top);
+  const side = col(`file:${sel?.id}:${cell}`, 'file');
+  if (!sel) {
+    mid.append(el('div', 'empty', 'Пока никого. Сюда попадёт каждый, с кем ты познакомишься.'));
+    if (cell === 'look') drawSigns(ui, side);
+    return;
+  }
+  const tb = el('div', 'tbl');
+  tb.append(el('div', 'tr hdr', '<span></span><span>Мотив</span><span>Возможность</span><span>Приметы</span><span>Экспертиза</span>'));
+  for (const p of list) {
+    const opp = chanceCell(ui, p);
+    const r = el('div', `tr${p === sel ? ' sel' : ''}${opp.st === 'алиби' ? ' out' : ''}`);
+    const who = el('div', 'man');
+    const held = ui.arrested === p ? he(p, 'задержан', 'задержана') : ui.warrants.has(p.id) ? 'ордер' : '';
+    who.append(framed(ui.boardFace(p, 'small')), el('div', '', `${esc(p.name)}<div class="dim">${esc(tie(ui, p))}</div>${held ? `<span class="tag">${held}</span>` : ''}`));
+    const put = (c: Cell, id: typeof cell) => {
+      const d = el('div', `cell${p === sel && id && cell === id ? ' on' : ''}`, `<span class="${c.cls}">${esc(c.st)}</span><div class="dim">${esc(c.sub)}</div>`);
+      d.addEventListener('click', (e) => { e.stopPropagation(); ui.sel = p.id; cell = id; ui.renderBoard(); });
+      return d;
+    };
+    const lk = el('div', `cell${p === sel && cell === 'look' ? ' on' : ''}`, `<div class="${signCls(ui, p, 'sex')}">${p.sex === 'f' ? 'женщина' : 'мужчина'}</div>${ui.signs.tall !== null ? `<div class="${signCls(ui, p, 'tall')}">${tallWord(p)}</div>` : ''}<div class="${signCls(ui, p, coatSign(ui))}">${esc(p.coatName)}</div>`);
+    lk.addEventListener('click', (e) => { e.stopPropagation(); ui.sel = p.id; cell = 'look'; ui.renderBoard(); });
+    r.append(who, put(motiveCell(ui, p), 'm'), put(opp, 'a'), lk, put(labCell(ui, p), null));
+    r.addEventListener('click', () => { ui.sel = p.id; cell = null; ui.renderBoard(); });
+    tb.append(r);
+  }
+  mid.append(tb);
+  drawFile(ui, sel, side);
+}
+
+/** The signs the player marks; what the lab has marked is locked. */
+function drawSigns(ui: CaseUI, side: HTMLElement) {
+  side.append(el('h3', '', 'Приметы убийцы'));
   for (const s of SIGN_IDS) {
     const list = chips(ui, s);
     if (!list.length) continue;
-    const g = el('div', 'sg');
-    g.append(el('h5', '', SIGN_HEAD[s]));
-    const row = el('div', 'chips');
-    const lock = ui.locked.has(s);
+    const row = el('div', 'chips'), lock = ui.locked.has(s);
     for (const [v, name] of list) {
       const on = ui.signs[s] === v;
-      const c = el('span', `chip${on ? (lock ? ' lock' : ' yes') : ui.signs[s] !== null ? ' no' : ''}`, `${on ? '✓ ' : ''}${esc(name)}`);
-      if (lock && on) c.title = 'лаборатория';
-      if (!lock) c.addEventListener('click', () => { ui.signs[s] = on ? null : v; ui.renderBoard(); });
+      const c = el('span', `btn${on ? (lock ? ' lock' : ' on') : ''}`, esc(name));
+      if (!lock) c.addEventListener('click', () => { ui.signs[s] = on ? null : v; ui.renderBoard(); ui.renderBanner(); });
       row.append(c);
     }
-    g.append(row);
-    signs.append(g);
+    side.append(el('div', 'dim sg', `${SIGN_HEAD[s]}${lock ? ' · <span class="ok">лаборатория</span>' : ''}`), row);
   }
-  root.append(signs);
-
-  if (ui.tab === 'case') drawCase(ui, root);
-  if (ui.tab === 'people') drawPeople(ui, root);
-  if (ui.tab === 'notes') drawRecords(ui, root);
-  if (ui.tab === 'wall') drawWall(ui, root);
-  if (ui.tab === 'cams' || ui.tab === 'charge') {
-    const cork = el('div', 'cork');
-    const dark = el('div', 'dark');
-    if (ui.tab === 'cams') ui.boardCams(dark); else ui.boardCharge(dark);
-    cork.append(dark);
-    root.append(cork);
-  }
-  // Paper takes its size from its words once it is on the page.
-  for (const n of root.querySelectorAll<HTMLElement>('[data-paper]')) dress(n, n.dataset.paper as Paper);
-  const cork = root.querySelector('.cork');
-  if (scroll && cork) { cork.scrollLeft = scroll[0]; cork.scrollTop = scroll[1]; }
-  const file = root.querySelector('.file');
-  if (file && fileOf === root.dataset.file) file.scrollTop = fileTop;
 }
 
-function drawCase(ui: CaseUI, root: HTMLElement) {
-  const cork = el('div', 'cork');
-  const cols = el('div', 'cols');
-  const left = el('div', 'col');
-  left.append(el('h4', '', 'ДЕЛО'));
-  const pp = el('div', 'pp');
-  pp.dataset.paper = 'legal';
-  tilt(pp, 3);
-  pp.append(pin(3));
-  ui.boardCase(pp);
-  left.append(pp);
-  const mid = el('div', 'col');
-  const qs = questions(ui);
-  const cur = currentQ(ui);
-  const now = qs.find((q) => q.id === cur?.id);
-  mid.append(el('h4', '', `ВОПРОСЫ <span class="n">· открыто ${qs.filter((q) => q.a === null).length}</span>`));
-  // One sheet, a line a question: the one he works on now is ringed, and he picks another by clicking it.
-  const sheet = el('div', 'pp qs');
-  sheet.dataset.paper = 'legal';
-  tilt(sheet, 5);
-  sheet.append(pin(5));
-  for (const q of qs) {
-    const c = el('div', `q${q.a !== null ? ' done' : ''}${q === now ? ' now' : ''}`);
-    c.append(el('span', 'mk', q.a !== null ? '✓' : q === now ? '▸' : '○'), el('div', 'qq', esc(q.q)));
-    if (q.a !== null) c.append(el('div', 'qa', esc(q.a)));
-    else if (q.hint && q === now) c.append(el('div', 'qh', esc(q.hint)));
-    if (q.a === null) c.addEventListener('click', () => { ui.focusQ = q.id; ui.renderBoard(); ui.renderBanner(); });
-    sheet.append(c);
-  }
-  mid.append(sheet);
-  cols.append(left, mid);
-  cork.append(cols);
-  root.append(cork);
-  // The question being worked on stays in view.
-  requestAnimationFrame(() => mid.querySelector('.now')?.scrollIntoView({ block: 'nearest' }));
-}
-
-function drawPeople(ui: CaseUI, root: HTMLElement) {
-  const list = people(ui);
-  const sel = list.find((p) => p.id === ui.sel) ?? null;
-  const prow = el('div', `prow${sel ? ' withfile' : ''}`);
-  const cork = el('div', 'cork');
-  if (!list.length) cork.append(el('div', 'empty', 'Пока никого'));
-  const grid = el('div', 'grid');
-  const V = ui.k.victim;
-  for (const p of list) {
-    const c = el('div', `card${struck(ui, p) ? ' struck' : ''}${sel === p ? ' sel' : ''}`);
-    c.dataset.paper = 'card';
-    tilt(c, p.id);
-    c.append(pin(p.id), ui.boardFace(p));
-    c.append(el('b', '', esc(p.name)));
-    const l = V.links.find((x) => x.to === p.id);
-    c.append(el('small', '', esc(l ? l.kind : p.job ? p.job.title : p.status)));
-    const cls = (s: SignId) => { const f = fits(ui, p, s); return f === null ? 'tr' : f ? 'tr ok' : 'tr bad'; };
-    const f = p.sex === 'f';
-    const tallW = p.height >= 183 ? (f ? 'высокая' : 'высокий') : p.height <= 168 ? (f ? 'невысокая' : 'невысокий') : 'среднего роста';
-    c.append(el('div', '', `<span class="${cls('sex')}">${f ? 'женщина' : 'мужчина'}</span>, <span class="${cls('tall')}">${tallW}</span>`));
-    const coatCls = ui.signs.colour !== null ? cls('colour') : cls('tone');
-    c.append(el('div', '', `<span class="${coatCls}">${esc(p.coatName)}</span>`));
-    const fp = printStrip(ui, p.id, true);
-    if (fp) c.append(fp);
-    const m = ui.marks.get(p.id);
-    if (m?.m === 1) c.append(el('span', 'stamp', 'МОТИВ'));
-    if (m?.a === 1) c.append(el('span', 'stamp ok', 'АЛИБИ'));
-    if (ui.arrested === p) c.append(el('span', 'stamp held', he(p, 'ЗАДЕРЖАН', 'ЗАДЕРЖАНА')));
-    else if (ui.warrants.has(p.id)) c.append(el('span', 'stamp held', 'ОРДЕР'));
-    c.addEventListener('click', () => { ui.sel = sel === p ? null : p.id; ui.renderBoard(); });
-    grid.append(c);
-  }
-  cork.append(grid);
-  prow.append(cork);
-  if (sel) prow.append(drawFile(ui, sel));
-  root.append(prow);
-}
-
-/** The picked person: what he is against the signs, the marks, every note that names him. */
-function drawFile(ui: CaseUI, p: Person): HTMLElement {
-  const city = ui.h.city;
-  const V = ui.k.victim;
-  const box = el('div', 'file');
-  const top = el('div', 'top');
-  const home = p.home !== null ? city.units[p.home] : null;
-  const l = V.links.find((x) => x.to === p.id);
-  const info = el('div', '', `<h2>${esc(p.name)}</h2><div class="s">${p.age} · ${esc(p.job ? `${p.job.title}, ${p.job.where}` : p.status)}</div>`
-    + `${l ? `<div>${esc(he(V, 'Погибшему', 'Погибшей'))}: ${esc(l.kind)}</div>` : ''}<div class="s">~${Math.round(p.height / 5) * 5} см</div>`);
-  const x = el('button', 'x', '✕');
-  x.addEventListener('click', () => { ui.sel = null; ui.renderBoard(); });
-  top.append(ui.boardFace(p), info, x);
+/** The picked person: what the case against him stands on and what can be done; or the cell picked, to put a note under it. */
+function drawFile(ui: CaseUI, p: Person, box: HTMLElement) {
+  const top = el('div', 'top'), id = el('div', '', `<span class="nm">${esc(p.name)}</span>, ${p.age}<div class="dim">${esc(tie(ui, p))}</div>`);
+  const acts = el('div', 'acts');
+  if (p.home !== null) acts.append(wayBtn(ui, `p${p.id}`));
+  const wk = `p${p.id}`, up = ui.wall.has(wk);
+  const w = el('span', `btn${up ? ' on' : ''}`, up ? 'на версии' : 'на версию');
+  w.addEventListener('click', () => { if (up) unpin(ui, wk); else pinTo(ui, wk); ui.renderBoard(); });
+  acts.append(w);
+  id.append(acts);
+  top.append(framed(ui.boardFace(p, 'head')), id);
   box.append(top);
-  // His signs against the board's.
-  const t = el('table');
-  t.append(el('tr', '', '<th></th><th>НА ДОСКЕ</th><th>У НЕГО</th><th></th>'));
-  for (const s of SIGN_IDS) {
-    if (s === 'colour' && ui.signs.colour === null) continue;
-    const f = fits(ui, p, s);
-    const mine = s === 'colour' || s === 'tone' ? (s === 'colour' ? coatWord(p) : chipName(ui, s, signOf(p, s))) : chipName(ui, s, signOf(p, s));
-    t.append(el('tr', '', `<td class="k">${SIGN_HEAD[s]}</td><td>${ui.signs[s] ? esc(chipName(ui, s, ui.signs[s]!)) : '—'}</td><td class="${f === null ? '' : f ? 'ok' : 'bad'}">${esc(mine)}</td><td class="${f ? 'ok' : 'bad'}">${f === null ? '' : f ? '✓' : '✗'}</td>`));
-  }
-  box.append(t);
-  // His fingers, once rolled.
-  const fp = printStrip(ui, p.id);
-  if (fp) box.append(el('h4', '', 'ОТПЕЧАТКИ ПАЛЬЦЕВ'), fp);
-  // The player's own marks.
+  const ment = ui.notes.filter((n) => n.who?.includes(p.id) || (n.kind === 'talk' && talkOf(n).pid === p.id) || n.tags.some((t) => t.cat === 'motive' && t.about === p.id));
+  if (cell === 'look') { drawSigns(ui, box); return; }
   const m = ui.marks.get(p.id);
-  if (m) {
-    const marks = el('div', 'marks');
-    const mk = (label: string, key: 'm' | 'a') => {
-      const v = m[key];
-      const b = el('span', `mark${v === 1 ? ' yes' : v === 2 ? ' no' : ''}`, `${label} ${v === 1 ? '✓' : v === 2 ? '✗' : '?'}`);
-      b.addEventListener('click', () => { m[key] = (m[key] + 1) % 3; ui.renderBoard(); });
-      marks.append(b);
-    };
-    mk('мотив', 'm');
-    mk('алиби', 'a');
-    if (home) {
-      const lab = `p${p.id}`;
-      const r = el('span', 'btn', ui.route?.label === lab ? 'маршрут ✓' : 'маршрут');
-      r.addEventListener('click', () => { if (ui.route?.label === lab) ui.route = null; else { ui.routeToB(city.buildings[home.b], lab, home.id); ui.toggleBoard(false); } ui.renderBoard(); });
-      marks.append(r);
+  if (cell && m) {
+    const c = cell;
+    box.append(el('h3', '', c === 'm' ? 'Был ли мотив' : `${he(p, 'Мог ли он', 'Могла ли она')} там быть`));
+    const row = el('div', 'chips');
+    for (const [v, name] of (c === 'm' ? [[1, 'есть'], [2, 'нет'], [0, 'не решено']] : [[2, he(p, 'был рядом', 'была рядом')], [1, 'алиби'], [0, 'не решено']]) as [number, string][]) {
+      const b = el('span', `btn${m[c] === v ? ' on' : ''}`, name);
+      b.addEventListener('click', () => { m[c] = v; ui.renderBoard(); });
+      row.append(b);
     }
-    const wk = `p${p.id}`;
-    const on = ui.wall.has(wk);
-    const w = el('span', 'btn', on ? 'на версии ✓' : '+ на версию');
-    w.addEventListener('click', () => { if (on) unpin(ui, wk); else pinTo(ui, wk); ui.renderBoard(); });
-    marks.append(w);
-    box.append(marks);
+    box.append(row, el('h3', '', 'На чём это держится'));
+    const now = (c === 'm' ? motiveCell(ui, p) : chanceCell(ui, p)).note;
+    // His own notes first, then the tapes and the rest: a face on a tape is his to recognise.
+    const rest = ui.notes.filter((n) => !ment.includes(n) && (n.kind === 'cam' || n.kind === 'talk' || n.kind === 'paper'));
+    for (const n of [...ment, ...rest]) {
+      const r = el('div', `lay${n === now ? ' on' : ''}`, `<div class="dim">${esc(n.src)}, ${hhmm(n.t)}</div>${esc(said(n))}`);
+      r.addEventListener('click', () => { const key = `${p.id}:${c}`; if (ui.proofs.get(key) === n.id) ui.proofs.delete(key); else ui.proofs.set(key, n.id); ui.renderBoard(); });
+      box.append(r);
+    }
+    if (!ment.length && !rest.length) box.append(el('div', 'dim', 'Подходящих записей пока нет.'));
+    return;
   }
-  // The petition as the prosecutor would read it.
-  const g = ui.grounds(p);
-  box.append(el('h4', '', 'ОСНОВАНИЯ ДЛЯ ОРДЕРА'));
-  box.append(el('div', '', ui.warrants.has(p.id) ? `<span class="ok">ордер подписан${ui.searched.has(p.id) ? ' · обыск проведён' : ''}</span>` : g.length ? `${esc(g.join(', '))} <span class="${g.length >= 2 ? 'ok' : 'bad'}">${g.length >= 2 ? '— достаточно' : '— мало'}</span>` : '<span class="bad">нет</span>'));
-  const ment = ui.notes.filter((n) => n.who?.includes(p.id) || n.tags.some((tg) => tg.cat === 'motive' && tg.about === p.id));
-  box.append(el('h4', '', `УПОМИНАНИЯ · ${ment.length}`));
-  for (const n of ment.slice().reverse()) {
-    const m = el('div', 'mini', `<span class="s">${hhmm(n.t)} · ${esc(n.src)}</span><br>${ui.noteHtml(n)}`);
-    m.dataset.note = String(n.id);
-    box.append(m);
-  }
-  return box;
-}
+  box.append(el('h3', '', 'На чём держится'));
+  const cs: [string, Cell][] = [['Мотив', motiveCell(ui, p)], ['Возможность', chanceCell(ui, p)], ['Экспертиза', labCell(ui, p)]];
+  for (const [name, c] of cs) box.append(el('div', 'pt', `<div class="row"><span class="dim">${name}</span><span class="${c.cls}">${esc(c.st)}</span></div>${esc(c.note ? said(c.note) : c.sub)}`));
 
-const KINDS: { k: Note['kind']; name: string; col: string; y?: boolean }[] = [
-  { k: 'scene', name: 'НА МЕСТЕ', col: '#a01020' },
-  { k: 'paper', name: 'БУМАГИ И ТЕЛЕФОН', col: '#c08000', y: true },
-  { k: 'talk', name: 'РАЗГОВОРЫ', col: '#3a5aa0' },
-  { k: 'lab', name: 'ЛАБОРАТОРИЯ', col: '#2d6a1a', y: true },
-  { k: 'cam', name: 'КАМЕРЫ', col: '#6a3aa0' },
-];
+  box.append(el('h3', '', 'Что можно сделать'));
+  const can = (what: string, how: string, cls = 'dim') => box.append(el('div', 'pt', `${what}<div class="${cls}">${esc(how)}</div>`));
+  const g = ui.grounds(p);
+  if (ui.warrants.has(p.id)) can('Обыскать дом', ui.searched.has(p.id) ? 'обыск проведён' : 'ордер подписан', 'ok');
+  else can('Просить ордер', g.length >= 2 ? `${g.join(', ')}: достаточно` : g.length ? `есть только ${g[0]}, нужно два основания` : 'оснований пока нет', g.length >= 2 ? 'ok' : 'dim');
+  if (!ui.sampleOf(p) && !ui.refused.has(p.id)) can('Взять образец ДНК', 'попроси при разговоре');
+  const lack = cs.filter(([, c]) => c.cls !== 'ok').map(([n]) => ({ Мотив: 'мотива', Возможность: 'возможности', Экспертиза: 'экспертизы' })[n]);
+  if (ui.arrested === p) can(he(p, 'Задержан', 'Задержана'), ui.whereHeld(p), 'warn');
+  else can('Задержать', lack.length ? `для суда не хватает ${lack.join(', ')}` : 'для суда всё есть', lack.length ? 'dim' : 'ok');
+
+  const fp = printStrip(ui, p.id);
+  if (fp) box.append(el('h3', '', 'Отпечатки'), fp);
+  if (ment.length) box.append(el('h3', '', `Записи о ${he(p, 'нём', 'ней')} <span class="n">${ment.length}</span>`));
+  for (const n of ment.slice().reverse()) {
+    const c = el('div', 'pt', `<div class="dim">${esc(n.src)}, ${hhmm(n.t)}</div>${words(ui, n)}`);
+    c.dataset.note = String(n.id);
+    box.append(c);
+  }
+}
 
 /** What each kind of note is written on. */
 const PAPER: Record<Note['kind'], Paper> = { scene: 'card', paper: 'legal', talk: 'notebook', lab: 'card', cam: 'card' };
@@ -589,7 +711,7 @@ const PAPER: Record<Note['kind'], Paper> = { scene: 'card', paper: 'legal', talk
 /** A person as a polaroid: the face, the name and what he is to her on the strip; stamps over it. */
 function personPin(ui: CaseUI, p: Person, victim: boolean): HTMLElement {
   const c = el('div', `pol${!victim && struck(ui, p) ? ' struck' : ''}${victim ? ' victim' : ''}`);
-  const f = ui.boardFace(p);
+  const f = ui.photo(p);
   f.className = 'ph';
   c.append(f, el('b', '', esc(victim && !ui.identified ? he(p, 'Неизвестный', 'Неизвестная') : p.name)));
   const l = ui.k.victim.links.find((x) => x.to === p.id);
@@ -608,6 +730,27 @@ function notePin(ui: CaseUI, n: Note): HTMLElement {
   c.append(el('div', 'hd', `${esc(n.src)}<span class="tm">${hhmm(n.t)}</span>`), el('div', 'tx', ui.noteHtml(n)));
   return c;
 }
+/** A note that is a paper: the paper itself. */
+function docPin(n: Note): HTMLElement {
+  const c = el('div', 'sheet'), p = paperEl(n.doc!);
+  c.append(p.el);
+  c.title = n.src;
+  sheets.set(c, { fit: p.fit, w: n.doc!.bill || n.doc!.st ? 270 : n.doc!.paper === 'sticky' ? 105 : n.doc!.paper === 'a4' || n.doc!.paper === 'a4stamp' ? 216 : 162 });
+  return c;
+}
+/** Papers not yet measured: how to fit their words, and how wide they hang. */
+const sheets = new WeakMap<HTMLElement, { fit: () => void; w: number }>();
+/** Gives a pinned thing its size, once it is in the page. */
+function settle(node: HTMLElement) {
+  if (node.dataset.paper) dress(node, node.dataset.paper as Paper);
+  const s = sheets.get(node);
+  if (!s) return;
+  s.fit();
+  const p = node.firstElementChild as HTMLElement, w = p.offsetWidth, h = p.offsetHeight, k = s.w / w;
+  p.style.transform = `scale(${k})`;
+  node.style.width = `${s.w}px`;
+  node.style.height = `${Math.round(h * k)}px`;
+}
 /** A fact on a card of its own: what it is, the fact large, whose words and the sentence it stood in. */
 function factPin(f: Fact): HTMLElement {
   const c = el('div', `wc factc ${f.kind}`);
@@ -616,30 +759,66 @@ function factPin(f: Fact): HTMLElement {
   return c;
 }
 
-// ---- ЗАПИСИ: everything found, as it came ------------------------------------------------------------
+// ---- ЗАПИСИ: everything found, by whom it came from ----------------------------------------------------
 
-function drawRecords(ui: CaseUI, root: HTMLElement) {
-  const cork = el('div', 'cork');
-  if (!ui.notes.length) cork.append(el('div', 'empty', 'Пока пусто'));
+const KINDS: { k: Note['kind']; name: string }[] = [
+  { k: 'scene', name: 'На месте' },
+  { k: 'paper', name: 'Бумаги и телефон' },
+  { k: 'talk', name: 'Разговоры' },
+  { k: 'lab', name: 'Лаборатория' },
+  { k: 'cam', name: 'Камеры' },
+];
+/** The kind picked in the left column; null — all of them. */
+let only: Note['kind'] | null = null;
+
+/** A note's words, its facts lit; what he asked himself stands apart from the answer. */
+const words = (ui: CaseUI, n: Note) => {
+  const html = ui.noteHtml(n);
+  return n.kind === 'talk' ? html.replace(/^«([^]*?)» — /, '<span class="said0">$1</span>') : html;
+};
+
+function drawRecords(ui: CaseUI, col: Col) {
+  const side = col('notes:side');
+  const of = (k: Note['kind']) => ui.notes.filter((n) => n.kind === k);
+  if (only && !of(only).length) only = null;
+  const pick = (k: Note['kind'] | null, name: string, n: number) => {
+    if (k && !n) return;
+    const e = el('div', `pick${only === k ? ' on' : ''}`, `${name}<span class="n">${n}</span>`);
+    e.addEventListener('click', () => { only = k; ui.renderBoard(); });
+    side.append(e);
+  };
+  pick(null, 'Все', ui.notes.length);
+  for (const K of KINDS) pick(K.k, K.name, of(K.k).length);
+
+  const mid = col(`notes:${only}`);
+  if (!ui.notes.length) { mid.append(el('div', 'empty', 'Пока пусто. Осмотри место, поговори с людьми.')); return; }
   for (const K of KINDS) {
-    const list = ui.notes.filter((n) => n.kind === K.k);
-    if (!list.length) continue;
-    cork.append(el('div', 'heaph', `${K.name} <span class="n">· ${list.length}</span>`));
-    const heap = el('div', 'heap');
-    for (const n of list) {
-      const c = notePin(ui, n);
-      tilt(c, n.id);
-      c.prepend(pin(n.id));
-      const key = `n${n.id}`;
-      const on = ui.wall.has(key);
-      const b = el('span', `pinit${on ? ' on' : ''}`, on ? 'НА ВЕРСИИ ✓' : '+ НА ВЕРСИЮ');
-      b.addEventListener('click', () => { if (on) unpin(ui, key); else pinTo(ui, key); ui.renderBoard(); });
-      c.append(b);
-      heap.append(c);
+    if (only && only !== K.k) continue;
+    const groups = new Map<string, Note[]>();
+    for (const n of of(K.k)) {
+      const id = K.k === 'talk' && n.key.startsWith('talk:') ? `p${talkOf(n).pid}` : n.src;
+      groups.set(id, [...(groups.get(id) ?? []), n]);
     }
-    cork.append(heap);
+    if (!groups.size) continue;
+    if (!only) mid.append(el('h3', '', K.name));
+    for (const [id, list] of groups) {
+      const g = el('div', 'grp'), src = el('div', 'src'), body = el('div');
+      const p = K.k === 'talk' && /^p\d+$/.test(id) ? ui.h.city.people[Number(id.slice(1))] : null;
+      if (p) src.append(framed(ui.boardFace(p, 'small')));
+      src.append(list[0].src);
+      for (const n of list) {
+        const r = el('div', 'nt', `<span class="tm">${hhmm(n.t)}</span><div class="tx">${words(ui, n)}</div>`);
+        r.dataset.note = String(n.id);
+        const key = `n${n.id}`, on = ui.wall.has(key);
+        const b = el('span', `btn${on ? ' on' : ''}`, on ? 'на версии' : 'на версию');
+        b.addEventListener('click', () => { if (on) unpin(ui, key); else pinTo(ui, key); ui.renderBoard(); });
+        r.append(b);
+        body.append(r);
+      }
+      g.append(src, body);
+      mid.append(g);
+    }
   }
-  root.append(cork);
 }
 
 // ---- ВЕРСИЯ: the player's wall --------------------------------------------------------------------------
@@ -649,18 +828,18 @@ const SVGNS = 'http://www.w3.org/2000/svg';
 let drag:
   | { kind: 'card'; key: string; sx: number; sy: number; ox: number; oy: number }
   | { kind: 'thread'; from: string; x: number; y: number }
-  | { kind: 'new'; key: string; sx: number; sy: number; ghost: HTMLElement }
+  | { kind: 'new'; key: string; sx: number; sy: number; ghost: HTMLElement; gx: number }
   | null = null;
 let pending = false;
 /** The wall now on screen (one at a time): what the window's mouse handlers work on. */
 let live: { ui: CaseUI; wall: HTMLElement; nodes: Map<string, HTMLElement>; threads: () => void; grow: () => void } | null = null;
 let installed = false;
-/** The wall's width in this window (the board's edges, the frame and the tray off it), on screen or not: things are pinned from the talk and the other tabs too. */
-const wallWidth = () => Math.max(600, innerWidth - 44 - 282 - 24);
+/** The wall's width in this window (the board's edges and the frame off it), on screen or not: things are pinned from the talk and the other tabs too. */
+const wallWidth = () => { const u = unit(); return Math.max(600, (Math.floor(innerWidth / u) - 2 * EDGE - 8) * u - 24); };
 const hash = (s: string) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
 /** −1…1, the same for a key every time. */
 const jit = (key: string, salt: number) => ((hash(key + salt) % 1000) / 500) - 1;
-const sizeOf = (key: string) => (key[0] === 'n' ? { w: 238, h: 150 } : key[0] === 'f' ? { w: 180, h: 140 } : { w: 32 * PX, h: 41 * PX });
+const sizeOf = (key: string) => (key[0] === 'n' ? { w: 264, h: 170 } : key[0] === 'f' ? { w: 198, h: 150 } : { w: POLAROID.w * POL, h: POLAROID.h * POL });
 
 /** A free place under the victim, near the middle, for something pinned without being placed. */
 function autoSpot(ui: CaseUI, key: string): { x: number; y: number } {
@@ -672,7 +851,7 @@ function autoSpot(ui: CaseUI, key: string): { x: number; y: number } {
     return { x: q.x, y: q.y, r: q.x + z.w, b: q.y + z.h };
   });
   const W = wallWidth();
-  for (let y = 190; y < 6000; y += 30) {
+  for (let y = 230; y < 6000; y += 30) {
     for (let i = 0; i < 60; i++) {
       const x = Math.round(W / 2 - s.w / 2 + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * 40 + jit(key, 1) * 6);
       if (x < 12 || x + s.w > W - 12) continue;
@@ -689,14 +868,21 @@ export function unpin(ui: CaseUI, key: string) {
   ui.threads = ui.threads.filter((t) => t.a !== key && t.b !== key);
 }
 
+/** How far under its top edge a thing out of the drawer is held. */
+const GRIP = 16;
+const drawerEl = () => document.querySelector<HTMLElement>('#board .drawer');
+const overDrawer = (e: MouseEvent) => { const r = drawerEl()?.getBoundingClientRect(); return !!r && e.clientY > r.top; };
+/** The kind of thing the drawer shows (null — all), and how far it is leafed through. */
+let sort: string | null = null, leaf = 0;
+
 function install() {
   if (installed) return;
   installed = true;
   addEventListener('mousemove', (e) => {
     if (!drag) return;
     if (drag.kind === 'new') {
-      drag.ghost.style.left = `${e.clientX - 20}px`;
-      drag.ghost.style.top = `${e.clientY - 12}px`;
+      drag.ghost.style.left = `${e.clientX - drag.gx}px`;
+      drag.ghost.style.top = `${e.clientY - GRIP}px`;
       return;
     }
     if (!live) return;
@@ -709,6 +895,7 @@ function install() {
       n.style.left = `${pos.x}px`;
       n.style.top = `${pos.y}px`;
       live.grow();
+      drawerEl()?.classList.toggle('off', drag.key !== 'v' && overDrawer(e));
     } else { drag.x = e.clientX - r.left; drag.y = e.clientY - r.top; }
     live.threads();
   });
@@ -722,20 +909,30 @@ function install() {
       const cork = live.wall.parentElement!.getBoundingClientRect();
       const r = live.wall.getBoundingClientRect();
       const inside = e.clientX > cork.left && e.clientX < cork.right && e.clientY > cork.top && e.clientY < cork.bottom;
-      if (inside) pinTo(live.ui, d.key, { x: Math.max(0, e.clientX - r.left - 20), y: Math.max(0, e.clientY - r.top - 12) });
+      if (inside) pinTo(live.ui, d.key, { x: Math.max(0, e.clientX - r.left - d.gx), y: Math.max(0, e.clientY - r.top - GRIP) });
       else if (Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 5) pinTo(live.ui, d.key);
       pending = false;
       live.ui.renderBoard();
       return;
     }
-    if (d.kind === 'card') live.nodes.get(d.key)?.classList.remove('lift');
-    else {
+    if (d.kind === 'card') {
+      live.nodes.get(d.key)?.classList.remove('lift');
+      // Let go over the drawer: back into it (the victim stays where he was). Not moved at all: a paper is taken up and read.
+      if (overDrawer(e)) {
+        const q = live.ui.wall.get(d.key)!;
+        if (d.key === 'v') { q.x = d.ox; q.y = d.oy; } else unpin(live.ui, d.key);
+        pending = true;
+      } else if (d.key[0] === 'n' && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 4) {
+        const n = live.ui.notes.find((x) => `n${x.id}` === d.key);
+        if (n) live.ui.readAgain(n);
+      }
+    } else {
       const to = cardUnder(e.clientX, e.clientY, false);
       const T = live.ui.threads;
       if (to && to !== d.from && !T.some((t) => (t.a === d.from && t.b === to) || (t.a === to && t.b === d.from))) T.push({ a: d.from, b: to });
     }
-    live.threads();
-    if (pending) { pending = false; live.ui.renderBoard(); }
+    // (What was taken off has no place any more: the wall is drawn anew, not its threads.)
+    if (pending) { pending = false; live.ui.renderBoard(); } else live.threads();
   });
 }
 
@@ -752,84 +949,68 @@ function cardUnder(x: number, y: number, onPin: boolean): string | undefined {
 
 function drawWall(ui: CaseUI, root: HTMLElement) {
   install();
-  const row = el('div', 'wrow');
   const cork = el('div', 'cork wallc');
   const wall = el('div', 'wall');
   cork.append(wall);
-  const tray = el('div', 'tray');
-  row.append(cork, tray);
-  root.append(row);
+  cork.dataset.keep = 'wall';
+  root.append(cork);
   const V = ui.k.victim;
   ui.settleNames();
   const pos = ui.wall;
   // The victim is the first thing up, at the top in the middle.
-  if (!pos.has('v')) pos.set('v', { x: Math.round(wallWidth() / 2 - 16 * PX), y: 26 });
+  if (!pos.has('v')) pos.set('v', { x: Math.round(wallWidth() / 2 - (POLAROID.w * POL) / 2), y: 26 });
 
   // What there is to pin: everyone met, every note.
   const all = new Map<string, () => HTMLElement>();
   all.set('v', () => personPin(ui, V, true));
   for (const p of people(ui)) all.set(`p${p.id}`, () => personPin(ui, p, false));
-  for (const n of ui.notes) all.set(`n${n.id}`, () => notePin(ui, n));
+  for (const n of ui.notes) all.set(`n${n.id}`, () => (n.doc ? docPin(n) : notePin(ui, n)));
   for (const [k, f] of ui.facts) all.set(k, () => factPin(f));
   for (const k of [...pos.keys()]) if (!all.has(k)) unpin(ui, k);
 
-  // The tray: what is not up yet. Click — pinned under the victim; drag — pinned where it is let go.
-  const loose = [...all.keys()].filter((k) => !pos.has(k));
-  const ps = loose.filter((k) => k[0] === 'p');
-  if (ps.length) tray.append(el('h4', '', 'ЛЮДИ'));
-  for (const k of ps) {
-    const p = ui.h.city.people[Number(k.slice(1))];
-    const t = el('div', 'ti');
-    const l = V.links.find((x) => x.to === p.id);
-    t.append(ui.boardFace(p), el('div', '', `${esc(p.name)}<br><span class="s">${esc(l ? l.kind : p.job ? p.job.title : p.status)}</span>`));
-    trayItem(t, k);
-    tray.append(t);
-  }
-  const fs = [...ui.facts].filter(([k]) => !pos.has(k));
-  if (fs.length) tray.append(el('h4', '', 'СВЕДЕНИЯ'));
-  for (const [k, f] of fs) {
-    const t = el('div', 'ti', `<div>${esc(f.text)}<br><span class="s">${esc(f.src)}</span></div>`);
-    trayItem(t, k);
-    tray.append(t);
-  }
-  for (const K of KINDS) {
-    const ns = ui.notes.filter((n) => n.kind === K.k && !pos.has(`n${n.id}`));
-    if (!ns.length) continue;
-    tray.append(el('h4', '', K.name));
-    for (const n of ns) {
-      const t = el('div', 'ti');
-      const i = el('i');
-      i.style.backgroundImage = `url(${artUrl(PAPER[n.kind])})`;
-      t.append(i, el('div', '', `<span class="s">${esc(n.src)}</span><br>${esc(shortT(n.text, 60))}`));
-      trayItem(t, `n${n.id}`);
-      tray.append(t);
-      // What the note holds, each to be put up on its own: a click pins it.
-      const seen = new Set<string>(), bits = el('div', 'bits');
-      bits.dataset.note = String(n.id);
-      ui.noteSpans(n).forEach((s, i) => {
-        if (seen.has(s.fact.key) || ui.has(s.fact)) return;
-        seen.add(s.fact.key);
-        const b = el('span', `fx ${s.fact.kind}`, esc(s.fact.text));
-        b.dataset.i = String(i);
-        bits.append(b);
-      });
-      if (seen.size) tray.append(bits);
-    }
-  }
-  if (!loose.length) tray.append(el('div', 'empty', 'Всё на стене'));
-  function trayItem(t: HTMLElement, key: string) {
+  // The drawer: what is not up yet, the newest first. Click — pinned under the victim; drag — pinned where it is let go.
+  const loose = [...all.keys()].filter((k) => !pos.has(k)).reverse();
+  const kindOf = (k: string) => (k[0] === 'n' ? ui.notes.find((n) => `n${n.id}` === k)!.kind : k[0]);
+  const drawer = el('div', 'drawer'), dh = el('div', 'dh'), strip = el('div', 'strip');
+  const sorts: [string, string][] = [['p', 'Люди'], ['scene', 'На месте'], ['paper', 'Бумаги'], ['talk', 'Разговоры'], ['lab', 'Лаборатория'], ['cam', 'Камеры'], ['f', 'Сведения']];
+  if (sort && !loose.some((k) => kindOf(k) === sort)) sort = null;
+  const pick = (id: string | null, name: string) => {
+    const n = id ? loose.filter((k) => kindOf(k) === id).length : loose.length;
+    if (!n) return;
+    const b = el('span', sort === id ? 'on' : '', `${name}<i>${n}</i>`);
+    b.addEventListener('click', () => { sort = id; leaf = 0; ui.renderBoard(); });
+    dh.append(b);
+  };
+  pick(null, 'Всё');
+  for (const [id, name] of sorts) pick(id, name);
+  drawer.append(dh, strip);
+  root.append(drawer);
+  if (!loose.length) strip.append(el('div', 'none', 'Ящик пуст: всё уже на доске'));
+  for (const k of loose) {
+    if (sort && kindOf(k) !== sort) continue;
+    const t = el('div', 'th'), node = all.get(k)!();
+    t.append(node);
+    strip.append(t);
+    settle(node);
+    const s = 0.8;
+    t.style.width = `${Math.round(node.offsetWidth * s)}px`;
+    node.style.transform = `scale(${s})`;
     t.addEventListener('mousedown', (e) => {
       if (e.button !== 0) return;
       e.preventDefault();
-      const ghost = t.cloneNode(true) as HTMLElement;
-      ghost.className = 'ti ghost';
-      ghost.style.width = `${t.offsetWidth}px`;
-      ghost.style.left = `${e.clientX - 20}px`;
-      ghost.style.top = `${e.clientY - 12}px`;
+      const ghost = all.get(k)!();
+      ghost.classList.add('ghost');
       root.append(ghost);
-      drag = { kind: 'new', key, sx: e.clientX, sy: e.clientY, ghost };
+      settle(ghost);
+      const gx = Math.round(ghost.offsetWidth / 2);
+      ghost.style.left = `${e.clientX - gx}px`;
+      ghost.style.top = `${e.clientY - GRIP}px`;
+      drag = { kind: 'new', key: k, sx: e.clientX, sy: e.clientY, ghost, gx };
     });
   }
+  strip.scrollLeft = leaf;
+  strip.addEventListener('scroll', () => { leaf = strip.scrollLeft; });
+  strip.addEventListener('wheel', (e) => { e.preventDefault(); strip.scrollLeft += e.deltaY || e.deltaX; }, { passive: false });
 
   // The wall itself: only what the player put up.
   const keys = [...pos.keys()];
@@ -867,12 +1048,11 @@ function drawWall(ui: CaseUI, root: HTMLElement) {
   }
   const box = (k: string) => { const q = pos.get(k)!; const n = nodes.get(k)!; return { x: q.x, y: q.y, r: q.x + n.offsetWidth, b: q.y + n.offsetHeight }; };
   const grow = () => {
-    let w = cork.clientWidth, h = cork.clientHeight;
+    // (Never less than the cork: its min-width and min-height.)
+    let w = 0, h = 0;
     for (const k of keys) { const b = box(k); w = Math.max(w, b.r + 16); h = Math.max(h, b.b + 40); }
     wall.style.width = `${w}px`;
     wall.style.height = `${h}px`;
-    svg.setAttribute('width', String(w));
-    svg.setAttribute('height', String(h));
   };
 
   // The threads: from pin head to pin head, sagging a little under their own weight.
@@ -906,9 +1086,8 @@ function drawWall(ui: CaseUI, root: HTMLElement) {
   };
   live = { ui, wall, nodes, threads, grow };
   // Paper first takes its size, then the wall and the threads are measured.
-  for (const n of wall.querySelectorAll<HTMLElement>('[data-paper]')) dress(n, n.dataset.paper as Paper);
-  delete wall.dataset.paper;
-  requestAnimationFrame(() => { grow(); threads(); });
+  for (const n of nodes.values()) settle(n);
+  requestAnimationFrame(() => { if (live?.wall === wall) { grow(); threads(); } });
   grow();
   threads();
 

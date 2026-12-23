@@ -79,7 +79,7 @@ type View =
   | { k: 'thing'; i: number };
 
 const CSS = `
-#closeup { position: fixed; inset: 0; z-index: 30; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; background: rgba(4,4,10,0.95); font: 13px/1.45 'Segoe UI', system-ui, sans-serif; }
+#closeup { position: fixed; inset: 0; z-index: 31; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; background: rgba(4,4,10,0.95); font: 13px/1.45 'Segoe UI', system-ui, sans-serif; }
 #closeup[hidden] { display: none; }
 #closeup .stage { position: relative; box-shadow: 0 10px 40px rgba(0,0,0,0.6); }
 #closeup .stage.framed { box-shadow: 0 0 0 1px #2a2838, 0 10px 40px rgba(0,0,0,0.6); }
@@ -136,57 +136,57 @@ const CSS = `
 #closeup .tornh .word { margin-right: -4px; }
 
 /* ---- papers ---- */
-#closeup .doc { position: absolute; overflow: hidden; color: #17171d; mix-blend-mode: multiply; display: flex; flex-direction: column; }
-#closeup .doc.hand { font-family: 'Ink Free', 'Segoe Print', 'Bradley Hand', cursive; color: #1b2a6b; line-height: 1.45; }
-#closeup .doc.caps .b { text-transform: uppercase; letter-spacing: 0.05em; font-family: 'Segoe UI', Arial, sans-serif; font-weight: 600; color: #222; }
-#closeup .doc .lh { display: flex; align-items: center; gap: 0.6em; padding-bottom: 0.5em; border-bottom: 2px solid var(--c); margin-bottom: 0.9em; }
-#closeup .doc .mk { background: var(--c); color: #fff; font-weight: 700; min-width: 2.1em; height: 2.1em; display: flex; align-items: center; justify-content: center; font-size: 0.95em; letter-spacing: -0.02em; flex: none; }
-#closeup .doc .fn { font-weight: 700; font-size: 1.05em; line-height: 1.2; }
-#closeup .doc .fs { font-size: 0.72em; color: #555; }
-#closeup .doc .meta { align-self: flex-end; text-align: right; font-size: 0.78em; color: #444; margin-bottom: 0.8em; }
-#closeup .doc .to { font-size: 0.85em; margin-bottom: 0.8em; }
-#closeup .doc .t { font-weight: 700; text-align: center; letter-spacing: 0.08em; text-transform: uppercase; margin: 0.4em 0 0.9em; }
-#closeup .doc.hand .t { text-transform: none; letter-spacing: 0; font-weight: 400; font-size: 1.15em; margin: 0; }
-#closeup .doc.hand .sg { margin-top: 0; }
-#closeup .doc .b { white-space: pre-wrap; }
-#closeup .doc.formal .b { font-family: Georgia, 'Times New Roman', serif; }
-#closeup .doc .sg { margin-top: 1.2em; text-align: right; }
-#closeup .doc.rc { font-family: Consolas, 'Courier New', monospace; text-align: center; }
-#closeup .doc.rc .rows { width: 100%; margin: 0.6em 0; border-top: 1px dashed #555; border-bottom: 1px dashed #555; padding: 0.3em 0; }
-#closeup .doc.rc .row { display: flex; justify-content: space-between; text-align: left; gap: 0.5em; }
-#closeup .doc.rc .row.tot { font-weight: 700; border-top: 1px dashed #555; margin-top: 0.3em; padding-top: 0.3em; }
+:is(#closeup, .pdoc) .doc { position: absolute; overflow: hidden; color: #17171d; mix-blend-mode: multiply; display: flex; flex-direction: column; }
+:is(#closeup, .pdoc) .doc.hand { font-family: 'Ink Free', 'Segoe Print', 'Bradley Hand', cursive; color: #1b2a6b; line-height: 1.45; }
+:is(#closeup, .pdoc) .doc.caps .b { text-transform: uppercase; letter-spacing: 0.05em; font-family: 'Segoe UI', Arial, sans-serif; font-weight: 600; color: #222; }
+:is(#closeup, .pdoc) .doc .lh { display: flex; align-items: center; gap: 0.6em; padding-bottom: 0.5em; border-bottom: 2px solid var(--c); margin-bottom: 0.9em; }
+:is(#closeup, .pdoc) .doc .mk { background: var(--c); color: #fff; font-weight: 700; min-width: 2.1em; height: 2.1em; display: flex; align-items: center; justify-content: center; font-size: 0.95em; letter-spacing: -0.02em; flex: none; }
+:is(#closeup, .pdoc) .doc .fn { font-weight: 700; font-size: 1.05em; line-height: 1.2; }
+:is(#closeup, .pdoc) .doc .fs { font-size: 0.72em; color: #555; }
+:is(#closeup, .pdoc) .doc .meta { align-self: flex-end; text-align: right; font-size: 0.78em; color: #444; margin-bottom: 0.8em; }
+:is(#closeup, .pdoc) .doc .to { font-size: 0.85em; margin-bottom: 0.8em; }
+:is(#closeup, .pdoc) .doc .t { font-weight: 700; text-align: center; letter-spacing: 0.08em; text-transform: uppercase; margin: 0.4em 0 0.9em; }
+:is(#closeup, .pdoc) .doc.hand .t { text-transform: none; letter-spacing: 0; font-weight: 400; font-size: 1.15em; margin: 0; }
+:is(#closeup, .pdoc) .doc.hand .sg { margin-top: 0; }
+:is(#closeup, .pdoc) .doc .b { white-space: pre-wrap; }
+:is(#closeup, .pdoc) .doc.formal .b { font-family: Georgia, 'Times New Roman', serif; }
+:is(#closeup, .pdoc) .doc .sg { margin-top: 1.2em; text-align: right; }
+:is(#closeup, .pdoc) .doc.rc { font-family: Consolas, 'Courier New', monospace; text-align: center; }
+:is(#closeup, .pdoc) .doc.rc .rows { width: 100%; margin: 0.6em 0; border-top: 1px dashed #555; border-bottom: 1px dashed #555; padding: 0.3em 0; }
+:is(#closeup, .pdoc) .doc.rc .row { display: flex; justify-content: space-between; text-align: left; gap: 0.5em; }
+:is(#closeup, .pdoc) .doc.rc .row.tot { font-weight: 700; border-top: 1px dashed #555; margin-top: 0.3em; padding-top: 0.3em; }
 
 /* ---- a till receipt on thermal paper ---- */
-#closeup .rcp { width: 330px; background: #f4f2ec; color: #26262a; font: 14px/1.35 Consolas, 'Courier New', monospace; padding: 22px 20px 26px; box-shadow: 0 14px 40px rgba(0,0,0,0.65);
+:is(#closeup, .pdoc) .rcp { width: 330px; background: #f4f2ec; color: #26262a; font: 14px/1.35 Consolas, 'Courier New', monospace; padding: 22px 20px 26px; box-shadow: 0 14px 40px rgba(0,0,0,0.65);
   clip-path: polygon(0 6px, 4% 0, 8% 6px, 12% 0, 16% 6px, 20% 0, 24% 6px, 28% 0, 32% 6px, 36% 0, 40% 6px, 44% 0, 48% 6px, 52% 0, 56% 6px, 60% 0, 64% 6px, 68% 0, 72% 6px, 76% 0, 80% 6px, 84% 0, 88% 6px, 92% 0, 96% 6px, 100% 0, 100% calc(100% - 6px), 96% 100%, 92% calc(100% - 6px), 88% 100%, 84% calc(100% - 6px), 80% 100%, 76% calc(100% - 6px), 72% 100%, 68% calc(100% - 6px), 64% 100%, 60% calc(100% - 6px), 56% 100%, 52% calc(100% - 6px), 48% 100%, 44% calc(100% - 6px), 40% 100%, 36% calc(100% - 6px), 32% 100%, 28% calc(100% - 6px), 24% 100%, 20% calc(100% - 6px), 16% 100%, 12% calc(100% - 6px), 8% 100%, 4% calc(100% - 6px), 0 100%);
   background-image: linear-gradient(90deg, rgba(0,0,0,0.025), transparent 20%, transparent 80%, rgba(0,0,0,0.03)); transform: rotate(-0.6deg); }
-#closeup .rcp .c { text-align: center; }
-#closeup .rcp .big { font-weight: 700; font-size: 17px; letter-spacing: 0.04em; }
-#closeup .rcp .sm { font-size: 12px; color: #55555c; }
-#closeup .rcp hr { border: none; border-top: 1px dashed #77777c; margin: 8px 0; }
-#closeup .rcp .r { display: flex; justify-content: space-between; gap: 8px; }
-#closeup .rcp .q { padding-left: 2ch; color: #55555c; }
-#closeup .rcp .tot { font-weight: 700; font-size: 18px; margin: 2px 0; }
-#closeup .rcp .bc { display: flex; justify-content: center; height: 44px; margin-top: 10px; }
-#closeup .rcp .bc i { display: block; background: #26262a; }
+:is(#closeup, .pdoc) .rcp .c { text-align: center; }
+:is(#closeup, .pdoc) .rcp .big { font-weight: 700; font-size: 17px; letter-spacing: 0.04em; }
+:is(#closeup, .pdoc) .rcp .sm { font-size: 12px; color: #55555c; }
+:is(#closeup, .pdoc) .rcp hr { border: none; border-top: 1px dashed #77777c; margin: 8px 0; }
+:is(#closeup, .pdoc) .rcp .r { display: flex; justify-content: space-between; gap: 8px; }
+:is(#closeup, .pdoc) .rcp .q { padding-left: 2ch; color: #55555c; }
+:is(#closeup, .pdoc) .rcp .tot { font-weight: 700; font-size: 18px; margin: 2px 0; }
+:is(#closeup, .pdoc) .rcp .bc { display: flex; justify-content: center; height: 44px; margin-top: 10px; }
+:is(#closeup, .pdoc) .rcp .bc i { display: block; background: #26262a; }
 /* ---- a utility bill ---- */
-#closeup .bil { width: 600px; background: #f7f6f1; color: #1f2226; font: 13px/1.4 'Segoe UI', Arial, sans-serif; padding: 26px 30px 0; box-shadow: 0 14px 40px rgba(0,0,0,0.65); position: relative; }
-#closeup .bil .top { display: flex; align-items: center; gap: 12px; border-bottom: 3px solid var(--c); padding-bottom: 10px; }
-#closeup .bil .lg { width: 42px; height: 42px; background: var(--c); color: #fff; font-weight: 800; display: flex; align-items: center; justify-content: center; font-size: 18px; border-radius: 50%; }
-#closeup .bil .fn { font-weight: 700; font-size: 18px; }
-#closeup .bil .fs { font-size: 11px; color: #666; }
-#closeup .bil .meta { margin-left: auto; text-align: right; font-size: 12px; }
-#closeup .bil .who { display: flex; justify-content: space-between; margin: 14px 0 6px; }
-#closeup .bil h2 { font-size: 15px; margin: 12px 0 6px; letter-spacing: 0.06em; }
-#closeup .bil table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
-#closeup .bil th { text-align: left; font-weight: 600; background: #e6e4dc; padding: 4px 6px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.03em; }
-#closeup .bil td { padding: 5px 6px; border-bottom: 1px solid #dcdad2; }
-#closeup .bil td.n, #closeup .bil th.n { text-align: right; }
-#closeup .bil .sum { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; margin: 10px 0 14px; }
-#closeup .bil .sum .due { font-size: 17px; font-weight: 700; }
-#closeup .bil .debt { color: #a3202a; font-weight: 600; }
-#closeup .bil .warn { position: absolute; left: 60px; bottom: 82px; border: 3px solid #b02a30; color: #b02a30; font-weight: 800; padding: 4px 12px; transform: rotate(-8deg); letter-spacing: 0.08em; opacity: 0.85; font-size: 15px; text-align: center; line-height: 1.2; }
-#closeup .bil .slip { border-top: 2px dashed #9a988f; margin: 0 -30px; padding: 12px 30px 18px; display: flex; justify-content: space-between; font-size: 12px; background: #efede6; }
+:is(#closeup, .pdoc) .bil { width: 600px; background: #f7f6f1; color: #1f2226; font: 13px/1.4 'Segoe UI', Arial, sans-serif; padding: 26px 30px 0; box-shadow: 0 14px 40px rgba(0,0,0,0.65); position: relative; }
+:is(#closeup, .pdoc) .bil .top { display: flex; align-items: center; gap: 12px; border-bottom: 3px solid var(--c); padding-bottom: 10px; }
+:is(#closeup, .pdoc) .bil .lg { width: 42px; height: 42px; background: var(--c); color: #fff; font-weight: 800; display: flex; align-items: center; justify-content: center; font-size: 18px; border-radius: 50%; }
+:is(#closeup, .pdoc) .bil .fn { font-weight: 700; font-size: 18px; }
+:is(#closeup, .pdoc) .bil .fs { font-size: 11px; color: #666; }
+:is(#closeup, .pdoc) .bil .meta { margin-left: auto; text-align: right; font-size: 12px; }
+:is(#closeup, .pdoc) .bil .who { display: flex; justify-content: space-between; margin: 14px 0 6px; }
+:is(#closeup, .pdoc) .bil h2 { font-size: 15px; margin: 12px 0 6px; letter-spacing: 0.06em; }
+:is(#closeup, .pdoc) .bil table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+:is(#closeup, .pdoc) .bil th { text-align: left; font-weight: 600; background: #e6e4dc; padding: 4px 6px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.03em; }
+:is(#closeup, .pdoc) .bil td { padding: 5px 6px; border-bottom: 1px solid #dcdad2; }
+:is(#closeup, .pdoc) .bil td.n, :is(#closeup, .pdoc) .bil th.n { text-align: right; }
+:is(#closeup, .pdoc) .bil .sum { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; margin: 10px 0 14px; }
+:is(#closeup, .pdoc) .bil .sum .due { font-size: 17px; font-weight: 700; }
+:is(#closeup, .pdoc) .bil .debt { color: #a3202a; font-weight: 600; }
+:is(#closeup, .pdoc) .bil .warn { position: absolute; left: 60px; bottom: 82px; border: 3px solid #b02a30; color: #b02a30; font-weight: 800; padding: 4px 12px; transform: rotate(-8deg); letter-spacing: 0.08em; opacity: 0.85; font-size: 15px; text-align: center; line-height: 1.2; }
+:is(#closeup, .pdoc) .bil .slip { border-top: 2px dashed #9a988f; margin: 0 -30px; padding: 12px 30px 18px; display: flex; justify-content: space-between; font-size: 12px; background: #efede6; }
 /* ---- a card out of the wallet ---- */
 #closeup .wc { position: absolute; border-radius: 16px; box-shadow: 0 18px 40px rgba(0,0,0,0.7); overflow: hidden; font-family: 'Segoe UI', Arial, sans-serif; padding: 24px 28px; box-sizing: border-box; display: flex; flex-direction: column; }
 #closeup .wc .nm { font-weight: 700; font-size: 22px; letter-spacing: 0.02em; }
@@ -455,6 +455,8 @@ export class Closeup {
   statement(bk: Things['bank'], holder: string) {
     this.start(this.t, this.now, () => {}, { k: 'doc', name: `Выписка · ${bk.name}`, doc: { paper: 'a4', body: '', st: { ...bk, holder } } });
   }
+  /** A paper taken up from the board. */
+  paper(doc: Doc, name: string) { this.start(this.t, this.now, () => {}, { k: 'doc', name, doc }); }
   /** Things at the scene, one after another (E goes on). */
   look(shots: ThingShot[]) { this.shots = shots; this.start(null, this.now, () => {}, { k: 'thing', i: 0 }); }
 
@@ -638,7 +640,7 @@ export class Closeup {
     if (d.open === 'wallet') { this.go({ k: 'wallet', card: false }); return; }
     if (!d.doc) return;
     if (d.torn) { this.go({ k: 'torn', item: d }); return; }
-    if (d.ev) this.seen(d.ev);
+    this.seen(d.ev ? { ...d.ev, doc: d.doc } : { key: `doc:${d.art}:${d.name}`, title: d.name, text: docText(d.doc), tags: [], doc: d.doc });
     this.go({ k: 'doc', doc: d.doc, name: d.doc.bill ? `Счёт · ${d.doc.bill.firm}` : isEnvelope(d.art) ? d.doc.head?.name ?? 'Письмо' : d.doc.title ?? d.name });
   }
 
@@ -733,7 +735,7 @@ export class Closeup {
           put();
           if (solved()) {
             d.solved = true;
-            if (d.ev) this.seen(d.ev);
+            if (d.ev) this.seen({ ...d.ev, doc });
             setTimeout(() => { if (this.top === v) this.render(); }, 350);
           }
         };
@@ -1192,7 +1194,7 @@ export class Closeup {
   }
 
   private openFile(f: PcFile) {
-    if (f.ev) this.seen(f.ev);
+    if (f.ev) this.seen({ ...f.ev, doc: f.doc });
     const n = this.pc.wins.length;
     this.openWin({ id: `v:${f.name}`, kind: 'view', file: f, x: 200 + n * 18, y: 10 + n * 12, w: 560, h: 420 });
   }
@@ -1447,6 +1449,31 @@ function viewBody(f: PcFile): HTMLElement {
   const vw = div('vw');
   vw.append(div('pg', `${d.meta ? `<div class="meta">${d.meta.map(esc).join('<br>')}</div>` : ''}${d.title ? `<div class="t">${esc(d.title)}</div>` : ''}<div class="b">${esc(d.body)}</div>${d.paper === 'a4stamp' ? '<div class="seal">НОТАРИУС<br>ЗАВЕРЕНО</div>' : ''}`));
   return vw;
+}
+
+/** The paper as it is, for the board, at its natural size: the caller scales it once it is in the page (`fit` first). */
+export function paperEl(d: Doc): { el: HTMLElement; fit: () => void } {
+  const box = div('pdoc');
+  if (d.rc || d.bill || d.st) {
+    const p = d.rc ? receiptEl(d.rc) : d.bill ? billEl(d.bill) : statementEl(d.st!);
+    p.style.boxShadow = p.style.transform = 'none';
+    box.append(p);
+    return { el: box, fit: () => {} };
+  }
+  const im = IMG[d.paper], s = d.paper === 'sticky' || d.paper === 'note' ? 9 : 6;
+  const w = im.naturalWidth || 63, h = im.naturalHeight || 90;
+  const pic = im.cloneNode() as HTMLImageElement;
+  pic.draggable = false;
+  pic.style.cssText = `display:block;width:${w * s}px;height:${h * s}px;image-rendering:pixelated`;
+  box.style.cssText = `position:relative;width:${w * s}px;height:${h * s}px;font:13px/1.45 'Segoe UI', Arial, sans-serif`;
+  box.append(pic, docEl(d, AREA[d.paper], s));
+  return { el: box, fit: () => fitAll(box) };
+}
+/** What a paper of no weight says, in a line for the notes. */
+function docText(d: Doc): string {
+  if (d.rc) return `${d.rc.shop}, ${d.rc.date} ${d.rc.time}. Итого ${money(d.rc.rows.reduce((a, r) => a + r.q * r.p, 0))} $, ${d.rc.card ? `картой *${d.rc.card}` : 'наличными'}.`;
+  if (d.bill) return `${d.bill.firm}, ${d.bill.period}. ${d.bill.debt ? `Долг ${money(d.bill.debt)} $.` : 'Долга нет.'}`;
+  return [d.title, d.body.replace(/\n+/g, ' '), d.sign].filter(Boolean).join('. ');
 }
 
 /** A paper's words, laid over its picture at scale `s`. */
