@@ -10,6 +10,7 @@
 import '@fontsource/ibm-plex-mono/400.css';
 import './city.css';
 import { faceCanvas } from '../render/faceGen';
+import { onWall } from '../render/portrait/backdrop';
 import { loadLayers } from '../render/portrait/bust';
 import { pixelText } from './font';
 import { Rng } from '../core/rng';
@@ -49,6 +50,7 @@ import { Lights, Plows, SnowField, Snowfall, Tractors, beaconOn, drawFir, drawSn
 import { KeyHints } from './keyhints';
 import { Grade } from './grade';
 import { onPlate, unit } from './frame';
+import { Card, row } from './card';
 import { Toast, type Tone } from './toast';
 import { Notebook } from './notebook';
 import { PauseMenu, playIntro, wantsIntro } from './pause';
@@ -151,7 +153,7 @@ onPlate(document.getElementById('hud')!);
 document.getElementById('seed')!.textContent = `seed ${seed}`;
 const whereEl = document.getElementById('where')!;
 const entriesEl = document.getElementById('entries')!;
-const cardEl = document.getElementById('card')!;
+const card = new Card(document.getElementById('card')!);
 let W = 0;
 let H = 0;
 let sw = 0;
@@ -196,7 +198,7 @@ addEventListener('keydown', (e) => {
   // The pause menu (Esc with nothing else open): the game waits while it is up.
   if (pause.open) { e.preventDefault(); keys.clear(); if (!e.repeat) pause.key(e.code); return; }
   if (hints.key(e.code)) { e.preventDefault(); keys.clear(); return; }
-  if (e.code === 'Escape' && !e.repeat && menuEl.hidden && cardEl.hidden && !cityMap.open && !kase?.busy) {
+  if (e.code === 'Escape' && !e.repeat && menuEl.hidden && !card.open && !cityMap.open && !kase?.busy) {
     e.preventDefault(); keys.clear(); hints.escUsed(); pause.show(); return;
   }
   if (e.code === 'Tab') { e.preventDefault(); if (!e.repeat) { closeMenu(); cityMap.toggle(); if (cityMap.open) hints.used('tab'); } return; }
@@ -220,7 +222,7 @@ addEventListener('keydown', (e) => {
   if (e.code === 'Digit2') speed = 30;
   if (e.code === 'Digit3') speed = 120;
   if (e.code === 'Digit4') speed = 1200;
-  if (e.code === 'Escape') cardEl.hidden = true;
+  if (e.code === 'Escape') card.close();
   if (e.code === 'KeyE' && !e.repeat) { if (eWhat) hints.used('e'); act(); }
   if (e.code === 'KeyF' && !e.repeat) {
     if (aim?.k === 'animal') openAnimalMenu(aim.a);
@@ -893,7 +895,7 @@ function tickDoors(dt: number) {
     if (through && !d.open) { d.open = true; passing.add(d); }
     else if (!through && passing.has(d) && !onTile(d)) { d.open = false; passing.delete(d); }
   }
-  toast.tick(dt);
+  toast.tick(dt, taxi.asking);
   if (!busy) return;
   if (det.moving || !doorNear(busy.d)) { busy = null; return; }
   busy.t += dt;
@@ -1052,7 +1054,7 @@ const garage = new Garage({
   city, world, det, animals, keys, say,
   now: () => gameT,
   menu: (items) => { if (openCaseMenu(items, null)) menuCase!.follow = true; },
-  card: (el) => { cardEl.innerHTML = ''; cardEl.append(el); cardEl.hidden = false; },
+  card: (c) => { card.show(c); },
   drawDet: (g, x, y, dx, dy, phase, moving) => drawPerson(g, x, y, DET_LOOK, dx, dy, phase, moving),
   drawSeller: (g, x, y, dx, dy) => drawPerson(g, x, y, SELLER_LOOK, dx, dy, 0, false),
 }, startB ? { x: (startB.door.x + 0.5) * T, y: (startB.front === 'S' ? startB.door.y + 1.5 : startB.door.y - 0.5) * T } : { x: det.x * T, y: det.y * T }, q.get('cash') ? Number(q.get('cash')) : undefined);
@@ -1347,7 +1349,7 @@ function lifeHtml(p: Person) {
   const lines = lifeOf(city, w.events, w.cases, p);
   if (!lines.length) return '';
   const rows = lines.map((l) => `<li><span class="t">день ${l.day}</span> ${l.text}${l.private ? '' : ' <span class="dim">· в документах</span>'}</li>`).join('');
-  return `<div class="life"><span class="dim">Журнал города (отладка)</span><ul>${rows}</ul></div>`;
+  return `<h4>Журнал города (отладка)</h4><ul>${rows}</ul>`;
 }
 
 const srcTag = (l: DosLine) => `<span class="dim"> · ${l.src}</span>`;
@@ -1361,14 +1363,14 @@ function dossierHtml(p: Person, look: Person) {
   const d = w.dossier?.[p.id];
   const named = hasDos(w, p.id);
   const f = d?.f ?? {};
-  let h = `<b>${named ? p.name : p.sex === 'm' ? 'Незнакомец' : 'Незнакомка'}</b>${f.age ? `, ${f.age.text}` : ''}${f.name ? srcTag(f.name) : ''}<br>`
-    + `<span class="dim">на глаз:</span> ~${Math.round(p.height / 5) * 5} см, ${look.coatName}${headName(look) ? `, ${headName(look)}` : ''}${p.dog ? ', с собакой' : ''}`;
-  if (f.address) h += `<br><span class="dim">адрес:</span> ${f.address.text}${srcTag(f.address)}`;
-  if (f.work) h += `<br><span class="dim">работа:</span> ${f.work.text}${srcTag(f.work)}`;
+  let h = row('На глаз', `~${Math.round(p.height / 5) * 5} см, ${look.coatName}${headName(look) ? `, ${headName(look)}` : ''}${p.dog ? ', с собакой' : ''}`);
+  if (f.age) h += row('Возраст', `${f.age.text}${srcTag(f.age)}`);
+  if (f.address) h += row('Адрес', `${f.address.text}${srcTag(f.address)}`);
+  if (f.work) h += row('Работа', `${f.work.text}${srcTag(f.work)}`);
   if (!named) return h;
   // The base's records: what happened to him that some paper has (a job, a move, a hospital, a jail, a divorce).
   const rec = lifeOf(city, w.events, w.cases, p).filter((l) => !l.private).slice(-4);
-  if (rec.length) h += `<div class="life"><span class="dim">в базе отдела</span><ul>${rec.map((l) => `<li>${l.text}</li>`).join('')}</ul></div>`;
+  if (rec.length) h += `<h4>В базе отдела</h4><ul>${rec.map((l) => `<li>${l.text}</li>`).join('')}</ul>`;
   // Ties: what he said of others, and what others said he is to them.
   const ties: string[] = [];
   for (const [id, l] of Object.entries(d?.links ?? {})) ties.push(`<li>${city.people[Number(id)].name} — ${l.text}${srcTag(l)}</li>`);
@@ -1376,30 +1378,24 @@ function dossierHtml(p: Person, look: Person) {
     const l = o.links[p.id];
     if (l && Number(id) !== p.id && !d?.links[Number(id)]) ties.push(`<li>${city.people[Number(id)].name}: «${l.text}»${srcTag(l)}</li>`);
   }
-  if (ties.length) h += `<div class="life"><span class="dim">связи</span><ul>${ties.join('')}</ul></div>`;
+  if (ties.length) h += `<h4>Связи</h4><ul>${ties.join('')}</ul>`;
   // What was said of him, case by case.
   const byCase = new Map<number, DosLine[]>();
   for (const l of d?.told ?? []) byCase.set(l.n, [...(byCase.get(l.n) ?? []), l]);
   for (const [n, ls] of [...byCase].sort((a, b) => a[0] - b[0])) {
     const c = w.cases.find((x) => x.n === n);
-    const head = `дело ${n}${c ? `: ${city.people[c.victim].name}` : ''}`;
-    h += `<div class="life"><span class="dim">${head}</span><ul>${ls.map((l) => `<li>${l.text}${srcTag(l)}</li>`).join('')}</ul></div>`;
+    const head = `Дело ${n}${c ? `: ${city.people[c.victim].name}` : ''}`;
+    h += `<h4>${head}</h4><ul>${ls.map((l) => `<li>${l.text.replace(/^Вечер дела:/, '<span class="dim">$&</span>')}${srcTag(l)}</li>`).join('')}</ul>`;
   }
   return h;
 }
 
 function openCard(p: Person) {
-  const face = faceCanvas(faceAt(p, gameT), '#2a2440', true);
-  face.className = 'face';
+  const photo = onWall(faceCanvas(faceAt(p, gameT), undefined, true));
   if (!q.get('debug')) {
     // He sees a face and what a person wears; the rest is the department's dossier.
-    cardEl.innerHTML = '';
-    cardEl.append(face);
-    const info = document.createElement('div');
-    info.className = 'info';
-    info.innerHTML = dossierHtml(p, lookAt(p, gameT));
-    cardEl.append(info);
-    cardEl.hidden = false;
+    const known = hasDos(theWorld(), p.id);
+    card.show({ photo, known, name: known ? p.name : p.sex === 'm' ? 'Незнакомец' : 'Незнакомка', sub: theWorld().dossier?.[p.id]?.f.name?.src, html: dossierHtml(p, lookAt(p, gameT)) });
     return;
   }
   const segs = realize(city, p);
@@ -1423,20 +1419,14 @@ function openCard(p: Person) {
     ? `${p.job.title}, ${p.job.where}${p.status === 'работает' ? `, смена ${hhmm(p.job.from)}–${hhmm(p.job.to)}` : ''}`
     : p.status;
   const links = p.links.map((l) => `<span class="link" data-id="${l.to}">${city.people[l.to].name}</span> <span class="dim">— ${l.kind}</span>`).join('<br>');
-  cardEl.innerHTML = '';
-  cardEl.append(face);
-  const info = document.createElement('div');
-  info.className = 'info';
-  info.innerHTML = `<b>${p.name}</b>, ${p.age}<br>${work}<br>${home ? `живёт: ${homeAddress(city, home)}` : 'живёт не в районе'}<br>`
-    + `рост ${p.height}, ${p.coatName}${dressed(p).umbrella ? `, ${p.umbrellaName}` : ''}${p.dog ? ', собака' : ''}`
-    + (p.habits.length ? `<br><span class="dim">дома обычно:</span> ${p.habits.map((h) => ACT_TEXT[h]).join(', ')}` : '')
-    + `<br><span class="dim">сейчас:</span> ${nowText}`
-    + (links ? `<div class="links">${links}</div>` : '')
+  const info = card.show({ photo, known: true, name: p.name, sub: `${p.age}`, html: row('Работа', work) + row('Живёт', home ? homeAddress(city, home) : 'не в районе')
+    + row('На вид', `рост ${p.height}, ${p.coatName}${dressed(p).umbrella ? `, ${p.umbrellaName}` : ''}${p.dog ? ', собака' : ''}`)
+    + (p.habits.length ? row('Дома обычно', p.habits.map((h) => ACT_TEXT[h]).join(', ')) : '')
+    + row('Сейчас', nowText)
+    + (links ? `<h4>Связи</h4>${links}` : '')
     + lifeHtml(p)
-    + `<ul>${rows}</ul>`;
+    + `<h4>День</h4><ul>${rows}</ul>` });
   for (const el of info.querySelectorAll<HTMLElement>('.link')) el.addEventListener('click', () => openCard(city.people[Number(el.dataset.id)]));
-  cardEl.append(info);
-  cardEl.hidden = false;
 }
 
 screen.addEventListener('click', (e) => {
@@ -1450,7 +1440,7 @@ screen.addEventListener('click', (e) => {
     if (dist < bd) { bd = dist; best = d; }
   }
   if (best?.p) openCard(best.p);
-  else cardEl.hidden = true;
+  else card.close();
 });
 
 // ---- lights ---------------------------------------------------------------------------------------
@@ -2129,7 +2119,7 @@ function step(dt: number) {
     darkFor = lum < DARK_LUM ? darkFor + dt : 0;
     hints.tick(dt, {
       blocked: (!!kase?.busy && !scanQ) || cityMap.open || !menuEl.hidden || taxi.holds || garage.holds,
-      moving: det.moving, running: who().running, e: eWhat, f: !!eWhat,
+      moving: det.moving, running: who().running, e: eWhat, f: !!eWhat, more: it?.k === 'case' ? kase!.moreOf(it.t) : d?.kind === 'front' && kase?.wantsFootage(city.buildings[d.b]) ? { id: 'cams', text: 'Записи камер' } : null,
       board: !!kase && kase.notes.length > 0, scanner: scanQ,
       dark: darkFor > 3 && !det.torch, outside: det.b < 0,
     });

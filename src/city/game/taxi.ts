@@ -45,6 +45,8 @@ export class Taxi {
   /** The cab draws him (or he is inside it). */
   get hidesDet() { return this.cab.holds; }
 
+  /** The driver has asked where to, and waits for the answer. */
+  get asking() { return this.cab.state === 'choosing'; }
   /** The cab waits and he is at it: E gets in, before anything else in reach. World px. */
   target(): { x: number; y: number } | null { const c = this.cab; return c.state === 'waiting' && c.canBoard() ? { x: c.x, y: c.y } : null; }
 

@@ -60,6 +60,27 @@ export const chip = (p: Px, w: number, h: number, c: string) => {
 };
 /** The amber tab with the speaker's name, behind the words of `el`. */
 export const nameTab = (el: HTMLElement) => behind(el, 2, (p, w, h) => { chip(p, w, h, P.amber); p(1, 0, w - 2, 1, P.glow); });
+/** How tall the amber head of a main window is, art px. */
+export const HEAD = 22;
+/**
+ * The game's own windows, the pause menu and the controls: the same plate, but with a whole amber head, as no
+ * window of the town has. Put in the middle of the screen on whole px, or the outline comes out uneven.
+ */
+export function mainPlate(el: HTMLElement) {
+  if (!el.offsetWidth) return;
+  const u = unit();
+  el.style.width = el.style.height = '';
+  el.style.width = `${Math.ceil(el.offsetWidth / u) * u}px`;
+  el.style.height = `${Math.ceil(el.offsetHeight / u) * u}px`;
+  el.style.left = `${Math.round((innerWidth - el.offsetWidth) / 2)}px`;
+  el.style.top = `${Math.round((innerHeight - el.offsetHeight) / 2)}px`;
+  behind(el, 2, (p, w, h) => {
+    p(-1, -2, w + 2, h + 4, P.ink); p(-2, -1, w + 4, h + 2, P.ink);
+    box(p, 0, 0, w, h, P.night);
+    box(p, 0, 0, w, HEAD, P.amber); p(0, HEAD - 2, w, 2, P.amber);
+    p(1, 0, w - 2, 1, P.glow); p(0, HEAD - 2, w, 1, P.copper); p(0, HEAD - 1, w, 1, P.ink);
+  });
+}
 /** Rows of a drawing: each letter a colour, a dot nothing. */
 export function sprite(p: Px, x: number, y: number, rows: string[], c: Record<string, string>) {
   rows.forEach((r, j) => { for (let i = 0; i < r.length; i++) if (r[i] !== '.') p(x + i, y + j, 1, 1, c[r[i]]); });

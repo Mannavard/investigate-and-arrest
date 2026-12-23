@@ -10,7 +10,8 @@
  * Also the opening (intro): a few lines over the dark, once per new city, then the night begins.
  */
 import { newGame, saveWorld, world } from './world';
-import { pixelArrow } from './closeup';
+import { capCanvas } from './keyhints';
+import { mainPlate, onSize } from './frame';
 
 const SLOTS = 3;
 const slotKey = (n: number) => `city.slot.${n}`;
@@ -26,22 +27,25 @@ const readSlot = (n: number): Slot | null => {
 };
 
 const CSS = `
-#pause { position: fixed; inset: 0; z-index: 40; background: rgba(7,6,26,.8); display: flex; align-items: center; justify-content: center; font: 14px/1.7 'IBM Plex Mono', monospace; }
+#pause { position: fixed; inset: 0; z-index: 40; background: rgba(7,6,26,.72); font: calc(var(--u) * 5.25)/calc(var(--u) * 15) 'Head', monospace; letter-spacing: .5px; color: #f4e6c8; }
 #pause[hidden] { display: none; }
 body:has(#pause:not([hidden])) #hint, body:has(#help:not([hidden])) #hint { opacity: 0 !important; transition: none; }
-#pause .panel { position: relative; background: rgba(14,12,30,.97); border: 1px solid #4a4260; box-shadow: 0 10px 40px rgba(0,0,0,.6); padding: 26px 34px 24px; min-width: 380px; box-sizing: border-box; }
-#pause h2 { margin: 0 0 16px; font-weight: normal; color: #ffe2a8; letter-spacing: 4px; font-size: 15px; text-align: center; }
-#pause .it { display: block; width: 100%; text-align: left; background: none; border: 0; border-left: 3px solid transparent; color: #cfcae0; font: inherit; padding: 6px 14px; cursor: pointer; }
-#pause .it.on { color: #fff1cf; background: rgba(255,200,72,.08); border-left-color: #ffc848; }
-#pause .it.off { color: #5a5674; cursor: default; }
-#pause .it .n { display: block; color: #8a86a0; font-size: 12px; line-height: 1.5; }
-#pause .it.on .n { color: #b9b4d0; }
-#pause .ask { color: #cfcae0; margin: 0 0 12px; max-width: 340px; }
-#pause .tl { position: absolute; left: -30px; top: -30px; width: 60px; height: 60px; padding: 0; border-radius: 50%; display: flex; align-items: center; justify-content: center; cursor: pointer;
-  background: radial-gradient(circle at 40% 35%, #3a3048, #1a1424 70%); border: 3px solid #c8a060; box-shadow: 0 0 0 3px #0a0812, inset 0 0 0 2px #5e4a26, 0 8px 22px rgba(0,0,0,0.7); }
-#pause .tl:hover { box-shadow: 0 0 0 3px #0a0812, inset 0 0 0 2px #5e4a26, 0 0 22px rgba(236,200,136,0.5), 0 8px 22px rgba(0,0,0,0.7); }
-#pause .tl svg { display: block; shape-rendering: crispEdges; }
-#pause .seed { position: absolute; right: 12px; bottom: 6px; color: #4a4664; font-size: 10px; letter-spacing: 1px; }
+/* One size for every page of it: going in and out, nothing jumps. */
+#pause .panel { position: absolute; isolation: isolate; box-sizing: border-box; width: min(calc(var(--u) * 190), calc(100vw - var(--u) * 12)); min-height: calc(var(--u) * 148); display: flex; flex-direction: column; }
+#pause h2, #help h2 { flex: none; margin: 0; height: calc(var(--u) * 22); font: calc(var(--u) * 7)/calc(var(--u) * 20) 'Head', monospace; letter-spacing: calc(var(--u) * 1.5); color: #201c33; text-align: center; }
+#pause .list { flex: 1; padding: calc(var(--u) * 7) calc(var(--u) * 7) calc(var(--u) * 6); }
+#pause .it { display: flex; align-items: baseline; justify-content: space-between; gap: calc(var(--u) * 6); box-sizing: border-box; width: 100%; height: calc(var(--u) * 16); text-align: left; background: none; border: 0; color: #d9d0c4; font: inherit; line-height: calc(var(--u) * 16); letter-spacing: inherit; padding: 0 calc(var(--u) * 8); white-space: nowrap; cursor: pointer; }
+#pause .it.on { color: #fff3d6; background: #4a4470; box-shadow: inset calc(var(--u) * 2) 0 0 #f7cb7c; }
+#pause .it.off { color: #6d6885; cursor: default; }
+#pause .it .n { color: #aaa5b4; font-size: calc(var(--u) * 3.4); }
+#pause .it.off .n { color: inherit; }
+#pause .ask { color: #aaa5b4; margin: 0 0 calc(var(--u) * 5); padding: 0 calc(var(--u) * 8); font-size: calc(var(--u) * 3.875); line-height: calc(var(--u) * 9); text-wrap: pretty; }
+/* The keys, in their own strip at the foot. */
+#pause .ft, #help .ft { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: calc(var(--u) * 9); margin: 0 var(--u) var(--u); padding: 0 calc(var(--u) * 8); background: #17142a; color: #aaa5b4; font: calc(var(--u) * 3.6)/calc(var(--u) * 14) 'Head', monospace; letter-spacing: .5px; }
+#pause .ft > div, #help .ft > div { display: flex; align-items: center; gap: calc(var(--u) * 3); cursor: pointer; }
+#pause .ft > div:hover, #help .ft > div:hover { color: #f7cb7c; }
+#pause .ft canvas, #help .ft canvas { height: calc(var(--u) * 10); image-rendering: pixelated; display: block; }
+#pause .ft .seed { margin-right: auto; color: #6d6885; }
 
 #intro { position: fixed; inset: 0; z-index: 50; background: #050410; display: flex; align-items: center; justify-content: center; cursor: pointer; transition: opacity 1.6s; font: 18px/1.9 'IBM Plex Mono', monospace; }
 #intro.gone { opacity: 0; pointer-events: none; }
@@ -73,6 +77,8 @@ export class PauseMenu {
     this.panel.className = 'panel';
     this.el.append(this.panel);
     document.body.append(this.el);
+    onSize(() => mainPlate(this.panel));
+    document.fonts.addEventListener('loadingdone', () => mainPlate(this.panel));
   }
 
   get open() { return !this.el.hidden; }
@@ -153,18 +159,13 @@ export class PauseMenu {
 
   private draw() {
     this.panel.textContent = '';
-    if (this.back) {
-      const tl = document.createElement('button');
-      tl.className = 'tl';
-      tl.innerHTML = pixelArrow(3);
-      tl.setAttribute('aria-label', 'Назад');
-      tl.addEventListener('click', () => this.back?.());
-      this.panel.append(tl);
-    }
     const h = document.createElement('h2');
     h.textContent = this.title;
     this.panel.append(h);
-    if (this.ask) { const p = document.createElement('p'); p.className = 'ask'; p.textContent = this.ask; this.panel.append(p); }
+    const list = document.createElement('div');
+    list.className = 'list';
+    this.panel.append(list);
+    if (this.ask) { const p = document.createElement('p'); p.className = 'ask'; p.textContent = this.ask; list.append(p); }
     this.items.forEach((it, i) => {
       const b = document.createElement('button');
       b.className = `it${it.off ? ' off' : ''}${i === this.sel && !it.off ? ' on' : ''}`;
@@ -174,12 +175,18 @@ export class PauseMenu {
         b.addEventListener('mouseenter', () => { if (this.sel !== i) { this.sel = i; this.draw(); } });
         b.addEventListener('click', () => it.run());
       }
-      this.panel.append(b);
+      list.append(b);
     });
-    const sd = document.createElement('div');
+    const ft = document.createElement('div'), sd = document.createElement('div');
+    ft.className = 'ft';
     sd.className = 'seed';
     sd.textContent = this.h.label();
-    this.panel.append(sd);
+    const cap = (key: string, text: string, run: () => void) => { const d = document.createElement('div'); d.append(capCanvas(key, 1, false, 1), text); d.addEventListener('click', run); ft.append(d); };
+    ft.append(sd);
+    cap('E', 'Выбрать', () => this.key('KeyE'));
+    cap('ESC', this.back ? 'Назад' : 'Вернуться в игру', () => this.key('Escape'));
+    this.panel.append(ft);
+    mainPlate(this.panel);
   }
 }
 

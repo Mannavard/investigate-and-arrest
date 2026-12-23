@@ -3,6 +3,7 @@
  * player has used it. Nothing is said twice — what he has learned is kept in localStorage.
  * The full list of controls opens from the pause menu (Esc).
  */
+import { mainPlate, onSize } from './frame';
 
 // ---- the keycap, drawn in pixels ------------------------------------------------------------------
 
@@ -14,6 +15,7 @@ const GL: Record<string, string[]> = {
   D: ['###.', '#..#', '#..#', '#..#', '###.'],
   E: ['####', '#...', '###.', '#...', '####'],
   F: ['####', '#...', '###.', '#...', '#...'],
+  G: ['.###', '#...', '#.##', '#..#', '.###'],
   H: ['#..#', '#..#', '####', '#..#', '#..#'],
   I: ['###', '.#.', '.#.', '.#.', '###'],
   M: ['#...#', '##.##', '#.#.#', '#...#', '#...#'],
@@ -179,17 +181,17 @@ const CSS = `
 #hint .cap { image-rendering: pixelated; display: block; transition: opacity .3s, filter .3s; }
 #hint .cap.used { opacity: .45; }
 #hint .say { color: #fff1cf; font: 600 18px/1.2 'IBM Plex Mono', monospace; letter-spacing: 1px; white-space: nowrap; background: rgba(10,9,22,.78); padding: 5px 12px 5px 10px; border-left: 3px solid #ffc848; text-shadow: 0 1px 0 #000; }
-#help { position: fixed; inset: 0; z-index: 30; background: rgba(7,6,26,.78); display: flex; align-items: center; justify-content: center; }
+/* The controls: a main window like the pause menu, its head and foot styled there (pause.ts). */
+#help { position: fixed; inset: 0; z-index: 30; background: rgba(7,6,26,.72); font: calc(var(--u) * 3.875)/1.2 'Head', monospace; letter-spacing: .5px; color: #f4e6c8; }
 #help[hidden] { display: none; }
-#help .panel { background: rgba(14,12,30,.96); border: 1px solid #4a4260; box-shadow: 0 10px 40px rgba(0,0,0,.6); padding: 18px 28px 18px; min-width: 520px; max-height: calc(100vh - 40px); overflow: auto; box-sizing: border-box; }
-#help h2 { margin: 0 0 14px; font-weight: normal; color: #ffe2a8; letter-spacing: 3px; font-size: 15px; }
-#help .grid { display: grid; grid-template-columns: auto 1fr auto 1fr; gap: 5px 16px; align-items: center; }
+#help .panel { position: absolute; isolation: isolate; box-sizing: border-box; width: max-content; max-width: calc(100vw - 24px); max-height: calc(100vh - 24px); display: flex; flex-direction: column; }
+#help .grid { flex: 1; min-height: 0; overflow: auto; scrollbar-width: thin; scrollbar-color: #4a4768 transparent; padding: calc(var(--u) * 4) calc(var(--u) * 10) calc(var(--u) * 6); display: grid; grid-template-columns: repeat(2, auto 1fr); gap: calc(var(--u) * 1.5) calc(var(--u) * 5); align-items: center; }
+@media (min-width: 1240px) { #help .grid { grid-template-columns: repeat(3, auto 1fr); } }
 #help .keys { display: flex; gap: 3px; justify-content: flex-end; align-items: center; }
 #help .cap { image-rendering: pixelated; display: block; }
-#help .or { color: #6a6684; font-size: 11px; }
-#help .what { color: #cfcae0; }
-#help .sub { grid-column: 1 / -1; color: #8a86a0; letter-spacing: 2px; font-size: 11px; margin-top: 6px; border-bottom: 1px solid #2a2740; padding-bottom: 2px; }
-#help .close { margin-top: 12px; display: flex; gap: 10px; align-items: center; color: #8a86a0; }
+#help .or { color: #837f9c; }
+#help .what { color: #d9d0c4; }
+#help .sub { grid-column: 1 / -1; color: #f7cb7c; margin-top: calc(var(--u) * 3); border-bottom: var(--u) solid #37324f; padding-bottom: calc(var(--u) * 2); }
 `;
 
 // ---- what is taught, and when ---------------------------------------------------------------------
@@ -204,6 +206,8 @@ export interface HintState {
   e: string | null;
   /** F has a menu to show here. */
   f: boolean;
+  /** What F has here that the case needs now, each taught once. */
+  more: { id: string; text: string } | null;
   /** Anything is on the board yet. */
   board: boolean;
   /** A close-up with prints to scan is up, the scanner put away. */
@@ -213,7 +217,7 @@ export interface HintState {
   outside: boolean;
 }
 
-type Id = 'move' | 'run' | 'e' | 'f' | 'b' | 'q' | 't' | 'tab' | 'f1' | 'esc';
+type Id = `more:${string}` | 'move' | 'run' | 'e' | 'f' | 'b' | 'q' | 't' | 'tab' | 'f1' | 'esc';
 const STORE = 'city.learned';
 
 export class KeyHints {
@@ -256,7 +260,7 @@ export class KeyHints {
     return false;
   }
   /** From the pause menu: the full list of controls. */
-  openHelp() { this.help.hidden = false; }
+  openHelp() { this.help.hidden = false; mainPlate(this.help.firstElementChild as HTMLElement); }
   /** Esc found the menu: its keycap is taught. */
   escUsed() { this.learn('esc'); }
 
@@ -280,11 +284,15 @@ export class KeyHints {
   /** A key used for what it is for: E acted, F's menu opened, the board, the scanner, the torch, the map, the notebook. */
   used(id: 'e' | 'f' | 'b' | 'q' | 't' | 'tab' | 'f1') {
     if (id === 'e') { if (++this.eUses >= 2) this.learn('e'); return; }
+    // F's menu opened over it: he has seen what it has.
+    if (id === 'f' && this.more) this.learn(`more:${this.more.id}`);
     this.learn(id);
   }
+  private more: HintState['more'] = null;
 
   tick(dt: number, s: HintState) {
     this.played += dt;
+    if (!s.blocked) this.more = s.more;
     if (s.moving) this.walked += dt;
     if (s.running) this.ran += dt;
     if (!this.learned.has('move') && this.wasd.size >= 4 && this.walked > 1.2) this.learn('move');
@@ -302,6 +310,7 @@ export class KeyHints {
     if (!L.has('move')) return 'move';
     if (!L.has('run') && this.walked > 3) return 'run';
     if (!L.has('e') && s.e) return 'e';
+    if (s.more && L.has('e') && !L.has(`more:${s.more.id}`)) return `more:${s.more.id}`;
     if (!L.has('f') && s.f && L.has('e')) return 'f';
     if (!L.has('b') && s.board) return 'b';
     if (!L.has('f1') && this.played > 12 && L.has('run')) return 'f1';
@@ -343,6 +352,7 @@ export class KeyHints {
       case 'move': row(['W']); row(['A'], ['S'], ['D']); text = 'Идти'; break;
       case 'run': row(['SHIFT', 2]); text = 'Бежать'; break;
       case 'e': row(['E']); text = this.eText = s?.e ?? 'Действие'; break;
+      default: row(['F']); text = s?.more?.text ?? ''; break;
       case 'f': row(['F']); text = 'Все действия'; break;
       case 'b': row(['B']); text = 'Доска расследования'; break;
       case 'q': row(['Q']); text = 'Сканер отпечатков'; break;
@@ -410,10 +420,13 @@ export class KeyHints {
     line([['V']], 'Плоско / объём');
     line([['G']], 'Цвет города');
     line([['1'], '–', ['4']], 'Скорость времени');
-    const close = document.createElement('div');
-    close.className = 'close';
-    close.append(capEl('ESC', 1, 2), document.createTextNode('Вернуться'));
-    p.append(h, grid, close);
+    const ft = document.createElement('div'), back = document.createElement('div');
+    ft.className = 'ft';
+    back.append(capCanvas('ESC', 1, false, 1), 'Вернуться в игру');
+    back.addEventListener('click', () => { this.help.hidden = true; });
+    ft.append(back);
+    p.append(h, grid, ft);
+    onSize(() => mainPlate(p));
     this.help.append(p);
   }
 }

@@ -526,6 +526,14 @@ export class CaseUI {
     return { name: c.kind === 'body' ? 'Тело' : cap(c.name), act: c.seen ? 'осмотрено' : 'осмотреть', done: c.seen };
   }
 
+  /** What F has for it that E has not and the case cannot do without, at the moment it is wanted: taught once each. */
+  moreOf(t: Target): { id: string; text: string } | null {
+    if (t.k === 'clue') return t.c.takeable && t.c.seen && !t.c.taken ? { id: 'take', text: 'Изъять улику' } : null;
+    if (t.k !== 'person' || !this.known.has(t.p.id) || this.closed) return null;
+    if (this.arrested === t.p) return this.sampleOf(t.p) ? null : { id: 'sample', text: 'Взять образец ДНК' };
+    return !this.arrested && currentQ(this)?.id === 'who' ? { id: 'arrest', text: 'Задержать' } : null;
+  }
+
   /** E: the plain thing. */
   act(t: Target) {
     if (t.k === 'use') { this.use(t); return; }
@@ -588,6 +596,10 @@ export class CaseUI {
     return items;
   }
 
+  /** A camera over this street door, its recording not looked at yet, and he knows already what hour he is after. */
+  wantsFootage(b: Building): boolean {
+    return !this.closed && !!this.k.clues.find((c) => c.kind === 'body')?.seen && this.h.city.cams.some((c) => c.b === b.id && !this.tapes.some((t) => t.cam === c));
+  }
   /** On a building's street door: its camera's recording. */
   doorMenu(b: Building): MenuItem[] {
     const cams = this.h.city.cams.filter((c) => c.b === b.id);
@@ -1717,7 +1729,8 @@ export class CaseUI {
 
   /**
    * The first case: Harris on the radio, one plain line for each question as it comes up — what to do
-   * next and where. From the second case on the board's questions alone lead.
+   * next and where. He speaks of the case and never of keys: those are the keycaps' (keyhints.ts). From the second
+   * case on the board's questions alone lead.
    */
   private coach() {
     if (this.k.n !== 1 || this.closed) return;
@@ -1727,15 +1740,15 @@ export class CaseUI {
     const k = this.k;
     const V = k.victim;
     const LINES: Record<string, string> = {
-      what: `Харрис. Убийство: ${k.address}, вызов в ${hhmm(k.call)}. Патрульный на месте, тело не трогали. ${k.house ? 'Тело в доме, заходи' : `Квартира на ${k.unit.floor + 1} этаже, поднимайся`}. Всё по делу — на доске, клавиша B.`,
-      door: `Тело осмотрено. Теперь ${k.house ? 'дом' : 'квартира'}: дверь, бумаги, телефон, посуда. Подходи и жми E.`,
+      what: `Харрис. Убийство: ${k.address}, вызов в ${hhmm(k.call)}. Патрульный на месте, тело не трогали. ${k.house ? 'Тело в доме, заходи' : `Квартира на ${k.unit.floor + 1} этаже, поднимайся`}. Выслушай патрульного и начинай с тела.`,
+      door: `С телом ясно. Теперь ${k.house ? 'дом' : 'квартира'}: замок, бумаги, телефон, посуда. Как убийца вошёл и что после себя оставил?`,
       motive: 'Взлома нет — открыли сами. Ищи, с кем были ссоры: бумаги и телефон.',
       heard: `Это подозреваемые, но ещё не ответ. Поговори с ${he(k.caller, 'соседом', 'соседкой')}, ${he(k.caller, 'который', 'которая')} звонил${he(k.caller, '', 'а')}: соседи знают время.`,
-      lab: 'Орудие и посуду изыми — F рядом с вещью. Сдай в лабораторию в Отделе: F внутри. Лаборатория скажет, какой он, но не кто он: для суда нужно совпадение с образцом.',
-      look: 'Приметы отмечай на доске, строка «Признаки» во вкладке «Подозреваемые». Кто не подходит — гаснет.',
-      where: 'Спроси каждого, где был в то время. На слово не верь: камеры у домов — F у входной двери.',
-      who: 'Подходит один — задерживай: F рядом с ним, «Задержать». Образец ДНК можно попросить и заранее: невиновный обычно не отказывает.',
-      proof: 'Найти мало — надо доказать. Возьми образец ДНК: в разговоре или у задержанного, F рядом. Отказался — проси у прокурора ордер на обыск: пальто и обувь. Всё — в лабораторию: совпадение со следом и есть улика.',
+      lab: 'Орудие и всё, что мог оставить убийца, забирай с собой и вези в Отдел, на приём улик. Лаборатория скажет, какой он, но не кто он: для суда нужно совпадение с образцом.',
+      look: 'Собирай приметы: рост, пальто, что на голове. Отмечай, что знаешь наверняка, — и круг сузится сам.',
+      where: 'Спроси каждого, где был в то время. На слово не верь: у домов висят камеры, подними записи.',
+      who: 'Подходит один — задерживай. Образец ДНК можно попросить и заранее: невиновный обычно не отказывает.',
+      proof: 'Найти мало — надо доказать. Нужен образец ДНК: попроси или возьми у задержанного. Откажется — проси у прокурора ордер на обыск: пальто и обувь. Всё — в лабораторию: совпадение со следом и есть улика.',
       court: `Теперь к прокурору, в суд. Нужны мотив, возможность и экспертиза — по записи на каждое. Тогда ${he(V, 'его', 'её')} дело закроют.`,
     };
     const text = LINES[q.id.split(':')[0]];

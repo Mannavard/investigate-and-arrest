@@ -9,7 +9,8 @@ import { behind, nameTab, P, onSize, plate, unit } from './frame';
 export type Tone = 'no' | 'news';
 const PAINT = { no: { fill: P.red, edge: P.alarm }, news: { fill: P.amber, edge: P.glow } };
 
-const SECONDS = 2.4;
+/** How long it stays, s: time to notice it and read it through. */
+export const secondsFor = (text: string) => Math.min(8, Math.max(2.4, 1.6 + text.length * 0.055));
 /** «Таксист: «Куда едем?»» and whatever follows the quote. A name has no full stop in it. */
 const SPOKEN = /^([^:«».]{1,40}): «([^»]*)»\.?\s*(.*)$/s;
 /** Who said it (null — nobody, it happened), his words, and what is added after them. */
@@ -55,7 +56,7 @@ export class Toast {
     this.el.classList.toggle('no', tone === 'no');
     this.el.classList.toggle('news', tone === 'news');
     this.el.hidden = false;
-    this.left = SECONDS;
+    this.left = secondsFor(text);
     this.draw();
     // Tried again, it shakes again: the same words would otherwise look as if nothing had happened.
     for (const a of this.el.getAnimations()) a.cancel();
@@ -65,7 +66,9 @@ export class Toast {
     }
   }
 
-  tick(dt: number) {
+  /** `asked`: it is a question, and he has not answered it yet: it waits. */
+  tick(dt: number, asked = false) {
+    if (asked) return;
     if (this.left > 0 && (this.left -= dt) <= 0) this.el.hidden = true;
   }
 

@@ -11,6 +11,7 @@
  * where the day begins.
  */
 import type { Tone } from '../toast';
+import { row, type CardOf } from '../card';
 import { MW, NX, NY, T, type City, type Parked } from '../gen';
 import { corners, drawCarAt, drawFlash, shade } from '../paint';
 import type { MenuItem } from '../caseui';
@@ -48,7 +49,7 @@ export interface GarageHost {
   say(text: string, tone?: Tone): void;
   /** A menu that rides along with him (in the car). */
   menu(items: MenuItem[]): void;
-  card(el: HTMLElement): void;
+  card(c: CardOf): void;
   drawDet(g: Ctx, x: number, y: number, dx: number, dy: number, phase: number, moving: boolean): void;
   /** The seller by his booth. */
   drawSeller(g: Ctx, x: number, y: number, dx: number, dy: number): void;
@@ -227,25 +228,20 @@ export class Garage {
 
   private inspect(e: Parked) {
     const m = MODELS[e.model ?? 'sedan'];
-    const el = document.createElement('div');
-    el.style.cssText = 'display:flex;gap:12px;align-items:flex-start';
-    const [cv] = [document.createElement('canvas')];
+    const cv = document.createElement('canvas');
     cv.width = 56; cv.height = 28;
     const g = cv.getContext('2d')!;
     drawCarAt(g, 28, 14, 0, e.color, m.id);
-    cv.style.cssText = 'width:224px;height:112px;image-rendering:pixelated;flex:none;background:#24222e';
-    const bar = (n: number) => '■'.repeat(n) + '<span class="dim">' + '■'.repeat(5 - n) + '</span>';
+    const bar = (n: number) => '■'.repeat(n) + '<span style="color:#4a4768">' + '■'.repeat(5 - n) + '</span>';
     const sp = Math.max(1, Math.min(5, Math.round((m.vmax - 95) / 25)));
     const ac = Math.max(1, Math.min(5, Math.round((m.accel - 30) / 18)));
     const own = this.isOwn(e);
-    const info = document.createElement('div');
-    info.className = 'info';
-    info.innerHTML = `<b>${m.name}</b> <span class="dim">· ${m.kind}</span><br>`
-      + (own ? '<span class="dim">ваша</span><br>' : `цена ${money(m.price)}${this.own ? ` <span class="dim">· за вашу дадут ${money(this.partEx())}</span>` : ''}<br>`)
-      + `скорость ${bar(sp)}<br>разгон&nbsp;&nbsp; ${bar(ac)}<br>заметна ${bar(m.loud)}<br>мест: ${m.seats}<br>`
-      + `<span class="dim">${m.blurb}</span>`;
-    el.append(cv, info);
-    this.h.card(el);
+    this.h.card({
+      photo: cv, name: m.name, known: true, sub: m.kind,
+      html: (own ? row('Хозяин', 'вы') : row('Цена', `${money(m.price)}${this.own ? ` <span class="dim">· за вашу дадут ${money(this.partEx())}</span>` : ''}`))
+        + row('Скорость', bar(sp)) + row('Разгон', bar(ac)) + row('Заметна', bar(m.loud)) + row('Мест', String(m.seats))
+        + `<div class="dim" style="margin-top:calc(var(--u) * 5)">${m.blurb}</div>`,
+    });
   }
 
   // ---- getting in and out ----

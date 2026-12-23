@@ -744,7 +744,8 @@ function told(city: City, p: Person, pl: Place): { key: string; text: string; we
   if (w.startsWith('задержан')) return { key: w, text: 'в участке', went: g('попал в участок', 'попала в участок') };
   if (w.startsWith('пациент')) return { key: w, text: 'в больнице', went: g('попал в больницу', 'попала в больницу') };
   if (/камер|у решётки/.test(w)) return { key: 'cell', text: 'в камере', went: g('сидел в камере', 'сидела в камере') };
-  if (w === 'мёртв') return null;
+  // «разговаривает»: only where the detective himself stopped him on his way (move.ts, letGo).
+  if (w === 'мёртв' || w === 'разговаривает') return null;
   if (w.startsWith('у ')) return null;
   if (/^(бар |магазин|прачечная|ресторан|закусочная|торговый центр|кафе)/.test(w)) return { key: w, text: placeIn(w, 'where'), went: `${/^(магазин|прачечная)/.test(w) ? drop : go} ${placeIn(w, 'to')}` };
   return { key: w, text: w, went: `${g('был', 'была')} ${w}` };

@@ -14,22 +14,6 @@ canvas#screen { display: block; image-rendering: pixelated; cursor: crosshair; }
 .entry { padding: 5px 0; border-bottom: 1px solid #1e1c30; color: #cfcae0; }
 .entry .t { color: #ffe2a8; }
 .entry .c { color: #8fb8ff; }
-#card { position: fixed; left: 14px; bottom: 40px; width: 500px; max-height: calc(100vh - 80px); overflow: auto; background: rgba(10,9,22,0.92); border: 1px solid #2f2b48; padding: 12px; display: flex; gap: 12px; }
-#card[hidden] { display: none; }
-#card .face { width: 128px; height: 128px; image-rendering: pixelated; flex: none; }
-#card .info { flex: 1; min-width: 0; }
-#card b { color: #ffe2a8; font-weight: normal; }
-#card .dim { color: #8a86a0; }
-#card ul { margin: 8px 0 0; padding: 0; list-style: none; max-height: 170px; overflow: auto; }
-#card li { color: #a8a4bc; }
-#card li.now { color: #ebe6f6; }
-#card li .t { color: #ffe2a8; }
-#card .life { margin-top: 8px; }
-#card .life ul { margin-top: 2px; max-height: none; }
-#card .life li { color: #cfcae0; }
-#card .links { margin-top: 8px; max-height: 110px; overflow: auto; }
-#card .link { color: #8fb8ff; cursor: pointer; }
-#card .link:hover { text-decoration: underline; }
 /* What can be done with the thing in reach: the same plate and letters as the talk. */
 #menu { position: fixed; z-index: 2; isolation: isolate; box-sizing: border-box; min-width: calc(var(--u) * 60); padding: calc(var(--u) * 3) 0 calc(var(--u) * 4); font: calc(var(--u) * 3.5)/calc(var(--u) * 10) 'Head', monospace; letter-spacing: .5px; color: #f4e6c8; }
 #menu[hidden] { display: none; }
