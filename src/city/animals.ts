@@ -115,18 +115,10 @@ export interface Who { x: number; y: number; outside: boolean; running: boolean 
 function pop(a: Animal, s: string, c: string) { if (a.pops.some((p) => p.s === s && p.t > 1)) return; a.pops.push({ s, t: 1.4, c }); if (a.pops.length > 3) a.pops.shift(); }
 const idle = (a: Animal) => !['flee', 'hop', 'shooed'].includes(a.mode);
 
-export function nearest(animals: Animal[], who: Who, reach = 1.5): Animal | null {
-  if (!who.outside) return null;
-  let best: Animal | null = null;
-  let bd = reach;
-  for (const a of animals) {
-    if (a.under || a.mode === 'hop') continue;
-    // Your own dog hears you from a little further off.
-    const d = Math.hypot(a.x - who.x, a.y - who.y) - (a.owner ? 1.5 : 0);
-    if (d < bd) { bd = d; best = a; }
-  }
-  return best;
-}
+/** Those he can reach out to; your own dog hears you from a little further off. */
+export const inReach = (animals: Animal[], who: Who, reach = 1.5): Animal[] => who.outside
+  ? animals.filter((a) => !a.under && a.mode !== 'hop' && Math.hypot(a.x - who.x, a.y - who.y) < reach + (a.owner ? 1.5 : 0))
+  : [];
 
 /** E: pet. A dog loves it; a cat decides for itself. */
 export function pet(a: Animal) {

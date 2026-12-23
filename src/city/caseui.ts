@@ -21,6 +21,7 @@ import {
   fibreColour, footage, he, hhmm, makeCase, motiveSays, nowOf, sawOf, tellEvening, unitDoor, witnessesFor,
   type Case, type Cat, type Clue, type CamRow, type Motive, type Note, type Tag,
 } from './case';
+import type { Cand } from './aim';
 
 type Ctx = CanvasRenderingContext2D;
 export interface Host {
@@ -361,17 +362,26 @@ export class CaseUI {
 
   // ---- what is in reach ----
 
-  reach(drawn: { p: Person | null; x: number; y: number }[]): Target | null {
+  /**
+   * Everything of the case in reach, for the one choice of what E acts on (aim.ts).
+   * `clear`: nothing opaque between him and a point. `shut`: whether the door at a point is shut.
+   */
+  reach(drawn: { p: Person | null; x: number; y: number }[], clear: (x: number, y: number) => boolean, shut: (x: number, y: number) => boolean): Cand<Target>[] {
     const d = this.h.det;
-    let best: Target | null = null;
+    const out: Cand<Target>[] = [];
     for (const c of this.k.clues) {
       if (c.b !== d.b || c.f !== d.f || (c.kind === 'patrol' && this.h.now() < this.k.call + 480)) continue;
       const dist = Math.hypot(c.x - d.x, c.y - d.y);
-      if (dist < 1.35 && (!best || dist < best.d)) best = { k: 'clue', c, d: dist };
+      if (dist >= 1.35 || !clear(c.x, c.y)) continue;
+      // The lock on the flat's door: shut, or once looked at, E is the door's own again (F still has the look).
+      if (c.kind === 'door' && (c.seen || shut(c.x, c.y))) continue;
+      const r = c.kind === 'door' ? 0.5 : 0.3;
+      out.push({ v: { k: 'clue', c, d: dist }, x: c.x, y: c.y, hw: r, hh: r, bias: c.seen ? 0.15 : 0 });
     }
     if (d.b === this.pros.b && d.f === this.pros.f) {
-      const dist = Math.hypot(this.pros.x - d.x, this.pros.y - d.y);
-      if (dist < 1.5 && (!best || dist < best.d)) best = { k: 'pros', d: dist, x: this.pros.x, y: this.pros.y };
+      const { x, y } = this.pros;
+      const dist = Math.hypot(x - d.x, y - d.y);
+      if (dist < 1.5 && clear(x, y)) out.push({ v: { k: 'pros', d: dist, x, y }, x, y, hw: 0.3, hh: 0.3 });
     }
     if (d.b === this.police.id && !d.half) {
       const b = this.police;
@@ -380,7 +390,8 @@ export class CaseUI {
         if (!use) continue;
         const [x0, y0] = [b.x + p.x, b.y + p.y];
         const dist = Math.hypot(d.x - Math.max(x0, Math.min(x0 + p.w, d.x)), d.y - Math.max(y0, Math.min(y0 + p.h, d.y)));
-        if (dist < 1.2 && this.facesUse(p) && (!best || dist < best.d)) best = { k: 'use', use, d: dist, x: x0 + p.w / 2, y: y0 + p.h / 2, p };
+        const x = x0 + p.w / 2, y = y0 + p.h / 2;
+        if (dist < 1.2 && this.facesUse(p)) out.push({ v: { k: 'use', use, d: dist, x, y, p }, x, y, hw: p.w / 2, hh: p.h / 2 });
       }
     }
     // Through the bars of a cell he can be spoken to from the tier, a step further off.
@@ -395,10 +406,18 @@ export class CaseUI {
       if (!q.p || q.p === this.k.victim || q.p === this.standoff?.p) continue;
       const dist = Math.hypot(q.x - d.x, q.y - d.y);
       // Across a threshold, or through the bars of a cell, a step further off.
-      const far = inCell(q.x, q.y) || !!this.h.inDoorway?.(q.p);
-      if (dist < (far ? 2.6 : 1.5) && (!best || dist < best.d - 0.2)) best = { k: 'person', p: q.p, d: dist, x: q.x, y: q.y };
+      const answers = !!this.h.inDoorway?.(q.p);
+      const far = answers || inCell(q.x, q.y);
+      if (dist >= (far ? 2.6 : 1.5) || (!far && !clear(q.x, q.y))) continue;
+      // Whoever came to his knock is whom he wants, not the door the man stands in.
+      out.push({ v: { k: 'person', p: q.p, d: dist, x: q.x, y: q.y }, x: q.x, y: q.y, hw: 0.3, hh: 0.3, bias: answers ? -1.2 : 0 });
     }
-    return best;
+    return out;
+  }
+  /** The look at the lock, for the menu of the door it is on. */
+  lockMenu(d: { b: number; f: number; gx: number; gy: number }): MenuItem[] {
+    const c = this.k.clues.find((q) => q.kind === 'door' && q.b === d.b && q.f === d.f && Math.floor(q.x) === d.gx && Math.floor(q.y) === d.gy);
+    return c ? [{ text: 'Осмотреть замок', ok: true, run: () => this.examine(c) }] : [];
   }
 
   /** Whether he stands before the piece in its own room: not behind a wall or over the partition. */
@@ -1756,8 +1775,8 @@ export class CaseUI {
     }
   }
 
-  /** After the night shading: the route, and a mark over what is in reach. */
-  overlay(S: Ctx, vx: number, vy: number, realT: number, target: Target | null) {
+  /** After the night shading: the route. */
+  overlay(S: Ctx, vx: number, vy: number, realT: number) {
     const city = this.h.city;
     const d = this.h.det;
     if (this.route) {

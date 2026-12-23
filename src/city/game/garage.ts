@@ -162,6 +162,15 @@ export class Garage {
   }
   /** The car in reach, for the mark over it (world px). */
   target(): { x: number; y: number } | null { const e = this.reach(); return e ? { x: e.x, y: e.y } : null; }
+  /** The point of that car's body nearest him (world px): what he stands at, however long the car. */
+  touch(): { x: number; y: number } | null {
+    const e = this.reach();
+    if (!e) return null;
+    const m = MODELS[e.model ?? 'sedan'], c = Math.cos(e.a ?? 0), s = Math.sin(e.a ?? 0);
+    const dx = this.h.det.x * T - e.x, dy = this.h.det.y * T - e.y;
+    const lx = Math.max(-m.hl, Math.min(m.hl, dx * c + dy * s)), ly = Math.max(-m.hw, Math.min(m.hw, -dx * s + dy * c));
+    return { x: e.x + lx * c - ly * s, y: e.y + lx * s + ly * c };
+  }
   private isOwn(e: Parked) { return !!this.own && this.own.entry === e; }
   private open() { const t = this.h.now() % 86400; return t >= OPEN[0] && t < OPEN[1]; }
   private partEx() { return this.own ? Math.round((this.own.model.price * PART_EX) / 100) * 100 : 0; }

@@ -21,9 +21,10 @@ import {
 import type { Side } from '../core/types';
 import { fromDoor, locate, realize, stairStep, stairZone, stayAt, toDoor, type Spot as Tile } from './move';
 import { Squad } from './game/squad';
-import { canvas, corners, drawBusy, drawCarAt, drawFlash, figurePass, headingOf, drawCar, drawDog, drawLying, drawPerson, paintFloor, SHADOW_ALPHA, paintGround, paintOverlay, paintRoofs, shade, signAt, type Look } from './paint';
+import { canvas, corners, drawBusy, drawCarAt, drawFlash, figurePass, headingOf, drawCar, drawDog, drawLying, drawPerson, paintFloor, SHADOW_ALPHA, paintGround, paintOverlay, drawAwning, paintRoofs, shade, signAt, type Look } from './paint';
 import { drawMark } from './mark';
-import { actionsFor, drawAnimals, nearest, pet, spawnAnimals, stepAnimals, type Animal } from './animals';
+import { choose, clearLine, type Cand } from './aim';
+import { actionsFor, drawAnimals, inReach, pet, spawnAnimals, stepAnimals, type Animal } from './animals';
 import { LAMP_ARM, drawCorner, drawHedge, drawLamp, drawParkLamp, drawTree, lift, type Glint, type Ped, type Signal } from './props';
 import { drawSlab, facadeSig, paintFacade, specFor, type Env, type Face, type Facade, type Lit, type Shape, type Slab, type Spot } from './relief';
 import { STATION_ROOMS } from './precinct';
@@ -70,7 +71,6 @@ let ground = paintGround(city, WINTER ? 'base' : 'all');
 let groundTop = WINTER ? paintGround(city, 'top') : null;
 const roofs = paintRoofs(city);
 const overlay = paintOverlay(city);
-const overlayRelief = paintOverlay(city, false);
 console.info(`city #${seed}: ${city.buildings.length} buildings, ${city.units.length} units, ${city.people.filter((p) => p.resident).length} residents, ${city.people.length} people in all, ${Math.round(performance.now() - t0)} ms`);
 
 const floorCache = new Map<string, HTMLCanvasElement>();
@@ -219,13 +219,17 @@ addEventListener('keydown', (e) => {
   if (e.code === 'Digit3') speed = 120;
   if (e.code === 'Digit4') speed = 1200;
   if (e.code === 'Escape') cardEl.hidden = true;
-  if (e.code === 'KeyE' && !e.repeat) { if (eWhat) hints.used('e'); const a = nearest(animals, who()); if (a) pet(a); else if (kase && caseTarget) kase.act(caseTarget); else if (!garage.act()) action(); }
+  if (e.code === 'KeyE' && !e.repeat) { if (eWhat) hints.used('e'); act(); }
   if (e.code === 'KeyF' && !e.repeat) {
-    const a = nearest(animals, who());
-    if (a) openAnimalMenu(a);
-    else if (kase && caseTarget) openCaseMenu([...kase.menu(caseTarget), ...taxi.menu()], caseTarget);
-    else if (garage.menu().length) openCaseMenu([...garage.menu(), ...taxi.menu()], null);
-    else if (!openMenu()) openCaseMenu([...taxi.menu(), ...(kase?.placeMenu() ?? [])], null);
+    if (aim?.k === 'animal') openAnimalMenu(aim.a);
+    else if (aim?.k === 'case' && kase) {
+      // The lock and the door it is on are one thing: one menu.
+      const c = aim.t.k === 'clue' && aim.t.c.kind === 'door' ? aim.t.c : null;
+      const d = c && doorAtTile(Math.floor(c.x), Math.floor(c.y));
+      if (d) openMenu(d); else openCaseMenu([...kase.menu(aim.t), ...taxi.menu()], aim.t);
+    }
+    else if (aim?.k === 'car') openCaseMenu([...garage.menu(), ...taxi.menu()], null);
+    else if (!(aim?.k === 'door' && openMenu(aim.d)) && !busy) openCaseMenu([...taxi.menu(), ...(kase?.placeMenu() ?? [])], null);
     if (!menuEl.hidden) hints.used('f');
   }
 });
@@ -341,24 +345,52 @@ function doorAtTile(tx: number, ty: number): Door | undefined {
   return doors.get(dkey(bi, det.b === bi ? det.f : 0, tx - b.x, ty - b.y));
 }
 
-/** The door he means: the nearest one within reach, the one he faces winning ties. */
-function doorInReach(): Door | null {
+/** The doors within an arm's reach. */
+function doorsInReach(): Door[] {
   const list = det.b < 0
     ? city.buildings.map((b) => doors.get(dkey(b.id, 0, b.door.x - b.x, b.door.y - b.y))).filter((d): d is Door => !!d)
     : doorsOf.get(`${det.b}:${det.f}`) ?? [];
-  let best: Door | null = null;
-  let bs = 1.5;
-  const n = Math.hypot(det.dx, det.dy) || 1;
-  for (const d of list) {
-    const ex = d.gx + 0.5 - det.x;
-    const ey = d.gy + 0.5 - det.y;
-    const dist = Math.hypot(ex, ey);
-    if (dist > 1.5) continue;
-    const s = dist - (dist > 0.01 ? ((ex * det.dx + ey * det.dy) / (dist * n)) * 0.4 : 0);
-    if (s < bs) { bs = s; best = d; }
-  }
-  return best;
+  return list.filter((d) => Math.hypot(d.gx + 0.5 - det.x, d.gy + 0.5 - det.y) <= 1.5);
 }
+
+/** What E and F act on now: one thing out of all in reach (aim.ts), chosen anew each frame. */
+type Aim = { k: 'animal'; a: Animal } | { k: 'case'; t: Target } | { k: 'car' } | { k: 'door'; d: Door };
+let aim: Aim | null = null;
+/** Everything in reach this frame: an open menu stays while its thing is among these. */
+let near: Cand<Aim>[] = [];
+const sameTarget = (a: Target, z: Target) => a.k === z.k && (a.k === 'clue' ? a.c === (z as typeof a).c : a.k === 'person' ? a.p === (z as typeof a).p : a.k === 'use' ? a.p === (z as typeof a).p : true);
+const sameAim = (a: Aim, z: Aim) => a.k === z.k && (a.k === 'animal' ? a.a === (z as typeof a).a : a.k === 'case' ? sameTarget(a.t, (z as typeof a).t) : a.k === 'door' ? a.d === (z as typeof a).d : true);
+/** Walls, windows and shut doors: nobody is spoken to, nothing picked up through them. */
+function opaque(tx: number, ty: number): boolean {
+  if (!inMap(tx, ty)) return true;
+  const bi = city.bidx[ty * MW + tx];
+  if (bi < 0) return false;
+  const b = city.buildings[bi];
+  const v = b.floors[det.b === bi ? det.f : 0].t[(ty - b.y) * b.w + tx - b.x];
+  if (v === FT.DOOR) { const d = doorAtTile(tx, ty); return !!d && !d.open && !d.broken; }
+  return v === FT.WALL || v === FT.WIN;
+}
+function takeAim() {
+  near = [];
+  if (!taxi.holds && !garage.holds) {
+    for (const a of inReach(animals, who())) near.push({ v: { k: 'animal', a }, x: a.x, y: a.y, hw: 0.25, hh: 0.25, bias: a.owner ? 0.4 : 0.1 });
+    if (kase) {
+      const clear = (x: number, y: number) => clearLine(det.x, det.y, x, y, opaque);
+      const shut = (x: number, y: number) => { const d = doorAtTile(Math.floor(x), Math.floor(y)); return !!d && !d.open && !d.broken; };
+      for (const c of kase.reach(drawn, clear, shut)) near.push({ ...c, v: { k: 'case', t: c.v } });
+    }
+    const car = garage.touch();
+    if (car) near.push({ v: { k: 'car' }, x: car.x / T, y: car.y / T, hw: 0, hh: 0 });
+    // A shut door is in the way; an open one is walked through, and shut only when nothing else is meant.
+    for (const d of doorsInReach()) {
+      const shut = !d.open && !d.broken;
+      near.push({ v: { k: 'door', d }, x: d.gx + 0.5, y: d.gy + 0.5, hw: 0.5, hh: 0.5, blocks: shut, bias: shut ? 0 : onTile(d) ? 1.5 : 0.6 });
+    }
+  }
+  const last = aim;
+  aim = choose(det, near, last ? (v) => sameAim(v, last) : undefined);
+}
+const doorNear = (d: Door) => near.some((c) => c.v.k === 'door' && c.v.d === d);
 
 const onTile = (d: Door) => {
   const r = 0.28;
@@ -382,7 +414,6 @@ const kase: CaseUI | null = caseOn ? startCase({ city, now: () => gameT + skip, 
 const cityMap = new CityMap({ city, det, kase: () => kase });
 // A murder at a house brings the patrol car and the ambulance to its kerb: paint them in.
 if (kase?.k.house) { ground = paintGround(city, WINTER ? 'base' : 'all'); if (WINTER) groundTop = paintGround(city, 'top'); }
-let caseTarget: Target | null = null;
 const COP_LOOK: Look = { coat: '#1e2a4a', hair: '#2a1c14', skin: '#d8a888', hat: 'cap', hatColor: '#141c34', umbrella: null };
 /** The duty prosecutor: a dark plum suit, grey hair. */
 const PROS_LOOK: Look = { coat: '#3e2c44', hair: '#a8a8b0', skin: '#e0b898', hat: null, hatColor: '#000', umbrella: null };
@@ -399,9 +430,9 @@ if (kase) {
     // Two tiles out on the pavement; nearer if something stands there.
     for (const step of [2, 1, 3]) if (walkTile(b.door.x, b.door.y + out * step)) { det.y = b.door.y + out * step + 0.5; break; }
   }
-  // The patrol left the street door and the flat's door open.
+  // The patrol left the street door and the flat's door open — over a shop that has shut for the night too.
   for (const d of doors.values())
-    if (d.b === k.b.id && (d.kind === 'front' || (d.kind === 'unit' && d.unit === k.unit.id))) { d.locked = false; d.open = true; }
+    if (d.b === k.b.id && (d.kind === 'front' || (d.kind === 'unit' && d.unit === k.unit.id))) { d.hours = false; d.locked = false; d.open = true; }
   // The court's duty entrance is open all night: the prosecutor on duty takes cases.
   for (const d of doors.values()) if (d.b === kase.courthouse.id && d.kind === 'front') { d.hours = false; d.locked = false; }
   // His own flat: an empty one near the station; he has the keys.
@@ -424,13 +455,13 @@ function setOpen(d: Door, open: boolean) {
   passing.delete(d);
 }
 
-/** E: the plain thing — open or shut the door in reach. False if there is none. */
-function action(): boolean {
-  if (busy) return true;
-  const d = doorInReach();
-  if (!d) return false;
-  setOpen(d, !d.open);
-  return true;
+/** E: the plain thing with whatever he means. */
+function act() {
+  if (!aim) return;
+  if (aim.k === 'animal') pet(aim.a);
+  else if (aim.k === 'case') kase?.act(aim.t);
+  else if (aim.k === 'car') garage.act();
+  else if (!busy) setOpen(aim.d, !aim.d.open);
 }
 
 /**
@@ -689,9 +720,11 @@ function knock(d: Door) {
     // In the house (walking its stairs counts), or in that flat.
     const awakeIn = (p: Person, unit?: number) => { const w = locate(city, p, gameT); return w.b === b.id && (unit === undefined || (w.place?.k === 'in' && w.place.unit === unit)); };
     const sleeping = (p: Person) => stayAt(city, p, gameT)?.act === 'sleep';
-    if (d.kind === 'front' && (b.kind === 'flat' || b.kind === 'office')) {
+    // Flats over a shop shut for the night: its door is their street door, and they buzz one in just the same.
+    const over = b.kind !== 'house' && b.units.some((u) => city.units[u].kind === 'flat');
+    if (d.kind === 'front' && (b.kind === 'flat' || b.kind === 'office' || over)) {
       const there = b.units.flatMap((u) => city.units[u].residents).map((id) => city.people[id]).filter((p) => awakeIn(p));
-      if (there.some((p) => !sleeping(p))) { d.locked = false; say('Щёлкнул замок: открыли по домофону.'); }
+      if (there.some((p) => !sleeping(p))) { d.hours = false; d.locked = false; say('Щёлкнул замок: открыли по домофону.'); }
       else say('Никто не отвечает.');
       return;
     }
@@ -732,9 +765,8 @@ let menuDoor: Door | null = null;
 let menuAnimal: Animal | null = null;
 let menuItems: { text: string; ok: boolean; note?: string; run: () => void }[] = [];
 
-function openMenu(): boolean {
-  const d = doorInReach();
-  if (!d || busy) return !!busy;
+function openMenu(d: Door): boolean {
+  if (busy) return true;
   menuDoor = d;
   const locked = isLocked(d);
   const key = kit.keys.has(d.id);
@@ -750,6 +782,7 @@ function openMenu(): boolean {
     }
   }
   if (!d.open && !d.broken) menuItems.push({ text: 'Постучать', ok: true, run: () => knock(d) });
+  if (kase) menuItems.push(...kase.lockMenu(d));
   if (kase && d.kind === 'front') menuItems.push(...kase.doorMenu(city.buildings[d.b]));
   if (!menuItems.length) { menuDoor = null; return false; }
   return showMenu();
@@ -803,19 +836,18 @@ function placeMenu() {
     const m = menuCase;
     // A menu in the cab rides along with it.
     if (m.follow) { m.x = det.x; m.y = det.y; }
-    const same = (a: Target, z: Target) => a.k === z.k && (a.k === 'clue' ? a.c === (z as typeof a).c : a.k === 'person' ? a.p === (z as typeof a).p : true);
-    const gone = m.target ? !caseTarget || !same(caseTarget, m.target) : Math.hypot(det.x - m.x, det.y - m.y) > 1;
+    const gone = m.target ? !near.some((c) => c.v.k === 'case' && sameTarget(c.v.t, m.target!)) : Math.hypot(det.x - m.x, det.y - m.y) > 1;
     if (gone) { closeMenu(); return; }
     putMenu(((m.x + 0.8) * T - vx) * zoom, ((m.y - 0.8) * T - vy) * zoom);
     return;
   }
   if (menuAnimal) {
-    if (nearest(animals, who()) !== menuAnimal) { closeMenu(); return; }
+    if (!near.some((c) => c.v.k === 'animal' && c.v.a === menuAnimal)) { closeMenu(); return; }
     putMenu(((menuAnimal.x + 0.8) * T - vx) * zoom, ((menuAnimal.y - 0.8) * T - vy) * zoom);
     return;
   }
   if (!menuDoor) return;
-  if (doorInReach() !== menuDoor) { closeMenu(); return; }
+  if (!doorNear(menuDoor)) { closeMenu(); return; }
   putMenu(((menuDoor.gx + 1.2) * T - vx) * zoom, ((menuDoor.gy - 0.2) * T - vy) * zoom);
 }
 
@@ -859,7 +891,7 @@ function tickDoors(dt: number) {
   }
   if (toastT > 0) { toastT -= dt; if (toastT <= 0) toastEl.hidden = true; }
   if (!busy) return;
-  if (det.moving || doorInReach() !== busy.d) { busy = null; return; }
+  if (det.moving || !doorNear(busy.d)) { busy = null; return; }
   busy.t += dt;
   if (busy.t >= busy.dur) finishBusy();
 }
@@ -1820,6 +1852,18 @@ let last = performance.now();
  * is about to walk through, so he sees the doorway and the hall before he steps in.
  */
 let peek = -1;
+/** How far each awning is rolled up (0 down … 1 up): out of the way while he is at that door. */
+const folds = new Map<number, number>();
+function drawAwnings(dt: number) {
+  for (const b of city.buildings) {
+    if (!b.sign) continue;
+    const was = folds.get(b.id) ?? 0;
+    const at = peek === b.id && (det.b < 0 || det.f === 0) && Math.hypot(b.door.x + 0.5 - det.x, b.door.y + 0.5 - det.y) < PEEK;
+    const fold = at ? Math.min(1, was + dt * 5) : Math.max(0, was - dt * 5);
+    folds.set(b.id, fold);
+    if (inView((b.door.x - 1) * T, (b.door.y - 1) * T, 3 * T, 3 * T)) drawAwning(S, b, vx, vy, fold);
+  }
+}
 const PEEK = 2.2;
 function updatePeek() {
   if (det.b >= 0) { peek = det.b; return; }
@@ -1880,7 +1924,8 @@ function step(dt: number) {
   if (kase && kase.shakeUntil > gameT) { vx += Math.round((Math.random() - 0.5) * 6); vy += Math.round((Math.random() - 0.5) * 6); }
 
   drawn = gather();
-  if (kase) { kase.tick(); caseTarget = kase.reach(drawn); } else scanCams();
+  if (kase) kase.tick(); else scanCams();
+  takeAim();
   listen(dt);
   S.globalCompositeOperation = 'source-over';
   S.drawImage(ground, vx, vy, sw, sh, 0, 0, sw, sh);
@@ -1944,8 +1989,8 @@ function step(dt: number) {
     // he is in (or every one, with the plans open) stays a flat plan.
     drawFolk(false, det.b < 0 ? detFig() : []);
     if (det.b < 0) drawArm();
-    drawAnimals(S, animals, vx, vy, sw, sh, realT, nearest(animals, who()));
-    S.drawImage(overlayRelief, vx, vy, sw, sh, 0, 0, sw, sh);
+    drawAnimals(S, animals, vx, vy, sw, sh, realT, aim?.k === 'animal' ? aim.a : null);
+    drawAwnings(dt);
     roofsRelief ??= paintRoofs(city, false);
     const v = { cx: sw / 2, cy: sh / 2, vx, vy, sw, sh, k: LEAN / (Math.max(sw, sh) / 2) };
     const wx = vx + v.cx;
@@ -1976,9 +2021,10 @@ function step(dt: number) {
     S.drawImage(roofs, vx, vy, sw, sh, 0, 0, sw, sh);
     drawInteriors();
     drawFolk(false);
-    drawAnimals(S, animals, vx, vy, sw, sh, realT, nearest(animals, who()));
+    drawAnimals(S, animals, vx, vy, sw, sh, realT, aim?.k === 'animal' ? aim.a : null);
     drawFolk(true, detFig());
     drawArm();
+    drawAwnings(dt);
     S.drawImage(overlay, vx, vy, sw, sh, 0, 0, sw, sh);
     const flat = { cx: sw / 2, cy: sh / 2, vx, vy, sw, sh, k: 0 };
     if (xmas) {
@@ -1991,14 +2037,15 @@ function step(dt: number) {
   }
   lighting(interiors);
   emissive();
-  kase?.overlay(S, vx, vy, realT, caseTarget);
-  // One mark over whatever E acts on now, in the order E takes them.
+  kase?.overlay(S, vx, vy, realT);
+  // One mark over whatever E acts on now.
   {
-    const a = nearest(animals, who());
-    const m = kase?.markAt(caseTarget);
-    const car = garage.target();
-    const d = !a && !m && !car ? doorInReach() : null;
-    eWhat = a ? 'Погладить' : m && caseTarget ? kase!.eText(caseTarget) : car ? 'Сесть в машину' : d ? (d.open ? 'Закрыть дверь' : 'Открыть дверь') : null;
+    const it = kase?.busy ? null : aim;
+    const a = it?.k === 'animal' ? it.a : null;
+    const m = it?.k === 'case' ? kase!.markAt(it.t) : null;
+    const car = it?.k === 'car' ? garage.target() : null;
+    const d = it?.k === 'door' ? it.d : null;
+    eWhat = a ? 'Погладить' : it?.k === 'case' ? kase!.eText(it.t) : car ? 'Сесть в машину' : d ? (d.open ? 'Закрыть дверь' : 'Открыть дверь') : null;
     scanQ = !!kase?.scanHint;
     // How dark it really is round him: the finished picture's light, a couple of tiles square, sampled
     // twice a second; the torch hint waits for it to stay dark a while.

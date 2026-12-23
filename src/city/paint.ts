@@ -847,20 +847,25 @@ function paintStairWell(g: Ctx, b: Building, x: number, y: number) {
 
 // ---- overlay: what's above the people (tree canopies, awnings) ----------------------------------------
 
-/** `trees`: false in the relief view, where the trees stand up as props instead. */
-export function paintOverlay(city: City, trees = true): HTMLCanvasElement {
+/** A shop's awning over its door; `fold` 0 let down … 1 rolled up against the wall. */
+export function drawAwning(g: Ctx, b: Building, vx: number, vy: number, fold: number) {
+  if (!b.sign) return;
+  const south = b.front === 'S';
+  const x = (b.door.x - 1) * T - vx;
+  const h = Math.round((T - 2) * (1 - fold) + 3 * fold);
+  // It rolls toward the wall it hangs on.
+  const y = (south ? (b.y + b.h) * T : b.y * T - h) - vy;
+  const col = shade(b.sign.color, -0.6);
+  for (let k = 0; k < 3 * T; k += 4) rect(g, k % 8 ? col : shade(col, -0.4), x + k, y, 4, h);
+  rect(g, shade(col, -0.55), x, south ? y + h - 1 : y, 3 * T, 1);
+  // Snow on the awning, the scalloped edge left bare.
+  if (WINTER && h > 5) { rect(g, SNOW, x + 1, y + (south ? 0 : 2), 3 * T - 2, h - 3); rect(g, SNOW_HI, x + 1, y + (south ? 0 : 2), 3 * T - 2, 1); }
+}
+
+/** The flat view's trees (in relief they stand up as props instead). */
+export function paintOverlay(city: City): HTMLCanvasElement {
   const [c, g] = canvas(MW * T, MH * T);
-  for (const b of city.buildings) {
-    if (!b.sign) continue;
-    const x = (b.door.x - 1) * T;
-    const y = b.front === 'S' ? (b.y + b.h) * T : (b.y - 1) * T + 2;
-    const col = shade(b.sign.color, -0.6);
-    for (let k = 0; k < 3 * T; k += 4) rect(g, k % 8 ? col : shade(col, -0.4), x + k, y, 4, T - 2);
-    rect(g, shade(col, -0.55), x, b.front === 'S' ? y + T - 3 : y, 3 * T, 1);
-    // Snow on the awning, the scalloped edge left bare.
-    if (WINTER) { rect(g, SNOW, x + 1, y + (b.front === 'S' ? 0 : 2), 3 * T - 2, T - 5); rect(g, SNOW_HI, x + 1, y + (b.front === 'S' ? 0 : 2), 3 * T - 2, 1); }
-  }
-  for (const t of trees ? city.trees : []) {
+  for (const t of city.trees) {
     disc(g, 'rgba(0,0,0,0.35)', t.x + 4, t.y + 4, t.r);
     disc(g, '#12241a', t.x, t.y, t.r);
     disc(g, '#18301e', t.x - 1, t.y - 1, t.r - 2);
