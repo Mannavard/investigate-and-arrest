@@ -3,6 +3,7 @@
  * the scene in the flat, the lab, camera recordings, the arrest and the court.
  */
 import { faceCanvas, makeGenome, type Genome } from '../render/faceGen';
+import { FACT_CSS, litHtml, spansOf, type Fact, type Span } from './facts';
 import { onPlate, wayButton } from './frame';
 import { Dialogue, type Choice, type Page, type Speaker } from './dialogue';
 import { Closeup, type ThingShot } from './closeup';
@@ -14,9 +15,9 @@ import { Rng } from '../core/rng';
 import { cutAt, findPath, hold, indoorPath, iwalk, letGo, locate, runTo, stayAt, walkInto, walkOut, type Spot } from './move';
 import type { Squad, Unit } from './game/squad';
 import { cotOf, gapAfter, newGame, saveWorld, world } from './world';
-import { hasDos, learnField, learnLink, learnTold } from './dossier';
+import { dossier, hasDos, learnField, learnLink, learnTold } from './dossier';
 import { drawCorpse } from './paint';
-import { BOARD_CSS, currentQ, drawBoard, type BoardTab, type SignId, type Signs } from './board';
+import { BOARD_CSS, currentQ, drawBoard, pinTo, unpin, type BoardTab, type SignId, type Signs } from './board';
 import {
   fibreColour, footage, he, hhmm, makeCase, motiveSays, nowOf, sawOf, tellEvening, unitDoor, witnessesFor,
   type Case, type Cat, type Clue, type CamRow, type Motive, type Note, type Tag,
@@ -147,6 +148,11 @@ interface Tape { cam: Cam; t1: number; rows: CamRow[] }
  */
 export interface Answer { text: string; tags: Tag[]; who?: Person[]; link?: { a: Person; b: Person; kind: string }; told?: { about: Person; text: string }[]; self?: Record<string, string>; /** He walks off after saying it: the talk ends. */ end?: boolean }
 
+/** What is asked first, by the first part of the key: what follows from his last words, the night, the dead, then the rest. */
+const RANK = ['intro', 'name', 'alibi', 'call', 'where', 'knew', 'saw', 'enemies', 'complaint', 'about', 'in', 'who', 'dna', 'job'];
+/** Questions of a talk in sight at once. */
+const FRESH = 3;
+
 export class CaseUI {
   readonly k: Case;
   h: Host;
@@ -164,6 +170,8 @@ export class CaseUI {
   /** The wall: where each card is pinned (v — the victim, p<id> — a person, n<id> — a note), and the threads between them. */
   wall = new Map<string, { x: number; y: number }>();
   threads: { a: string; b: string }[] = [];
+  /** Facts taken from what was said and read, by the wall's key: each a card there. */
+  facts = new Map<string, Fact>();
   /** The questions Harris has already spoken to (the first case only). */
   private coached = new Set<string>();
   /** Who refused a swab; whose home the prosecutor let us search; whose home was searched. */
@@ -194,7 +202,7 @@ export class CaseUI {
   jailed: { p: Person; b: Building; place: Place & { k: 'in' }; tier: Spot } | null = null;
   charge: Record<Cat, number> = { motive: 0, opp: 0, phys: 0 };
   /** Where the dots lead: a street door (x, y global), and inside that house, a spot on a floor. */
-  route: { x: number; y: number; label: string; path: Int32Array | null; inner: Int32Array | null; at: number; spot: (Spot & { b: number }) | null } | null = null;
+  route: { x: number; y: number; label: string; path: Int32Array | null; inner: Int32Array | null; at: number; spot: (Spot & { b: number }) | null; /** The flat it leads to. */ unit?: number } | null = null;
   talking: Person | null = null;
   private asked = new Set<string>();
   tab: BoardTab = 'case';
@@ -249,7 +257,7 @@ export class CaseUI {
     this.courthouse = host.city.buildings.find((b) => b.kind === 'court') ?? this.police;
     this.pros = prosSpot(this.courthouse);
     const style = el('style');
-    style.textContent = CSS + BOARD_CSS;
+    style.textContent = CSS + BOARD_CSS + FACT_CSS;
     document.head.append(style);
     this.banner.id = 'banner';
     this.board.id = 'board';
@@ -262,6 +270,20 @@ export class CaseUI {
     wrap.id = 'bannerWrap';
     wrap.append(this.banner);
     this.bannerPlate = onPlate(this.banner);
+    this.dlg.facts = {
+      of: (p) => this.spans(p.text, p.src ?? p.who?.name ?? 'Осмотр', p.ids),
+      has: (f) => this.has(f),
+      take: (f) => { this.takeFact(f); host.sfx?.('ui-click'); },
+    };
+    // A fact in a note, wherever on the board the note is shown.
+    this.board.addEventListener('click', (e) => {
+      const fx = (e.target as HTMLElement).closest<HTMLElement>('.fx');
+      const n = fx && this.notes.find((x) => x.id === Number(fx.closest<HTMLElement>('[data-note]')?.dataset.note));
+      if (!n) return;
+      e.stopPropagation();
+      this.takeFact(this.noteSpans(n)[Number(fx.dataset.i)].fact);
+      host.sfx?.('ui-click');
+    });
     document.body.append(wrap, this.board, this.verdictEl, this.shopEl);
     const log = document.getElementById('log');
     if (log) log.style.display = 'none';
@@ -290,6 +312,57 @@ export class CaseUI {
     this.fresh.add('notes');
     for (const p of [...who, ...tags.filter((t) => t.cat === 'motive').map((t) => P[t.about])]) if (p !== this.k.victim) this.meet(p, true, kind === 'talk' ? `со слов: ${src}` : src);
     return n;
+  }
+
+  // ---- facts ----
+
+  /** Whom a name means: one the line itself points at, else the only one he knows by it. */
+  private named(name: string, ids: number[] = []): Person | null {
+    const P = this.h.city.people, V = this.k.victim;
+    const hint = ids.filter((id) => P[id].name === name);
+    if (hint.length === 1) return P[hint[0]];
+    const all = [...this.known].filter((id) => P[id].name === name && (P[id] !== V || this.identified));
+    return all.length === 1 ? P[all[0]] : null;
+  }
+  spans(text: string, src: string, ids?: number[]): Span[] {
+    return spansOf(this.h.city, text, { src, who: (n) => this.named(n, ids), victim: this.k.victim, b: this.k.b.id });
+  }
+  /** A note's facts: in an answer, not in the question he put himself. */
+  noteSpans(n: Note): Span[] {
+    const q = n.kind === 'talk' && n.key.startsWith('talk:') ? n.text.indexOf('» — ') + 4 : 0;
+    return this.spans(n.text.slice(q > 3 ? q : 0), n.src, n.who).map((s) => (q > 3 ? { ...s, a: s.a + q, b: s.b + q } : s));
+  }
+  noteHtml(n: Note): string { return litHtml(n.text, this.noteSpans(n), (f) => this.has(f)); }
+  /** On the wall already (the victim is there from the start). */
+  has(f: Fact) { return f.key === 'v' || this.wall.has(f.key); }
+  /** To the wall; once more — off it, unless a thread is tied to it by now. */
+  private takeFact(f: Fact) {
+    if (f.key === 'v') return;
+    if (this.wall.has(f.key)) { if (!this.threads.some((t) => t.a === f.key || t.b === f.key)) unpin(this, f.key); }
+    else {
+      if (f.key[0] === 'f') { if (!this.facts.has(f.key)) this.facts.set(f.key, f); }
+      else this.meet(this.h.city.people[Number(f.key.slice(1))], true, f.src);
+      pinTo(this, f.key);
+      this.fresh.add('wall');
+    }
+    this.renderBoard();
+  }
+  /** A name on a card that now belongs to someone he knows becomes that person's card, threads and all. */
+  settleNames() {
+    for (const [key, f] of [...this.facts]) {
+      if (f.kind !== 'who') continue;
+      const p = this.named(f.text);
+      if (!p) continue;
+      const to = p === this.k.victim ? 'v' : `p${p.id}`;
+      const at = this.wall.get(key);
+      if (at && !this.wall.has(to)) this.wall.set(to, at);
+      this.wall.delete(key);
+      this.facts.delete(key);
+      const seen = new Set<string>();
+      this.threads = this.threads
+        .map((t) => ({ a: t.a === key ? to : t.a, b: t.b === key ? to : t.b }))
+        .filter((t) => { const id = [t.a, t.b].sort().join(); return t.a !== t.b && !seen.has(id) && !!seen.add(id); });
+    }
   }
   meet(p: Person, mark = true, src = 'знакомство') {
     this.record(p, src);
@@ -335,12 +408,13 @@ export class CaseUI {
       if (now < j.ready) continue;
       this.lab.splice(this.lab.indexOf(j), 1);
       if (j.c.kind === 'sample' || j.c.kind === 'coat' || j.c.kind === 'shoes') j.c.lab = this.compare(j.c);
+      const ids = j.c.pid !== undefined ? [j.c.pid] : [];
       this.note('lab', 'Лаборатория', j.c.lab!.text, j.c.lab!.tags, j.c.pid !== undefined ? `lab:${j.c.kind}:${j.c.pid}` : `lab:${j.c.kind}`, j.c.pid !== undefined ? [this.h.city.people[j.c.pid]] : []);
       // The lab's paper marks the strip itself: the fibres' colour, the DNA's sex.
       const K = this.k.killer;
       if (j.c.kind === 'weapon') { this.signs.colour = fibreColour(K); this.colourWord = K.coatName.split(' ')[0]; this.locked.add('colour'); }
       if (j.c.kind === 'cups' || j.c.kind === 'nails') { this.signs.sex = K.sex; this.locked.add('sex'); }
-      this.calls.push({ who: this.labMan, text: `Готово. ${j.c.lab!.text}` });
+      this.calls.push({ who: this.labMan, text: `Готово. ${j.c.lab!.text}`, ids });
       this.renderBoard();
     }
     // The lab rings when he is free to listen.
@@ -573,7 +647,7 @@ export class CaseUI {
     const eye: Speaker = { name: c.kind === 'body' ? 'Тело' : cap(c.name), sub: 'осмотр' };
     const seen = (src: string, text: string, key: string, who: Speaker = eye, tags: Tag[] = [], meet: Person[] = []) => {
       this.note(c.kind === 'papers' || c.kind === 'phone' ? 'paper' : 'scene', src, text, tags, key, meet);
-      pages.push({ who, text });
+      pages.push({ who, text, src, ids: meet.map((p) => p.id) });
     };
     switch (c.kind) {
       case 'patrol':
@@ -583,8 +657,8 @@ export class CaseUI {
         // Who it is comes from the wallet or the computer; the body itself shows only so much.
         const looks = this.identified ? `${V.name}, ${V.age}` : `${he(V, 'Мужчина', 'Женщина')}, на вид около ${Math.round(V.age / 5) * 5}`;
         this.note('scene', 'Тело', `${looks}. ${k.cause}. Судмедэксперт: смерть наступила между ${hhmm(k.win[0])} и ${hhmm(k.win[1])}.`, [], 'body');
-        pages.push({ who: eye, text: `${looks}. ${k.cause}.` });
-        pages.push({ who: this.medic, text: `Смерть наступила между ${hhmm(k.win[0])} и ${hhmm(k.win[1])}.` });
+        pages.push({ who: eye, src: 'Тело', text: `${looks}. ${k.cause}.` });
+        pages.push({ who: this.medic, src: 'Тело', text: `Смерть наступила между ${hhmm(k.win[0])} и ${hhmm(k.win[1])}.` });
         // The victim fought: skin under the nails, a DNA trace the examiner sends to the lab herself.
         if (!k.clues.some((x) => x.kind === 'nails')) {
           const K = k.killer;
@@ -1176,8 +1250,6 @@ export class CaseUI {
     this.talking = p;
     // He stops for the talk; the rest of his evening waits.
     hold(p, this.h.now());
-    this.meet(p);
-    this.renderBoard();
     this.talkMenu(p, this.h.doorHello?.(p) ?? 'Да?');
   }
   closeTalk() {
@@ -1186,13 +1258,20 @@ export class CaseUI {
     this.dlg.close();
   }
 
-  /** How a person shows in the box: face, name, what they do. */
+  /** He has given his name himself (or is under arrest): till then the detective sees a face, whoever told him of it. */
+  private introduced(p: Person) {
+    return this.arrested === p || (hasDos(world(), p.id) && /^(знакомство|сам|сама)$/.test(dossier(world(), p.id).f.name.src));
+  }
+  /** How a person shows in the box: face, and as far as they are known, name and what they do. */
   private speakerOf(p: Person): Speaker {
     // in uniform while on shift: the same person met off duty has his own clothes on (a second face, cached apart)
     const now = this.h.now();
     const key = onShift(p, now) && p.work ? p.id + 0.5 : p.id;
     let s = this.faces.get(key);
-    if (!s) { s = { name: p.name, sub: p.job ? `${p.job.title}, ${p.job.where}` : p.status, face: faceCanvas(faceAt(p, now), '#2a2440', true), at: () => this.h.onScreen?.(p) ?? null }; this.faces.set(key, s); }
+    if (!s) { s = { name: '', face: faceCanvas(faceAt(p, now), '#2a2440', true), at: () => this.h.onScreen?.(p) ?? null }; this.faces.set(key, s); }
+    s.nameless = !this.introduced(p);
+    s.name = s.nameless ? he(p, 'Незнакомец', 'Незнакомка') : p.name;
+    s.sub = !s.nameless && dossier(world(), p.id).f.work ? (p.job ? `${p.job.title}, ${p.job.where}` : p.status) : undefined;
     return s;
   }
   /** People of the job, not of the city: a face made from a name. */
@@ -1207,20 +1286,40 @@ export class CaseUI {
   private get labMan() { return this.staff('lab', 'Лаборатория', 'по телефону', 'm', 0); }
   private get prosecutor() { return Object.assign(this.staff('pros', 'Прокурор', 'дежурный', 'm', 2, { clothes: 'tie', cloth: 4 }), { at: () => this.h.onScreen?.(this.pros) ?? null }); }
 
-  /** The questions, under the person's last line. */
-  private talkMenu(p: Person, line: string | null) {
-    const sp = this.speakerOf(p);
-    const ch: Choice[] = this.questions(p).map((q) => ({ text: q.text, done: this.asked.has(`${p.id}:${q.key}`), run: () => this.askQ(p, q.key, q.text, q.ask) }));
-    const others = [...this.known].map((id) => this.h.city.people[id]).filter((s) => s !== p && s !== this.k.victim);
-    if (others.length && !this.h.doorOnly?.(p)) ch.push({ text: 'Спросить о человеке…', run: () => this.aboutMenu(p) });
-    this.dlg.choose(sp, line, ch, () => this.closeTalk());
+  /** His last words: they stay up while the questions are gone through. */
+  private lastSaid: { p: Person; line: string; said: Partial<Page> | null } | null = null;
+  /**
+   * The questions, under the person's last line: three not asked yet, the nearest to the matter first, and behind
+   * «о другом» the rest, those already asked last (an answer may change; what was said is in the notes).
+   */
+  private talkMenu(p: Person, line: string | null, said: Partial<Page> | null = null) {
+    if (line !== null) this.lastSaid = { p, line, said };
+    const last = this.lastSaid?.p === p ? this.lastSaid : null;
+    const all: (Choice & { at: number })[] = this.questions(p).filter((q) => !q.key.startsWith('knows:'))
+      .map((q) => ({ at: RANK.indexOf(q.key.split(':')[0]), text: q.short ?? q.text, done: this.asked.has(`${p.id}:${q.key}`), run: () => this.askQ(p, q.key, q.text, q.ask) }));
+    const others = this.others(p);
+    if (others.length && this.introduced(p) && !this.h.doorOnly?.(p)) all.push({ at: RANK.indexOf('about'), text: 'Спросить о человеке…', done: others.every((s) => this.asked.has(`${p.id}:about:${s.id}`)), run: () => this.aboutMenu(p) });
+    all.sort((a, b) => Number(!!a.done) - Number(!!b.done) || a.at - b.at);
+    const fresh = all.filter((c) => !c.done).length;
+    const n = fresh === all.length && fresh <= FRESH + 1 ? fresh : Math.min(fresh, FRESH);
+    const ch: Choice[] = all.slice(0, n), rest = all.slice(n);
+    if (rest.length) ch.push({ text: 'Спросить о другом…', run: () => this.dlg.choose(this.speakerOf(p), last?.line ?? null, rest, () => this.talkMenu(p, null), 'Назад', last?.said) });
+    this.dlg.choose(this.speakerOf(p), last?.line ?? null, ch, () => this.closeTalk(), undefined, last?.said);
   }
+  /** Who he can be asked about. */
+  private others(p: Person) { return [...this.known].map((id) => this.h.city.people[id]).filter((s) => s !== p && s !== this.k.victim); }
   private aboutMenu(p: Person) {
-    const others = [...this.known].map((id) => this.h.city.people[id]).filter((s) => s !== p && s !== this.k.victim);
-    this.dlg.choose(this.speakerOf(p), null, others.map((s) => ({
-      text: s.name, done: this.asked.has(`${p.id}:about:${s.id}`),
-      run: () => this.askQ(p, `about:${s.id}`, `${s.name} — что можете сказать?`, () => this.aboutQ(p, s)),
-    })), () => this.talkMenu(p, null), 'Назад');
+    const last = this.lastSaid?.p === p ? this.lastSaid : null;
+    // At a door, one of the household is first asked after: is he known here at all.
+    const door = this.questions(p).filter((q) => q.key.startsWith('knows:'));
+    const list = this.others(p).map((s) => {
+      const q = door.find((x) => x.key.endsWith(`:${s.id}`));
+      return {
+        text: s.name, done: this.asked.has(`${p.id}:about:${s.id}`),
+        run: () => q ? this.askQ(p, q.key, q.text, q.ask) : this.askQ(p, `about:${s.id}`, `${s.name} — что можете сказать?`, () => this.aboutQ(p, s)),
+      };
+    }).sort((a, b) => Number(a.done) - Number(b.done));
+    this.dlg.choose(this.speakerOf(p), last?.line ?? null, list, () => this.talkMenu(p, null), 'Назад', last?.said);
   }
   /** A question takes the time it takes to ask: the clock runs on as usual, no skip. */
   private askQ(p: Person, key: string, text: string, fn: () => Answer) {
@@ -1228,9 +1327,13 @@ export class CaseUI {
     const ans = fn();
     this.asked.add(once);
     this.learnFrom(p, ans);
-    this.note('talk', p.name, `«${text}» — ${ans.text}`, ans.tags, `talk:${once}:${ans.text.length}`, ans.who);
+    // Before the name there is nothing to write down, nor under whom.
+    if (key !== 'name' && !key.startsWith('intro')) this.note('talk', p.name, `«${text}» — ${ans.text}`, ans.tags, `talk:${once}:${ans.text.length}`, ans.who);
     this.renderBoard();
-    this.dlg.show([{ who: this.speakerOf(p), asked: text, text: ans.text }], () => (ans.end ? this.closeTalk() : this.talkMenu(p, null)), () => this.closeTalk());
+    const said = { asked: text, ids: this.notes.find((n) => n.key === `talk:${once}:${ans.text.length}`)?.who };
+    // The answer stays, the next questions under it; if he walks off, it is the last line.
+    if (ans.end) this.dlg.show([{ ...said, who: this.speakerOf(p), text: ans.text, last: true }], () => this.closeTalk(), () => this.closeTalk());
+    else this.talkMenu(p, ans.text, said);
   }
 
   private window(): [number, number] {
@@ -1240,7 +1343,7 @@ export class CaseUI {
     return examined ? [k.win[0] - 1800, k.win[1] + 1800] : [T0, Math.min(this.h.now(), k.call + 3600)];
   }
 
-  private questions(p: Person): { key: string; text: string; ask: () => Answer }[] {
+  private questions(p: Person): { key: string; text: string; /** In the list, where the whole of it is too long. */ short?: string; ask: () => Answer }[] {
     const k = this.k;
     const V = k.victim;
     const city = this.h.city;
@@ -1250,12 +1353,17 @@ export class CaseUI {
     const past = now >= 24 * 3600 + 5 * 3600;
     const span = a === T0 ? (past ? 'вчера вечером' : 'этим вечером') : `${past && a < 24 * 3600 ? 'вчера ' : ''}с ${hhmm(a)} до ${hhmm(b)}`;
     const sus = k.suspects.find((s) => s.p === p);
-    const out: { key: string; text: string; ask: () => Answer }[] = [];
+    const out: { key: string; text: string; short?: string; ask: () => Answer }[] = [];
     out.push(...(this.h.doorAsk?.(p) ?? []));
     if (this.h.doorOnly?.(p)) return out;
+    // First of all, who he is: nothing else is asked of a man without a name.
+    if (!this.introduced(p)) return [{
+      key: 'name', text: this.h.inDoorway?.(p) ? 'Как вас зовут?' : 'Полиция, веду расследование. Как вас зовут?',
+      ask: () => { this.meet(p); return { text: `${p.name}.`, tags: [], self: { name: p.name } }; },
+    }];
     // His prints (and a swab), by consent: to rule him out. Whoever did it will not give them.
     if (p !== V && !this.sampleOf(p) && this.arrested !== p) out.push({
-      key: 'dna', text: this.dnaTraces().length ? 'Сдадите образец ДНК и отпечатки пальцев? Это минута.' : 'Дадите откатать отпечатки пальцев? Чтобы исключить ваши.', ask: () => {
+      key: 'dna', text: this.dnaTraces().length ? 'Сдадите образец ДНК и отпечатки пальцев? Это минута.' : 'Дадите откатать отпечатки пальцев? Чтобы исключить ваши.', short: this.dnaTraces().length ? 'Сдадите ДНК и отпечатки пальцев?' : 'Дадите откатать отпечатки?', ask: () => {
         const scared = new Rng(this.h.city.seed * 13 + p.id * 101 + k.n).next() < 0.15;
         if (p === k.killer || scared) this.refused.add(p.id);
         if (p === k.killer) return { text: new Rng(p.id + k.n).next() < 0.5 ? 'С какой стати? Без адвоката ничего сдавать не буду.' : 'Нет. Меня ни в чём не обвиняют, это моё право.', tags: [] };
@@ -1278,7 +1386,8 @@ export class CaseUI {
         return { text: `${cap(l.kind)}.`, tags: [], link };
       },
     });
-    out.push({
+    // Once he has said where he was, its place is taken by who can bear it out.
+    if (!this.asked.has(`${p.id}:where:${a}`) || p === V) out.push({
       key: `where:${a}`, text: `Где вы были ${span}?`, ask: () => { const t = tellEvening(city, p, a, b, now, p === k.killer ? k.claim : undefined); return { text: t, tags: [], self: { eve: t } }; },
     });
     if (p !== V) out.push({
@@ -1351,7 +1460,9 @@ export class CaseUI {
   }
 
   /** Keys: the dialogue box first (E/Space go on, digits pick, Esc leaves). True if the key was used. */
-  key(code: string): boolean {
+  key(code: string, repeat = false): boolean {
+    // A held key turns no pages: what is said is read at his own pace.
+    if (repeat && (this.dlg.open || this.eyeOn.open) && /^(KeyE|Space|Enter|Digit\d)$/.test(code)) return true;
     if (!this.verdictEl.hidden || !this.shopEl.hidden) {
       if (code === 'Escape') { this.verdictEl.hidden = true; this.shopEl.hidden = true; }
       return true;
@@ -1365,6 +1476,8 @@ export class CaseUI {
   get busy() { return this.dlg.open || this.eyeOn.open || !this.verdictEl.hidden || !this.shopEl.hidden || !this.board.hidden; }
   /** Screen px the board takes on the right: it is a whole screen now, opened and closed. */
   get panel() { return 0; }
+  /** Screen px a talk takes at the bottom. */
+  get low() { return this.dlg.low; }
 
   // ---- routes ----
 
@@ -1374,6 +1487,7 @@ export class CaseUI {
     const u = unit >= 0 ? this.h.city.units[unit] : null;
     const door = u && u.kind !== 'house' && (u.floor > 0 || b.kind !== 'flat') ? unitDoor(b, u.floor, u.id) : null;
     this.routeTo(b.door.x, b.door.y, label, door ? { b: b.id, f: u!.floor, x: door.ox, y: door.oy } : null);
+    if (u) this.route!.unit = u.id;
   }
   private routeToPros() {
     const b = this.courthouse;
@@ -1393,6 +1507,34 @@ export class CaseUI {
     const k = this.k;
     const pc = k.clues.find((c) => c.kind === 'patrol')!;
     this.routeTo(k.b.door.x, k.b.door.y, 'scene', { b: k.b.id, f: k.unit.floor, x: Math.floor(pc.x) - k.b.x, y: Math.floor(pc.y) - k.b.y });
+    this.route!.unit = k.unit.id;
+  }
+
+  // ---- whose door ----
+
+  /** The flats he is after: where the dots lead, and every address on his wall. */
+  wantedUnits(): Set<number> {
+    const out = new Set<number>();
+    if (this.route?.unit !== undefined) out.add(this.route.unit);
+    for (const key of this.wall.keys()) {
+      const name = this.facts.get(key);
+      if (name?.kind !== 'place') continue;
+      const u = this.unitAt(key.slice('fplace:'.length));
+      if (u !== undefined) out.add(u);
+    }
+    return out;
+  }
+  private addresses: Map<string, number> | null = null;
+  private unitAt(address: string) {
+    this.addresses ??= new Map(this.h.city.units.filter((u) => u.label).map((u) => [homeAddress(this.h.city, u), u.id]));
+    return this.addresses.get(address);
+  }
+  /** Who lives there, as far as the department's dossier has it; the dead man only once he has a name. */
+  livesAt(unit: number): string {
+    if (this.home?.unit === unit) return 'ваша квартира';
+    const w = world(), V = this.k.victim;
+    const who = this.h.city.units[unit].residents.filter((id) => w.dossier?.[id]?.f.address && (id !== V.id || this.identified)).map((id) => this.h.city.people[id].name);
+    return who.length > 2 ? `${who.slice(0, 2).join(', ')} и ещё ${who.length - 2}` : who.join(', ');
   }
 
   // ---- court ----

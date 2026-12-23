@@ -53,6 +53,13 @@ export function plate(p: Px, w: number, h: number, tail: number | null = null) {
     if (n) p(tail + i, h, 1, n, P.night);
   }
 }
+/** A small raised piece with its own outline: a question's bar, a name. */
+export const chip = (p: Px, w: number, h: number, c: string) => {
+  p(0, -1, w, h + 2, P.ink); p(-1, 0, w + 2, h, P.ink);
+  p(1, 0, w - 2, h, c); p(0, 1, w, h - 2, c);
+};
+/** The amber tab with the speaker's name, behind the words of `el`. */
+export const nameTab = (el: HTMLElement) => behind(el, 2, (p, w, h) => { chip(p, w, h, P.amber); p(1, 0, w - 2, 1, P.glow); });
 /** Rows of a drawing: each letter a colour, a dot nothing. */
 export function sprite(p: Px, x: number, y: number, rows: string[], c: Record<string, string>) {
   rows.forEach((r, j) => { for (let i = 0; i < r.length; i++) if (r[i] !== '.') p(x + i, y + j, 1, 1, c[r[i]]); });

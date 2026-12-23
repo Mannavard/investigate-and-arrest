@@ -14,6 +14,7 @@ import '../styles/fonts.css';
 import type { Person } from './gen';
 import { fibreColour, he, hhmm, lightCoat, type Note } from './case';
 import type { CaseUI } from './caseui';
+import { FACT_NAME, type Fact } from './facts';
 import { artUrl, dress, PX, type Paper } from './paper';
 
 const PRINT_URL = import.meta.glob('./prints/*.png', { eager: true, import: 'default' }) as Record<string, string>;
@@ -310,6 +311,9 @@ body.board-open #hud, body.board-open #bannerWrap, body.board-open #keys, body.b
 #board .paper .tx, #board .paper .qq, #board .paper .qa, #board .paper .qh, #board .paper .row { image-rendering: auto; }
 #board .wc { width: 238px; font-size: 13.5px; line-height: 1.42; color: #0e0c14; position: relative; transform: rotate(var(--tilt, 0deg)); }
 #board .wc .hd { font: 12px/1.7 'Head', monospace; letter-spacing: 1px; display: flex; gap: 6px; align-items: baseline; color: #3a3448; }
+#board .wall > .wc.factc { width: 180px; }
+#board .factc .big { color: var(--c); font: 17px/1.55 'Head', monospace; }
+#board .factc .said { margin-top: 4px; color: #5a5468; font-size: 11px; line-height: 1.3; }
 #board .wc .hd .tm { margin-left: auto; color: #6a6478; font: 11px 'IBM Plex Mono', monospace; }
 #board .pol { position: relative; width: ${32 * PX}px; height: ${41 * PX}px; background: url(${artUrl('polaroid')}) 0 0 / 100% 100% no-repeat; image-rendering: pixelated; color: #15121c; text-align: center; transform: rotate(var(--tilt, 0deg)); filter: var(--f, brightness(1)) drop-shadow(3px 4px 0 rgba(0,0,0,.5)); }
 #board .pol .ph { position: absolute; left: ${3 * PX}px; top: ${3 * PX}px; width: ${25 * PX}px; height: ${26 * PX}px; object-fit: cover; image-rendering: pixelated; filter: sepia(.18) contrast(1.05); }
@@ -332,6 +336,9 @@ body.board-open #hud, body.board-open #bannerWrap, body.board-open #keys, body.b
 #board .ti img { width: 28px; height: 28px; image-rendering: pixelated; flex: none; }
 #board .ti .s { color: #8e88b2; }
 #board .ti i { flex: none; width: 22px; height: 28px; background-size: 100% 100%; image-rendering: pixelated; }
+#board .bits { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px 4px 8px 34px; border-bottom: 1px solid #24203e; }
+#board .bits .fx { padding: 0 6px; border: 1px solid #3a3468; text-decoration: none; font-weight: normal; font-size: 12px; }
+#board .bits .fx:hover { border-color: var(--c); }
 #board .ghost { position: fixed; z-index: 50; pointer-events: none; opacity: .85; transform: rotate(-3deg); }
 #board .heap { display: flex; flex-wrap: wrap; gap: 26px 18px; align-items: flex-start; margin-bottom: 18px; padding: 14px 4px 0; }
 #board .heaph { font: 12px/1.7 'Head', monospace; color: #e6dfcc; letter-spacing: 1px; text-shadow: 1px 1px 0 #000; }
@@ -363,6 +370,8 @@ export function drawBoard(ui: CaseUI, root: HTMLElement) {
   // Mid-drag the board waits: it is drawn again when the mouse lets go.
   if (drag) { pending = true; return; }
   const prev = root.querySelector('.cork');
+  const fileTop = root.querySelector('.file')?.scrollTop ?? 0, fileOf = root.dataset.file;
+  root.dataset.file = String(ui.sel);
   const scroll = root.dataset.tab === ui.tab && prev ? [prev.scrollLeft, prev.scrollTop] : null;
   root.dataset.tab = ui.tab;
   root.innerHTML = '';
@@ -421,6 +430,8 @@ export function drawBoard(ui: CaseUI, root: HTMLElement) {
   for (const n of root.querySelectorAll<HTMLElement>('[data-paper]')) dress(n, n.dataset.paper as Paper);
   const cork = root.querySelector('.cork');
   if (scroll && cork) { cork.scrollLeft = scroll[0]; cork.scrollTop = scroll[1]; }
+  const file = root.querySelector('.file');
+  if (file && fileOf === root.dataset.file) file.scrollTop = fileTop;
 }
 
 function drawCase(ui: CaseUI, root: HTMLElement) {
@@ -556,7 +567,11 @@ function drawFile(ui: CaseUI, p: Person): HTMLElement {
   box.append(el('div', '', ui.warrants.has(p.id) ? `<span class="ok">ордер подписан${ui.searched.has(p.id) ? ' · обыск проведён' : ''}</span>` : g.length ? `${esc(g.join(', '))} <span class="${g.length >= 2 ? 'ok' : 'bad'}">${g.length >= 2 ? '— достаточно' : '— мало'}</span>` : '<span class="bad">нет</span>'));
   const ment = ui.notes.filter((n) => n.who?.includes(p.id) || n.tags.some((tg) => tg.cat === 'motive' && tg.about === p.id));
   box.append(el('h4', '', `УПОМИНАНИЯ · ${ment.length}`));
-  for (const n of ment.slice().reverse()) box.append(el('div', 'mini', `<span class="s">${hhmm(n.t)} · ${esc(n.src)}</span><br>${esc(n.text)}`));
+  for (const n of ment.slice().reverse()) {
+    const m = el('div', 'mini', `<span class="s">${hhmm(n.t)} · ${esc(n.src)}</span><br>${ui.noteHtml(n)}`);
+    m.dataset.note = String(n.id);
+    box.append(m);
+  }
   return box;
 }
 
@@ -586,10 +601,18 @@ function personPin(ui: CaseUI, p: Person, victim: boolean): HTMLElement {
   return c;
 }
 /** A note on its own paper: who it came from and when, then the words. */
-function notePin(n: Note): HTMLElement {
+function notePin(ui: CaseUI, n: Note): HTMLElement {
   const c = el('div', 'wc');
+  c.dataset.note = String(n.id);
   c.dataset.paper = PAPER[n.kind];
-  c.append(el('div', 'hd', `${esc(n.src)}<span class="tm">${hhmm(n.t)}</span>`), el('div', 'tx', esc(n.text)));
+  c.append(el('div', 'hd', `${esc(n.src)}<span class="tm">${hhmm(n.t)}</span>`), el('div', 'tx', ui.noteHtml(n)));
+  return c;
+}
+/** A fact on a card of its own: what it is, the fact large, whose words and the sentence it stood in. */
+function factPin(f: Fact): HTMLElement {
+  const c = el('div', `wc factc ${f.kind}`);
+  c.dataset.paper = 'card';
+  c.append(el('div', 'hd', FACT_NAME[f.kind]), el('div', 'big', esc(f.text)), el('div', 'said', `${esc(f.src)}: ${esc(shortT(f.said, 90))}`));
   return c;
 }
 
@@ -604,7 +627,7 @@ function drawRecords(ui: CaseUI, root: HTMLElement) {
     cork.append(el('div', 'heaph', `${K.name} <span class="n">· ${list.length}</span>`));
     const heap = el('div', 'heap');
     for (const n of list) {
-      const c = notePin(n);
+      const c = notePin(ui, n);
       tilt(c, n.id);
       c.prepend(pin(n.id));
       const key = `n${n.id}`;
@@ -632,22 +655,23 @@ let pending = false;
 /** The wall now on screen (one at a time): what the window's mouse handlers work on. */
 let live: { ui: CaseUI; wall: HTMLElement; nodes: Map<string, HTMLElement>; threads: () => void; grow: () => void } | null = null;
 let installed = false;
-/** The wall's width the last time it was on screen: where to pin things from the other tabs. */
-let wallW = 900;
+/** The wall's width in this window (the board's edges, the frame and the tray off it), on screen or not: things are pinned from the talk and the other tabs too. */
+const wallWidth = () => Math.max(600, innerWidth - 44 - 282 - 24);
 const hash = (s: string) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
 /** −1…1, the same for a key every time. */
 const jit = (key: string, salt: number) => ((hash(key + salt) % 1000) / 500) - 1;
-const sizeOf = (key: string) => (key[0] === 'n' ? { w: 216, h: 150 } : { w: 32 * PX, h: 41 * PX });
+const sizeOf = (key: string) => (key[0] === 'n' ? { w: 238, h: 150 } : key[0] === 'f' ? { w: 180, h: 140 } : { w: 32 * PX, h: 41 * PX });
 
 /** A free place under the victim, near the middle, for something pinned without being placed. */
 function autoSpot(ui: CaseUI, key: string): { x: number; y: number } {
   const s = sizeOf(key);
   const boxes = [...ui.wall].map(([k, q]) => {
     const n = live?.nodes.get(k);
-    const z = n ? { w: n.offsetWidth, h: n.offsetHeight } : sizeOf(k);
+    // (A wall not on screen now has no sizes to give.)
+    const z = n?.offsetWidth ? { w: n.offsetWidth, h: n.offsetHeight } : sizeOf(k);
     return { x: q.x, y: q.y, r: q.x + z.w, b: q.y + z.h };
   });
-  const W = wallW;
+  const W = wallWidth();
   for (let y = 190; y < 6000; y += 30) {
     for (let i = 0; i < 60; i++) {
       const x = Math.round(W / 2 - s.w / 2 + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * 40 + jit(key, 1) * 6);
@@ -735,17 +759,18 @@ function drawWall(ui: CaseUI, root: HTMLElement) {
   const tray = el('div', 'tray');
   row.append(cork, tray);
   root.append(row);
-  wallW = Math.max(600, cork.clientWidth);
   const V = ui.k.victim;
+  ui.settleNames();
   const pos = ui.wall;
   // The victim is the first thing up, at the top in the middle.
-  if (!pos.has('v')) pos.set('v', { x: Math.round(wallW / 2 - 16 * PX), y: 26 });
+  if (!pos.has('v')) pos.set('v', { x: Math.round(wallWidth() / 2 - 16 * PX), y: 26 });
 
   // What there is to pin: everyone met, every note.
   const all = new Map<string, () => HTMLElement>();
   all.set('v', () => personPin(ui, V, true));
   for (const p of people(ui)) all.set(`p${p.id}`, () => personPin(ui, p, false));
-  for (const n of ui.notes) all.set(`n${n.id}`, () => notePin(n));
+  for (const n of ui.notes) all.set(`n${n.id}`, () => notePin(ui, n));
+  for (const [k, f] of ui.facts) all.set(k, () => factPin(f));
   for (const k of [...pos.keys()]) if (!all.has(k)) unpin(ui, k);
 
   // The tray: what is not up yet. Click — pinned under the victim; drag — pinned where it is let go.
@@ -760,6 +785,13 @@ function drawWall(ui: CaseUI, root: HTMLElement) {
     trayItem(t, k);
     tray.append(t);
   }
+  const fs = [...ui.facts].filter(([k]) => !pos.has(k));
+  if (fs.length) tray.append(el('h4', '', 'СВЕДЕНИЯ'));
+  for (const [k, f] of fs) {
+    const t = el('div', 'ti', `<div>${esc(f.text)}<br><span class="s">${esc(f.src)}</span></div>`);
+    trayItem(t, k);
+    tray.append(t);
+  }
   for (const K of KINDS) {
     const ns = ui.notes.filter((n) => n.kind === K.k && !pos.has(`n${n.id}`));
     if (!ns.length) continue;
@@ -771,6 +803,17 @@ function drawWall(ui: CaseUI, root: HTMLElement) {
       t.append(i, el('div', '', `<span class="s">${esc(n.src)}</span><br>${esc(shortT(n.text, 60))}`));
       trayItem(t, `n${n.id}`);
       tray.append(t);
+      // What the note holds, each to be put up on its own: a click pins it.
+      const seen = new Set<string>(), bits = el('div', 'bits');
+      bits.dataset.note = String(n.id);
+      ui.noteSpans(n).forEach((s, i) => {
+        if (seen.has(s.fact.key) || ui.has(s.fact)) return;
+        seen.add(s.fact.key);
+        const b = el('span', `fx ${s.fact.kind}`, esc(s.fact.text));
+        b.dataset.i = String(i);
+        bits.append(b);
+      });
+      if (seen.size) tray.append(bits);
     }
   }
   if (!loose.length) tray.append(el('div', 'empty', 'Всё на стене'));
@@ -873,7 +916,8 @@ function drawWall(ui: CaseUI, root: HTMLElement) {
     if (e.button !== 0) return;
     const t = e.target as HTMLElement;
     const card = t.closest<HTMLElement>('[data-key]');
-    if (!card) return;
+    // A lit fact on a note is for the click that takes it.
+    if (!card || t.closest('.fx')) return;
     e.preventDefault();
     const key = card.dataset.key!;
     if (t.classList.contains('pin')) {

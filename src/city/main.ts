@@ -23,6 +23,7 @@ import { fromDoor, locate, realize, stairStep, stairZone, stayAt, toDoor, type S
 import { Squad } from './game/squad';
 import { canvas, corners, drawBusy, drawCarAt, drawFlash, figurePass, headingOf, drawCar, drawDog, drawLying, drawPerson, paintFloor, SHADOW_ALPHA, paintGround, paintOverlay, drawAwning, paintRoofs, shade, signAt, type Look } from './paint';
 import { drawMark } from './mark';
+import { DoorPlate, drawTape, spanOf } from './doorsigns';
 import { choose, clearLine, type Cand } from './aim';
 import { actionsFor, drawAnimals, inReach, pet, spawnAnimals, stepAnimals, type Animal } from './animals';
 import { LAMP_ARM, drawCorner, drawHedge, drawLamp, drawParkLamp, drawTree, lift, type Glint, type Ped, type Signal } from './props';
@@ -207,7 +208,7 @@ addEventListener('keydown', (e) => {
     if (e.code.startsWith('Digit') && n >= 1) { pick(n - 1); return; }
     if (e.code === 'KeyF' || e.code === 'Escape') { closeMenu(); return; }
   }
-  if (kase?.key(e.code)) { e.preventDefault(); if (e.code === 'KeyB' && kase.busy) hints.used('b'); if (e.code === 'KeyQ' && scanQ) hints.used('q'); return; }
+  if (kase?.key(e.code, e.repeat)) { e.preventDefault(); if (e.code === 'KeyB' && kase.busy) hints.used('b'); if (e.code === 'KeyQ' && scanQ) hints.used('q'); return; }
   if (taxi.key(e.code, e.repeat)) { e.preventDefault(); return; }
   if (garage.key(e.code, e.repeat)) { e.preventDefault(); return; }
   if (e.code === 'KeyT') { det.torch = !det.torch; hints.used('t'); }
@@ -675,7 +676,7 @@ function doorAsk(p: Person) {
         const inHome = (pl?.k === 'in' && pl.unit === a.unit) || (!pl && w.b === a.d.b && !x.away);
         if (!inHome) {
           if (onShift(x, gameT) && x.job) return { text: `Нет, ${g(x, 'он', 'она')} на работе. ${cap(x.job.where)}.`, tags: [] };
-          return { text: `Нет, ${g(x, 'его', 'её')} нет дома. Ушл${g(x, 'ёл', 'а')}, ещё не вернул${g(x, 'ся', 'ась')}.`, tags: [] };
+          return { text: `Нет, ${g(x, 'его', 'её')} нет дома. Уш${g(x, 'ёл', 'ла')}, ещё не вернул${g(x, 'ся', 'ась')}.`, tags: [] };
         }
         const sleeping = asleepNow(x);
         // The one at the door goes to fetch him and stays up; the other comes to the door.
@@ -896,9 +897,42 @@ function tickDoors(dt: number) {
   if (busy.t >= busy.dur) finishBusy();
 }
 
+const doorPlate = new DoorPlate();
+/** How near a flat's door he reads its number, tiles. */
+const READS = 2.6;
+/** The door of a flat he is coming up to along the landing: the nearest, and not from inside a flat. */
+function flatNear(): Door | null {
+  if (det.b < 0 || det.half) return null;
+  const b = city.buildings[det.b], fl = b.floors[det.f];
+  const ri = fl.room[(Math.floor(det.y) - b.y) * b.w + Math.floor(det.x) - b.x];
+  if (ri >= 0 && fl.rooms[ri].unit >= 0) return null;
+  let best: Door | null = null, bd = READS;
+  for (const d of doorsOf.get(`${b.id}:${det.f}`) ?? []) {
+    const k = Math.hypot(d.gx + 0.5 - det.x, d.gy + 0.5 - det.y);
+    if (d.kind === 'unit' && city.units[d.unit]?.label && k < bd) { best = d; bd = k; }
+  }
+  return best;
+}
+/** The plate over the door he is at (`here`), else over the one he is coming up to. */
+function doorSign(here: Door | null, lock: boolean) {
+  const at = here ?? (aim || kase?.busy ? null : flatNear());
+  const u = at?.kind === 'unit' ? city.units[at.unit] : undefined;
+  if (!at || !u?.label || !menuEl.hidden) { doorPlate.show(null); return; }
+  doorPlate.show({
+    x: ((at.gx + 0.5) * T - vx) * zoom, y: (at.gy * T - vy - 12) * zoom,
+    name: u.label[0].toUpperCase() + u.label.slice(1), who: kase?.livesAt(u.id) ?? '', act: !here ? '' : lock ? 'осмотреть замок' : at.open ? 'закрыть' : 'открыть', want: !!kase?.wantedUnits().has(u.id),
+  });
+}
+
 /** Leaves on the floor he sees. From the street the roof hides them. */
 function drawDoors(interiors: { b: Building; f: number }[]) {
   for (const { b, f } of interiors) drawFloorDoors(S, doorsOf.get(`${b.id}:${f}`) ?? [], b, b.x * T - vx, b.y * T - vy);
+  // The scene's door: the flat's own, a house's street door.
+  if (kase && !kase.closed) for (const { b, f } of interiors) {
+    if (b !== kase.k.b) continue;
+    for (const d of doorsOf.get(`${b.id}:${f}`) ?? [])
+      if (kase.k.house ? d.kind === 'front' : d.kind === 'unit' && d.unit === kase.k.unit.id) drawTape(S, d, d.gx * T - vx, d.gy * T - vy);
+  }
   if (busy) {
     const px = Math.round(det.x * T - vx) - 8;
     const py = Math.round(det.y * T - vy) - 16;
@@ -1425,6 +1459,8 @@ for (const b of city.buildings)
       }
   });
 
+/** The bottom taken by a talk, screen px: the view goes up from under it smoothly. */
+let under = 0;
 let vx = 0;
 let vy = 0;
 const inView = (x: number, y: number, w: number, h: number) => x + w > vx && y + h > vy && x < vx + sw && y < vy + sh;
@@ -1816,7 +1852,10 @@ function hud() {
   const level = det.half ? `лестница, ${det.f}–${det.f + 1} эт.` : `${det.f + 1} эт. из ${b.floors.length}`;
   // In the station, the room by its name.
   const room = b.kind === 'police' && ri >= 0 ? STATION_ROOMS[fl.rooms[ri].type] : undefined;
-  whereEl.textContent = `${b.name}${room ? `, ${room}` : b.kind !== 'police' && unit?.label ? `, ${unit.label}` : ''} · ${level}`;
+  // On a landing: which flats are on it.
+  const here = !unit && !det.half ? b.units.map((u) => city.units[u]).filter((u) => u.floor === det.f && (u.kind === 'flat' || u.kind === 'office') && u.label) : [];
+  const flats = here.length ? `, ${here[0].kind === 'flat' ? 'кв.' : 'офис'} ${spanOf(here.map((u) => u.label))}` : '';
+  whereEl.textContent = `${b.name}${room ? `, ${room}` : b.kind !== 'police' && unit?.label ? `, ${unit.label}` : ''} · ${level}${flats}`;
 }
 
 // ---- sound ----------------------------------------------------------------------------------------
@@ -1918,8 +1957,9 @@ function step(dt: number) {
   camY += (det.y * T + ahead.y - camY) * Math.min(1, dt * 6);
   // The view's middle is the part the side panel leaves free.
   const free = sw - (kase ? kase.panel : 250) / zoom;
+  under += ((kase?.low ?? 0) - under) * Math.min(1, dt * 6);
   vx = Math.round(Math.max(0, Math.min(MW * T - sw, camX - free / 2)));
-  vy = Math.round(Math.max(0, Math.min(MH * T - sh, camY - sh / 2)));
+  vy = Math.round(Math.max(0, Math.min(MH * T - sh, camY - (sh - under / zoom) / 2)));
   // A struggle, a shot close by: the view jolts.
   if (kase && kase.shakeUntil > gameT) { vx += Math.round((Math.random() - 0.5) * 6); vy += Math.round((Math.random() - 0.5) * 6); }
 
@@ -2039,12 +2079,15 @@ function step(dt: number) {
   emissive();
   kase?.overlay(S, vx, vy, realT);
   // One mark over whatever E acts on now.
+  let doorHere: Door | null = null;
   {
     const it = kase?.busy ? null : aim;
     const a = it?.k === 'animal' ? it.a : null;
     const m = it?.k === 'case' ? kase!.markAt(it.t) : null;
     const car = it?.k === 'car' ? garage.target() : null;
     const d = it?.k === 'door' ? it.d : null;
+    // The lock to look at is on a door too.
+    doorHere = d ?? (it?.k === 'case' && it.t.k === 'clue' && it.t.c.kind === 'door' ? doorAtTile(Math.floor(it.t.c.x), Math.floor(it.t.c.y)) ?? null : null);
     eWhat = a ? 'Погладить' : it?.k === 'case' ? kase!.eText(it.t) : car ? 'Сесть в машину' : d ? (d.open ? 'Закрыть дверь' : 'Открыть дверь') : null;
     scanQ = !!kase?.scanHint;
     // How dark it really is round him: the finished picture's light, a couple of tiles square, sampled
@@ -2076,6 +2119,7 @@ function step(dt: number) {
 
   sg.imageSmoothingEnabled = false;
   sg.drawImage(grade.apply(scene), 0, 0, sw, sh, 0, 0, sw * zoom, sh * zoom);
+  doorSign(doorHere, aim?.k === 'case');
   hud();
   cityMap.drawMini(realT);
   placeMenu();
