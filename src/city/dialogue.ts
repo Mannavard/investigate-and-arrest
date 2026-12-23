@@ -44,7 +44,6 @@ const CSS = `
 #dlg .ci:hover { background: #55303a; }
 #dlg .ci .k { color: #e0a050; flex: none; min-width: 3.2em; }
 #dlg .ci.done { color: #9a94a8; }
-body.dlg-open #toast { bottom: auto; top: 24px; }
 body.dlg-open #keys { display: none; }
 body.dlg-open #hint { opacity: 0; transition: none; }
 `;
