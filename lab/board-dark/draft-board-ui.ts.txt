@@ -1,0 +1,479 @@
+// ---- the board ----------------------------------------------------------------------------------------
+
+const U = (n: number) => `calc(var(--u) * ${n})`;
+/** The window's edge to the screen's, the columns at its sides, art px. */
+const EDGE = 5, SIDE = 88, TRAY = 112;
+
+export const BOARD_CSS = `
+#board { position: fixed; inset: 0; z-index: 30; background: rgba(7,6,26,.72); font: ${U(3.6)}/${U(8)} 'Head', monospace; letter-spacing: .5px; color: #f4e6c8; }
+#board[hidden] { display: none; }
+body.board-open #hud, body.board-open #bannerWrap, body.board-open #keys, body.board-open #mini, body.board-open #toast, body.board-open #dlg, body.board-open #doorplate { visibility: hidden; }
+#board canvas, #board img { display: block; image-rendering: pixelated; }
+#board .win { position: absolute; isolation: isolate; left: ${U(EDGE)}; top: ${U(EDGE)}; display: grid; grid-template: ${U(17)} minmax(0, 1fr) ${U(13)} / minmax(0, 1fr); }
+#board .bh { display: flex; align-items: stretch; margin: ${U(1)} ${U(1)} 0; padding: 0 ${U(8)} 0 ${U(3)}; border-bottom: var(--u) solid #37324f; line-height: ${U(15)}; min-width: 0; }
+#board .tab { position: relative; padding: 0 ${U(7)}; white-space: nowrap; color: #aaa5b4; cursor: pointer; }
+#board .tab:hover { color: #f4e6c8; }
+#board .tab.on { color: #f7cb7c; box-shadow: inset 0 ${U(-2)} 0 #e0a050; }
+#board .tab .n { margin-left: ${U(2)}; color: #837f9c; }
+#board .tab .dot { position: absolute; right: ${U(2.5)}; top: ${U(4)}; width: ${U(2)}; height: ${U(2)}; background: #f7cb7c; }
+#board .bh .clock { margin-left: auto; color: #aaa5b4; }
+#board .ft { display: flex; justify-content: flex-end; gap: ${U(9)}; margin: 0 ${U(1)} ${U(1)}; padding: 0 ${U(9)}; background: #17142a; color: #aaa5b4; font-size: ${U(3.4)}; line-height: ${U(12)}; white-space: nowrap; }
+#board .ft .tip { margin-right: auto; color: #837f9c; overflow: hidden; text-overflow: ellipsis; }
+#board .ft .k { display: flex; align-items: center; gap: ${U(3)}; cursor: pointer; }
+#board .ft .k:hover { color: #f7cb7c; }
+#board .ft canvas { height: ${U(9)}; }
+#board .cols { display: grid; grid-template: minmax(0, 1fr) / ${U(SIDE)} minmax(0, 1fr); margin: 0 ${U(1)}; min-height: 0; }
+#board .cols.three { grid-template-columns: ${U(SIDE)} minmax(0, 1fr) ${U(124)}; }
+#board .cols.wide { grid-template-columns: ${U(TRAY)} minmax(0, 1fr); }
+#board .cols > * { min-width: 0; min-height: 0; overflow: auto; box-sizing: border-box; scrollbar-width: thin; scrollbar-color: #4a4768 transparent; padding: ${U(7)} ${U(8)}; }
+#board .cols > * + * { border-left: var(--u) solid #37324f; }
+#board h3 { margin: ${U(6)} 0 ${U(2)}; padding-top: ${U(4)}; border-top: var(--u) solid #37324f; font: inherit; color: #f7cb7c; }
+#board h3:first-child { margin-top: 0; padding-top: 0; border: 0; }
+#board h3 .n { color: #837f9c; }
+#board .dim, #board .s { color: #aaa5b4; }
+#board .t { color: #f2a06c; }
+#board .ok { color: #b3cf83; }
+#board .bad { color: #e8776a; }
+#board .btn { flex: none; align-self: start; padding: 0 ${U(3)}; border: 0; background: #37324f; color: #d9d0c4; cursor: pointer; white-space: nowrap; }
+#board .btn:hover { background: #4a4470; color: #fff3d6; }
+#board .btn.on { background: #e0a050; color: #201c33; }
+#board .acts { display: flex; flex-wrap: wrap; gap: ${U(3)}; margin-top: ${U(5)}; }
+#board .row { display: flex; gap: ${U(4)}; justify-content: space-between; }
+#board .row + .row { margin-top: ${U(3)}; }
+#board .row > div { min-width: 0; text-wrap: pretty; }
+#board .empty { color: #837f9c; }
+
+/* A face in its frame, the name on its tab, who he is. */
+#board .he { display: flex; flex-direction: column; align-items: center; text-align: center; }
+#board .photo { flex: none; background: #3a3558; box-shadow: 0 0 0 var(--u) #837f9c, 0 0 0 ${U(2)} #15121f; }
+#board .he .photo { margin-top: ${U(2)}; min-width: ${U(64)}; min-height: ${U(64)}; }
+#board .he .name { margin-top: ${U(5)}; padding: ${U(1.5)} ${U(5)}; color: #201c33; background: #e0a050; box-shadow: inset 0 var(--u) 0 #f7cb7c, 0 0 0 var(--u) #15121f; }
+#board .he .name.no { color: #aaa5b4; background: none; box-shadow: none; }
+#board .he .sub { margin-top: ${U(3)}; color: #aaa5b4; font-size: ${U(3)}; line-height: ${U(6.5)}; text-wrap: balance; }
+#board .he .fate { margin-top: ${U(4)}; text-wrap: balance; }
+
+/* The questions. */
+#board .now { padding: ${U(4)} ${U(6)}; background: #4a4470; box-shadow: inset ${U(2)} 0 0 #f7cb7c; color: #fff3d6; font-size: ${U(4.6)}; line-height: ${U(10)}; }
+#board .now .qh { font-size: ${U(3.6)}; line-height: ${U(8)}; color: #d9d0c4; }
+#board .q { padding: ${U(1.5)} ${U(6)}; }
+#board .q.open { color: #d9d0c4; cursor: pointer; }
+#board .q.open:hover { background: #2b2743; color: #fff3d6; }
+#board .q .qq { color: #aaa5b4; }
+#board .q .qa { text-wrap: pretty; }
+
+/* The signs, and whatever the left column picks by. */
+#board .chips { display: flex; flex-wrap: wrap; gap: ${U(2)}; }
+#board .sg + .sg { margin-top: ${U(4)}; }
+#board .sg h5 { margin: 0 0 ${U(1)}; font: inherit; color: #aaa5b4; }
+#board .chip { padding: 0 ${U(3)}; background: #37324f; color: #d9d0c4; cursor: pointer; white-space: nowrap; }
+#board .chip:hover { background: #4a4470; }
+#board .chip.yes { background: #e0a050; color: #201c33; }
+#board .chip.lock { background: #b3cf83; color: #201c33; cursor: default; }
+#board .chip.no { background: #2b2743; color: #837f9c; }
+#board .pick { display: flex; justify-content: space-between; padding: ${U(1.5)} ${U(4)}; color: #d9d0c4; cursor: pointer; }
+#board .pick:hover { background: #2b2743; }
+#board .pick.on { background: #4a4470; box-shadow: inset var(--u) 0 0 #f7cb7c; color: #fff3d6; }
+#board .pick .n { color: #aaa5b4; }
+
+/* The people. */
+#board .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(${U(116)}, 1fr)); gap: ${U(5)}; align-content: start; }
+#board .card { display: flex; gap: ${U(5)}; padding: ${U(4)}; background: #2b2743; box-shadow: 0 0 0 var(--u) #15121f; cursor: pointer; }
+#board .card:hover { background: #37324f; }
+#board .card.sel { background: #4a4470; box-shadow: inset var(--u) 0 0 #f7cb7c, 0 0 0 var(--u) #15121f; }
+#board .card > div { min-width: 0; line-height: ${U(7.5)}; }
+#board .card.struck > * { opacity: .42; }
+#board .tr { color: #aaa5b4; }
+#board .tr.ok { color: #b3cf83; }
+#board .tr.bad { color: #e8776a; text-decoration: line-through; }
+#board .tags { display: flex; flex-wrap: wrap; gap: ${U(2)}; margin-top: ${U(1)}; }
+#board .tag { padding: 0 ${U(2)}; background: #37324f; color: #f7cb7c; font-size: ${U(3)}; line-height: ${U(6.5)}; }
+#board .tag.held { background: #a8383a; color: #f4e6c8; }
+#board .kv { display: grid; grid-template-columns: ${U(34)} minmax(0, 1fr); }
+#board .kv > :nth-child(odd) { color: #aaa5b4; }
+#board .file .top { display: flex; gap: ${U(6)}; margin-bottom: ${U(5)}; }
+#board .file .top .nm { color: #f7cb7c; }
+#board .fp { display: flex; align-items: center; gap: ${U(3)}; flex-wrap: wrap; }
+#board .fp .fingers { display: flex; gap: ${U(1)}; background: #efe6d2; padding: ${U(1)}; }
+#board .fp .finger { width: ${U(12)}; height: ${U(18)}; background: #1c1a2a; -webkit-mask: center/contain no-repeat; mask: center/contain no-repeat; }
+#board .fp .L { color: #f7cb7c; }
+#board .fp .s { flex-basis: 100%; }
+#board .mini + .mini { margin-top: ${U(4)}; }
+
+/* What was found and said. */
+#board .grp { display: grid; grid-template-columns: ${U(62)} minmax(0, 1fr); gap: 0 ${U(6)}; padding: ${U(3)} 0; }
+#board .grp + .grp { border-top: var(--u) solid #2b2743; }
+#board .grp .src { color: #d9d0c4; }
+#board .grp .src .photo { width: ${U(26)}; margin: ${U(2)} 0 ${U(4)} ${U(2)}; }
+#board .nt { display: grid; grid-template-columns: ${U(20)} minmax(0, 1fr) auto; gap: ${U(4)}; }
+#board .nt + .nt { margin-top: ${U(4)}; }
+#board .nt .tx { white-space: pre-line; text-wrap: pretty; }
+#board .nt .tm { color: #837f9c; }
+#board .ask { display: block; color: #aaa5b4; }
+#board .cam { cursor: pointer; padding: ${U(1.5)} ${U(3)}; }
+#board .cam:hover { background: #2b2743; }
+
+#board input, #board select { box-sizing: border-box; width: 100%; background: #17142a; color: #f4e6c8; border: var(--u) solid #37324f; font: inherit; padding: ${U(1)} ${U(2)}; color-scheme: dark; }
+#board input:focus, #board select:focus { outline: none; border-color: #e0a050; }
+#board label { display: block; color: #aaa5b4; margin-bottom: ${U(4)}; }
+
+/* The player's own wall. */
+#board .cols > .wallc { position: relative; padding: 0; background: #17142a radial-gradient(#2b2743 var(--u), transparent var(--u)) 0 0 / ${U(12)} ${U(12)}; }
+#board .wall { position: relative; min-width: 100%; min-height: 100%; }
+#board .wall > .wc { position: absolute; box-sizing: border-box; padding: ${U(5)} ${U(5)} ${U(4)}; background: #2b2743; box-shadow: inset 0 var(--u) 0 #4a4768, 0 0 0 var(--u) #15121f; cursor: grab; user-select: none; }
+#board .wall > .wc:hover { background: #322d4d; }
+#board .wall > .wc.lift { cursor: grabbing; box-shadow: inset 0 var(--u) 0 #e0a050, 0 0 0 var(--u) #15121f, ${U(3)} ${U(3)} 0 var(--u) rgba(7,6,20,.6); }
+#board .wall > .note { width: ${U(100)}; }
+#board .wall > .factc { width: ${U(72)}; }
+#board .wall .hd { display: flex; justify-content: space-between; gap: ${U(4)}; color: #aaa5b4; font-size: ${U(3)}; line-height: ${U(7)}; }
+#board .factc .big { font-size: ${U(4.2)}; }
+#board .factc .said { color: #aaa5b4; font-size: ${U(3)}; line-height: ${U(6.5)}; }
+#board .wall > .pol { width: ${U(62)}; display: flex; flex-direction: column; align-items: center; text-align: center; padding-top: ${U(7)}; line-height: ${U(7)}; }
+#board .wall > .pol .photo { margin-bottom: ${U(4)}; }
+#board .wall > .pol.victim { box-shadow: inset 0 var(--u) 0 #d9574a, 0 0 0 var(--u) #15121f; }
+#board .wall > .pol.struck .photo { opacity: .4; }
+#board .wall .fp { margin-top: ${U(2)}; flex-wrap: nowrap; }
+#board .wall .fp .finger { width: ${U(6)}; height: ${U(9)}; }
+#board .wall .un { position: absolute; right: 0; top: 0; padding: 0 ${U(3)}; background: #a8383a; color: #f4e6c8; cursor: pointer; display: none; z-index: 2; }
+#board .wall > .wc:hover .un { display: block; }
+#board .pin { position: absolute; z-index: 3; width: ${U(7)}; height: ${U(7)}; margin: ${U(-3.5)} 0 0 ${U(-3.5)}; box-sizing: border-box; border: var(--u) solid #15121f; background: #e0a050; box-shadow: inset var(--u) var(--u) 0 #f7cb7c; cursor: crosshair; }
+#board .pin:hover { background: #fff3d6; }
+#board .threads { position: absolute; left: 0; top: 0; pointer-events: none; }
+#board .threads path { fill: none; }
+#board .threads .sh { stroke: #15121f; stroke-width: ${U(3)}; }
+#board .threads .th { stroke: #bf6f48; stroke-width: ${U(1)}; }
+#board .threads .th.pull { stroke: #f7cb7c; stroke-dasharray: ${U(3)} ${U(2)}; }
+#board .threads .hit { stroke: transparent; stroke-width: ${U(6)}; pointer-events: stroke; cursor: pointer; }
+#board .threads .hit:hover { stroke: rgba(217,87,74,.45); }
+#board .ti { display: flex; gap: ${U(5)}; align-items: center; margin: 0 ${U(-3)}; padding: ${U(2.5)} ${U(3)}; cursor: grab; user-select: none; line-height: ${U(7)}; }
+#board .ti:hover { background: #2b2743; }
+#board .ti .photo { box-shadow: 0 0 0 var(--u) #4a4768; }
+#board .bits { display: flex; flex-wrap: wrap; gap: ${U(2)}; padding: ${U(1)} 0 ${U(3)}; }
+#board .bits .fx { padding: 0 ${U(2)}; background: #2b2743; text-decoration: none; }
+#board .ghost { position: fixed; z-index: 50; margin: 0; pointer-events: none; background: #4a4470; }
+
+#banner .now { color: #f7cb7c; cursor: pointer; }
+#banner .now:hover { color: #f4e6c8; }
+#banner .now .h { display: block; color: #b9b3bd; font-size: calc(var(--u) * 2.6); line-height: calc(var(--u) * 6); }
+`;
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', html = ''): HTMLElementTagNameMap[K] {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (html) e.innerHTML = html;
+  return e;
+}
+const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+const framed = (img: HTMLElement) => { const f = el('div', 'photo'); f.append(img); return f; };
+/** What he is to the victim, else what he does. */
+const tie = (ui: CaseUI, p: Person) => ui.k.victim.links.find((x) => x.to === p.id)?.kind ?? (p.job ? p.job.title : p.status);
+
+/** The tabs there are: the cameras and the court come up once there is something in them. */
+function tabsOf(ui: CaseUI): [BoardTab, string][] {
+  const t: [BoardTab, string][] = [['case', 'Дело'], ['people', 'Подозреваемые'], ['notes', 'Записи'], ['wall', 'Версия']];
+  if (ui.tapes.length || ui.tab === 'cams') t.push(['cams', 'Камеры']);
+  if (ui.arrested || ui.closed || ui.tab === 'charge') t.push(['charge', 'Суд']);
+  return t;
+}
+/** The next tab over, or the one before. */
+export function stepTab(ui: CaseUI, d: 1 | -1) {
+  if (drag) return;
+  const t = tabsOf(ui), i = t.findIndex(([id]) => id === ui.tab);
+  ui.tab = t[(i + d + t.length) % t.length][0];
+  ui.renderBoard();
+}
+const TIP: Record<BoardTab, string> = {
+  case: 'Щёлкни по вопросу, чтобы заняться им',
+  people: 'Отметь приметы слева: кто не подходит, погаснет',
+  notes: 'Щёлкни по выделенному слову, чтобы унести его на версию',
+  cams: 'Щёлкни по строке, чтобы она попала в записи',
+  wall: 'Перетащи карточку на поле. Тяни от метки к метке, чтобы связать',
+  charge: 'К каждому пункту нужна одна запись',
+};
+
+/** The window on whole art px, or its outline comes out uneven. */
+function place(win: HTMLElement) {
+  const u = unit();
+  win.style.width = `${(Math.floor(innerWidth / u) - 2 * EDGE) * u}px`;
+  win.style.height = `${(Math.floor(innerHeight / u) - 2 * EDGE) * u}px`;
+  behind(win, 1, (p, w, h) => plate(p, w, h));
+}
+let shown: CaseUI | null = null;
+onSize(() => { if (shown?.boardOpen) shown.renderBoard(); });
+
+/** The board, drawn whole into `root` from the case's state. */
+export function drawBoard(ui: CaseUI, root: HTMLElement) {
+  // Mid-drag the board waits: it is drawn again when the mouse lets go.
+  if (drag) { pending = true; return; }
+  shown = ui;
+  // Each column keeps its scroll while what it shows is the same.
+  const was = new Map([...root.querySelectorAll<HTMLElement>('[data-keep]')].map((e) => [e.dataset.keep!, [e.scrollLeft, e.scrollTop]]));
+  root.innerHTML = '';
+  ui.fresh.delete(ui.tab);
+  const win = el('div', 'win'), bh = el('div', 'bh'), ft = el('div', 'ft');
+  const count: Partial<Record<BoardTab, number>> = { people: people(ui).length, notes: ui.notes.length };
+  for (const [id, name] of tabsOf(ui)) {
+    const n = count[id];
+    const t = el('div', `tab${ui.tab === id ? ' on' : ''}`, `${name}${n ? `<span class="n">${n}</span>` : ''}${ui.fresh.has(id) ? '<span class="dot"></span>' : ''}`);
+    t.addEventListener('click', () => { ui.tab = id; ui.renderBoard(); });
+    bh.append(t);
+  }
+  bh.append(el('span', 'clock', hhmm(ui.h.now())));
+  const key = (caps: string[], text: string, run: () => void) => {
+    const k = el('div', 'k');
+    k.append(...caps.map((c) => capCanvas(c, 1, false, 1)), text);
+    k.addEventListener('click', run);
+    return k;
+  };
+  ft.append(el('span', 'tip', TIP[ui.tab]), key(['Q', 'E'], 'Вкладки', () => stepTab(ui, 1)), key(['ESC'], 'Закрыть', () => ui.toggleBoard(false)));
+  const cols = el('div', 'cols');
+  win.append(bh, cols, ft);
+  root.append(win);
+  place(win);
+  /** A column; `keep` names what it shows. */
+  const col = (keep: string, cls = '') => { const c = el('div', cls); c.dataset.keep = keep; cols.append(c); return c; };
+  if (ui.tab === 'case') drawCase(ui, cols, col);
+  if (ui.tab === 'people') drawPeople(ui, cols, col);
+  if (ui.tab === 'notes') drawRecords(ui, col);
+  if (ui.tab === 'wall') drawWall(ui, root, cols, col);
+  if (ui.tab === 'cams') ui.boardCams(col('cams:side'), col('cams'));
+  if (ui.tab === 'charge') {
+    const side = col('charge:side'), acc = ui.arrested;
+    if (acc) side.append(portrait(ui, acc, acc.name, ui.whereHeld(acc)));
+    ui.boardCharge(col('charge'));
+  }
+  for (const e of root.querySelectorAll<HTMLElement>('[data-keep]')) {
+    const s = was.get(e.dataset.keep!);
+    if (s) { e.scrollLeft = s[0]; e.scrollTop = s[1]; }
+  }
+}
+type Col = (keep: string, cls?: string) => HTMLElement;
+
+/** The face large, the name on its tab, a line under it. */
+function portrait(ui: CaseUI, p: Person | null, name: string, sub: string, known = true): HTMLElement {
+  const he = el('div', 'he'), ph = el('div', 'photo');
+  if (p) ph.append(ui.boardFace(p, 'bust'));
+  he.append(ph, el('div', `name${known ? '' : ' no'}`, esc(name)));
+  if (sub) he.append(el('div', 'sub', esc(sub)));
+  return he;
+}
+
+// ---- ДЕЛО: who died, what to find out now, where to go ------------------------------------------------
+
+function drawCase(ui: CaseUI, cols: HTMLElement, col: Col) {
+  cols.classList.add('three');
+  const k = ui.k, V = k.victim;
+  const side = col('case:side'), mid = col('case'), right = col('case:right');
+  const seen = !!k.clues.find((c) => c.kind === 'body')?.seen;
+  const who = ui.identified
+    ? portrait(ui, V, V.name, `${V.age} · ${V.job ? `${V.job.title}, ${V.job.where}` : V.status}`)
+    : portrait(ui, seen ? V : null, seen ? he(V, 'Неизвестный', 'Неизвестная') : 'Жертва', seen ? 'личность не установлена' : 'тело ещё не осмотрено', false);
+  if (seen) who.append(el('div', 'fate', `${esc(k.cause)}<br><span class="dim">смерть</span> <span class="t">${hhmm(k.win[0])}–${hhmm(k.win[1])}</span>`));
+  side.append(who);
+
+  const qs = questions(ui), cur = currentQ(ui);
+  const now = qs.find((q) => q.id === cur?.id);
+  if (now) {
+    mid.append(el('h3', '', 'Сейчас'));
+    mid.append(el('div', 'now', `${esc(now.q)}${now.hint ? `<div class="qh">${esc(now.hint)}</div>` : ''}`));
+  }
+  const open = qs.filter((q) => q.a === null && q !== now), done = qs.filter((q) => q.a !== null);
+  if (open.length) mid.append(el('h3', '', `Ещё открыто <span class="n">${open.length}</span>`));
+  for (const q of open) {
+    const c = el('div', 'q open', esc(q.q));
+    c.addEventListener('click', () => { ui.focusQ = q.id; ui.renderBoard(); ui.renderBanner(); });
+    mid.append(c);
+  }
+  if (done.length) mid.append(el('h3', '', `Выяснено <span class="n">${done.length}</span>`));
+  for (const q of done) mid.append(el('div', 'q', `<div class="qq">${esc(q.q)}</div><div class="qa">${esc(q.a!)}</div>`));
+  ui.boardCase(right);
+}
+
+// ---- ПОДОЗРЕВАЕМЫЕ: everyone met, against the signs -----------------------------------------------------
+
+/** The signs the player marks; what the lab has marked is locked. */
+function drawSigns(ui: CaseUI, side: HTMLElement) {
+  side.append(el('h3', '', 'Приметы убийцы'));
+  for (const s of SIGN_IDS) {
+    const list = chips(ui, s);
+    if (!list.length) continue;
+    const g = el('div', 'sg'), row = el('div', 'chips'), lock = ui.locked.has(s);
+    for (const [v, name] of list) {
+      const on = ui.signs[s] === v;
+      const c = el('span', `chip${on ? (lock ? ' lock' : ' yes') : ui.signs[s] !== null ? ' no' : ''}`, esc(name));
+      if (!lock) c.addEventListener('click', () => { ui.signs[s] = on ? null : v; ui.renderBoard(); });
+      row.append(c);
+    }
+    g.append(el('h5', '', `${SIGN_HEAD[s]}${lock ? ' <span class="ok">лаборатория</span>' : ''}`), row);
+    side.append(g);
+  }
+  const all = people(ui);
+  if (all.length && SIGN_IDS.some((s) => ui.signs[s] !== null)) side.append(el('h3', '', `Подходят: ${all.filter((p) => !struck(ui, p)).length} из ${all.length}`));
+}
+const signCls = (ui: CaseUI, p: Person, s: SignId) => { const f = fits(ui, p, s); return f === null ? 'tr' : f ? 'tr ok' : 'tr bad'; };
+const tallWord = (p: Person) => ({ high: he(p, 'высокий', 'высокая'), low: he(p, 'невысокий', 'невысокая'), mid: 'среднего роста' })[tallKey(p.height)];
+const sexWord = (p: Person) => (p.sex === 'f' ? 'женщина' : 'мужчина');
+const coatSign = (ui: CaseUI): SignId => (ui.signs.colour !== null ? 'colour' : 'tone');
+
+function drawPeople(ui: CaseUI, cols: HTMLElement, col: Col) {
+  const list = people(ui);
+  drawSigns(ui, col('people:side'));
+  const mid = col('people');
+  if (!list.length) { mid.append(el('div', 'empty', 'Пока никого. Сюда попадёт каждый, о ком ты узнаешь.')); return; }
+  const sel = list.find((p) => p.id === ui.sel) ?? list[0];
+  cols.classList.add('three');
+  const grid = el('div', 'grid');
+  for (const p of list) {
+    const c = el('div', `card${struck(ui, p) ? ' struck' : ''}${sel === p ? ' sel' : ''}`);
+    const w = el('div', '', `${esc(p.name)}<div class="dim">${esc(tie(ui, p))}</div>`
+      + `<div><span class="${signCls(ui, p, 'sex')}">${sexWord(p)}</span>, <span class="${signCls(ui, p, 'tall')}">${tallWord(p)}</span></div>`
+      + `<div class="${signCls(ui, p, coatSign(ui))}">${esc(p.coatName)}</div>`);
+    const m = ui.marks.get(p.id), tags: [string, string][] = [];
+    if (ui.arrested === p) tags.push(['held', he(p, 'задержан', 'задержана')]);
+    else if (ui.warrants.has(p.id)) tags.push(['', 'ордер']);
+    if (m?.m === 1) tags.push(['', 'мотив']);
+    if (m?.a === 1) tags.push(['ok', 'алиби']);
+    if (tags.length) w.append(el('div', 'tags', tags.map(([t, s]) => `<span class="tag ${t}">${s}</span>`).join('')));
+    c.append(framed(ui.boardFace(p, 'head')), w);
+    c.addEventListener('click', () => { ui.sel = p.id; ui.renderBoard(); });
+    grid.append(c);
+  }
+  mid.append(grid);
+  drawFile(ui, sel, col(`file:${sel.id}`, 'file'));
+}
+
+/** The picked person: what he is, the player's marks, what a warrant would stand on, every note that names him. */
+function drawFile(ui: CaseUI, p: Person, box: HTMLElement) {
+  const city = ui.h.city;
+  const home = p.home !== null ? city.units[p.home] : null;
+  const top = el('div', 'top');
+  top.append(framed(ui.boardFace(p, 'head')), el('div', '', `<span class="nm">${esc(p.name)}</span>, ${p.age}<div class="dim">${esc(tie(ui, p))}</div>`));
+  const kv = el('div', 'kv');
+  const put = (k: string, v: string, cls = '') => kv.append(el('span', '', k), el('span', cls, esc(v)));
+  if (p.job) put('Работа', `${p.job.title}, ${p.job.where}`);
+  put('Пол', sexWord(p), signCls(ui, p, 'sex'));
+  put('Рост', `~${Math.round(p.height / 5) * 5} см`, signCls(ui, p, 'tall'));
+  put('Одежда', p.coatName, signCls(ui, p, coatSign(ui)));
+  box.append(top, kv);
+  const m = ui.marks.get(p.id);
+  if (m) {
+    const acts = el('div', 'acts');
+    const act = (text: string, on: boolean, run: () => void) => {
+      const b = el('span', `btn${on ? ' on' : ''}`, text);
+      b.addEventListener('click', () => { run(); ui.renderBoard(); });
+      acts.append(b);
+    };
+    const mk = (word: string, key: 'm' | 'a') => act(['', '', 'нет: '][m[key]] + word + (m[key] ? '' : '?'), m[key] === 1, () => { m[key] = (m[key] + 1) % 3; });
+    mk('мотив', 'm');
+    mk('алиби', 'a');
+    const wk = `p${p.id}`, up = ui.wall.has(wk);
+    act(up ? 'на версии' : 'на версию', up, () => { if (up) unpin(ui, wk); else pinTo(ui, wk); });
+    if (home) {
+      const on = ui.route?.label === wk;
+      act('маршрут', on, () => { if (on) ui.route = null; else { ui.routeToB(city.buildings[home.b], wk, home.id); ui.toggleBoard(false); } });
+    }
+    box.append(acts);
+  }
+  const fp = printStrip(ui, p.id);
+  if (fp) box.append(el('h3', '', 'Отпечатки'), fp);
+  // The petition as the prosecutor would read it.
+  const g = ui.grounds(p);
+  box.append(el('h3', '', 'Основания для ордера'));
+  box.append(el('div', '', ui.warrants.has(p.id) ? `<span class="ok">подписан${ui.searched.has(p.id) ? ', обыск проведён' : ''}</span>`
+    : g.length ? `${esc(g.join(', '))} <span class="${g.length >= 2 ? 'ok' : 'bad'}">${g.length >= 2 ? '— достаточно' : '— мало'}</span>` : '<span class="dim">пока нет</span>'));
+  const ment = ui.notes.filter((n) => n.who?.includes(p.id) || (n.kind === 'talk' && talkOf(n).pid === p.id) || n.tags.some((t) => t.cat === 'motive' && t.about === p.id));
+  if (ment.length) box.append(el('h3', '', `Записи о ${he(p, 'нём', 'ней')} <span class="n">${ment.length}</span>`));
+  for (const n of ment.slice().reverse()) {
+    const c = el('div', 'mini', `<div class="dim">${esc(n.src)}, ${hhmm(n.t)}</div>${words(ui, n)}`);
+    c.dataset.note = String(n.id);
+    box.append(c);
+  }
+}
+
+// ---- ЗАПИСИ: everything found, by whom it came from ----------------------------------------------------
+
+const KINDS: { k: Note['kind']; name: string }[] = [
+  { k: 'scene', name: 'На месте' },
+  { k: 'paper', name: 'Бумаги и телефон' },
+  { k: 'talk', name: 'Разговоры' },
+  { k: 'lab', name: 'Лаборатория' },
+  { k: 'cam', name: 'Камеры' },
+];
+/** The kind picked in the left column; null — all of them. */
+let only: Note['kind'] | null = null;
+
+/** A note's words, its facts lit; what he asked himself stands apart from the answer. */
+const words = (ui: CaseUI, n: Note) => {
+  const html = ui.noteHtml(n);
+  return n.kind === 'talk' ? html.replace(/^«([^]*?)» — /, '<span class="ask">$1</span>') : html;
+};
+
+function drawRecords(ui: CaseUI, col: Col) {
+  const side = col('notes:side');
+  const of = (k: Note['kind']) => ui.notes.filter((n) => n.kind === k);
+  if (only && !of(only).length) only = null;
+  const pick = (k: Note['kind'] | null, name: string, n: number) => {
+    if (k && !n) return;
+    const e = el('div', `pick${only === k ? ' on' : ''}`, `${name}<span class="n">${n}</span>`);
+    e.addEventListener('click', () => { only = k; ui.renderBoard(); });
+    side.append(e);
+  };
+  pick(null, 'Все', ui.notes.length);
+  for (const K of KINDS) pick(K.k, K.name, of(K.k).length);
+
+  const mid = col(`notes:${only}`);
+  if (!ui.notes.length) { mid.append(el('div', 'empty', 'Пока пусто. Осмотри место, поговори с людьми.')); return; }
+  for (const K of KINDS) {
+    if (only && only !== K.k) continue;
+    const groups = new Map<string, Note[]>();
+    for (const n of of(K.k)) {
+      const id = K.k === 'talk' && n.key.startsWith('talk:') ? `p${talkOf(n).pid}` : n.src;
+      groups.set(id, [...(groups.get(id) ?? []), n]);
+    }
+    if (!groups.size) continue;
+    if (!only) mid.append(el('h3', '', K.name));
+    for (const [id, list] of groups) {
+      const g = el('div', 'grp'), src = el('div', 'src'), body = el('div');
+      const p = K.k === 'talk' && /^p\d+$/.test(id) ? ui.h.city.people[Number(id.slice(1))] : null;
+      if (p) src.append(framed(ui.boardFace(p, 'small')));
+      src.append(list[0].src);
+      for (const n of list) {
+        const r = el('div', 'nt', `<span class="tm">${hhmm(n.t)}</span><div class="tx">${words(ui, n)}</div>`);
+        r.dataset.note = String(n.id);
+        const key = `n${n.id}`, on = ui.wall.has(key);
+        const b = el('span', `btn${on ? ' on' : ''}`, on ? 'на версии' : 'на версию');
+        b.addEventListener('click', () => { if (on) unpin(ui, key); else pinTo(ui, key); ui.renderBoard(); });
+        r.append(b);
+        body.append(r);
+      }
+      g.append(src, body);
+      mid.append(g);
+    }
+  }
+}
+
+// ---- ВЕРСИЯ: the player's wall --------------------------------------------------------------------------
+
+/** A person: the face, the name and what he is to the victim. */
+function personPin(ui: CaseUI, p: Person, victim: boolean): HTMLElement {
+  const c = el('div', `wc pol${!victim && struck(ui, p) ? ' struck' : ''}${victim ? ' victim' : ''}`);
+  c.append(framed(ui.boardFace(p, 'head')), el('div', '', esc(victim && !ui.identified ? he(p, 'Неизвестный', 'Неизвестная') : p.name)));
+  c.append(el('div', victim ? 'bad' : 'dim', esc(victim ? 'жертва' : tie(ui, p))));
+  const fp = printStrip(ui, p.id, true);
+  if (fp) c.append(fp);
+  if (ui.arrested === p) c.append(el('span', 'tag held', he(p, 'задержан', 'задержана')));
+  return c;
+}
+/** A note: who it came from and when, then the words. */
+function notePin(ui: CaseUI, n: Note): HTMLElement {
+  const c = el('div', 'wc note');
+  c.dataset.note = String(n.id);
+  c.append(el('div', 'hd', `<span>${esc(n.src)}</span><span>${hhmm(n.t)}</span>`), el('div', 'tx', words(ui, n)));
+  return c;
+}
+/** A fact on a card of its own: what it is, the fact large, whose words and the sentence it stood in. */
+function factPin(f: Fact): HTMLElement {
+  const c = el('div', `wc factc ${f.kind}`);
+  c.append(el('div', 'hd', FACT_NAME[f.kind]), el('div', 'big', esc(f.text)), el('div', 'said', `${esc(f.src)}: ${esc(shortT(f.said, 90))}`));
+  return c;
+}
+

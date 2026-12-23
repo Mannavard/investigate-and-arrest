@@ -1,0 +1,127 @@
+import fs from 'fs';
+const S = process.argv[2];
+const sub = (t, a, b) => { const n = t.split(a).length - 1; if (n !== 1) throw new Error(n + '× ' + a.slice(0, 80)); return t.replace(a, () => b); };
+const cut = (t, a, b, r) => { const i = t.indexOf(a), j = t.indexOf(b, i); if (i < 0 || j < 0) throw new Error('cut ' + a.slice(0, 60)); return t.slice(0, i) + r + t.slice(j); };
+let t = fs.readFileSync(S + '/board.ts', 'utf8').replace(/\r\n/g, '\n');
+t = cut(t, '/**\n * Lab', "import '../styles", `/**
+ * The case's board (B): one dark window over the whole town, laid out as a talk is — who or what to pick by on
+ * the left, the thing itself on the right, the keys at the foot.
+ *
+ * Дело: who died, the question he works on now (the banner shows the same one), the rest of them, the places.
+ * Подозреваемые: everyone met, read against the signs the player has marked, and the file of the one picked.
+ * Записи: every note, by whom it came from. Версия: the player's own wall — the victim at the top, and only
+ * what he chooses to put up, tied mark to mark. Камеры and Суд come up once there is something in them.
+ *
+ * The signs are the player's: he marks what a witness said. Only the lab's paper marks itself.
+ */
+`);
+t = sub(t, "import { artUrl, dress, PX, type Paper } from './paper';", "import { behind, onSize, plate, unit } from './frame';\nimport { capCanvas } from './keyhints';");
+t = sub(t, "const box = el('div', `fp${small ? ' small' : ''}`);", "const box = el('div', 'fp');");
+t = sub(t, "{ sex: 'Пол', tall: 'Рост', tone: 'Пальто', colour: 'Цвет пальто' }", "{ sex: 'Пол', tall: 'Рост', tone: 'Пальто', colour: 'Цвет' }");
+// The wall.
+t = sub(t, 'const wallWidth = () => Math.max(600, innerWidth - 44 - 282 - 24);', 'const wallWidth = () => Math.max(200 * unit(), innerWidth - (2 * EDGE + TRAY + 4) * unit());');
+t = sub(t, "the board's edges, the frame and the tray off it", "the window's edges and the tray off it");
+t = cut(t, 'const jit = ', 'const sizeOf', '');
+t = cut(t, '/** −1…1, the same', 'const sizeOf', '');
+t = cut(t, 'const hash = ', 'const sizeOf', '');
+t = cut(t, 'const sizeOf', '\n/** A free place', "const sizeOf = (key: string) => { const u = unit(); return key[0] === 'n' ? { w: 100 * u, h: 50 * u } : key[0] === 'f' ? { w: 72 * u, h: 42 * u } : { w: 62 * u, h: 68 * u }; };\n");
+t = sub(t, 'for (let y = 190; y < 6000; y += 30) {', 'const u = unit(), gap = 9 * u;\n  for (let y = 84 * u; y < 3000 * u; y += 6 * u) {');
+t = sub(t, "Math.ceil(i / 2) * 40 + jit(key, 1) * 6);", 'Math.ceil(i / 2) * 12 * u);');
+t = sub(t, 'x < 12 || x + s.w > W - 12', 'x < 3 * u || x + s.w > W - 3 * u');
+t = sub(t, 'x + s.w + 18 < b.x || x > b.r + 18 || y + s.h + 22 < b.y || y > b.b + 22', 'x + s.w + gap < b.x || x > b.r + gap || y + s.h + gap < b.y || y > b.b + gap');
+t = cut(t, 'function drawWall(', '  const V = ui.k.victim;\n  ui.settleNames', `function drawWall(ui: CaseUI, root: HTMLElement, cols: HTMLElement, col: Col) {
+  install();
+  cols.classList.add('wide');
+  const tray = col('wall:tray'), cork = col('wall', 'wallc');
+  const wall = el('div', 'wall');
+  cork.append(wall);
+`);
+t = sub(t, 'x: Math.round(wallWidth() / 2 - 16 * PX), y: 26', 'x: Math.round(wallWidth() / 2 - 31 * unit()), y: 8 * unit()');
+t = sub(t, "el('h4', '', 'ЛЮДИ')", "el('h3', '', 'Люди')");
+t = sub(t, "el('h4', '', 'СВЕДЕНИЯ')", "el('h3', '', 'Сведения')");
+t = sub(t, "tray.append(el('h4', '', K.name));", "tray.append(el('h3', '', K.name));");
+t = sub(t, "    const l = V.links.find((x) => x.to === p.id);\n    t.append(ui.boardFace(p), el('div', '', `${esc(p.name)}<br><span class=\"s\">${esc(l ? l.kind : p.job ? p.job.title : p.status)}</span>`));", "    t.append(framed(ui.boardFace(p, 'small')), el('div', '', `${esc(p.name)}<br><span class=\"s\">${esc(tie(ui, p))}</span>`));");
+t = cut(t, "      const i = el('i');", "      trayItem(t, `n${n.id}`);", "      t.append(el('div', '', `<span class=\"s\">${esc(n.src)}</span><br>${esc(shortT(n.key.startsWith('talk:') ? after(n.text) : n.text, 60))}`));\n");
+t = sub(t, "'Всё на стене'", "'Всё уже на поле'");
+t = sub(t, "    tilt(node, hash(k));\n", '');
+t = sub(t, '  // The pins sit over the thread (it is wound under their heads), so they are a layer of their own, above it.', '  // The marks sit over the lines that end at them, so they are a layer of their own.');
+t = sub(t, 'new Map<string, HTMLImageElement>()', 'new Map<string, HTMLElement>()');
+t = cut(t, "    const pn = el('img', 'pin');", '    wall.append(pn);', "    const pn = el('div', 'pin');\n    pn.dataset.key = k;\n");
+t = sub(t, 'b.r + 16); h = Math.max(h, b.b + 40)', 'b.r + 6 * unit()); h = Math.max(h, b.b + 12 * unit())');
+t = sub(t, '  // The threads: from pin head to pin head, sagging a little under their own weight.', '  // The lines: from mark to mark.');
+t = sub(t, 'y: q.y - 6 }', 'y: q.y }');
+t = cut(t, '  const path = (a:', "  const mk = (tag", '  const path = (a: { x: number; y: number }, b: { x: number; y: number }) => `M${a.x},${a.y} L${b.x},${b.y}`;\n');
+t = sub(t, 'pn.style.left = `${a.x - 14}px`; pn.style.top = `${a.y - 12}px`;', 'pn.style.left = `${a.x}px`; pn.style.top = `${a.y}px`;');
+t = cut(t, '  // Paper first takes its size', '  requestAnimationFrame(() => { grow', '');
+fs.writeFileSync('src/city/board.ts', t);
+
+// caseui
+let c = fs.readFileSync('src/city/caseui.ts', 'utf8');
+const crlf = c.includes('\r\n'); c = c.replace(/\r\n/g, '\n');
+c = sub(c, 'drawBoard, pinTo, unpin,', 'drawBoard, pinTo, stepTab, unpin,');
+c = sub(c, "if (code === 'Escape' || code === 'KeyB') this.toggleBoard(false); return true; }", "if (code === 'Escape' || code === 'KeyB') this.toggleBoard(false); else if ((code === 'KeyQ' || code === 'KeyE') && !repeat) stepTab(this, code === 'KeyE' ? 1 : -1); return true; }");
+c = sub(c, '    // The board open: Esc closes it, nothing walks.', '    // The board open: Esc closes it, Q and E go through its tabs, nothing walks.');
+c = sub(c, 'private whereHeld(', 'whereHeld(');
+c = sub(c, 'строка «Признаки» во вкладке «Подозреваемые»', 'вкладка «Подозреваемые», слева');
+c = cut(c, "  /**\n   * A face for the board: scaled once", '  renderBoard() {', `  /**
+   * A face for the board, a picture made once a size: \`bust\` as in a talk, \`head\` the head and shoulders cut out
+   * of it, \`small\` the same for a list. Its pixels fall on whole screen px at any size of the art's own.
+   */
+  private boardFaces = new Map<string, string>();
+  boardFace(p: Person, size: 'bust' | 'head' | 'small'): HTMLImageElement {
+    const w = { bust: 64, head: 39, small: 26 }[size];
+    // The 128 px bust as drawn where two of its px make one of the art's evenly, else halved.
+    const n = size !== 'small' && unit() % 2 === 0 ? w * 2 : w, key = \`\${p.id}:\${size}:\${n}\`;
+    let src = this.boardFaces.get(key);
+    if (!src) {
+      const f = faceCanvas(p.genome, '#3a3558'), k = f.width / 128;
+      const [x, y, s] = size === 'bust' ? [0, 0, 128] : [25, 16, 78];
+      const c = document.createElement('canvas');
+      c.width = c.height = n;
+      const g = c.getContext('2d')!;
+      g.imageSmoothingEnabled = n < s;
+      g.imageSmoothingQuality = 'high';
+      g.drawImage(f, x * k, y * k, s * k, s * k, 0, 0, n, n);
+      src = c.toDataURL();
+      this.boardFaces.set(key, src);
+    }
+    const img = document.createElement('img');
+    img.src = src;
+    img.alt = '';
+    img.draggable = false;
+    img.style.cssText = \`width:calc(var(--u) * \${w});height:calc(var(--u) * \${w})\`;
+    return img;
+  }
+
+`);
+c = sub(c, "const row = el('div', 'row', `${esc(name)} <span class=\"dim\">${esc(extra || b.address)}</span> `);", "const row = el('div', 'row', `<div><span class=\"dim\">${esc(name)}</span><br>${esc(extra || b.address)}</div>`);");
+c = cut(c, "    const V = k.victim;\n    body.append(el('h3', '', 'Дело'));", "    body.append(el('h3', '', 'Места'));", '');
+c = sub(c, '  boardCase(body: HTMLElement) {', "  /** Beside the questions: where to go, what is in the bag and at the lab, the earlier cases, the week's news. */\n  boardCase(body: HTMLElement) {");
+c = sub(c, "const row = el('div', 'row', `${esc(bk.name)} <span class=\"dim\">карта *${bk.last4}</span> `);\n      const r = el('span', 'btn', got ? 'выписка' : 'запросить выписку');", "const row = el('div', 'row', `<div><span class=\"dim\">Карта *${bk.last4}</span><br>${esc(bk.name)}</div>`);\n      const r = el('span', 'btn', got ? 'выписка' : 'запросить');");
+c = sub(c, "`${esc(V0.name)} <span class=\"dim\">— закрыто: ${esc(K0.name)}, ${esc(jail.name)}</span> `", "`<div>${esc(V0.name)}<br><span class=\"dim\">закрыто: ${esc(K0.name)}, ${esc(jail.name)}</span></div>`");
+c = sub(c, "`${esc(V0.name)} <span class=\"dim\">— отложено</span>`", "`${esc(V0.name)}<span class=\"dim\">отложено</span>`");
+c = sub(c, "`<span class=\"dim\">${WD_SHORT[weekday(e.day)]}</span> ${esc(e.text)}`", "`<div><span class=\"dim\">${WD_SHORT[weekday(e.day)]}</span> ${esc(e.text)}</div>`");
+c = sub(c, "`${esc(cap(c.name))} <span class=\"dim\">— ${st}</span>`", "`<div>${esc(cap(c.name))}<br><span class=\"dim\">${st}</span></div>`");
+// Cameras: what to look for on the left, the tapes on the right.
+c = sub(c, 'boardCams(body: HTMLElement) {', 'boardCams(side: HTMLElement, body: HTMLElement) {');
+c = sub(c, "    const filt = el('div', 'row', '<span class=\"dim\">с</span> ');\n", "    const field = (name: string, i: HTMLElement) => { const l = el('label', '', name); l.append(i); side.append(l); };\n");
+c = sub(c, "    filt.append(i0, el('span', 'dim', ' до '), i1);\n", "    field('С', i0);\n    field('До', i1);\n");
+c = sub(c, "    look.placeholder = 'приметы';", "    look.placeholder = 'зонт, 185…';");
+c = cut(c, "    look.style.cssText", "    look.addEventListener('input'", '');
+c = sub(c, "    filt.append(look);\n    body.append(filt);\n", "    field('Приметы', look);\n");
+c = sub(c, "`row cam${pin ? ' pin' : ''}`, `<span class=\"t\">${hhmm(r.t)}</span> ${pin ? '★ ' : ''}${esc(r.text)}`", "'nt cam', `<span class=\"t\">${hhmm(r.t)}</span><div>${esc(r.text)}</div><span class=\"btn${pin ? ' on' : ''}\">${pin ? 'в записях' : 'в записи'}</span>`");
+c = cut(c, "    const who = el('div', 'who');\n    who.append(this.boardFace(acc)", "    const cats:", '');
+c = sub(c, "const acts = el('div', 'marks');", "const acts = el('div', 'acts');");
+fs.writeFileSync('src/city/caseui.ts', crlf ? c.replace(/\n/g, '\r\n') : c);
+
+// facts: no paper to write in ink on.
+let f = fs.readFileSync('src/city/facts.ts', 'utf8'); const fr = f.includes('\r\n'); f = f.replace(/\r\n/g, '\n');
+f = sub(f, "/** One colour a kind: on the dark plates, and in ink on the board's paper. */", '/** One colour a kind, in a line and on a card of its own. */');
+f = cut(f, "#board .fx, .factc .big {", '`;', `.factc .big { color: #f7cb7c; }
+.factc.place .big { color: #86cfc4; } .factc.time .big { color: #f2a06c; } .factc.look .big { color: #d9a4d0; } .factc.thing .big { color: #b3cf83; }
+`);
+fs.writeFileSync('src/city/facts.ts', fr ? f.replace(/\n/g, '\r\n') : f);
+let n = fs.readFileSync('src/city/notebook.ts', 'utf8');
+n = sub(n, 'во вкладка «Версия», справа.'.replace('во ', ''), 'вкладка «Версия», слева.');
+n = sub(n, 'приколешь. Тяни нить от булавки к булавке.', 'ляжет на версию. Тяни от метки к метке, чтобы связать.');
+fs.writeFileSync('src/city/notebook.ts', n);
