@@ -18,13 +18,12 @@ import type { CaseUI } from './caseui';
 import { FACT_NAME, type Fact } from './facts';
 import { paperEl } from './closeup';
 import { behind, onSize, plate, unit } from './frame';
-import { capCanvas, mouseCanvas } from './keyhints';
-import { artUrl, dress, PHOTO, POLAROID, type Paper } from './paper';
+import { hintCap, hintMouse } from './keyhints';
+import { artUrl, dress, PHOTO, POL, POLAROID, type Paper } from './paper';
 import { taskOf } from './tasks';
 
-/** The polaroid's art px in screen px, and its photo's size. */
-const POL = 4;
-export const PHOTO_W = PHOTO.w * POL, PHOTO_H = PHOTO.h * POL;
+/** The polaroid's size in screen px: it grows with the window as the notes do. */
+const polW = () => POLAROID.w * POL * unit(), polH = () => POLAROID.h * POL * unit();
 
 const PRINT_URL = import.meta.glob('./prints/*.png', { eager: true, import: 'default' }) as Record<string, string>;
 /**
@@ -179,12 +178,11 @@ body.board-open #hud, body.board-open #bannerWrap, body.board-open #keys, body.b
 #board .tab .n { margin-left: ${U(2)}; color: #837f9c; }
 #board .tab .dot { position: absolute; right: ${U(2.5)}; top: ${U(4)}; width: ${U(2)}; height: ${U(2)}; background: #f7cb7c; }
 #board .bh .clock { margin-left: auto; color: #aaa5b4; }
-#board .ft { display: flex; justify-content: flex-end; flex: none; gap: ${U(9)}; margin: 0 ${U(1)} ${U(1)}; padding: 0 ${U(9)}; background: #17142a; color: #aaa5b4; font-size: ${U(3.4)}; line-height: ${U(12)}; white-space: nowrap; }
+#board .ft { display: flex; justify-content: flex-end; flex: none; gap: ${U(9)}; margin: 0 ${U(1)} ${U(1)}; padding: 0 ${U(9)}; background: #17142a; color: #aaa5b4; font-size: ${U(3.4)}; line-height: var(--keys); white-space: nowrap; }
 #board .ft > div { display: flex; align-items: center; gap: ${U(3)}; }
 #board .ft .tip { margin-right: auto; }
 #board .ft .k { cursor: pointer; }
 #board .ft .k:hover { color: #f7cb7c; }
-#board .ft canvas { height: ${U(9)}; image-rendering: pixelated; }
 
 /* The dark tabs: columns with a line between. */
 #board .cols { flex: 1; display: grid; grid-template: minmax(0, 1fr) / ${U(88)} minmax(0, 1fr); margin: 0 ${U(1)}; min-height: 0; }
@@ -329,18 +327,19 @@ body.board-open #hud, body.board-open #bannerWrap, body.board-open #keys, body.b
 #board .factc .said { color: #5a5468; font-size: calc(var(--u) * 2.8); line-height: calc(var(--u) * 6); }
 #board .wc .hd .tm { margin-left: auto; color: #6a6478; font: inherit; }
 #board .wc .fx { font-weight: 400; }
-#board .pol { position: relative; width: ${POLAROID.w * POL}px; height: ${POLAROID.h * POL}px; background: url(${artUrl('polaroid')}) 0 0 / 100% 100% no-repeat; image-rendering: pixelated; color: #15121c; text-align: center; font-family: 'Head', monospace; transform: rotate(var(--tilt, 0deg)); filter: var(--f, brightness(1)) drop-shadow(3px 4px 0 rgba(0,0,0,.5)); }
-#board .pol .ph { position: absolute; left: ${PHOTO.x * POL}px; top: ${PHOTO.y * POL}px; width: ${PHOTO_W}px; height: ${PHOTO_H}px; image-rendering: pixelated; filter: sepia(.18) contrast(1.05); }
+#board .pol { position: relative; width: ${U(POLAROID.w * POL)}; height: ${U(POLAROID.h * POL)}; background: url(${artUrl('polaroid')}) 0 0 / 100% 100% no-repeat; image-rendering: pixelated; color: #15121c; text-align: center; font-family: 'Head', monospace; transform: rotate(var(--tilt, 0deg)); filter: var(--f, brightness(1)) drop-shadow(3px 4px 0 rgba(0,0,0,.5)); }
+#board .pol .ph { position: absolute; left: ${U(PHOTO.x * POL)}; top: ${U(PHOTO.y * POL)}; width: ${U(PHOTO.w * POL)}; height: ${U(PHOTO.h * POL)}; filter: sepia(.18) contrast(1.05); }
 #board .pol b, #board .pol small { position: absolute; left: 4px; right: 4px; white-space: nowrap; font-weight: 400; }
-#board .pol b { top: ${30 * POL}px; font-size: 8.5px; line-height: 18px; }
-#board .pol small { top: ${30 * POL + 17}px; font-size: 8px; line-height: 15px; color: #5a5468; }
+#board .pol b { top: ${U(60.5)}; font-size: ${U(3.6)}; line-height: ${U(8)}; }
+#board .pol small { top: ${U(68)}; font-size: ${U(3.2)}; line-height: ${U(7)}; color: #5a5468; }
 /* A paper pinned as it is: a receipt, a statement, a letter. */
 #board .sheet { position: relative; transform: rotate(var(--tilt, 0deg)); filter: drop-shadow(3px 4px 0 rgba(0,0,0,.5)); }
 #board .sheet .pdoc { position: absolute; left: 0; top: 0; transform-origin: 0 0; pointer-events: none; }
 /* The rolled card clipped under the photo. */
 #board .pol .fp.small { position: absolute; left: 50%; top: calc(100% + 3px); transform: translateX(-50%); margin: 0; background: #efe6d2; padding: 3px 6px; border: 1px solid #b9ab8a; box-shadow: 2px 3px 0 rgba(0,0,0,.45); white-space: nowrap; }
 #board .pol .fp.small .fingers { background: none; border: 0; padding: 0; }
-#board .pol.victim .stamp { top: auto; bottom: 40px; right: -10px; transform: rotate(-9deg); }
+#board .pol .stamp { font-size: ${U(3.4)}; }
+#board .pol.victim .stamp { top: auto; bottom: ${U(24)}; right: ${U(-5)}; transform: rotate(-9deg); }
 #board .wall > .pol { box-shadow: none; }
 #board .wall .un { position: absolute; right: -8px; top: -8px; width: 18px; height: 18px; line-height: 16px; text-align: center; background: #15121c; color: #e6dfcc; border: 1px solid #8e88b2; border-radius: 50%; font-size: 11px; cursor: pointer; display: none; z-index: 2; }
 #board .wall > [data-key]:hover .un { display: block; }
@@ -434,12 +433,12 @@ export function drawBoard(ui: CaseUI, root: HTMLElement) {
   bh.append(el('span', 'clock', hhmm(ui.h.now())));
   const key = (caps: string[], text: string, run: () => void) => {
     const k = el('div', 'k');
-    k.append(...caps.map((c) => capCanvas(c, 1, false, 1)), text);
+    k.append(...caps.map(hintCap), text);
     k.addEventListener('click', run);
     return k;
   };
   const tip = el('div', 'tip');
-  if (ui.tab !== 'charge') tip.append(mouseCanvas(false, 1));
+  if (ui.tab !== 'charge') tip.append(hintMouse());
   tip.append(TIP[ui.tab]);
   ft.append(tip, key(['Q', 'E'], 'Вкладки', () => stepTab(ui, 1)), key(['ESC'], 'Закрыть', () => ui.toggleBoard(false)));
   win.append(bh);
@@ -840,7 +839,7 @@ const wallWidth = () => { const u = unit(); return Math.max(600, (Math.floor(inn
 const hash = (s: string) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
 /** −1…1, the same for a key every time. */
 const jit = (key: string, salt: number) => ((hash(key + salt) % 1000) / 500) - 1;
-const sizeOf = (key: string) => (key[0] === 'n' ? { w: 264, h: 170 } : key[0] === 'f' ? { w: 198, h: 150 } : { w: POLAROID.w * POL, h: POLAROID.h * POL });
+const sizeOf = (key: string) => (key[0] === 'n' ? { w: 264, h: 170 } : key[0] === 'f' ? { w: 198, h: 150 } : { w: polW(), h: polH() });
 
 /** A free place under the victim, near the middle, for something pinned without being placed. */
 function autoSpot(ui: CaseUI, key: string): { x: number; y: number } {
@@ -852,7 +851,7 @@ function autoSpot(ui: CaseUI, key: string): { x: number; y: number } {
     return { x: q.x, y: q.y, r: q.x + z.w, b: q.y + z.h };
   });
   const W = wallWidth();
-  for (let y = 230; y < 6000; y += 30) {
+  for (let y = 56 + polH(); y < 6000; y += 30) {
     for (let i = 0; i < 60; i++) {
       const x = Math.round(W / 2 - s.w / 2 + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * 40 + jit(key, 1) * 6);
       if (x < 12 || x + s.w > W - 12) continue;
@@ -959,7 +958,7 @@ function drawWall(ui: CaseUI, root: HTMLElement) {
   ui.settleNames();
   const pos = ui.wall;
   // The victim is the first thing up, at the top in the middle.
-  if (!pos.has('v')) pos.set('v', { x: Math.round(wallWidth() / 2 - (POLAROID.w * POL) / 2), y: 26 });
+  if (!pos.has('v')) pos.set('v', { x: Math.round(wallWidth() / 2 - polW() / 2), y: 26 });
 
   // What there is to pin: everyone met, every note.
   const all = new Map<string, () => HTMLElement>();
@@ -993,7 +992,8 @@ function drawWall(ui: CaseUI, root: HTMLElement) {
     t.append(node);
     strip.append(t);
     settle(node);
-    const s = 0.8;
+    // A photo goes in whole, with its name; a paper is known by its top.
+    const s = node.classList.contains('pol') ? (37 * unit()) / polH() : 0.8;
     t.style.width = `${Math.round(node.offsetWidth * s)}px`;
     node.style.transform = `scale(${s})`;
     t.addEventListener('mousedown', (e) => {

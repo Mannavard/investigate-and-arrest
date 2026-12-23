@@ -10,7 +10,12 @@ export type Px = (x: number, y: number, w: number, h: number, c: string) => void
 
 /** One pixel of the plates' art, in screen px: 2 to 4 by the window's height. */
 export const unit = () => Math.max(2, Math.min(4, Math.round(innerHeight / 270)));
-const setUnit = () => document.documentElement.style.setProperty('--u', `${unit()}px`);
+/** `--keys`: the strip of keys under a window, whole art px high, with room for a key that is 44 screen px at any window. */
+const setUnit = () => {
+  const u = unit(), s = document.documentElement.style;
+  s.setProperty('--u', `${u}px`);
+  s.setProperty('--keys', `${Math.ceil(54 / u) * u}px`);
+};
 setUnit();
 addEventListener('resize', setUnit);
 

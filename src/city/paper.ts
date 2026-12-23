@@ -89,3 +89,5 @@ export function dress(node: HTMLElement, kind: Paper) {
 /** The polaroid's window for the photo, in art px: x, y, w, h. */
 export const PHOTO = { x: 3, y: 3, w: 25, h: 26 };
 export const POLAROID = { w: 32, h: 41 };
+/** One px of the polaroid's art, in px of the plates' art. */
+export const POL = 2;

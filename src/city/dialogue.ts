@@ -10,7 +10,7 @@
  */
 
 import { onWall } from '../render/portrait/backdrop';
-import { capCanvas } from './keyhints';
+import { hintCap } from './keyhints';
 import { litHtml, type Fact, type Span } from './facts';
 import { behind, nameTab, onSize, pixels, plate, radioSet, unit } from './frame';
 
@@ -40,8 +40,8 @@ const CSS = `
 #dlg .bub.radio { left: calc(var(--rx) + var(--u) * 86); width: var(--rw); }
 #dlg .bub.eye { left: 0; right: 0; margin: 0 auto; width: min(calc(var(--u) * 220), calc(100vw - var(--u) * 128)); }
 /* Whoever stands here: he on the left, the talk on the right, the keys at the foot. */
-#dlg .bub.side { left: 0; right: 0; margin: 0 auto; bottom: calc(var(--u) * 7); width: min(calc(var(--u) * 320), calc(100vw - var(--u) * 12)); padding: 0; line-height: calc(var(--u) * 10); display: grid; grid-template: minmax(calc(var(--u) * 86), 1fr) calc(var(--u) * 13) / calc(var(--u) * 86) minmax(0, 1fr); }
-#dlg .bub.side.full { height: calc(var(--u) * 128); }
+#dlg .bub.side { left: 0; right: 0; margin: 0 auto; bottom: calc(var(--u) * 7); width: min(calc(var(--u) * 320), calc(100vw - var(--u) * 12)); padding: 0; line-height: calc(var(--u) * 10); display: grid; grid-template: minmax(calc(var(--u) * 86), 1fr) calc(var(--keys) + var(--u)) / calc(var(--u) * 86) minmax(0, 1fr); }
+#dlg .bub.side.full { height: calc(var(--u) * 116 + var(--keys)); }
 #dlg .he { display: flex; flex-direction: column; align-items: center; min-width: 0; margin-top: calc(var(--u) * 9); padding-bottom: calc(var(--u) * 4); }
 #dlg .photo { flex: none; background: #3a3558; box-shadow: 0 0 0 var(--u) #837f9c, 0 0 0 calc(var(--u) * 2) #15121f; }
 #dlg .por { width: calc(var(--u) * 64); height: calc(var(--u) * 64); }
@@ -56,10 +56,9 @@ const CSS = `
 #dlg .ci { box-sizing: border-box; height: calc(var(--u) * 11); line-height: calc(var(--u) * 11); padding: 0 calc(var(--u) * 4); white-space: nowrap; color: #d9d0c4; cursor: pointer; }
 #dlg .ci.done { color: #8f899f; }
 #dlg .ci.on { background: #4a4470; box-shadow: inset var(--u) 0 0 #f7cb7c; color: #fff3d6; }
-#dlg .ft { grid-column: 1 / 3; display: flex; justify-content: flex-end; gap: calc(var(--u) * 9); margin: 0 var(--u) var(--u); padding: 0 calc(var(--u) * 11); background: #17142a; color: #aaa5b4; font-size: calc(var(--u) * 3.4); line-height: calc(var(--u) * 12); }
+#dlg .ft { grid-column: 1 / 3; display: flex; justify-content: flex-end; gap: calc(var(--u) * 9); margin: 0 var(--u) var(--u); padding: 0 calc(var(--u) * 11); background: #17142a; color: #aaa5b4; font-size: calc(var(--u) * 3.4); line-height: var(--keys); }
 #dlg .ft > div { display: flex; align-items: center; gap: calc(var(--u) * 3); cursor: pointer; }
 #dlg .ft > div:hover { color: #f7cb7c; }
-#dlg .ft canvas { height: calc(var(--u) * 9); }
 #dlg .mark { position: absolute; left: 0; top: 0; }
 #dlg .set { position: absolute; left: var(--rx); bottom: min(0px, calc(100vh - var(--u) * 248)); width: calc(var(--u) * 78); }
 #dlg .nm { color: #f7cb7c; }
@@ -320,7 +319,7 @@ export class Dialogue {
   /** A key under the window, and what it does. */
   private cap(key: string, text: string, run: (() => void) | null = null) {
     const d = div('');
-    d.append(capCanvas(key, 1, false, 1), text);
+    d.append(hintCap(key), text);
     if (run) d.addEventListener('click', (e) => { e.stopPropagation(); if (this.done) run(); else this.next(); });
     return d;
   }
@@ -370,7 +369,7 @@ export class Dialogue {
       col.append(ft);
     } else {
       this.more = div('more');
-      this.more.append(capCanvas('E', 1, false, 2));
+      this.more.append(hintCap('E'));
       col.append(this.more);
     }
     this.el.append(col);

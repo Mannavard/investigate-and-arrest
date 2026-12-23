@@ -21,7 +21,8 @@ import { nameIn, placeIn } from './speech';
 import { dossier, hasDos, learnField, learnLink, learnTold } from './dossier';
 import { drawCorpse } from './paint';
 import { taskOf } from './tasks';
-import { BOARD_CSS, PHOTO_H, PHOTO_W, currentQ, drawBoard, pinTo, stepTab, unpin, type BoardTab, type SignId, type Signs } from './board';
+import { PHOTO, POL } from './paper';
+import { BOARD_CSS, currentQ, drawBoard, pinTo, stepTab, unpin, type BoardTab, type SignId, type Signs } from './board';
 import {
   fibreColour, footage, he, hhmm, makeCase, motiveSays, nowOf, sawOf, tellEvening, tellWitnesses, evening, unitDoor, witnessesFor,
   type Case, type Cat, type Clue, type CamRow, type Motive, type Note, type Tag,
@@ -1722,17 +1723,24 @@ export class CaseUI {
     return img;
   }
 
-  /** A photo for the wall's polaroid: the bust's own pixels, one to one. Nobody: a question mark. */
-  private photos = new Map<number, string>();
+  /** A photo for the wall's polaroid, every px of the bust kept: softened evenly where they miss the screen's. Nobody: a question mark. */
+  private photos = new Map<string, string>();
   photo(p: Person | null): HTMLImageElement {
-    const id = p?.id ?? -1;
+    const S = unit() * POL * (window.devicePixelRatio || 1), W = Math.round(PHOTO.w * S), H = Math.round(PHOTO.h * S), id = `${p?.id}:${W}`;
     let src = this.photos.get(id);
     if (!src) {
       const f = p ? onWall(faceCanvas(p.genome)) : unknownFace(), k = f.width / 128, c = document.createElement('canvas');
-      c.width = PHOTO_W; c.height = PHOTO_H;
+      // Four of the bust's px to one of the polaroid's.
+      const w = PHOTO.w * 4, h = PHOTO.h * 4, big = document.createElement('canvas');
+      big.width = w * 3; big.height = h * 3;
+      const b = big.getContext('2d')!;
+      b.imageSmoothingEnabled = false;
+      b.drawImage(f, 14 * k, 10 * k, w * k, h * k, 0, 0, big.width, big.height);
+      c.width = W; c.height = H;
       const g = c.getContext('2d')!;
-      g.imageSmoothingEnabled = false;
-      g.drawImage(f, 14 * k, 10 * k, PHOTO_W * k, PHOTO_H * k, 0, 0, PHOTO_W, PHOTO_H);
+      g.imageSmoothingEnabled = W % w !== 0;
+      g.imageSmoothingQuality = 'high';
+      g.drawImage(big, 0, 0, W, H);
       src = c.toDataURL();
       this.photos.set(id, src);
     }

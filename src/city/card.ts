@@ -2,11 +2,11 @@
  * The card of whoever, or whatever, he clicked on, in the bottom left corner: laid out as a talk is — the picture
  * in its frame with the name on the amber tab under it, what is known on the right, the keys at the foot.
  */
-import { capCanvas } from './keyhints';
+import { hintCap } from './keyhints';
 import { behind, nameTab, onSize, plate, unit } from './frame';
 
 const CSS = `
-#card { position: fixed; isolation: isolate; box-sizing: border-box; left: calc(var(--u) * 5); bottom: calc(var(--u) * 5); width: min(calc(var(--u) * 256), calc(100vw - var(--u) * 10)); max-height: min(calc(var(--u) * 170), calc(100vh - var(--u) * 10)); display: grid; grid-template: minmax(0, 1fr) calc(var(--u) * 13) / calc(var(--u) * 80) minmax(0, 1fr); font: calc(var(--u) * 3.6)/calc(var(--u) * 8) 'Head', monospace; letter-spacing: .5px; color: #f4e6c8; }
+#card { position: fixed; isolation: isolate; box-sizing: border-box; left: calc(var(--u) * 5); bottom: calc(var(--u) * 5); width: min(calc(var(--u) * 256), calc(100vw - var(--u) * 10)); max-height: min(calc(var(--u) * 170), calc(100vh - var(--u) * 10)); display: grid; grid-template: minmax(0, 1fr) calc(var(--keys) + var(--u)) / calc(var(--u) * 80) minmax(0, 1fr); font: calc(var(--u) * 3.6)/calc(var(--u) * 8) 'Head', monospace; letter-spacing: .5px; color: #f4e6c8; }
 #card[hidden] { display: none; }
 body.dlg-open #card, body.board-open #card { visibility: hidden; }
 body:has(#card:not([hidden])) #hint { opacity: 0 !important; transition: none; }
@@ -29,10 +29,9 @@ body:has(#card:not([hidden])) #hint { opacity: 0 !important; transition: none; }
 #card .t { color: #f7cb7c; }
 #card .link { color: #86cfc4; cursor: pointer; }
 #card .link:hover { text-decoration: underline; }
-#card .ft { grid-column: 1 / 3; display: flex; justify-content: flex-end; margin: 0 var(--u) var(--u); padding: 0 calc(var(--u) * 9); background: #17142a; color: #aaa5b4; font-size: calc(var(--u) * 3.4); line-height: calc(var(--u) * 12); }
+#card .ft { grid-column: 1 / 3; display: flex; justify-content: flex-end; margin: 0 var(--u) var(--u); padding: 0 calc(var(--u) * 9); background: #17142a; color: #aaa5b4; font-size: calc(var(--u) * 3.4); line-height: var(--keys); }
 #card .ft > div { display: flex; align-items: center; gap: calc(var(--u) * 3); cursor: pointer; }
 #card .ft > div:hover { color: #f7cb7c; }
-#card .ft canvas { height: calc(var(--u) * 9); }
 `;
 
 /** `known`: he has a name (or it is a thing); else the tab is not lit. `html`: rows, headed lists. */
@@ -64,7 +63,7 @@ export class Card {
     left.append(photo, tab);
     if (c.sub) { const s = div('sub'); s.textContent = c.sub; left.append(s); }
     info.innerHTML = c.html;
-    esc.append(capCanvas('ESC', 1, false, 1), 'Закрыть');
+    esc.append(hintCap('ESC'), 'Закрыть');
     esc.addEventListener('click', () => this.close());
     ft.append(esc);
     this.el.replaceChildren(left, info, ft);

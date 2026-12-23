@@ -10,7 +10,7 @@
  * Also the opening (intro): a few lines over the dark, once per new city, then the night begins.
  */
 import { newGame, saveWorld, world } from './world';
-import { capCanvas } from './keyhints';
+import { hintCap } from './keyhints';
 import { mainPlate, onSize } from './frame';
 
 const SLOTS = 3;
@@ -41,10 +41,9 @@ body:has(#pause:not([hidden])) #hint, body:has(#help:not([hidden])) #hint { opac
 #pause .it.off .n { color: inherit; }
 #pause .ask { color: #aaa5b4; margin: 0 0 calc(var(--u) * 5); padding: 0 calc(var(--u) * 8); font-size: calc(var(--u) * 3.875); line-height: calc(var(--u) * 9); text-wrap: pretty; }
 /* The keys, in their own strip at the foot. */
-#pause .ft, #help .ft { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: calc(var(--u) * 9); margin: 0 var(--u) var(--u); padding: 0 calc(var(--u) * 8); background: #17142a; color: #aaa5b4; font: calc(var(--u) * 3.6)/calc(var(--u) * 14) 'Head', monospace; letter-spacing: .5px; }
+#pause .ft, #help .ft { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: calc(var(--u) * 9); margin: 0 var(--u) var(--u); padding: 0 calc(var(--u) * 8); background: #17142a; color: #aaa5b4; font: calc(var(--u) * 3.6)/var(--keys) 'Head', monospace; letter-spacing: .5px; }
 #pause .ft > div, #help .ft > div { display: flex; align-items: center; gap: calc(var(--u) * 3); cursor: pointer; }
 #pause .ft > div:hover, #help .ft > div:hover { color: #f7cb7c; }
-#pause .ft canvas, #help .ft canvas { height: calc(var(--u) * 10); image-rendering: pixelated; display: block; }
 #pause .ft .seed { margin-right: auto; color: #6d6885; }
 
 #intro { position: fixed; inset: 0; z-index: 50; background: #050410; display: flex; align-items: center; justify-content: center; cursor: pointer; transition: opacity 1.6s; font: 18px/1.9 'IBM Plex Mono', monospace; }
@@ -181,7 +180,7 @@ export class PauseMenu {
     ft.className = 'ft';
     sd.className = 'seed';
     sd.textContent = this.h.label();
-    const cap = (key: string, text: string, run: () => void) => { const d = document.createElement('div'); d.append(capCanvas(key, 1, false, 1), text); d.addEventListener('click', run); ft.append(d); };
+    const cap = (key: string, text: string, run: () => void) => { const d = document.createElement('div'); d.append(hintCap(key), text); d.addEventListener('click', run); ft.append(d); };
     ft.append(sd);
     cap('E', 'Выбрать', () => this.key('KeyE'));
     cap('ESC', this.back ? 'Назад' : 'Вернуться в игру', () => this.key('Escape'));

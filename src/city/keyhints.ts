@@ -131,6 +131,11 @@ export function mouseCanvas(pressed = false, scale = 3, part: 'left' | 'wheel' |
   return c;
 }
 
+/** The key in the strip under a window: the very one Harris's window shows, two screen px to one of the art. */
+export const hintCap = (label: string) => crisp(capCanvas(label, 1, false, 2));
+export const hintMouse = () => crisp(mouseCanvas(false, 2));
+const crisp = (c: HTMLCanvasElement) => { c.style.cssText = 'display:block;flex:none;image-rendering:pixelated'; return c; };
+
 /** A word in the keycaps' pixel letters (HOLD), white with a one-pixel dark shadow so it reads on anything. */
 export function wordCanvas(text: string, scale = 3, color = '#ffffff'): HTMLCanvasElement {
   const chars = [...text];
