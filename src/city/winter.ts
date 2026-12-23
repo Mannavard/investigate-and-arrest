@@ -790,8 +790,19 @@ export function drawSnowman(S: Ctx, v: View, m: Snowman) {
 
 interface Flake { x: number; y: number; z: number; ph: number }
 
+/**
+ * The flakes live in a field of a fixed size, laid side by side over the view, however large it is.
+ * Never wrap them by the view itself: a small view gathers them all, and when it grows (zoom, a larger
+ * window) they stay in a clump.
+ */
+const FIELD_W = 1300, FIELD_H = 800;
+/** Flakes per scene px at the heaviest: as thick at any zoom. */
+const FLAKE_DENSITY = 0.0024;
+
 export class Snowfall {
-  private flakes: Flake[] = Array.from({ length: 600 }, (_, i) => ({ x: (i * 97.3) % 2000, y: (i * 61.7) % 1400, z: 0.35 + ((i * 37) % 100) / 110, ph: (i * 2.39) % 6.28 }));
+  private flakes: Flake[] = Array.from({ length: Math.round(FIELD_W * FIELD_H * FLAKE_DENSITY) }, (_, i) => ({
+    x: ((i * 0.7548777) % 1) * FIELD_W, y: ((i * 0.5698403) % 1) * FIELD_H, z: 0.35 + ((i * 0.6180340) % 1) * 0.9, ph: (i * 2.39) % 6.28,
+  }));
   private lvx = NaN;
   private lvy = NaN;
   private t = 0;
@@ -803,7 +814,6 @@ export class Snowfall {
     this.lvx = vx; this.lvy = vy;
     const jump = Math.abs(mx) > 200 || Math.abs(my) > 200;
     const n = Math.round(this.flakes.length * Math.min(1, amount));
-    const W = sw + 20, H = sh + 20;
     // A gust now and then pushes the flakes sideways.
     const wind = 6 + 10 * Math.sin(this.t * 0.23) + 6 * Math.sin(this.t * 0.61);
     const col = dark > 0.5 ? '205,214,240' : '240,244,250';
@@ -811,13 +821,16 @@ export class Snowfall {
       const f = this.flakes[i];
       f.y += (10 + 22 * f.z) * dt - (jump ? 0 : my * f.z);
       f.x += (wind * f.z + Math.sin(this.t * (0.8 + f.z) + f.ph) * 9 * f.z) * dt - (jump ? 0 : mx * f.z);
-      f.y = ((f.y % H) + H) % H;
-      f.x = ((f.x % W) + W) % W;
-      const sx = Math.round(f.x - 10), sy = Math.round(f.y - 10);
-      if (sx < 0 || sy < 0 || sx >= sw || sy >= sh || skip(sx + vx, sy + vy)) continue;
-      S.fillStyle = `rgba(${col},${Math.min(0.95, 0.4 + f.z * 0.45)})`;
-      if (f.z > 1.15) S.fillRect(sx, sy, 2, 2);
-      else S.fillRect(sx, sy, 1, 1);
+      f.y = ((f.y % FIELD_H) + FIELD_H) % FIELD_H;
+      f.x = ((f.x % FIELD_W) + FIELD_W) % FIELD_W;
+      const size = f.z > 1.15 ? 2 : 1;
+      for (let sy = Math.round(f.y); sy < sh; sy += FIELD_H) {
+        for (let sx = Math.round(f.x); sx < sw; sx += FIELD_W) {
+          if (skip(sx + vx, sy + vy)) continue;
+          S.fillStyle = `rgba(${col},${Math.min(0.95, 0.4 + f.z * 0.45)})`;
+          S.fillRect(sx, sy, size, size);
+        }
+      }
     }
   }
 }
