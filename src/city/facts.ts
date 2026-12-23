@@ -4,6 +4,7 @@
  * wall as a card of its own. It only finds and names them: what they mean is the player's.
  */
 import { homeAddress, streetLabel, type City, type Person } from './gen';
+import { nameForms } from './speech';
 
 export type FactKind = 'who' | 'place' | 'time' | 'look' | 'thing';
 export interface Fact {
@@ -33,7 +34,7 @@ const oneOf = (list: Iterable<string>) => [...new Set(list)].sort((a, b) => b.le
 const HM = '\\d{1,2}:\\d{2}(?!\\d)';
 const L = '(?<![\\p{L}\\d])', R = '(?![\\p{L}\\d])';
 
-interface Lexicon { re: RegExp; places: Map<string, string> }
+interface Lexicon { re: RegExp; places: Map<string, string>; /** A name in any case, small letters → the name. */ names: Map<string, string> }
 const made = new WeakMap<City, Lexicon>();
 /** The city's own words, made once: its people, its addresses, its houses with a name. */
 function lexicon(city: City): Lexicon {
@@ -55,14 +56,22 @@ function lexicon(city: City): Lexicon {
   for (const u of city.units) if (u.label) { const a = homeAddress(city, u); put(a, a); }
   for (const s of [...city.streetsH, ...city.streetsV]) put(streetLabel(s), streetLabel(s));
   for (const w of twice) places.delete(w);
+  // First names and last ones apart: together, in every case, they would be thousands.
+  const names = new Map<string, string>(), firsts = new Set<string>(), lasts = new Set<string>();
+  for (const p of new Map(city.people.map((x) => [x.name, x])).values())
+    for (const [i, f] of nameForms(p).entries()) {
+      const w = f.toLowerCase(), sp = w.indexOf(' ');
+      if (i === 0 || !names.has(w)) names.set(w, p.name);
+      firsts.add(w.slice(0, sp)); lasts.add(w.slice(sp + 1));
+    }
   const re = new RegExp([
     `(?<time>(?:${L}(?:с|между|до|около|после|к) )?(?<!\\d)${HM}(?:(?:\\s?[–—-]\\s?| до | и )${HM})?)`,
     `(?<place>(?<![\\p{L}\\d])(?:${oneOf(places.keys())}|кв\\. \\d+)(?![\\p{L}\\d]))`,
-    `(?<who>${L}(?:${oneOf(city.people.map((p) => p.name))})${R})`,
+    `(?<who>${L}(?:${oneOf(firsts)}) (?:${oneOf(lasts)})${R})`,
     `(?<look>${L}(?:[а-яё-]+(?:ое|ее|ом|ем) пальто|[а-яё-]+(?:ая|ой) куртк[аеу]|(?:не)?высок(?:ий|ая)|среднего роста|в капюшоне|в шляпе|в кепке|в вязаной шапке|без шапки|под [а-яё-]+ зонтом)${R}|~\\d{3} см)`,
     `(?<thing>${L}(?:узор [A-Z]|кухонный нож|бронзовая статуэтка|\\d[\\d ]* долларов)${R})`,
   ].join('|'), 'giu');
-  const lx = { re, places };
+  const lx = { re, places, names };
   made.set(city, lx);
   return lx;
 }
@@ -80,15 +89,19 @@ function sentence(text: string, a: number, b: number) {
 
 /** Every fact in the line, in order. */
 export function spansOf(city: City, text: string, cx: Context): Span[] {
-  const { re, places } = lexicon(city);
+  const { re, places, names } = lexicon(city);
   const out: Span[] = [];
   for (const m of text.matchAll(re)) {
     const g = m.groups!, word = m[0], a = m.index, b = a + word.length;
     const kind = (['time', 'place', 'who', 'look', 'thing'] as const).find((k) => g[k] !== undefined)!;
     let key: string, name = word;
     if (kind === 'who') {
-      const p = cx.who(word);
-      key = p === cx.victim ? 'v' : p ? `p${p.id}` : `fwho:${word}`;
+      // Named in whatever case: the fact is the name itself.
+      const full = names.get(word.toLowerCase());
+      if (!full) continue;
+      name = full;
+      const p = cx.who(name);
+      key = p === cx.victim ? 'v' : p ? `p${p.id}` : `fwho:${name}`;
     } else if (kind === 'place') {
       if (/^кв\./i.test(word)) {
         const u = city.units.find((x) => x.b === cx.b && x.label === word.toLowerCase());

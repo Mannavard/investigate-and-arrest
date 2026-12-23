@@ -15,11 +15,12 @@ import { Rng } from '../core/rng';
 import { cutAt, findPath, hold, indoorPath, iwalk, letGo, locate, runTo, stayAt, walkInto, walkOut, type Spot } from './move';
 import type { Squad, Unit } from './game/squad';
 import { cotOf, gapAfter, newGame, saveWorld, world } from './world';
+import { nameIn, placeIn } from './speech';
 import { dossier, hasDos, learnField, learnLink, learnTold } from './dossier';
 import { drawCorpse } from './paint';
 import { BOARD_CSS, currentQ, drawBoard, pinTo, unpin, type BoardTab, type SignId, type Signs } from './board';
 import {
-  fibreColour, footage, he, hhmm, makeCase, motiveSays, nowOf, sawOf, tellEvening, unitDoor, witnessesFor,
+  fibreColour, footage, he, hhmm, makeCase, motiveSays, nowOf, sawOf, tellEvening, tellWitnesses, evening, unitDoor, witnessesFor,
   type Case, type Cat, type Clue, type CamRow, type Motive, type Note, type Tag,
 } from './case';
 import type { Cand } from './aim';
@@ -149,7 +150,7 @@ interface Tape { cam: Cam; t1: number; rows: CamRow[] }
 export interface Answer { text: string; tags: Tag[]; who?: Person[]; link?: { a: Person; b: Person; kind: string }; told?: { about: Person; text: string }[]; self?: Record<string, string>; /** He walks off after saying it: the talk ends. */ end?: boolean }
 
 /** What is asked first, by the first part of the key: what follows from his last words, the night, the dead, then the rest. */
-const RANK = ['intro', 'name', 'alibi', 'call', 'where', 'knew', 'saw', 'enemies', 'complaint', 'about', 'in', 'who', 'dna', 'job'];
+const RANK = ['intro', 'name', 'when', 'alibi', 'call', 'where', 'knew', 'saw', 'enemies', 'complaint', 'about', 'in', 'who', 'dna', 'job'];
 /** Questions of a talk in sight at once. */
 const FRESH = 3;
 
@@ -1386,30 +1387,38 @@ export class CaseUI {
         return { text: `${cap(l.kind)}.`, tags: [], link };
       },
     });
+    const claim = p === k.killer ? k.claim : undefined;
     // Once he has said where he was, its place is taken by who can bear it out.
     if (!this.asked.has(`${p.id}:where:${a}`) || p === V) out.push({
-      key: `where:${a}`, text: `Где вы были ${span}?`, ask: () => { const t = tellEvening(city, p, a, b, now, p === k.killer ? k.claim : undefined); return { text: t, tags: [], self: { eve: t } }; },
+      key: `where:${a}`, text: `Где вы были ${span}?`, ask: () => { const t = tellEvening(city, p, a, b, now, { stays: claim, narrow: a !== T0 }); return { text: t, tags: [], self: { eve: t } }; },
+    });
+    // More than one place in it: then by the hours.
+    if (this.asked.has(`${p.id}:where:${a}`) && evening(city, p, a, Math.min(b, now), claim).length > 1) out.push({
+      key: `when:${a}`, text: 'Во сколько это было? Хотя бы примерно.', ask: () => { const t = tellEvening(city, p, a, b, now, { stays: claim, exact: true }); return { text: t, tags: [], self: { eve: t } }; },
     });
     if (p !== V) out.push({
       key: 'job', text: 'Чем вы занимаетесь?', ask: () => {
         const t = p.job ? `${cap(p.job.title)}, ${p.job.where}.${p.status === 'работает' ? ` Смена ${hhmm(p.job.from)}–${hhmm(p.job.to)}.` : ''}` : `${cap(p.status)}.`;
-        return { text: t, tags: [], self: { work: t } };
+        const at = p.job && placeIn(p.job.where, 'where');
+        const say = !p.job ? { пенсионер: 'На пенсии я.', безработный: 'Сейчас без работы. Ищу.' }[p.status as string] ?? t
+          : p.status === 'студент' ? `Учусь ${at}.`
+          : `Я ${p.job.title}, работаю ${at}.${p.status === 'работает' ? ` Смена с ${hhmm(p.job.from)} до ${hhmm(p.job.to)}.` : ''}`;
+        return { text: say, tags: [], self: { work: t } };
       },
     });
     if (this.asked.has(`${p.id}:where:${a}`)) out.push({
       key: `alibi:${a}`, text: 'Кто может это подтвердить?', ask: () => {
-        const ws = witnessesFor(city, p, a, b, now, p === k.killer ? k.claim : undefined).filter((q) => q !== V);
-        if (!ws.length) return { text: `Никто. Я ${he(p, 'был один', 'была одна')}.`, tags: [] };
-        return { text: `${ws.map((q) => q.name + (q.job?.b != null && q.home !== p.home ? ` (${q.job.title})` : '')).join(', ')}.`, tags: [], who: ws };
+        const ws = witnessesFor(city, p, a, b, now, claim).filter((q) => q !== V);
+        return { text: tellWitnesses(city, p, ws, evening(city, p, a, Math.min(b, now), claim)), tags: [], who: ws };
       },
     });
     // The district officer: complaints that came to him from her, and what he did with them.
     if (/участков/.test(p.job?.title ?? '') && this.known.has(V.id)) out.push({
-      key: 'complaint', text: `Поступали от ${V.name} заявления?`, ask: () => {
+      key: 'complaint', text: `Поступали от ${nameIn(V, 'gen')} заявления?`, ask: () => {
         const i = k.suspects.findIndex((x) => x.motive === 'grudge');
         if (i < 0) return { text: `Нет. От ${he(V, 'него', 'неё')} ко мне ничего не поступало.`, tags: [] };
         const g = k.suspects[i].p;
-        return { text: `Было. ${he(V, 'Жаловался', 'Жаловалась')} на ${g.name}: угрозы, крики на весь подъезд. Я ${he(p, 'ходил', 'ходила')} к ${he(g, 'нему', 'ней')}, ${he(g, 'он', 'она')} всё ${he(g, 'отрицал', 'отрицала')}. Дальше беседы не пошло.`, tags: k.papers[i].tags, who: [g] };
+        return { text: `Было. ${he(V, 'Жаловался', 'Жаловалась')} на ${nameIn(g, 'acc')}: угрозы, крики на весь подъезд. Я ${he(p, 'ходил', 'ходила')} к ${he(g, 'нему', 'ней')}, ${he(g, 'он', 'она')} всё ${he(g, 'отрицал', 'отрицала')}. Дальше беседы не пошло.`, tags: k.papers[i].tags, who: [g] };
       },
     });
     out.push({

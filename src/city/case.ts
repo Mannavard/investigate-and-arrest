@@ -17,6 +17,7 @@ import {
 } from './gen';
 import { findPath, locate, realize, stayAt } from './move';
 import { arcKey, stepsBetween, stepTold } from './story';
+import { exactly, loosely, nameIn, placeIn, vouch, type Told } from './speech';
 
 export type Motive = 'debt' | 'work' | 'ex' | 'heir' | 'partner' | 'grudge' | 'jealous' | 'gang';
 export type Cat = 'motive' | 'opp' | 'phys';
@@ -297,8 +298,8 @@ const MOTIVES: Record<Motive, MotiveText> = {
     is: () => 'в ссоре', of: () => 'в ссоре',
     paper: () => ({ title: 'Записка', text: 'Без подписи, от руки: «Я всё знаю. Держись от моей семьи подальше. Это последний раз, когда я прошу».' }),
     phone: (s, v) => `Вчера, ${s.name}: «Я знаю, где ты ${he(v, 'был', 'была')}. И с кем».`,
-    gossip: (s, v) => `У ${he(v, 'него', 'неё')} был роман — с ${he(s, 'женой', 'мужем')} ${s.name}. ${first(s)} узнал${he(s, '', 'а')}. Скандал был на весь дом.`,
-    says: () => 'Знаю, кто это. Говорить о ней — о нём — не хочу.',
+    gossip: (s, v) => `У ${he(v, 'него', 'неё')} был роман — с ${he(s, 'женой', 'мужем')} ${nameIn(s, 'gen')}. ${first(s)} узнал${he(s, '', 'а')}. Скандал был на весь дом.`,
+    says: (_s, v) => `Знаю, кто это. Говорить ${he(v, 'о нём', 'о ней')} не хочу.`,
   },
   gang: {
     is: (s) => `из ${gangOf(s)}`, of: (_s, v) => `из ${gangOf(v)}`,
@@ -459,7 +460,7 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
       const qb = city.buildings[city.units[q.home!].b];
       const back = qb.front !== b.front && Math.abs(qb.x - b.x) < 6;
       const from = back ? 'из-за забора, от соседей' : 'с улицы, со стороны дома напротив';
-      const steps = homeAt(city, q, leave + 60) ? ` Минут через пять хлопнула входная дверь, кто-то быстро ${he(K, 'ушёл', 'ушла')} по дорожке к улице.` : '';
+      const steps = homeAt(city, q, leave + 60) ? ` Минут через пять хлопнула входная дверь, кто-то быстро ушёл по дорожке к улице${he(K, '', '; по шагам — женщина')}.` : '';
       // Across the road the porch light shows someone at the door, no more than a shape and a coat.
       const porch = awakeAtDoor && !back ? `Около ${r5(arr)} видел${he(q, '', 'а')} в окно: у ${he(V, 'его', 'её')} двери под фонарём кто-то стоял — ${lightCoat(K) ? 'в светлом пальто' : 'в тёмном пальто'}, ${headWear(K)}. Потом ${he(V, 'он', 'она')} ${he(K, 'его', 'её')} впустил${he(V, '', 'а')}. ` : '';
       heard.set(q.id, `${porch}Около ${heardAt} ${from} — крик, потом что-то тяжело упало.${steps}`);
@@ -467,7 +468,7 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
     }
     const df = city.units[q.home!].floor - u.floor;
     const from = df === 0 ? 'за стеной' : df === 1 ? 'снизу, прямо под нами' : df > 1 ? 'откуда-то снизу' : df === -1 ? 'сверху' : 'откуда-то сверху';
-    const steps = homeAt(city, q, leave + 60) ? ` Минут через пять хлопнула дверь, кто-то быстро ${he(K, 'спустился', 'спустилась')} по лестнице.` : '';
+    const steps = homeAt(city, q, leave + 60) ? ` Минут через пять хлопнула дверь, кто-то быстро спустился по лестнице${he(K, '', '; по шагам — женщина')}.` : '';
     // Through the wall on the same landing: the bell next door, a voice, what it said.
     const bell = awakeAtDoor && df === 0 ? `Около ${r5(arr)} к ${he(V, 'нему', 'ней')} позвонили. ${he(K, 'Мужской', 'Женский')} голос: «${pretext}». ${he(V, 'Он', 'Она')} открыл${he(V, '', 'а')}. ` : '';
     heard.set(q.id, `${bell}Около ${heardAt} ${from} — крик, потом что-то тяжело упало.${steps}`);
@@ -719,40 +720,35 @@ export function footage(city: City, cam: Cam, t0: number, t1: number, who: Perso
 
 // ---- what people say -----------------------------------------------------------------------------------
 
-const PAST: Record<string, [string, string]> = {
-  tv: ['смотрел телевизор', 'смотрела телевизор'], pc: ['сидел за компьютером', 'сидела за компьютером'], read: ['читал', 'читала'],
-  cook: ['готовил ужин', 'готовила ужин'], eat: ['ужинал', 'ужинала'], bath: ['был в душе', 'была в душе'], sleep: ['спал', 'спала'],
-  phone: ['говорил по телефону', 'говорила по телефону'], music: ['слушал музыку', 'слушала музыку'], chores: ['возился по хозяйству', 'возилась по хозяйству'],
-};
-
 /** A stay as the person tells it, and what counts as «the same place» for merging. */
-function told(city: City, p: Person, pl: Place): { key: string; text: string; act?: string } | null {
-  const w = pl.what;
-  if (pl.k === 'in' && pl.unit === p.home && p.home !== null) {
-    if (!pl.act || pl.act === 'toilet') return { key: 'home', text: 'дома' };
-    return { key: 'home', text: 'дома', act: PAST[pl.act]?.[p.sex === 'm' ? 0 : 1] };
+function told(city: City, p: Person, pl: Place): { key: string; text: string; went: string; began?: string; act?: string } | null {
+  const w = pl.what, g = (m: string, f: string) => he(p, m, f);
+  const go = g('пошёл', 'пошла'), drop = g('зашёл', 'зашла');
+  if (pl.k === 'in' && pl.unit === p.home && p.home !== null) return { key: 'home', text: 'дома', went: `${go} домой`, act: pl.act };
+  if (w.startsWith('на работе')) return { key: 'work', text: `на работе${p.job ? `, ${placeIn(p.job.where, 'where')}` : ''}`, went: `${go} на работу${p.job ? `, ${placeIn(p.job.where, 'to')}` : ''}` };
+  if (w.startsWith('курит у входа: ')) { const b = w.slice('курит у входа: '.length); return { key: b, text: placeIn(b, 'where'), went: `${go} ${placeIn(b, 'to')}` }; }
+  if (w.startsWith('с компанией у входа: ')) { const at = `у входа ${placeIn(w.slice('с компанией у входа: '.length), 'to')}`; return { key: w, text: `с друзьями ${at}`, went: `${g('стоял', 'стояла')} с друзьями ${at}`, began: `${g('встретился', 'встретилась')} с друзьями ${at}` }; }
+  if (w.startsWith('в гостях у ')) {
+    const name = w.slice('в гостях у '.length);
+    const host = pl.k === 'in' && pl.unit >= 0 ? city.units[pl.unit].residents.map((id) => city.people[id]).find((q) => q.name === name) : undefined;
+    const q = host ?? city.people.find((x) => x.name === name);
+    return { key: w, text: `в гостях у ${q ? nameIn(q, 'gen') : name}`, went: q ? `${drop} к ${nameIn(q, 'dat')}` : `${g('был', 'была')} ${w}` };
   }
-  if (w.startsWith('на работе')) return { key: 'work', text: `на работе (${p.job?.where ?? 'работа'})` };
-  if (w.startsWith('курит у входа: ')) { const b = w.slice('курит у входа: '.length); return { key: b, text: `в ${b.replace(/^бар/, 'баре')}` }; }
-  if (w.startsWith('в гостях')) return { key: w, text: w };
-  if (w === 'гуляет с собакой') return { key: w, text: he(p, 'гулял с собакой', 'гуляла с собакой') };
-  if (w === 'сидит на скамейке') return { key: w, text: he(p, 'сидел на скамейке в сквере', 'сидела на скамейке в сквере') };
-  if (w === 'по дороге домой') return { key: w, text: he(p, 'добирался домой', 'добиралась домой') };
-  if (w.startsWith('вне района')) return { key: 'city', text: 'в городе, по своим делам' };
-  if (w.startsWith('ждёт автобус')) return { key: w, text: 'на автостанции' };
-  if (w.startsWith('ждёт приёма')) return { key: w, text: 'в больнице, ждал' + he(p, '', 'а') + ' приёма' };
-  if (w.startsWith('задержан')) return { key: w, text: 'в участке' };
-  if (w.startsWith('пациент')) return { key: w, text: 'в больнице' };
+  if (w === 'гуляет с собакой') return { key: w, text: 'на улице с собакой', went: g('погулял с собакой', 'погуляла с собакой'), began: g('вышел с собакой', 'вышла с собакой') };
+  if (w === 'гуляет') return { key: w, text: 'на улице, просто гулял' + g('', 'а'), went: g('прошёлся по улице', 'прошлась по улице'), began: g('вышел пройтись', 'вышла пройтись') };
+  if (w === 'сидит на скамейке') return { key: w, text: 'в сквере, на скамейке', went: g('посидел на скамейке в сквере', 'посидела на скамейке в сквере'), began: g('вышел в сквер посидеть', 'вышла в сквер посидеть') };
+  if (w === 'по дороге домой') return { key: w, text: 'по дороге домой', went: `${go} домой` };
+  if (w.startsWith('вне района')) return { key: 'city', text: 'в городе, по своим делам', went: g('уехал в город по делам', 'уехала в город по делам') };
+  if (w.startsWith('ждёт автобус')) return { key: w, text: 'на автостанции', went: `${go} на автостанцию` };
+  if (w.startsWith('ждёт приёма')) return { key: w, text: `в больнице, ждал${g('', 'а')} приёма`, went: `${go} в больницу и ждал${g('', 'а')} приёма` };
+  if (w.startsWith('задержан')) return { key: w, text: 'в участке', went: g('попал в участок', 'попала в участок') };
+  if (w.startsWith('пациент')) return { key: w, text: 'в больнице', went: g('попал в больницу', 'попала в больницу') };
+  if (/камер|у решётки/.test(w)) return { key: 'cell', text: 'в камере', went: g('сидел в камере', 'сидела в камере') };
   if (w === 'мёртв') return null;
   if (w.startsWith('у ')) return null;
-  if (/^бар /.test(w)) return { key: w, text: `в баре ${w.slice(4)}` };
-  if (w === 'магазин «24/7»') return { key: w, text: 'в магазине «24/7»' };
-  if (w === 'прачечная') return { key: w, text: 'в прачечной' };
-  if (/^(ресторан|закусочная|торговый центр|кафе)/.test(w)) return { key: w, text: `в ${w.replace(/^ресторан/, 'ресторане').replace(/^закусочная/, 'закусочной').replace(/^торговый центр/, 'торговом центре').replace(/^кафе/, 'кафе')}` };
-  return { key: w, text: w };
+  if (/^(бар |магазин|прачечная|ресторан|закусочная|торговый центр|кафе)/.test(w)) return { key: w, text: placeIn(w, 'where'), went: `${/^(магазин|прачечная)/.test(w) ? drop : go} ${placeIn(w, 'to')}` };
+  return { key: w, text: w, went: `${g('был', 'была')} ${w}` };
 }
-
-interface Told { t0: number; t1: number; key: string; text: string; acts: string[] }
 
 /** The evening between a and b, the way the person tells it (stays merged, walks dropped). */
 export function evening(city: City, p: Person, a: number, b: number, stays?: Stay[]): Told[] {
@@ -764,20 +760,22 @@ export function evening(city: City, p: Person, a: number, b: number, stays?: Sta
     if (!tl) continue;
     const prev = out[out.length - 1];
     if (prev && prev.key === tl.key) { prev.t1 = s.t1; if (tl.act && prev.acts[prev.acts.length - 1] !== tl.act) prev.acts.push(tl.act); continue; }
-    out.push({ t0: s.t0, t1: s.t1, key: tl.key, text: tl.text, acts: tl.act ? [tl.act] : [] });
+    out.push({ t0: s.t0, t1: s.t1, key: tl.key, text: tl.text, went: tl.went, began: tl.began, acts: tl.act ? [tl.act] : [] });
   }
   return out;
 }
 
-export function tellEvening(city: City, p: Person, a: number, b: number, now: number, stays?: Stay[]): string {
-  const ev = evening(city, p, a, Math.min(b, now), stays);
-  if (!ev.length) return 'Не помню толком. Был' + he(p, '', 'а') + ' в городе.';
-  return ev.map((e) => {
-    const t0 = e.t0 <= a + 60 ? `до ${about(Math.min(e.t1, now))}` : '';
-    const span = e.t0 <= a + 60 ? (e.t1 >= now ? 'весь вечер' : t0) : e.t1 >= now ? `с ${about(e.t0)}` : about(e.t0) === about(e.t1) ? `около ${about(e.t0)}, недолго` : `с ${about(e.t0)} до ${about(e.t1)}`;
-    const acts = e.acts.length ? ': ' + e.acts.join(', потом ') : '';
-    return `${cap(span)} — ${e.text}${acts}.`;
-  }).join(' ');
+/** The evening as he tells it: at first without a clock, `exact` once he is asked for the hours. `narrow`: asked about an hour or two. */
+export function tellEvening(city: City, p: Person, a: number, b: number, now: number, o: { stays?: Stay[]; exact?: boolean; narrow?: boolean } = {}): string {
+  const end = Math.min(b, now), ev = evening(city, p, a, end, o.stays);
+  return o.exact ? exactly(p, ev, a, end) : loosely(p, ev, !!o.narrow);
+}
+/** Who can bear him out, in his words. */
+export function tellWitnesses(city: City, p: Person, ws: Person[], ev: Told[]): string {
+  const keys = new Set(ev.map((e) => e.key));
+  const home = ws.filter((q) => p.home !== null && q.home === p.home);
+  const staff = ws.filter((q) => !home.includes(q) && q.job?.b != null && keys.has(city.buildings[q.job.b].name));
+  return vouch(p, home, staff, ws.filter((q) => !home.includes(q) && !staff.includes(q)));
 }
 
 /** Who was really with p at the places p names for [a, b]. */
