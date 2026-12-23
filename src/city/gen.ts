@@ -3808,6 +3808,30 @@ function dutyCrew(city: City, b: Building, posts: Post[], tag: string) {
 }
 
 /**
+ * A long time out at `place`, `dur` seconds of it: someone who smokes there has a cigarette now and then,
+ * a few minutes each, and just stands between them. Lengths come from `n` (who he is), not from the
+ * night's dice. The errands put a minute between stays: it is taken off here, so he leaves when he would have.
+ */
+export function smokes(place: Place, dur: number, n: number): Stay[] {
+  if (place.act !== 'smoke') return [{ place, until: dur }];
+  const idle: Place = { ...place, act: undefined };
+  const out: Stay[] = [];
+  let left = dur;
+  for (let k = 0; left > 0; k++) {
+    const h = (Math.imul(n * 64 + k + 1, 2654435761) >>> 0) / 4294967296;
+    // By turns: standing about (the first time only a little), a cigarette.
+    const lit = k % 2 === 1;
+    const len = Math.round((lit ? 4 + 3 * h : k === 0 ? 2 + 12 * h : 18 + 22 * h) * 60);
+    // The last stretch takes what is left.
+    const last = left < len + 600;
+    out.push({ place: lit && !last ? place : idle, until: last ? left : len });
+    if (last) break;
+    left -= len + 60;
+  }
+  return out;
+}
+
+/**
  * Tonight in the city (night `day` since it was built): who works, who goes out, who stays in, who passes
  * through. The people built once by generateCity keep who they are; only the evening is new. Anyone the
  * world has taken out (gone, see world.ts) keeps the place it gave him.
@@ -4319,7 +4343,7 @@ export function liveNight(city: City, day: number) {
           const tb = B[gang.turf];
           const k = gang.members.indexOf(p.id);
           const spot: Place = { k: 'out', x: tb.door.x + 0.5 + ((k % 4) - 1.5) * 0.9, y: tb.front === 'S' ? tb.door.y + 1.6 + (k >> 2) * 0.8 : tb.door.y - 0.6 - (k >> 2) * 0.8, what: `с компанией у входа: ${tb.name}`, act: rng.chance(0.5) ? 'smoke' : undefined };
-          errands.push({ dep: span(Math.max(lo, hm(21)), Math.min(b, hm(23)) - 1800), go: () => [{ place: spot, until: rng.int(80, 220) * 60 }] });
+          errands.push({ dep: span(Math.max(lo, hm(21)), Math.min(b, hm(23)) - 1800), go: () => smokes(spot, rng.int(80, 220) * 60, p.id) });
         }
         // An affair: now and then an evening at the other's, when it can be managed.
         const lover = p.links.map((l) => (/любовни/.test(l.kind) ? people[l.to] : undefined)).find((q) => q && q.resident && !q.gone && q.home !== null && q.home !== p.home);

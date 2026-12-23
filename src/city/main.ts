@@ -42,6 +42,7 @@ import { hasDos, type DosLine } from './dossier';
 import { dkey, drawFloorDoors, makeDoors, stepDoorSwing, type Door } from './doors';
 import { WEATHER, WINTER } from './season';
 import { CitySound, type HeardCar } from './sound';
+import { Asides } from './aside';
 import { Lights, Plows, SnowField, Snowfall, Tractors, beaconOn, drawFir, drawSnowman, snowfall } from './winter';
 import { KeyHints } from './keyhints';
 import { Grade } from './grade';
@@ -1028,8 +1029,14 @@ const litRooms = new Map<string, 'warm' | 'tv'>();
 /** Rooms he put the light on in, on his way to the door: on until he is back where he was. */
 const trail = new Map<number, Set<string>>();
 
+/** Those out on the pavement letting a snow tractor by. */
+const asides = new Asides();
+let asideT = gameT;
+
 function gather(): Drawn[] {
   const out: Drawn[] = [];
+  const dtAside = gameT - asideT;
+  asideT = gameT;
   litRooms.clear();
   for (const p of city.people) {
     if (!p.segs && (p.appears > gameT + 1 || (p.stays.length === 2 && p.appears + 400 < gameT))) continue;
@@ -1055,13 +1062,18 @@ function gather(): Drawn[] {
     }
     if (!w.place) {
       // Walking: the street, or the corridors and stairs of a house.
+      asides.drop(p.id);
       if (w.b < 0) out.push({ p, x: w.x, y: w.y, dx: w.dx, dy: w.dy, moving: w.moving, place: null, inside: false });
       else if (seen(w.b, w.f)) out.push({ p, x: w.x, y: w.y, dx: w.dx, dy: w.dy, moving: w.moving, place: null, inside: true });
       continue;
     }
     const pl = w.place;
     if (pl.k === 'edge') continue;
-    if (pl.k === 'out') { out.push({ p, x: w.x, y: w.y, dx: 0, dy: 1, moving: false, place: pl, inside: false }); continue; }
+    if (pl.k === 'out') {
+      const by = tractors && !pl.pose && pl.what !== 'мёртв' ? asides.step(p.id, w.x, w.y, tractors.all, dtAside, p.held !== undefined) : null;
+      out.push({ p, x: w.x, y: w.y, dx: 0, dy: 1, moving: false, ...by, place: pl, inside: false });
+      continue;
+    }
     const b = city.buildings[pl.b];
     if (pl.act !== 'sleep') {
       const ri = b.floors[pl.f].room[Math.floor(pl.y) * b.w + Math.floor(pl.x)];
