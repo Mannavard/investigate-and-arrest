@@ -9,6 +9,7 @@
  * click, or a digit. Esc leaves. Nothing about the case lives here: callers give it pages and choices.
  */
 
+import { onWall } from '../render/portrait/backdrop';
 import { capCanvas } from './keyhints';
 import { litHtml, type Fact, type Span } from './facts';
 import { behind, nameTab, onSize, pixels, plate, radioSet, unit } from './frame';
@@ -279,7 +280,7 @@ export class Dialogue {
   }
 
   /**
-   * The speaker without the ground behind him, 64 px of the art wide, with every one of his own 128 px kept: where
+   * The speaker, the flat ground he came with changed for the wall, 64 px of the art wide, with every one of his own 128 px kept: where
    * they do not fall on whole screen px, their edges are softened instead of half of them being lost.
    */
   private portrait(face: HTMLCanvasElement): HTMLCanvasElement {
@@ -300,6 +301,7 @@ export class Dialogue {
       todo.push(i - W, i + W);
     }
     cg.putImageData(im, 0, 0);
+    onWall(cut);
     // Drawn at the very size it is shown: three times over with hard edges, then down with soft ones.
     const n = 64 * unit(), c = document.createElement('canvas');
     c.width = c.height = n;
