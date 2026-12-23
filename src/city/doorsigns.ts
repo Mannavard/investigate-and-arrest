@@ -1,7 +1,7 @@
 /**
- * Whose door this is: one plate over the door he comes up to — its number from a few steps off, and at the
- * door itself who lives there, if he knows, or what E does. Nothing hangs on the other doors. And the police
- * tape over the scene's.
+ * What this is: one plate over the one thing E acts on, once he slows down by it — its name and what E does.
+ * A flat's door has its number up from a few steps off, and who lives there, if he knows. Nothing hangs on
+ * anything else. And the police tape over the scene's door.
  */
 import { T } from './gen';
 import type { Door } from './doors';
@@ -32,9 +32,25 @@ const CSS = `
 #doorplate[hidden] { display: none; }
 #doorplate b { font-weight: normal; color: #f7cb7c; }
 #doorplate.want b { color: #86cfc4; }
+#doorplate.done b { color: #aaa5b4; }
 #doorplate i { font-style: normal; color: #aaa5b4; }
 `;
-/** The plate over a door. `act` empty: not at it yet, only the number and the name he knows. */
+/** How long the same thing has to be the one meant before its plate comes up, s: walking past, nothing blinks. */
+const DWELL = 0.4;
+/** Whether he means the thing E acts on, or only goes past it. `same`: what tells one thing from another. */
+export class Dwell {
+  private t = 0;
+  /** Standing counts for more than walking; a run past a thing does not count at all. */
+  tick(dt: number, same: boolean, moving: boolean, running: boolean): boolean {
+    if (!same) this.t = 0;
+    if (this.t < DWELL) this.t += dt * (!moving ? 3 : running ? 0 : 1);
+    return this.t >= DWELL;
+  }
+}
+
+/** What the plate says: the thing, who lives behind it, what E does. `done`: looked at already. */
+export interface Sign { x: number; y: number; name: string; who?: string; act: string; want?: boolean; done?: boolean }
+/** The plate. `act` empty: not at it yet, only the number and the name he knows. */
 export class DoorPlate {
   private el = document.createElement('div');
   private was = '';
@@ -48,18 +64,19 @@ export class DoorPlate {
     onPlate(this.el);
   }
   /** (x, y): the point on the screen it stands over. */
-  show(s: { x: number; y: number; name: string; who: string; act: string; want: boolean } | null) {
+  show(s: Sign | null) {
     if (this.el.hidden !== !s) this.el.hidden = !s;
     if (!s) return;
-    const key = `${s.name}|${s.who}|${s.act}|${s.want}`;
+    const key = `${s.name}|${s.who}|${s.act}|${s.want}|${s.done}`;
     if (key !== this.was) {
       this.was = key;
-      const name = document.createElement('b'), rest = document.createElement(s.who ? 'span' : 'i');
-      name.textContent = s.name;
-      rest.textContent = s.who || s.act ? ` · ${s.who || s.act}` : '';
       this.el.querySelectorAll('b, span, i').forEach((n) => n.remove());
-      this.el.append(name, rest);
-      this.el.classList.toggle('want', s.want);
+      const add = (tag: string, text?: string) => { if (!text) return; const n = document.createElement(tag); n.textContent = text; this.el.append(n); };
+      add('b', s.name);
+      add('span', s.who && ` · ${s.who}`);
+      add('i', s.act && ` · ${s.act}`);
+      this.el.classList.toggle('want', !!s.want);
+      this.el.classList.toggle('done', !!s.done);
     }
     const m = 5 * px(), w = this.el.offsetWidth, h = this.el.offsetHeight;
     this.el.style.transform = `translate(${Math.round(Math.max(m, Math.min(innerWidth - m - w, s.x - w / 2)))}px, ${Math.round(Math.max(m, s.y - h))}px)`;

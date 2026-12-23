@@ -23,7 +23,7 @@ import { fromDoor, locate, realize, stairStep, stairZone, stayAt, toDoor, type S
 import { Squad } from './game/squad';
 import { canvas, corners, drawBusy, drawCarAt, drawFlash, figurePass, headingOf, drawCar, drawDog, drawLying, drawPerson, paintFloor, SHADOW_ALPHA, paintGround, paintOverlay, drawAwning, paintRoofs, shade, signAt, type Look } from './paint';
 import { drawMark } from './mark';
-import { DoorPlate, drawTape, spanOf } from './doorsigns';
+import { DoorPlate, Dwell, drawTape, spanOf, type Sign } from './doorsigns';
 import { choose, clearLine, type Cand } from './aim';
 import { actionsFor, drawAnimals, inReach, pet, spawnAnimals, stepAnimals, type Animal } from './animals';
 import { LAMP_ARM, drawCorner, drawHedge, drawLamp, drawParkLamp, drawTree, lift, type Glint, type Ped, type Signal } from './props';
@@ -357,11 +357,12 @@ function doorsInReach(): Door[] {
 
 /** What E and F act on now: one thing out of all in reach (aim.ts), chosen anew each frame. */
 type Aim = { k: 'animal'; a: Animal } | { k: 'case'; t: Target } | { k: 'car' } | { k: 'door'; d: Door };
+type OnE = Aim | { k: 'taxi' };
 let aim: Aim | null = null;
 /** Everything in reach this frame: an open menu stays while its thing is among these. */
 let near: Cand<Aim>[] = [];
 const sameTarget = (a: Target, z: Target) => a.k === z.k && (a.k === 'clue' ? a.c === (z as typeof a).c : a.k === 'person' ? a.p === (z as typeof a).p : a.k === 'use' ? a.p === (z as typeof a).p : true);
-const sameAim = (a: Aim, z: Aim) => a.k === z.k && (a.k === 'animal' ? a.a === (z as typeof a).a : a.k === 'case' ? sameTarget(a.t, (z as typeof a).t) : a.k === 'door' ? a.d === (z as typeof a).d : true);
+const sameAim = (a: OnE, z: OnE) => a.k === z.k && (a.k === 'animal' ? a.a === (z as typeof a).a : a.k === 'case' ? sameTarget(a.t, (z as typeof a).t) : a.k === 'door' ? a.d === (z as typeof a).d : true);
 /** Walls, windows and shut doors: nobody is spoken to, nothing picked up through them. */
 function opaque(tx: number, ty: number): boolean {
   if (!inMap(tx, ty)) return true;
@@ -392,6 +393,8 @@ function takeAim() {
   const last = aim;
   aim = choose(det, near, last ? (v) => sameAim(v, last) : undefined);
 }
+/** What E does now: a cab that waits by him comes first (taxi.key), F still has the rest. */
+const onE = (): OnE | null => (kase?.busy ? null : taxi.target() ? { k: 'taxi' } : aim);
 const doorNear = (d: Door) => near.some((c) => c.v.k === 'door' && c.v.d === d);
 
 const onTile = (d: Door) => {
@@ -913,14 +916,34 @@ function flatNear(): Door | null {
   }
   return best;
 }
-/** The plate over the door he is at (`here`), else over the one he is coming up to. */
-function doorSign(here: Door | null, lock: boolean) {
-  const at = here ?? (aim || kase?.busy ? null : flatNear());
+const dwell = new Dwell();
+let meant: OnE | null = null;
+/** What E acts on, in words: the thing and the one plain act (F has the rest). */
+function signOf(it: OnE): Pick<Sign, 'name' | 'act' | 'done'> {
+  if (it.k === 'case') return kase!.signOf(it.t);
+  if (it.k === 'animal') return { name: it.a.owner ? it.a.name : it.a.kind === 'cat' ? 'Кошка' : 'Собака', act: 'погладить' };
+  if (it.k === 'taxi') return { name: 'Такси', act: 'сесть' };
+  if (it.k === 'car') return { name: 'Ваша машина', act: 'сесть' };
+  return { name: 'Дверь', act: it.d.open ? 'закрыть' : 'открыть' };
+}
+/**
+ * The plate over what E acts on, once he slows down by it; `tip`: where the mark over it points (px of S).
+ * A flat's door (`here`: he is at it) has its number up at once, and from a few steps off.
+ */
+function sign(dt: number, here: Door | null, lock: boolean, tip: { x: number; y: number } | null) {
+  const it = onE();
+  const settled = dwell.tick(dt, !!it && !!meant && sameAim(it, meant), det.moving, who().running) && !!it;
+  meant = it;
+  const at = here ?? (it || kase?.busy ? null : flatNear());
   const u = at?.kind === 'unit' ? city.units[at.unit] : undefined;
-  if (!at || !u?.label || !menuEl.hidden) { doorPlate.show(null); return; }
+  if (!menuEl.hidden) { doorPlate.show(null); return; }
+  if (!at || !u?.label) {
+    doorPlate.show(it && tip && settled ? { x: tip.x * zoom, y: (tip.y - 10) * zoom, ...signOf(it) } : null);
+    return;
+  }
   doorPlate.show({
     x: ((at.gx + 0.5) * T - vx) * zoom, y: (at.gy * T - vy - 12) * zoom,
-    name: u.label[0].toUpperCase() + u.label.slice(1), who: kase?.livesAt(u.id) ?? '', act: !here ? '' : lock ? 'осмотреть замок' : at.open ? 'закрыть' : 'открыть', want: !!kase?.wantedUnits().has(u.id),
+    name: u.label[0].toUpperCase() + u.label.slice(1), who: kase?.livesAt(u.id) ?? '', act: !here || !settled ? '' : lock ? 'осмотреть замок' : at.open ? 'закрыть' : 'открыть', want: !!kase?.wantedUnits().has(u.id),
   });
 }
 
@@ -2080,15 +2103,16 @@ function step(dt: number) {
   kase?.overlay(S, vx, vy, realT);
   // One mark over whatever E acts on now.
   let doorHere: Door | null = null;
+  let tip: { x: number; y: number } | null = null;
   {
-    const it = kase?.busy ? null : aim;
+    const it = onE();
     const a = it?.k === 'animal' ? it.a : null;
     const m = it?.k === 'case' ? kase!.markAt(it.t) : null;
-    const car = it?.k === 'car' ? garage.target() : null;
+    const car = it?.k === 'car' ? garage.target() : it?.k === 'taxi' ? taxi.target() : null;
     const d = it?.k === 'door' ? it.d : null;
     // The lock to look at is on a door too.
     doorHere = d ?? (it?.k === 'case' && it.t.k === 'clue' && it.t.c.kind === 'door' ? doorAtTile(Math.floor(it.t.c.x), Math.floor(it.t.c.y)) ?? null : null);
-    eWhat = a ? 'Погладить' : it?.k === 'case' ? kase!.eText(it.t) : car ? 'Сесть в машину' : d ? (d.open ? 'Закрыть дверь' : 'Открыть дверь') : null;
+    eWhat = a ? 'Погладить' : it?.k === 'case' ? kase!.eText(it.t) : it?.k === 'taxi' ? 'Сесть в такси' : car ? 'Сесть в машину' : d ? (d.open ? 'Закрыть дверь' : 'Открыть дверь') : null;
     scanQ = !!kase?.scanHint;
     // How dark it really is round him: the finished picture's light, a couple of tiles square, sampled
     // twice a second; the torch hint waits for it to stay dark a while.
@@ -2109,17 +2133,16 @@ function step(dt: number) {
       board: !!kase && kase.notes.length > 0, scanner: scanQ,
       dark: darkFor > 3 && !det.torch, outside: det.b < 0,
     });
-    if (a) drawMark(S, a.x * T - vx, a.y * T - vy - 8, realT);
-    else if (m) drawMark(S, m.x * T - vx, m.y * T - vy - m.up, realT);
-    else if (car) drawMark(S, car.x - vx, car.y - vy - 12, realT);
-    else if (d) drawMark(S, (d.gx + 0.5) * T - vx, (d.gy + 0.5) * T - vy - 8, realT);
+    tip = a ? { x: a.x * T - vx, y: a.y * T - vy - 8 } : m ? { x: m.x * T - vx, y: m.y * T - vy - m.up }
+      : car ? { x: car.x - vx, y: car.y - vy - 12 } : d ? { x: (d.gx + 0.5) * T - vx, y: (d.gy + 0.5) * T - vy - 8 } : null;
+    if (tip) drawMark(S, tip.x, tip.y, realT);
   }
   if (flakes) flakes.draw(S, dt, vx, vy, sw, sh, snowfall(gameT), sky.dark, insideCurrent);
   else if (WEATHER === 'rain') rain(dt);
 
   sg.imageSmoothingEnabled = false;
   sg.drawImage(grade.apply(scene), 0, 0, sw, sh, 0, 0, sw * zoom, sh * zoom);
-  doorSign(doorHere, aim?.k === 'case');
+  sign(dt, doorHere, aim?.k === 'case', tip);
   hud();
   cityMap.drawMini(realT);
   placeMenu();

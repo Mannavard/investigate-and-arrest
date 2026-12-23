@@ -516,6 +516,16 @@ export class CaseUI {
     return t.k === 'clue' ? 'Осмотреть' : 'Поговорить';
   }
 
+  /** The plate over it: what it is, as far as he can tell, and what E does. */
+  signOf(t: Target): { name: string; act: string; done?: boolean } {
+    if (t.k === 'use') return t.use === 'desk' ? { name: 'Ваш стол', act: 'сесть' } : t.use === 'board' ? { name: 'Доска расследования', act: 'открыть' } : { name: 'Приём улик', act: 'сдать' };
+    if (t.k === 'pros') return { name: 'Дежурный прокурор', act: 'поговорить' };
+    if (t.k === 'person') return { name: this.introduced(t.p) ? t.p.name : he(t.p, 'Незнакомец', 'Незнакомка'), act: 'поговорить' };
+    const c = t.c;
+    if (c.kind === 'patrol') return { name: 'Патрульный', act: 'выслушать доклад' };
+    return { name: c.kind === 'body' ? 'Тело' : cap(c.name), act: c.seen ? 'осмотрено' : 'осмотреть', done: c.seen };
+  }
+
   /** E: the plain thing. */
   act(t: Target) {
     if (t.k === 'use') { this.use(t); return; }

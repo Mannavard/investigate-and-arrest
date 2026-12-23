@@ -45,6 +45,9 @@ export class Taxi {
   /** The cab draws him (or he is inside it). */
   get hidesDet() { return this.cab.holds; }
 
+  /** The cab waits and he is at it: E gets in, before anything else in reach. World px. */
+  target(): { x: number; y: number } | null { const c = this.cab; return c.state === 'waiting' && c.canBoard() ? { x: c.x, y: c.y } : null; }
+
   private on(e: CabEvent) {
     const say = this.h.say;
     if (e === 'waiting' && !localStorage.getItem(TIP)) { localStorage.setItem(TIP, '1'); say('Такси ждёт. E — сесть.'); }
