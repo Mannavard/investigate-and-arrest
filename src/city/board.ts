@@ -214,7 +214,6 @@ body.board-open #hud, body.board-open #bannerWrap, body.board-open #keys, body.b
 #board .row > div { min-width: 0; text-wrap: pretty; }
 #board .photo { flex: none; align-self: start; width: max-content; margin: ${U(2)}; background: #3a3558; box-shadow: 0 0 0 var(--u) #837f9c, 0 0 0 ${U(2)} #15121f; }
 #board .photo img { display: block; image-rendering: pixelated; }
-#board .photo.none { width: ${U(64)}; height: ${U(64)}; }
 #board .plq { width: max-content; padding: ${U(1)} ${U(5)}; color: #201c33; background: #e0a050; box-shadow: inset 0 var(--u) 0 #f7cb7c, 0 0 0 var(--u) #15121f; }
 #board .plq.no { color: #d9d0c4; background: #37324f; box-shadow: 0 0 0 var(--u) #15121f; }
 
@@ -513,7 +512,7 @@ function drawCase(ui: CaseUI, col: Col) {
   // The victim.
   const seen = !!k.clues.find((c) => c.kind === 'body')?.seen, door = qs.find((q) => q.id === 'door')?.a;
   const he0 = el('div', 'vic'), ph = el('div', 'photo'), info = el('div');
-  if (seen) ph.append(ui.boardFace(V, 'bust')); else ph.classList.add('none');
+  ph.append(ui.boardFace(seen ? V : null, 'bust'));
   info.append(nameTab(ui.identified ? V.name : seen ? he(V, 'Неизвестный', 'Неизвестная') : 'Жертва', ui.identified));
   info.append(el('div', 'dim', ui.identified ? `жертва · ${V.age} · ${esc(V.job ? V.job.title : V.status)}` : seen ? 'личность не установлена' : 'тело ещё не осмотрено'));
   const kv = el('div', 'kv');
@@ -711,11 +710,13 @@ const PAPER: Record<Note['kind'], Paper> = { scene: 'card', paper: 'legal', talk
 /** A person as a polaroid: the face, the name and what he is to her on the strip; stamps over it. */
 function personPin(ui: CaseUI, p: Person, victim: boolean): HTMLElement {
   const c = el('div', `pol${!victim && struck(ui, p) ? ' struck' : ''}${victim ? ' victim' : ''}`);
-  const f = ui.photo(p);
+  // Not looked at yet, the victim is nobody: no face, not even whether a man or a woman.
+  const blank = victim && !ui.identified && !ui.k.clues.find((x) => x.kind === 'body')?.seen;
+  const f = ui.photo(blank ? null : p);
   f.className = 'ph';
-  c.append(f, el('b', '', esc(victim && !ui.identified ? he(p, 'Неизвестный', 'Неизвестная') : p.name)));
+  c.append(f, el('b', '', esc(blank ? 'Неизвестно' : victim && !ui.identified ? he(p, 'Неизвестный', 'Неизвестная') : p.name)));
   const l = ui.k.victim.links.find((x) => x.to === p.id);
-  c.append(el('small', '', esc(victim ? he(p, 'погибший', 'погибшая') : l ? l.kind : p.job ? p.job.title : p.status)));
+  c.append(el('small', '', esc(blank ? 'тело не осмотрено' : victim ? he(p, 'погибший', 'погибшая') : l ? l.kind : p.job ? p.job.title : p.status)));
   if (victim) c.append(el('span', 'stamp', 'ЖЕРТВА'));
   const fp = printStrip(ui, p.id, true);
   if (fp) c.append(fp);

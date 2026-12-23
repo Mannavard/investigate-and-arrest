@@ -4,6 +4,7 @@
  */
 import type { Tone } from './toast';
 import { faceCanvas, makeGenome, type Genome } from '../render/faceGen';
+import { onWall, unknownFace } from '../render/portrait/backdrop';
 import { FACT_CSS, litHtml, spansOf, type Fact, type Span } from './facts';
 import { onPlate, unit, wayButton } from './frame';
 import { Dialogue, type Choice, type Page, type Speaker } from './dialogue';
@@ -1693,16 +1694,16 @@ export class CaseUI {
 
   /**
    * A face for the board, a picture made once a size: `bust` as in a talk, `head` the head and shoulders cut out
-   * of it, `small` the same for a list. Its pixels fall on whole screen px at any size of the art's own.
+   * of it, `small` the same for a list. Its pixels fall on whole screen px at any size of the art's own. Nobody: a question mark.
    */
   private boardFaces = new Map<string, string>();
-  boardFace(p: Person, size: 'bust' | 'head' | 'small'): HTMLImageElement {
+  boardFace(p: Person | null, size: 'bust' | 'head' | 'small'): HTMLImageElement {
     const w = { bust: 64, head: 39, small: 26 }[size];
     // The 128 px bust as drawn where two of its px make one of the art's evenly, else halved.
-    const n = size !== 'small' && unit() % 2 === 0 ? w * 2 : w, key = `${p.id}:${size}:${n}`;
+    const n = size !== 'small' && unit() % 2 === 0 ? w * 2 : w, key = `${p?.id}:${size}:${n}`;
     let src = this.boardFaces.get(key);
     if (!src) {
-      const f = faceCanvas(p.genome, '#3a3558'), k = f.width / 128;
+      const f = p ? onWall(faceCanvas(p.genome)) : unknownFace(), k = f.width / 128;
       const [x, y, s] = size === 'bust' ? [0, 0, 128] : [25, 16, 78];
       const c = document.createElement('canvas');
       c.width = c.height = n;
@@ -1721,18 +1722,19 @@ export class CaseUI {
     return img;
   }
 
-  /** A photo for the wall's polaroid: the bust's own pixels, one to one. */
+  /** A photo for the wall's polaroid: the bust's own pixels, one to one. Nobody: a question mark. */
   private photos = new Map<number, string>();
-  photo(p: Person): HTMLImageElement {
-    let src = this.photos.get(p.id);
+  photo(p: Person | null): HTMLImageElement {
+    const id = p?.id ?? -1;
+    let src = this.photos.get(id);
     if (!src) {
-      const f = faceCanvas(p.genome, '#4a446c'), k = f.width / 128, c = document.createElement('canvas');
+      const f = p ? onWall(faceCanvas(p.genome)) : unknownFace(), k = f.width / 128, c = document.createElement('canvas');
       c.width = PHOTO_W; c.height = PHOTO_H;
       const g = c.getContext('2d')!;
       g.imageSmoothingEnabled = false;
       g.drawImage(f, 14 * k, 10 * k, PHOTO_W * k, PHOTO_H * k, 0, 0, PHOTO_W, PHOTO_H);
       src = c.toDataURL();
-      this.photos.set(p.id, src);
+      this.photos.set(id, src);
     }
     const img = document.createElement('img');
     img.src = src;

@@ -35,3 +35,45 @@ export function onWall(face: HTMLCanvasElement): HTMLCanvasElement {
   g.globalCompositeOperation = 'source-over';
   return face;
 }
+
+const MARK = [
+  '..#####..',
+  '.#######.',
+  '###...###',
+  '##.....##',
+  '.......##',
+  '......###',
+  '....####.',
+  '...###...',
+  '...##....',
+  '...##....',
+  '.........',
+  '...##....',
+  '...##....',
+];
+/** From the lamp's side down: orange into red. */
+const HEAT = ['#f7a85c', '#f09048', '#e8783e', '#de6038', '#d04c36', '#bc3e36', '#a8383a'];
+let nobody: HTMLCanvasElement | null = null;
+/** In place of a face not seen yet: the same wall and a question mark on it. Draw it, do not paint on it. */
+export function unknownFace(): HTMLCanvasElement {
+  if (nobody) return nobody;
+  nobody = document.createElement('canvas');
+  nobody.width = nobody.height = BUST;
+  const g = nobody.getContext('2d')!, C = 6;
+  g.drawImage(backdrop(), 0, 0);
+  const on = (x: number, y: number) => MARK[y]?.[x] === '#';
+  const x0 = (BUST - MARK[0].length * C) / 2 - 1, y0 = 26;
+  const each = (f: (x: number, y: number, px: number, py: number) => void) => MARK.forEach((r, y) => [...r].forEach((_, x) => { if (on(x, y)) f(x, y, x0 + x * C, y0 + y * C); }));
+  // Its shadow on the wall, the outline, then the mark, lit along its upper edges.
+  g.fillStyle = 'rgba(21,18,31,.45)';
+  each((_x, _y, px, py) => g.fillRect(px + 4, py + 6, C, C));
+  g.fillStyle = '#15121f';
+  each((_x, _y, px, py) => { g.fillRect(px - 2, py, C + 4, C); g.fillRect(px, py - 2, C, C + 4); });
+  each((x, y, px, py) => {
+    g.fillStyle = HEAT[Math.floor((y * HEAT.length) / MARK.length)];
+    g.fillRect(px, py, C, C);
+    if (!on(x, y - 1)) { g.fillStyle = '#ffd08a'; g.fillRect(px, py, C, 2); }
+    if (!on(x, y + 1)) { g.fillStyle = '#8a2c36'; g.fillRect(px, py + C - 2, C, 2); }
+  });
+  return nobody;
+}
