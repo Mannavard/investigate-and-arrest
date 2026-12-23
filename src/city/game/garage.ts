@@ -10,6 +10,7 @@
  * Kept between visits (localStorage): his money and which car he has. The car waits at the kerb nearest
  * where the day begins.
  */
+import type { Tone } from '../toast';
 import { MW, NX, NY, T, type City, type Parked } from '../gen';
 import { corners, drawCarAt, drawFlash, shade } from '../paint';
 import type { MenuItem } from '../caseui';
@@ -44,7 +45,7 @@ export interface GarageHost {
   /** The game clock (s). */
   now(): number;
   keys: Set<string>;
-  say(text: string): void;
+  say(text: string, tone?: Tone): void;
   /** A menu that rides along with him (in the car). */
   menu(items: MenuItem[]): void;
   card(el: HTMLElement): void;
@@ -304,7 +305,7 @@ export class Garage {
     const doorX = Math.round(o.model.hl * 0.15);
     const clear = (p: Pt) => !this.h.world.any(circle(3.5), { x: p.x, y: p.y, a: 0 }, Layer.CAR | Layer.PARKED | Layer.PERSON, D.body) && this.walkable(p);
     let side = -1;
-    if (!clear(L(doorX, -hw - 7))) { if (clear(L(doorX, hw + 7))) side = 1; else { this.h.say('Дверь не открыть: тесно.'); return true; } }
+    if (!clear(L(doorX, -hw - 7))) { if (clear(L(doorX, hw + 7))) side = 1; else { this.h.say('Дверь не открыть: тесно.', 'no'); return true; } }
     D.v = 0;
     D.body.layer = Layer.PARKED;
     Object.assign(o.entry, { x: D.x, y: D.y, a: D.a, horiz: Math.abs(Math.cos(D.a)) > 0.5 });
@@ -386,7 +387,7 @@ export class Garage {
     if (!this.holds) return false;
     if (this.state !== 'driving') return true;
     if (repeat) return code === 'KeyE' || code === 'KeyF';
-    if (code === 'KeyE') { if (!this.alight()) this.h.say('На ходу не выйти.'); return true; }
+    if (code === 'KeyE') { if (!this.alight()) this.h.say('На ходу не выйти.', 'no'); return true; }
     if (code === 'KeyF') {
       const D = this.own!.drive;
       this.h.menu([

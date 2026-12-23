@@ -43,14 +43,14 @@ export function behind(el: HTMLElement, pad: number, f: (p: Px, w: number, h: nu
 
 const box = (p: Px, x: number, y: number, w: number, h: number, c: string) => { p(x + 1, y, w - 2, h, c); p(x, y + 1, w, h - 2, c); };
 /** The plate; its outline lies one px outside. `tail`: where along the bottom it points down, at the man below. */
-export function plate(p: Px, w: number, h: number, tail: number | null = null) {
+export function plate(p: Px, w: number, h: number, tail: number | null = null, { fill, edge } = { fill: P.night, edge: P.slate }) {
   box(p, -1, -1, w + 2, h + 2, P.ink);
-  box(p, 0, 0, w, h, P.night);
-  p(1, 0, w - 2, 1, P.slate);
+  box(p, 0, 0, w, h, fill);
+  p(1, 0, w - 2, 1, edge);
   if (tail !== null) for (let i = -6; i <= 6; i++) {
     const n = 6 - Math.abs(i);
     p(tail + i, h, 1, n + 1, P.ink);
-    if (n) p(tail + i, h, 1, n, P.night);
+    if (n) p(tail + i, h, 1, n, fill);
   }
 }
 /** A small raised piece with its own outline: a question's bar, a name. */

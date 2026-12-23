@@ -49,6 +49,7 @@ import { Lights, Plows, SnowField, Snowfall, Tractors, beaconOn, drawFir, drawSn
 import { KeyHints } from './keyhints';
 import { Grade } from './grade';
 import { onPlate, unit } from './frame';
+import { Toast, type Tone } from './toast';
 import { Notebook } from './notebook';
 import { PauseMenu, playIntro, wantsIntro } from './pause';
 
@@ -398,9 +399,8 @@ const onTile = (d: Door) => {
   return [[-r, -r], [r, -r], [-r, r], [r, r]].some(([ox, oy]) => Math.floor(det.x + ox) === d.gx && Math.floor(det.y + oy) === d.gy);
 };
 
-const toastEl = document.getElementById('toast')!;
-let toastT = 0;
-function say(text: string) { toastEl.textContent = text; toastEl.hidden = false; toastT = 2.4; }
+const toast = new Toast(document.getElementById('toast')!);
+function say(text: string, tone?: Tone) { toast.say(text, tone); }
 
 // ---- the case -------------------------------------------------------------------------------------
 
@@ -451,7 +451,7 @@ if (kase) {
 function setOpen(d: Door, open: boolean) {
   if (d.broken || d.open === open) return;
   if (!open && onTile(d)) return;
-  if (open && isLocked(d)) { say('Заперто.'); return; }
+  if (open && isLocked(d)) { say('Заперто.', 'no'); return; }
   d.open = open;
   passing.delete(d);
 }
@@ -479,12 +479,12 @@ let busy: { d: Door; kind: 'pick' | 'kick'; t: number; dur: number } | null = nu
 function finishBusy() {
   const { d, kind } = busy!;
   busy = null;
-  if (kind === 'pick') { d.hours = false; d.locked = false; say('Замок поддался.'); return; }
+  if (kind === 'pick') { d.hours = false; d.locked = false; say('Замок поддался.', 'news'); return; }
   const chance = d.lock === 2 ? 0.18 : d.lock === 1 ? 0.4 : 0.6;
   const n = (kicks.get(d.id) ?? 0) + 1;
   kicks.set(d.id, n);
-  if (roll(1, idOf(d.id), n) < chance) { d.broken = true; d.open = true; d.hours = false; d.locked = false; sound.fx('door-break', 0, 1.2); say('Дверь распахнулась, косяк в щепках.'); }
-  else { sound.fx('door-kick', 0, 1.1); say('Дверь выдержала. Грохот на весь этаж.'); }
+  if (roll(1, idOf(d.id), n) < chance) { d.broken = true; d.open = true; d.hours = false; d.locked = false; sound.fx('door-break', 0, 1.2); say('Дверь распахнулась, косяк в щепках.', 'news'); }
+  else { sound.fx('door-kick', 0, 1.1); say('Дверь выдержала. Грохот на весь этаж.', 'no'); }
 }
 
 const knocked = new Set<string>();
@@ -725,8 +725,8 @@ function knock(d: Door) {
     const over = b.kind !== 'house' && b.units.some((u) => city.units[u].kind === 'flat');
     if (d.kind === 'front' && (b.kind === 'flat' || b.kind === 'office' || over)) {
       const there = b.units.flatMap((u) => city.units[u].residents).map((id) => city.people[id]).filter((p) => awakeIn(p));
-      if (there.some((p) => !sleeping(p))) { d.hours = false; d.locked = false; say('Щёлкнул замок: открыли по домофону.'); }
-      else say('Никто не отвечает.');
+      if (there.some((p) => !sleeping(p))) { d.hours = false; d.locked = false; say('Щёлкнул замок: открыли по домофону.', 'news'); }
+      else say('Никто не отвечает.', 'no');
       return;
     }
     // A house's front door is the household's own door.
@@ -890,7 +890,7 @@ function tickDoors(dt: number) {
     if (through && !d.open) { d.open = true; passing.add(d); }
     else if (!through && passing.has(d) && !onTile(d)) { d.open = false; passing.delete(d); }
   }
-  if (toastT > 0) { toastT -= dt; if (toastT <= 0) toastEl.hidden = true; }
+  toast.tick(dt);
   if (!busy) return;
   if (det.moving || !doorNear(busy.d)) { busy = null; return; }
   busy.t += dt;

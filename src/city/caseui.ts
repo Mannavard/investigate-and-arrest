@@ -2,6 +2,7 @@
  * Lab (dev only): the case on screen — the call at the top, the board on the right, talking to people,
  * the scene in the flat, the lab, camera recordings, the arrest and the court.
  */
+import type { Tone } from './toast';
 import { faceCanvas, makeGenome, type Genome } from '../render/faceGen';
 import { FACT_CSS, litHtml, spansOf, type Fact, type Span } from './facts';
 import { onPlate, wayButton } from './frame';
@@ -33,7 +34,7 @@ export interface Host {
   /** Time spent on something: the world plays it out quickly. */
   advance(sec: number): void;
   det: { x: number; y: number; b: number; f: number; half: boolean };
-  say(text: string): void;
+  say(text: string, tone?: Tone): void;
   /** Where on the screen someone (or a spot, in tiles) is; null: not in the picture. */
   onScreen?(who: Person | { x: number; y: number }): { x: number; y: number } | null;
   /** A sound of the hands: a click, a paper. */
@@ -503,7 +504,7 @@ export class CaseUI {
   }
   private use(t: Target & { k: 'use' }) {
     if (t.use === 'evidence') {
-      if (this.k.clues.some((c) => c.taken && !c.sent)) this.sendLab(); else this.h.say('Сдавать нечего.');
+      if (this.k.clues.some((c) => c.taken && !c.sent)) this.sendLab(); else this.h.say('Сдавать нечего.', 'no');
       return;
     }
     if (t.use === 'desk') this.h.sit?.(this.police.x + t.p.x + 1, this.police.y + t.p.y + (t.p.side === 'N' ? 1 : -1), 0, t.p.side === 'N' ? -1 : 1);
@@ -707,7 +708,7 @@ export class CaseUI {
   private take(c: Clue) {
     if (!c.seen) this.examine(c);
     c.taken = true;
-    this.h.say(`Изъято: ${c.name}.`);
+    this.h.say(`Изъято: ${c.name}.`, 'news');
     this.renderBoard();
   }
 
@@ -756,7 +757,7 @@ export class CaseUI {
   private rollVictim() {
     const V = this.k.victim;
     const L = this.roll(V);
-    this.h.say(`Отпечатки погибше${he(V, 'го', 'й')} сняты: узор ${L}.`);
+    this.h.say(`Отпечатки погибше${he(V, 'го', 'й')} сняты: узор ${L}.`, 'news');
     this.renderBoard();
   }
   /** A person's card as the board shows it: his fingers, the letter, where that pattern was lifted. */
@@ -780,7 +781,7 @@ export class CaseUI {
     if (this.sampleOf(p)) return;
     this.k.clues.push({ kind: 'sample', b: -1, f: 0, x: 0, y: 0, name: `образец ДНК и отпечатки: ${p.name}`, seen: true, taken: true, takeable: false, sent: false, pid: p.id });
     const L = this.roll(p);
-    this.h.say(`Образец ДНК и отпечатки: ${p.name}, узор ${L}. Сдать в лабораторию.`);
+    this.h.say(`Образец ДНК и отпечатки: ${p.name}, узор ${L}. Сдать в лабораторию.`, 'news');
     this.renderBoard();
   }
   /** The lab's word on a sample: it matches a trace from the scene, or it does not. Only a match is proof. */
@@ -885,7 +886,7 @@ export class CaseUI {
     const rows = footage(this.h.city, cam, T0, now);
     const old = this.tapes.find((t) => t.cam === cam);
     if (old) { old.rows = rows; old.t1 = now; } else this.tapes.push({ cam, t1: now, rows });
-    this.h.say(`Запись камеры «${cam.name}»: ${rows.length} человек.`);
+    this.h.say(`Запись камеры «${cam.name}»: ${rows.length} человек.`, 'news');
     this.tab = 'cams';
     this.fresh.add('cams');
     this.renderBoard();
@@ -1776,7 +1777,7 @@ export class CaseUI {
           this.h.advance(1800);
           const lines = bk.statement.map((t) => `${t.date} ${t.time} — ${t.what}${t.sum ? `: ${t.sum > 0 ? '+' : ''}${t.sum.toFixed(2).replace('.', ',')} $` : ''}`);
           this.note('paper', `Выписка · ${bk.name}`, `${lines.join('\n')}\nОстаток: ${bk.balance.toFixed(2).replace('.', ',')} $`, [], 'bank:statement');
-          this.h.say('Банк прислал выписку по счёту.');
+          this.h.say('Банк прислал выписку по счёту.', 'news');
         }
         this.eyeOn.statement(bk, this.k.victim.name);
         this.renderBoard();
