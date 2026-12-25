@@ -288,8 +288,6 @@ export class CaseUI {
       host.sfx?.('ui-click');
     });
     document.body.append(wrap, this.board, this.verdictEl, this.shopEl);
-    const log = document.getElementById('log');
-    if (log) log.style.display = 'none';
     const keys = document.getElementById('keys');
     if (keys) keys.style.right = '14px';
     // The places to search are there from the start: the furniture things lie on.
