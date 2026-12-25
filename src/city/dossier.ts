@@ -24,7 +24,9 @@ export function dossier(w: World, id: number): Dos {
 }
 
 /** Has he a dossier at all (met, or named by someone)? */
-export const hasDos = (w: World, id: number) => !!w.dossier?.[id]?.f.name;
+export const hasDos = (w: Pick<World, 'dossier'>, id: number) => !!w.dossier?.[id]?.f.name;
+/** Does the detective know whose face it is: the name came from the man himself, not from a letter or a witness. */
+export const metSelf = (w: Pick<World, 'dossier'>, id: number) => /^(знакомство|сам|сама)$/.test(w.dossier?.[id]?.f.name?.src ?? '');
 
 export function learnField(w: World, id: number, field: string, line: DosLine) {
   const d = dossier(w, id);
@@ -35,6 +37,26 @@ export function learnField(w: World, id: number, field: string, line: DosLine) {
 
 export function learnLink(w: World, id: number, other: number, line: DosLine) {
   dossier(w, id).links[other] = line;
+}
+
+/**
+ * What he was to her, as far as anyone has said: the other end of the tie when he owned up to it, his own word
+ * for her when he said less than the truth. Null: nobody has said.
+ */
+export function tieSaid(w: Pick<World, 'dossier'>, V: Tied, p: Tied): string | null {
+  const hers = w.dossier?.[V.id]?.links[p.id]?.text;
+  if (hers) return hers;
+  const his = w.dossier?.[p.id]?.links[V.id]?.text;
+  if (!his) return null;
+  const back = p.links.find((l) => l.to === V.id)?.kind === his && V.links.find((l) => l.to === p.id)?.kind;
+  return back || (/^в лицо/.test(his) ? 'знакомы в лицо' : `жертва — ${his}`);
+}
+interface Tied { id: number; links: { to: number; kind: string }[] }
+
+/** What he does, as he or a paper said it, without the place and the hours: «диспетчер». */
+export function workSaid(w: Pick<World, 'dossier'>, id: number): string | null {
+  const t = w.dossier?.[id]?.f.work?.text.split(/[,.]/)[0];
+  return t ? t[0].toLowerCase() + t.slice(1) : null;
 }
 
 export function learnTold(w: World, id: number, line: DosLine) {

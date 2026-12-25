@@ -27,7 +27,7 @@ import { cutAt, findPath, hold, indoorPath, iwalk, letGo, locate, runTo, stayAt,
 import type { Squad, Unit } from './game/squad';
 import { cotOf, gapAfter, newGame, saveWorld, world } from './world';
 import { nameIn, placeIn } from './speech';
-import { dossier, hasDos, learnField, learnLink, learnTold } from './dossier';
+import { dossier, hasDos, learnField, learnLink, learnTold, metSelf } from './dossier';
 import { drawCorpse } from './paint';
 import { taskOf } from './tasks';
 import { QuestList } from './quests';
@@ -189,7 +189,7 @@ interface Tape { cam: Cam; t1: number; rows: CamRow[] }
 export interface Answer { text: string; tags: Tag[]; who?: Person[]; link?: { a: Person; b: Person; kind: string }; told?: { about: Person; text: string }[]; self?: Record<string, string>; /** He walks off after saying it: the talk ends. */ end?: boolean }
 
 /** What is asked first, by the first part of the key: what follows from his last words, the night, the dead, then the rest. */
-const RANK = ['intro', 'name', 'when', 'alibi', 'call', 'where', 'knew', 'saw', 'enemies', 'complaint', 'about', 'in', 'who', 'dna', 'job'];
+const RANK = ['intro', 'name', 'when', 'alibi', 'call', 'victim', 'where', 'knew', 'saw', 'enemies', 'vjob', 'complaint', 'about', 'in', 'who', 'dna', 'job'];
 /** Questions of a talk in sight at once. */
 const FRESH = 3;
 
@@ -676,7 +676,7 @@ export class CaseUI {
   /** What F has for it that E has not and the case cannot do without, at the moment it is wanted: taught once each. */
   moreOf(t: Target): { id: string; text: string } | null {
     if (t.k === 'clue') return t.c.takeable && t.c.seen && !t.c.taken ? { id: 'take', text: 'Изъять улику' } : null;
-    if (t.k !== 'person' || !this.known.has(t.p.id) || this.closed) return null;
+    if (t.k !== 'person' || !this.introduced(t.p) || this.closed) return null;
     if (this.arrested === t.p) return this.sampleOf(t.p) ? null : { id: 'sample', text: 'Взять образец ДНК' };
     return !this.arrested && currentQ(this)?.id === 'who' ? { id: 'arrest', text: 'Задержать' } : null;
   }
@@ -695,7 +695,8 @@ export class CaseUI {
     if (t.k === 'person') {
       const p = t.p;
       const items: MenuItem[] = [{ text: 'Поговорить', ok: true, run: () => this.openTalk(p) }];
-      if (this.known.has(p.id)) {
+      // Only one who has given his name: else the menu itself would say this is the man from the letter.
+      if (this.introduced(p)) {
         if (this.arrested === p) {
           // In custody a swab needs no consent.
           items.push({ text: 'Взять образец ДНК и отпечатки', ok: !this.sampleOf(p) && !this.chase && !this.standoff && !this.struggle, note: this.sampleOf(p) ? 'взят' : undefined, run: () => this.takeSample(p) });
@@ -786,15 +787,16 @@ export class CaseUI {
 
   /** Whether the dead have a name yet: from the ID in the wallet, or her own page on the computer. */
   identified = false;
-  private identify(web: boolean) {
-    if (this.identified) return;
+  /** Who the victim is: from the papers, from a page of the victim's (`web`, with the work), or from someone who knew (`word`). */
+  private identify(web: boolean, word?: Person) {
+    const k = this.k, V = k.victim, first = !this.identified;
     this.identified = true;
-    const k = this.k, V = k.victim;
-    this.meet(V, false, web ? 'страница в соцсети' : 'удостоверение личности');
+    this.meet(V, false, word ? `со слов: ${word.name}` : web ? 'страница в соцсети' : 'удостоверение личности');
     const body = k.clues.find((c) => c.kind === 'body');
     if (body) body.name = V.name;
     const job = cap(V.job ? `${V.job.title}, ${V.job.where}` : V.status);
     if (web) { learnField(world(), V.id, 'work', { text: job, src: 'страница в соцсети', n: k.n }); saveWorld(world()); }
+    if (!first) return;
     this.note('scene', 'Личность', `${V.name}, ${V.age}.${web ? ` ${job}.` : ''} ${k.address}.`, [], 'ident');
     this.renderBanner();
   }
@@ -1092,8 +1094,8 @@ export class CaseUI {
     for (const who of ['harris', 'cop', 'medic', 'labMan', 'prosecutor'] as const) { void this[who]; yield; }
     for (const p of new Set([null, k.caller, k.victim, ...k.suspects.map((s) => s.p)])) {
       if (p) { this.speakerOf(p); yield; }
-      for (const size of ['small', 'head', 'bust'] as const) { this.boardFace(p, size); yield; }
-      this.photo(p);
+      for (const size of ['small', 'head', 'bust'] as const) { this.boardFace(p, size, true); yield; }
+      this.photo(p, true);
       yield;
     }
   }
@@ -1118,6 +1120,8 @@ export class CaseUI {
     this.savedSegs = p.segs;
     this.arrested = p;
     this.meet(p);
+    // Known by sight from here on, let go or not.
+    if (!metSelf(world(), p.id)) learnField(world(), p.id, 'name', { text: p.name, src: 'знакомство', n: this.k.n });
     this.closeTalk();
     const who = this.speakerOf(p);
     const sus = this.k.suspects.find((s) => s.p === p);
@@ -1465,8 +1469,8 @@ export class CaseUI {
   }
 
   /** He has given his name himself (or is under arrest): till then the detective sees a face, whoever told him of it. */
-  private introduced(p: Person) {
-    return this.arrested === p || (hasDos(world(), p.id) && /^(знакомство|сам|сама)$/.test(dossier(world(), p.id).f.name.src));
+  introduced(p: Person) {
+    return this.arrested === p || metSelf(world(), p.id);
   }
   /** How a person shows in the box: face, and as far as they are known, name and what they do. */
   private speakerOf(p: Person): Speaker {
@@ -1580,13 +1584,35 @@ export class CaseUI {
         return { text: 'Берите. Мне скрывать нечего.', tags: [] };
       },
     });
+    // No name for the dead yet: whoever lives by or knew the victim can give it.
+    const near = p === k.caller || k.heard.has(p.id), tied = p.links.some((x) => x.to === V.id) || V.links.some((x) => x.to === p.id);
+    const sameHouse = p.home !== null && city.units[p.home].b === k.b.id;
+    if (!this.identified && p !== V && k.clues.some((c) => c.kind === 'body' && c.seen)) out.push({
+      key: 'victim', text: `По адресу ${k.address} ${he(V, 'погиб мужчина', 'погибла женщина')}, на вид около ${Math.round(V.age / 5) * 5}. Кто ${he(V, 'он', 'она')}?`, short: `Кто ${he(V, 'этот погибший', 'эта погибшая')}?`,
+      ask: () => {
+        if (!near && !tied) return { text: sameHouse ? `В лицо ${he(V, 'его', 'её')} знаю, а как зовут — нет. Спросите соседей поближе.` : 'Не знаю, кто там жил.', tags: [] };
+        this.identify(false, p);
+        return { text: `Это ${V.name}. ${he(V, 'Жил один', 'Жила одна')}.`, tags: [] };
+      },
+    });
+    if (this.identified && p !== V) out.push({
+      key: 'vjob', text: `Чем ${he(V, 'занимался погибший? Где он работал', 'занималась погибшая? Где она работала')}?`,
+      ask: () => {
+        if (p !== k.caller && !tied) return { text: 'Не знаю. Мы об этом не говорили.', tags: [] };
+        const j = V.job, at = j && placeIn(j.where, 'where');
+        learnField(world(), V.id, 'work', { text: j ? `${cap(j.title)}, ${j.where}.` : `${cap(V.status)}.`, src: `со слов: ${p.name}`, n: k.n });
+        return { text: j ? (V.status === 'студент' ? `${he(V, 'Учился', 'Училась')} ${at}.` : `${cap(j.title)}, ${he(V, 'работал', 'работала')} ${at}.`)
+          : V.status === 'пенсионер' ? `Уже не ${he(V, 'работал', 'работала')}, на пенсии.` : V.status === 'безработный' ? `${he(V, 'Сидел', 'Сидела')} без работы.` : `${cap(V.status)}.`, tags: [] };
+      },
+    });
     if (this.known.has(V.id) && p !== V) out.push({
       key: 'knew', text: `Вы знали ${he(V, 'погибшего', 'погибшую')}?`, ask: () => {
         const own = p.links.find((x) => x.to === V.id);
         const link = own ? { a: p, b: V, kind: own.kind } : undefined;
         if (sus) return { text: motiveSays(sus.motive, p, V), tags: [], link: { a: p, b: V, kind: /^(в ссоре|любовни|из )/.test(own?.kind ?? '') ? he(V, 'знакомый', 'знакомая') : own?.kind ?? he(V, 'знакомый', 'знакомая') } };
         const l = V.links.find((x) => x.to === p.id);
-        if (!l && p.home !== null && city.units[p.home].b === k.b.id) return { text: `Только в лицо: живём в одном доме.`, tags: [], link: { a: p, b: V, kind: 'в лицо, один дом' } };
+        if (!l && sameHouse) return { text: `Только в лицо: живём в одном доме.`, tags: [], link: { a: p, b: V, kind: 'в лицо, один дом' } };
+        if (!l && near) return { text: 'По-соседски: здоровались, не больше.', tags: [], link: { a: p, b: V, kind: 'в лицо, по соседству' } };
         if (!l) return { text: `Нет. Не знал${he(p, '', 'а')} ${he(V, 'его', 'её')}.`, tags: [] };
         if (/сосед/.test(l.kind)) return { text: `${cap(he(V, 'сосед', 'соседка'))}. ${k.house ? 'Здоровались через забор' : 'Здоровались на лестнице'}, иногда болтали.`, tags: [], link };
         if (/друг|подруга/.test(l.kind)) return { text: `Мы дружили. Не могу поверить.`, tags: [], link };
@@ -1900,10 +1926,13 @@ export class CaseUI {
 
   /**
    * A face for the board, a picture made once a size: `bust` as in a talk, `head` the head and shoulders cut out
-   * of it, `small` the same for a list. Nobody: a question mark.
+   * of it, `small` the same for a list. Nobody, or one known only by name: a question mark (`ahead`: made ready all the same).
    */
   private boardFaces = new Map<string, string>();
-  boardFace(p: Person | null, size: 'bust' | 'head' | 'small'): HTMLImageElement {
+  /** The victim's face is his once he has seen the body (the board asks); anyone else's once he has met him. */
+  private seenFace(p: Person | null) { return p && (p === this.k.victim || this.introduced(p)) ? p : null; }
+  boardFace(p: Person | null, size: 'bust' | 'head' | 'small', ahead = false): HTMLImageElement {
+    if (!ahead) p = this.seenFace(p);
     const w = { bust: 64, head: 39, small: 26 }[size];
     const n = Math.round(w * unit() * (window.devicePixelRatio || 1)), key = `${p?.id}:${size}:${n}`;
     let src = this.boardFaces.get(key);
@@ -1945,7 +1974,8 @@ export class CaseUI {
 
   /** A photo for the wall's polaroid, every px of the bust kept: softened evenly where they miss the screen's. Nobody: a question mark. */
   private photos = new Map<string, string>();
-  photo(p: Person | null): HTMLImageElement {
+  photo(p: Person | null, ahead = false): HTMLImageElement {
+    if (!ahead) p = this.seenFace(p);
     const S = unit() * POL * (window.devicePixelRatio || 1), W = Math.round(PHOTO.w * S), H = Math.round(PHOTO.h * S), id = `${p?.id}:${W}`;
     let src = this.photos.get(id);
     if (!src) {

@@ -2,7 +2,7 @@
 import { faceCanvas } from '../render/faceGen';
 import { onWall } from '../render/portrait/backdrop';
 import { row, type Card } from './card';
-import { hasDos, type DosLine } from './dossier';
+import { metSelf, type DosLine } from './dossier';
 import { ACT_TEXT, T0, dressed, faceAt, headName, homeAddress, lookAt, underName, type City, type Person } from './gen';
 import { locate, realize } from './move';
 import { lifeOf } from './story';
@@ -21,19 +21,18 @@ function lifeHtml(city: City, p: Person) {
 const srcTag = (l: DosLine) => `<span class="dim"> · ${l.src}</span>`;
 /**
  * The department's dossier on him: only what the player has learned, each line with its source. What he
- * sees with his own eyes (height, coat) is always there; a name, a record, ties and stories only once
- * someone has given them.
+ * sees with his own eyes (height, coat) is always there; the rest only once the man has given his name: till
+ * then nothing says that this face is the one a letter or a witness spoke of.
  */
 function dossierHtml(city: City, p: Person, look: Person, under: string | null) {
   const w = theWorld();
   const d = w.dossier?.[p.id];
-  const named = hasDos(w, p.id);
-  const f = d?.f ?? {};
   let h = row('На глаз', `~${Math.round(p.height / 5) * 5} см, ${under ? `${under}; для улицы — ` : ''}${look.coatName}${headName(look) ? `, ${headName(look)}` : ''}${p.dog ? ', с собакой' : ''}`);
+  if (!metSelf(w, p.id)) return h;
+  const f = d?.f ?? {};
   if (f.age) h += row('Возраст', `${f.age.text}${srcTag(f.age)}`);
   if (f.address) h += row('Адрес', `${f.address.text}${srcTag(f.address)}`);
   if (f.work) h += row('Работа', `${f.work.text}${srcTag(f.work)}`);
-  if (!named) return h;
   // The base's records: what happened to him that some paper has (a job, a move, a hospital, a jail, a divorce).
   const rec = lifeOf(city, w.events, w.cases, p).filter((l) => !l.private).slice(-4);
   if (rec.length) h += `<h4>В базе отдела</h4><ul>${rec.map((l) => `<li>${l.text}</li>`).join('')}</ul>`;
@@ -62,8 +61,8 @@ export function showPerson(card: Card, city: City, p: Person, gameT: number, deb
   const photo = onWall(faceCanvas(faceAt(p, gameT, inside), undefined, true));
   if (!debug) {
     // He sees a face and what a person wears; the rest is the department's dossier.
-    const known = hasDos(theWorld(), p.id);
-    card.show({ photo, known, name: known ? p.name : p.sex === 'm' ? 'Незнакомец' : 'Незнакомка', sub: theWorld().dossier?.[p.id]?.f.name?.src, html: dossierHtml(city, p, lookAt(p, gameT), inside ? underName(p, gameT) : null) });
+    const known = metSelf(theWorld(), p.id);
+    card.show({ photo, known, name: known ? p.name : p.sex === 'm' ? 'Незнакомец' : 'Незнакомка', sub: known ? theWorld().dossier?.[p.id]?.f.name?.src : undefined, html: dossierHtml(city, p, lookAt(p, gameT), inside ? underName(p, gameT) : null) });
     return;
   }
   const segs = realize(city, p);

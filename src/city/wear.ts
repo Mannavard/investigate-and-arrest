@@ -41,6 +41,8 @@ export const WEARS = Object.keys(WEAR) as Wear[];
 
 /** The face generator's clothes colours, in its order, as stems: «син» + «ее». */
 const COLOURS: [stem: string, soft?: boolean][] = [['син', true], ['бордов'], ['зелён'], ['серо-бежев'], ['чёрн'], ['лилов'], ['коричнев'], ['сер'], ['винн']];
+/** Every colour there is, as `fibreColour` and `colourWord` say it. */
+export const COLOUR_WORDS = COLOURS.map(([stem, soft]): [string, string] => [stem + (soft ? 'ие' : 'ые'), stem + (soft ? 'яя' : 'ая')]);
 const END: Record<Gender, [string, string]> = { n: ['ое', 'ее'], f: ['ая', 'яя'], m: ['ый', 'ий'] };
 /** Jeans come in blue, grey, black and sand; no lilac ones. */
 const JEANS = [0, 3, 4, 7];

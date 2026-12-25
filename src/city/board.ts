@@ -9,6 +9,9 @@
  * cork, and papers are pinned as they are. Paper, photos, pins and cork are Pixellab art (paper.ts).
  * КАМЕРЫ and СУД come up once there is something in them.
  *
+ * Of people it says only what the department has been told (dossier.ts): one whose name stood in a letter has no
+ * face, clothes, work or tie to the victim here till he is met and asked.
+ *
  * The signs are the player's: he marks what a witness said. Only the lab's paper marks itself.
  */
 import { el, esc } from './ui/dom';
@@ -16,7 +19,7 @@ import { he, hhmm } from './words';
 import '../styles/fonts.css';
 import type { Person } from './gen';
 import { type Note } from './case';
-import { WEAR, WEARS, colourWord, fibreColour, light, type Wear } from './wear';
+import { COLOUR_WORDS, WEAR, WEARS, colourWord, fibreColour, light, type Wear } from './wear';
 import type { CaseUI } from './caseui';
 import { FACT_NAME, type Fact } from './facts';
 import { paperEl } from './closeup';
@@ -24,6 +27,9 @@ import { behind, onSize, plate, unit } from './frame';
 import { hintCap, hintMouse } from './keyhints';
 import { artUrl, dress, PHOTO, POL, POLAROID, type Paper } from './paper';
 import { doneTitle, taskOf } from './tasks';
+import { tieSaid, workSaid } from './dossier';
+import { world } from './world';
+import { WEATHER } from './season';
 import { eyeCanvas } from './quests';
 
 /** The polaroid's size in screen px: it grows with the window as the notes do. */
@@ -66,24 +72,23 @@ export function signOf(p: Person, s: SignId): string {
   if (s === 'wear') return p.genome.clothes;
   return fibreColour(p);
 }
-/** null: the sign is not marked; else whether he fits it. */
+/** null: the sign is not marked, or he has not been seen yet; else whether he fits it. */
 export function fits(ui: CaseUI, p: Person, s: SignId): boolean | null {
   const v = ui.signs[s];
-  return v === null ? null : signOf(p, s) === v;
+  return v === null || !ui.introduced(p) ? null : signOf(p, s) === v;
 }
 const struck = (ui: CaseUI, p: Person) => SIGN_IDS.some((s) => fits(ui, p, s) === false);
 
-/** The chips of a sign: fixed for the body, the clothes as far as the people met have them. */
+/** The chips of a sign: all there can be, so the list itself tells nothing of anyone. */
 function chips(ui: CaseUI, s: SignId): [string, string][] {
   if (s === 'sex') return [['m', 'мужчина'], ['f', 'женщина']];
   if (s === 'tall') return [['low', 'невысокий'], ['mid', 'среднего роста'], ['high', 'высокий']];
   if (s === 'tone') return [['dark', 'тёмная'], ['light', 'светлая']];
   if (s === 'wear') {
-    const worn = new Set<string>(people(ui).map((p) => p.genome.clothes));
-    return WEARS.filter((w) => worn.has(w) || ui.signs.wear === w).map((w): [Wear, string] => [w, WEAR[w].name]);
+    return WEARS.filter((w) => WEATHER !== 'snow' || WEAR[w].snow || ui.signs.wear === w).map((w): [Wear, string] => [w, WEAR[w].name]);
   }
-  const m = new Map<string, string>();
-  for (const p of people(ui)) m.set(fibreColour(p), colourWord(p));
+  const m = new Map<string, string>(COLOUR_WORDS);
+  for (const p of people(ui)) if (ui.introduced(p)) m.set(fibreColour(p), colourWord(p));
   const lk = ui.signs.colour;
   if (lk && !m.has(lk)) m.set(lk, ui.colourWord ?? lk);
   return [...m.entries()].sort((a, b) => a[1].localeCompare(b[1]));
@@ -239,8 +244,7 @@ body.board-open #hud, body.board-open #bannerWrap, body.board-open #keys, body.b
 #board .eye { flex: none; padding: ${U(1)} ${U(2)}; border: 0; background: none; cursor: pointer; }
 #board .eye canvas { display: block; width: ${U(13)}; height: ${U(7)}; image-rendering: pixelated; }
 #board .eye:hover, #board .eye:focus-visible { background: #37324f; outline: none; }
-#board .was { width: max-content; max-width: 100%; color: #837f9c; text-decoration: underline var(--u) #837f9c; text-underline-offset: ${U(-2.5)}; text-decoration-skip-ink: none; }
-#board .found + .found { margin-top: ${U(3)}; }
+#board .was { padding: ${U(1)} 0; color: #837f9c; }
 #board .vic { display: flex; gap: ${U(6)}; }
 #board .vic > :last-child { min-width: 0; padding-top: ${U(2)}; }
 #board .vic .plq { margin-bottom: ${U(2)}; }
@@ -377,7 +381,10 @@ body.board-open #hud, body.board-open #bannerWrap, body.board-open #keys, body.b
 const tilt = (e: HTMLElement, seed: number) => e.style.setProperty('--tilt', `${(((seed * 7919) % 9) - 4) * 0.35}deg`);
 const framed = (img: HTMLElement) => { const f = el('div', 'photo'); f.append(img); return f; };
 /** What he is to the victim, else what he does. */
-const tie = (ui: CaseUI, p: Person) => ui.k.victim.links.find((x) => x.to === p.id)?.kind ?? (p.job ? p.job.title : p.status);
+const tie = (ui: CaseUI, p: Person) => tieSaid(world(), ui.k.victim, p) ?? workSaid(world(), p.id) ?? (ui.introduced(p) ? he(p, 'о себе не рассказывал', 'о себе не рассказывала') : nameFrom(p));
+/** Whose word or what paper his name comes from. */
+const FROM: Record<string, string> = { Телефон: 'из телефона', Патрульный: 'со слов патрульного' };
+const nameFrom = (p: Person) => { const s = world().dossier?.[p.id]?.f.name?.src; return !s ? 'известно только имя' : FROM[s] ?? (/^со слов/.test(s) ? s : `имя: ${s[0].toLowerCase()}${s.slice(1)}`); };
 
 /** The tabs there are: the cameras and the court come up once there is something in them. */
 function tabsOf(ui: CaseUI): [BoardTab, string][] {
@@ -521,17 +528,18 @@ function drawCase(ui: CaseUI, col: Col) {
     r.addEventListener('click', () => ui.pickQuest(q.id));
     left.append(withEye(ui, q.id, r));
   }
-  // The last one first, each with what came of it.
+  // The last one first, by name only: what came of it he puts together himself, from the notes.
   const done = qs.filter((q) => q.a !== null).reverse();
   if (done.length) left.append(el('h3', '', `Выполнено <span class="dim">${done.length}</span>`));
-  for (const q of done) left.append(el('div', 'found', `<div class="was">${esc(doneTitle(ui, q))}</div>${esc(q.a!)}`));
+  for (const q of done) left.append(el('div', 'was', esc(doneTitle(ui, q))));
 
   // The victim.
   const seen = !!k.clues.find((c) => c.kind === 'body')?.seen, door = qs.find((q) => q.id === 'door')?.a;
+  const job = workSaid(world(), V.id);
   const he0 = el('div', 'vic'), ph = el('div', 'photo'), info = el('div');
   ph.append(ui.boardFace(seen ? V : null, 'bust'));
   info.append(nameTab(ui.identified ? V.name : seen ? he(V, 'Неизвестный', 'Неизвестная') : 'Жертва', ui.identified));
-  info.append(el('div', 'dim', ui.identified ? `жертва · ${V.age} · ${esc(V.job ? V.job.title : V.status)}` : seen ? 'личность не установлена' : 'тело ещё не осмотрено'));
+  info.append(el('div', 'dim', ui.identified ? `жертва · ${V.age}${job ? ` · ${esc(job)}` : ''}` : seen ? 'личность не установлена' : 'тело ещё не осмотрено'));
   const kv = el('div', 'kv');
   const put = (a: string, b: string | null, cls = '') => kv.append(el('span', '', a), b ? el('span', cls, esc(b)) : el('span', 'dim', 'неизвестно'));
   put('Причина', seen ? k.cause : null);
@@ -635,7 +643,7 @@ function drawPeople(ui: CaseUI, col: Col) {
       d.addEventListener('click', (e) => { e.stopPropagation(); ui.sel = p.id; cell = id; ui.renderBoard(); });
       return d;
     };
-    const lk = el('div', `cell${p === sel && cell === 'look' ? ' on' : ''}`, `<div class="${signCls(ui, p, 'sex')}">${p.sex === 'f' ? 'женщина' : 'мужчина'}</div>${ui.signs.tall !== null ? `<div class="${signCls(ui, p, 'tall')}">${tallWord(p)}</div>` : ''}<div class="${wearCls(ui, p)}">${esc(p.coatName)}</div>`);
+    const lk = el('div', `cell${p === sel && cell === 'look' ? ' on' : ''}`, !ui.introduced(p) ? '<span class="dim">нет данных</span>' : `<div class="${signCls(ui, p, 'sex')}">${p.sex === 'f' ? 'женщина' : 'мужчина'}</div>${ui.signs.tall !== null ? `<div class="${signCls(ui, p, 'tall')}">${tallWord(p)}</div>` : ''}<div class="${wearCls(ui, p)}">${esc(p.coatName)}</div>`);
     lk.addEventListener('click', (e) => { e.stopPropagation(); ui.sel = p.id; cell = 'look'; ui.renderBoard(); });
     r.append(who, put(motiveCell(ui, p), 'm'), put(opp, 'a'), lk, put(labCell(ui, p), null));
     r.addEventListener('click', () => { ui.sel = p.id; cell = null; ui.renderBoard(); });
@@ -664,7 +672,8 @@ function drawSigns(ui: CaseUI, side: HTMLElement) {
 
 /** The picked person: what the case against him stands on and what can be done; or the cell picked, to put a note under it. */
 function drawFile(ui: CaseUI, p: Person, box: HTMLElement) {
-  const top = el('div', 'top'), id = el('div', '', `<span class="nm">${esc(p.name)}</span>, ${p.age}<div class="dim">${esc(tie(ui, p))}</div>`);
+  const home = world().dossier?.[p.id]?.f.address?.text;
+  const top = el('div', 'top'), id = el('div', '', `<span class="nm">${esc(p.name)}</span>, ${p.age}<div class="dim">${esc(tie(ui, p))}</div>${home ? `<div class="dim">${esc(home)}</div>` : ''}`);
   const acts = el('div', 'acts');
   if (p.home !== null) acts.append(wayBtn(ui, `p${p.id}`));
   const wk = `p${p.id}`, up = ui.wall.has(wk);
@@ -733,8 +742,7 @@ function personPin(ui: CaseUI, p: Person, victim: boolean): HTMLElement {
   const f = ui.photo(blank ? null : p);
   f.className = 'ph';
   c.append(f, el('b', '', esc(blank ? 'Неизвестно' : victim && !ui.identified ? he(p, 'Неизвестный', 'Неизвестная') : p.name)));
-  const l = ui.k.victim.links.find((x) => x.to === p.id);
-  c.append(el('small', '', esc(blank ? 'тело не осмотрено' : victim ? he(p, 'погибший', 'погибшая') : l ? l.kind : p.job ? p.job.title : p.status)));
+  c.append(el('small', '', esc(blank ? 'тело не осмотрено' : victim ? he(p, 'погибший', 'погибшая') : tie(ui, p))));
   if (victim) c.append(el('span', 'stamp', 'ЖЕРТВА'));
   const fp = printStrip(ui, p.id, true);
   if (fp) c.append(fp);
