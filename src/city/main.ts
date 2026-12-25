@@ -61,7 +61,8 @@ import { onPlate, unit } from './frame';
 import { Card } from './card';
 import { Toast, type Tone } from './toast';
 import { Notebook } from './notebook';
-import { PauseMenu, playIntro, wantsIntro } from './pause';
+import { playIntro } from './intro';
+import { PauseMenu, wantsIntro } from './pause';
 import { dropNight, fileOf, keepNow, nightLost, openNow as openFile, type SaveFile } from './save/file';
 import { stampOf, type Night } from './save/night';
 import { loadPeople, savePeople } from './save/people';
@@ -2032,17 +2033,10 @@ await stage('Выходим в город', 1, 1200);
 step(1 / 60);
 await loaded();
 last = performance.now();
-// A new city opens on a few lines over the dark; the night starts as they fade.
+// A new city opens on its street and a few lines under it; the night starts as they fade.
 if (introOn) {
   introUp = true;
-  playIntro([
-    'В этом городе у каждого свой распорядок: работа, дом, бар на углу, тот, кого ждут к ужину.',
-    'Люди ходят одними и теми же улицами. Камеры видят часть из них.',
-    'Иногда один из них убивает — и идёт домой той же дорогой.',
-    'Ты — детектив отдела убийств. Когда звонят ночью, едешь ты.',
-    'Место преступления, соседи, камеры, лаборатория. Найти, арестовать, довести до суда.',
-    kase ? `Вызов в ${hhmm(kase.k.call)}. ${kase.k.address}.` : 'Ночь.',
-  ], () => { introUp = false; });
+  playIntro(kase && { at: hhmm(kase.k.call), address: kase.k.address }, () => { introUp = false; });
 }
 requestAnimationFrame(frame);
 

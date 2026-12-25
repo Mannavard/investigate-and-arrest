@@ -4,8 +4,6 @@
  *
  * A save is the city and the night in play as they stand (save/file.ts). Three slots; loading one makes it
  * the game in play and opens the page again.
- *
- * Also the opening (intro): a few lines over the dark, once per new city, then the night begins.
  */
 import { addCss } from './ui/dom';
 import { newGame } from './world';
@@ -36,14 +34,6 @@ body:has(#pause:not([hidden])) #hint, body:has(#help:not([hidden])) #hint { opac
 #pause .ft > div, #help .ft > div { display: flex; align-items: center; gap: calc(var(--u) * 3); cursor: pointer; }
 #pause .ft > div:hover, #help .ft > div:hover { color: #f7cb7c; }
 #pause .ft .seed { margin-right: auto; color: #6d6885; }
-
-#intro { position: fixed; inset: 0; z-index: 50; background: #050410; display: flex; align-items: center; justify-content: center; cursor: pointer; transition: opacity 1.6s; font: 18px/1.9 'IBM Plex Mono', monospace; }
-#intro.gone { opacity: 0; pointer-events: none; }
-#intro .txt { max-width: 640px; padding: 0 32px; }
-#intro p { margin: 0 0 14px; color: #cfcae0; opacity: 0; transform: translateY(6px); transition: opacity 1.2s, transform 1.2s; }
-#intro p.on { opacity: 1; transform: none; }
-#intro p.last { color: #ffe2a8; margin-top: 28px; }
-#intro .title { position: fixed; left: 0; right: 0; top: 34px; text-align: center; color: #4a4664; letter-spacing: 6px; font-size: 12px; }
 `;
 
 type Item = { text: string; note?: string; off?: boolean; run: () => void };
@@ -197,41 +187,4 @@ export function wantsIntro(fresh: boolean): boolean {
   const asked = localStorage.getItem(INTRO_KEY) === '1';
   localStorage.removeItem(INTRO_KEY);
   return asked || fresh;
-}
-
-/**
- * The opening: line after line over the dark, then the night fades in. A click or a key shows the next
- * line at once; once all are up, the next one goes on. `done` runs as the fade begins.
- */
-export function playIntro(lines: string[], done: () => void) {
-  const el = document.createElement('div');
-  el.id = 'intro';
-  const title = document.createElement('div');
-  title.className = 'title';
-  title.textContent = 'РАССЛЕДУЙ И АРЕСТУЙ';
-  const txt = document.createElement('div');
-  txt.className = 'txt';
-  const ps = lines.map((l, i) => { const p = document.createElement('p'); p.textContent = l; if (i === lines.length - 1) p.className = 'last'; txt.append(p); return p; });
-  el.append(title, txt);
-  document.body.append(el);
-  let shown = 0, timer = 0, over = false;
-  const next = () => {
-    clearTimeout(timer);
-    if (over) return;
-    if (shown >= ps.length) { finish(); return; }
-    ps[shown++].classList.add('on');
-    timer = window.setTimeout(next, shown >= ps.length ? 3600 : 2300);
-  };
-  const finish = () => {
-    if (over) return;
-    over = true;
-    removeEventListener('keydown', onKey, true);
-    el.classList.add('gone');
-    done();
-    setTimeout(() => el.remove(), 1800);
-  };
-  const onKey = (e: KeyboardEvent) => { e.preventDefault(); e.stopPropagation(); if (e.repeat) return; if (e.code === 'Escape') finish(); else next(); };
-  el.addEventListener('click', next);
-  addEventListener('keydown', onKey, true);
-  timer = window.setTimeout(next, 700);
 }
