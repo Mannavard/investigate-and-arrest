@@ -69,6 +69,9 @@ export class QuestList {
     if (!this.busy && !this.gone.size) this.lay();
   }
 
+  /** Another night is opened over this one: its list comes up as it was, nothing in it crossed out anew. */
+  reset() { this.el.textContent = ''; this.rows.clear(); this.gone.clear(); this.want = []; this.first = true; }
+
   /** Every frame; `clear`: nothing lies over the town. */
   tick(clear: boolean) { if (clear && !this.busy && this.gone.size) void this.cross(); }
 

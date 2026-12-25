@@ -151,7 +151,7 @@ export interface CaseSave {
   jailed: { p: number; b: number; place: Place & { k: 'in' }; tier: Spot } | null;
   charge: Record<Cat, number>;
   route: { x: number; y: number; label: string; path: number[] | null; inner: number[] | null; at: number; spot: (Spot & { b: number }) | null; unit?: number } | null;
-  asked: string[]; tab: BoardTab; focusQ: string | null; fresh: string[]; cam: [string, string, string]; small: boolean;
+  asked: string[]; tab: BoardTab; focusQ: string | null; inSight: string[]; putAway: string[]; fresh: string[]; cam: [string, string, string]; small: boolean;
   calls: (Omit<Page, 'who'> & { who: Role })[];
   closed: boolean; verdict: Verdict | null;
 }
@@ -371,7 +371,7 @@ export class CaseUI {
       jailed: this.jailed && { ...this.jailed, p: this.jailed.p.id, b: this.jailed.b.id },
       charge: this.charge,
       route: r && { ...r, path: r.path && packRuns(r.path), inner: r.inner && packRuns(r.inner) },
-      asked: [...this.asked], tab: this.tab, focusQ: this.focusQ, fresh: [...this.fresh], cam: [this.camFrom, this.camTo, this.camLook], small: this.banner.classList.contains('small'),
+      asked: [...this.asked], tab: this.tab, focusQ: this.focusQ, inSight: [...this.inSight], putAway: [...this.putAway], fresh: [...this.fresh], cam: [this.camFrom, this.camTo, this.camLook], small: this.banner.classList.contains('small'),
       calls: this.calls.flatMap((c) => { const who = roles.find((x) => this[x] === c.who); return who ? [{ ...c, who }] : []; }),
       closed: this.closed, verdict: this.verdict,
     };
@@ -398,6 +398,9 @@ export class CaseUI {
     this.pinned = new Map(s.pinned);
     this.asked = new Set(s.asked);
     this.fresh = new Set(s.fresh);
+    this.inSight = new Set(s.inSight);
+    this.putAway = new Set(s.putAway);
+    this.quests.reset();
     [this.camFrom, this.camTo, this.camLook] = s.cam;
     s.clues.forEach((v, i) => Object.assign(k.clues[i], { seen: !!(v & 1), taken: !!(v & 2), sent: !!(v & 4) }));
     k.clues.push(...s.added);
@@ -429,7 +432,6 @@ export class CaseUI {
     this.route = s.route && { ...s.route, path: s.route.path && unpackRuns(s.route.path), inner: s.route.inner && unpackRuns(s.route.inner) };
     this.calls = s.calls.map((c) => ({ ...c, who: this[c.who] }));
     this.banner.classList.toggle('small', s.small);
-    this.renderBanner();
     this.renderBoard();
     if (s.verdict?.up) this.showVerdict();
     // A recording that was being pulled up: from the start.
