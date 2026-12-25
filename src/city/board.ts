@@ -23,7 +23,7 @@ import { COLOUR_WORDS, WEAR, WEARS, colourWord, fibreColour, light, type Wear } 
 import type { CaseUI } from './caseui';
 import { FACT_NAME, type Fact } from './facts';
 import { paperEl } from './closeup';
-import { behind, onSize, plate, unit } from './frame';
+import { behind, onSize, pixels, plate, unit } from './frame';
 import { hintCap, hintMouse } from './keyhints';
 import { artUrl, dress, PHOTO, POL, POLAROID, type Paper } from './paper';
 import { doneTitle, taskOf } from './tasks';
@@ -359,7 +359,11 @@ body.board-open #hud, body.board-open #bannerWrap, body.board-open #keys, body.b
 #board .pol .stamp { font-size: ${U(3.4)}; }
 #board .pol.victim .stamp { top: auto; bottom: ${U(24)}; right: ${U(-5)}; transform: rotate(-9deg); }
 #board .wall > .pol { box-shadow: none; }
-#board .wall .un { position: absolute; right: -8px; top: -8px; width: 18px; height: 18px; line-height: 16px; text-align: center; background: #15121c; color: #e6dfcc; border: 1px solid #8e88b2; border-radius: 50%; font-size: 11px; cursor: pointer; display: none; z-index: 2; }
+/* What takes a thing down: a cross in red marker on its corner, straight whatever the card's tilt. */
+#board .wall .un { position: absolute; right: ${U(-6)}; top: ${U(-6)}; width: ${U(14)}; height: ${U(14)}; cursor: pointer; display: none; z-index: 2; transform: rotate(calc(var(--tilt, 0deg) * -1)); }
+#board .wall .un canvas { display: block; width: 100%; height: 100%; image-rendering: pixelated; }
+#board .wall .un .lit, #board .wall .un:hover canvas { display: none; }
+#board .wall .un:hover .lit { display: block; }
 #board .wall > [data-key]:hover .un { display: block; }
 /* The drawer under the cork: what is not up yet sticks out of it. */
 #board .drawer { flex: none; margin: 0 ${U(1)}; background: #201c33; box-shadow: 0 calc(var(--u) * -1) 0 #15121f, inset 0 var(--u) 0 #4a4768; font: calc(var(--u) * 3.4)/calc(var(--u) * 11) 'Head', monospace; letter-spacing: .5px; }
@@ -379,6 +383,21 @@ body.board-open #hud, body.board-open #bannerWrap, body.board-open #keys, body.b
 
 /** A slight tilt per card, the same every time it is drawn. */
 const tilt = (e: HTMLElement, seed: number) => e.style.setProperty('--tilt', `${(((seed * 7919) % 9) - 4) * 0.35}deg`);
+/** A cross in red marker, two strokes a little past each other; brighter under the cursor. */
+const crossArt = (red: string) => pixels(14, 14, (p) => {
+  for (const [d, c] of [[1, '#15121f'], [0, red]] as [number, string][]) for (const [x0, y0, x1, y1] of [[0, 1, 9, 9], [9, 0, 1, 10]]) for (let i = 0; i <= 20; i++) {
+    const t = i / 20, x = Math.round(x0 + (x1 - x0) * t + Math.sin(t * Math.PI)) + d, y = Math.round(y0 + (y1 - y0) * t) + d;
+    p(x + 1, y, 1, 3, c); p(x, y + 1, 3, 1, c);
+  }
+});
+/** What takes a thing off the wall: the cross on its corner, seen while the cursor is over the thing. */
+export function crossOff(title: string): HTMLElement {
+  const un = el('span', 'un'), lit = crossArt('#f0344a');
+  lit.className = 'lit';
+  un.title = title;
+  un.append(crossArt('#c4182c'), lit);
+  return un;
+}
 const framed = (img: HTMLElement) => { const f = el('div', 'photo'); f.append(img); return f; };
 /** What he is to the victim, else what he does. */
 const tie = (ui: CaseUI, p: Person) => tieSaid(world(), ui.k.victim, p) ?? workSaid(world(), p.id) ?? (ui.introduced(p) ? he(p, 'о себе не рассказывал', 'о себе не рассказывала') : nameFrom(p));
@@ -1048,8 +1067,7 @@ function drawWall(ui: CaseUI, root: HTMLElement) {
     node.dataset.key = k;
     tilt(node, hash(k));
     if (k !== 'v') {
-      const un = el('span', 'un', '✕');
-      un.title = 'снять';
+      const un = crossOff('снять');
       un.addEventListener('mousedown', (e) => e.stopPropagation());
       un.addEventListener('click', () => { unpin(ui, k); ui.renderBoard(); });
       node.append(un);
