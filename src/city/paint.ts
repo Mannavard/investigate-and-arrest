@@ -2,6 +2,8 @@
  * Lab (dev only): static images of the generated district — ground, roofs, interiors per floor,
  * tree canopies — and the small moving sprites (people, dogs, cars). Everything drawn in code.
  */
+import { canvas, hash, rect, type Ctx } from './engine/draw';
+import { Lru } from './engine/lru';
 import { paintFurniture } from '../render/furniture';
 import { toneFor } from './things';
 import { paintVenue } from './venue';
@@ -10,18 +12,8 @@ import { MODELS, type ModelId } from './core/models';
 import { JAMB, doorGeom } from './doors';
 import { SNOW, SNOW_HI, SNOW_LO, SNOW_SH, WINTER, snowRect } from './season';
 
-type Ctx = CanvasRenderingContext2D;
 
-export function canvas(w: number, h: number): [HTMLCanvasElement, Ctx] {
-  const c = document.createElement('canvas');
-  c.width = w;
-  c.height = h;
-  const g = c.getContext('2d')!;
-  g.imageSmoothingEnabled = false;
-  return [c, g];
-}
 
-const hash = (x: number, y: number, s = 0) => (((x * 73856093) ^ (y * 19349663) ^ (s * 83492791)) >>> 0);
 
 export function shade(hex: string, k: number): string {
   const n = parseInt(hex.slice(1), 16);
@@ -29,7 +21,6 @@ export function shade(hex: string, k: number): string {
   return `#${[(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => f(v).toString(16).padStart(2, '0')).join('')}`;
 }
 
-const rect = (g: Ctx, c: string, x: number, y: number, w: number, h: number) => { g.fillStyle = c; g.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h)); };
 
 /** Filled pixel disc (no anti-aliasing). */
 export function disc(g: Ctx, c: string, cx: number, cy: number, r: number) {
@@ -919,8 +910,9 @@ export const WALK_FRAMES = 8;
 /** Sprite grid: the 10×10 figure with a 2 px margin so feet and swinging arms fit outside it. */
 const N = 14;
 const M = 2;
-const spriteCache = new Map<string, HTMLCanvasElement>();
-const shadowCache = new Map<HTMLCanvasElement, HTMLCanvasElement>();
+/** One look has hundreds of frames, and a night's walk shows him thousands of looks: only the latest are kept. */
+const spriteCache = new Lru<string, HTMLCanvasElement>(3000);
+const shadowCache = new WeakMap<HTMLCanvasElement, HTMLCanvasElement>();
 
 /** How the figure holds itself: standing, or sitting with the knees ahead; `hands` brings both hands in front. */
 export type Body = 'stand' | 'sit';

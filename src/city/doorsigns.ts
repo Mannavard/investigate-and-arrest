@@ -3,6 +3,7 @@
  * A flat's door has its number up from a few steps off, and who lives there, if he knows. Nothing hangs on
  * anything else. And the police tape over the scene's door.
  */
+import { addCss } from './ui/dom';
 import { T } from './gen';
 import type { Door } from './doors';
 import { onPlate, unit as px } from './frame';
@@ -55,9 +56,7 @@ export class DoorPlate {
   private el = document.createElement('div');
   private was = '';
   constructor() {
-    const st = document.createElement('style');
-    st.textContent = CSS;
-    document.head.append(st);
+    addCss(CSS);
     this.el.id = 'doorplate';
     this.el.hidden = true;
     document.body.append(this.el);

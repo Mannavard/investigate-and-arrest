@@ -8,8 +8,9 @@
  * till receipt, a bill, a sticky note — so the player searches a home, not a list of clues.
  * Pictures and screens are drawn by closeup.ts; this is only what is in them.
  */
+import { he, hhmm } from './words';
 
-import { hhmm, type Case, type Motive, type Surface, type Tag } from './case';
+import { type Case, type Motive, type Surface, type Tag } from './case';
 import { Rng } from '../core/rng';
 import type { Building, City, Person } from './gen';
 
@@ -132,7 +133,6 @@ export function firms(city: City) {
   };
 }
 
-const he = (p: Person, m: string, f: string) => (p.sex === 'm' ? m : f);
 const first = (p: Person) => p.name.split(' ')[0];
 const last = (p: Person) => p.name.split(' ').slice(1).join(' ') || p.name;
 

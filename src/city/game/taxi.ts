@@ -6,12 +6,14 @@
 import { MW, T, type Building, type City } from '../gen';
 import type { Signal } from '../props';
 import type { Tone } from '../toast';
-import type { CaseUI, MenuItem } from '../caseui';
+import type { CaseUI } from '../caseui';
+import type { MenuItem } from '../menu';
 import type { World } from '../engine/world';
 import { Cab, type CabEvent, type Rider } from '../core/cab';
 import { doorKerb } from '../core/roads';
 import type { Traffic } from '../core/traffic';
-import { drawArm, drawCab, drawLamps, lightCab, type Glow } from './taxiLook';
+import { drawArm, drawCab, drawLamps, lightCab } from './taxiLook';
+import type { Glow } from '../engine/draw';
 
 type Ctx = CanvasRenderingContext2D;
 const TIP = 'city.taxi.tip';

@@ -3,6 +3,7 @@
  * what somebody said («Таксист: «…»») like a line of a talk, the speaker's name on the amber tab. What matters is loud: a refusal is red
  * and shakes its head, a find or a way opened is amber.
  */
+import { addCss } from './ui/dom';
 import { behind, nameTab, P, onSize, plate, unit } from './frame';
 
 /** `no`: it did not work, he is stopped. `news`: he has got something. Neither: just so he knows. */
@@ -36,9 +37,7 @@ export class Toast {
   private left = 0;
   private tone: Tone | null = null;
   constructor(private el: HTMLElement) {
-    const st = document.createElement('style');
-    st.textContent = CSS;
-    document.head.append(st);
+    addCss(CSS);
     onSize(() => this.draw());
     // The first words may be up before their letters are in: these are of another width.
     document.fonts.addEventListener('loadingdone', () => this.draw());

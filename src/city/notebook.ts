@@ -6,6 +6,7 @@
  * The book is drawn here in pixels, its paper in the colours of the board's notebook page
  * (board/notebook.png); everything is measured in art px, `--u` screen px each, a whole number.
  */
+import { addCss } from './ui/dom';
 import '../styles/fonts.css';
 
 // ---- what is written in it ------------------------------------------------------------------------
@@ -259,9 +260,7 @@ export class Notebook {
   private at = 0;
 
   constructor() {
-    const st = document.createElement('style');
-    st.textContent = CSS;
-    document.head.append(st);
+    addCss(CSS);
     this.el = document.createElement('div');
     this.el.id = 'notebook';
     this.el.hidden = true;

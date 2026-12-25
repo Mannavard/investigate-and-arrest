@@ -11,9 +11,11 @@
  *
  * The signs are the player's: he marks what a witness said. Only the lab's paper marks itself.
  */
+import { el, esc } from './ui/dom';
+import { he, hhmm } from './words';
 import '../styles/fonts.css';
 import type { Person } from './gen';
-import { fibreColour, he, hhmm, lightCoat, type Note } from './case';
+import { fibreColour, lightCoat, type Note } from './case';
 import type { CaseUI } from './caseui';
 import { FACT_NAME, type Fact } from './facts';
 import { paperEl } from './closeup';
@@ -362,13 +364,6 @@ body.board-open #hud, body.board-open #bannerWrap, body.board-open #keys, body.b
 #banner .now .h { display: block; color: #b9b3bd; font-size: calc(var(--u) * 2.6); line-height: calc(var(--u) * 6); }
 `;
 
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', html = ''): HTMLElementTagNameMap[K] {
-  const e = document.createElement(tag);
-  if (cls) e.className = cls;
-  if (html) e.innerHTML = html;
-  return e;
-}
-const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
 /** A slight tilt per card, the same every time it is drawn. */
 const tilt = (e: HTMLElement, seed: number) => e.style.setProperty('--tilt', `${(((seed * 7919) % 9) - 4) * 0.35}deg`);
 const framed = (img: HTMLElement) => { const f = el('div', 'photo'); f.append(img); return f; };
@@ -500,7 +495,7 @@ function drawCase(ui: CaseUI, col: Col) {
   if (open.length) left.append(el('h3', '', 'Потом'));
   for (const q of open) {
     const r = el('div', 'todo', `<i></i>${esc(taskOf(ui, q).title)}`);
-    r.addEventListener('click', () => { ui.focusQ = q.id; ui.renderBoard(); ui.renderBanner(); });
+    r.addEventListener('click', () => { ui.focusQ = q.id; ui.renderBoard(); });
     left.append(r);
   }
   // What the right side does not show already.
@@ -636,7 +631,7 @@ function drawSigns(ui: CaseUI, side: HTMLElement) {
     for (const [v, name] of list) {
       const on = ui.signs[s] === v;
       const c = el('span', `btn${on ? (lock ? ' lock' : ' on') : ''}`, esc(name));
-      if (!lock) c.addEventListener('click', () => { ui.signs[s] = on ? null : v; ui.renderBoard(); ui.renderBanner(); });
+      if (!lock) c.addEventListener('click', () => { ui.signs[s] = on ? null : v; ui.renderBoard(); });
       row.append(c);
     }
     side.append(el('div', 'dim sg', `${SIGN_HEAD[s]}${lock ? ' · <span class="ok">лаборатория</span>' : ''}`), row);

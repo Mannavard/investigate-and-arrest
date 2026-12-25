@@ -6,6 +6,7 @@
  * A murder that grows out of such a story has a history the player can rebuild from the people who saw
  * its steps; and every person has a life that can be read back from the log («Жизнь» on his card).
  */
+import { cap, he } from './words';
 import type { City, Person } from './gen';
 import type { Motive } from './case';
 import type { CaseRec, Ev } from './world';
@@ -16,9 +17,7 @@ export const ARC_STEPS = 3;
 /** One step of a story: `a` is the one with the reason, `b` the one it is against. */
 export type Step = Extract<Ev, { k: 'step' }>;
 
-const he = (p: Person, m: string, f: string) => (p.sex === 'm' ? m : f);
 const first = (p: Person) => p.name.split(' ')[0];
-const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 
 /** A pair's key in city.arcs: the same whichever way round. */
 export const arcKey = (a: number, b: number) => (a < b ? `${a}-${b}` : `${b}-${a}`);

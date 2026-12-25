@@ -5,6 +5,7 @@
  * same in any season: what they own stays theirs, the weather decides what they put on (gen.ts dressed).
  * No imports from the painters: they import this.
  */
+import { hash } from './engine/draw';
 export type Season = 'winter' | 'spring' | 'summer' | 'autumn';
 export type Weather = 'snow' | 'rain' | 'clear';
 const q = new URLSearchParams(location.search);
@@ -20,7 +21,6 @@ export const SNOW_SH = '#a3aac0';
 export const SNOW_HI = '#f2f4f8';
 
 type Ctx = CanvasRenderingContext2D;
-const hash = (x: number, y: number, s = 0) => (((x * 73856093) ^ (y * 19349663) ^ (s * 83492791)) >>> 0);
 
 /** Fresh snow over a rectangle: the even white, a few soft dimples and glints, fixed per place. */
 export function snowRect(g: Ctx, x: number, y: number, w: number, h: number, seed = 0) {

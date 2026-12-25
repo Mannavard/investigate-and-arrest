@@ -8,6 +8,7 @@
  * line; a click does only that, so a line is never lost to a stray one). What to ask: the arrows (W, S) and E, a
  * click, or a digit. Esc leaves. Nothing about the case lives here: callers give it pages and choices.
  */
+import { addCss, div, esc } from './ui/dom';
 
 import { onWall } from '../render/portrait/backdrop';
 import { hintCap } from './keyhints';
@@ -102,9 +103,7 @@ export class Dialogue {
   private sets = new Map<HTMLCanvasElement, HTMLCanvasElement>();
 
   constructor() {
-    const style = document.createElement('style');
-    style.textContent = CSS;
-    document.head.append(style);
+    addCss(CSS);
     this.el.id = 'dlg';
     this.el.hidden = true;
     this.el.addEventListener('click', (e) => {
@@ -387,5 +386,3 @@ export class Dialogue {
   }
 }
 
-function div(cls: string, html = '') { const d = document.createElement('div'); if (cls) d.className = cls; d.innerHTML = html; return d; }
-const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);

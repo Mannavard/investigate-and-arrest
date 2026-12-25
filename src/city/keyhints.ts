@@ -3,6 +3,7 @@
  * player has used it. Nothing is said twice — what he has learned is kept in localStorage.
  * The full list of controls opens from the pause menu (Esc).
  */
+import { addCss } from './ui/dom';
 import { mainPlate, onSize } from './frame';
 
 // ---- the keycap, drawn in pixels ------------------------------------------------------------------
@@ -241,9 +242,7 @@ export class KeyHints {
   private help: HTMLDivElement;
 
   constructor() {
-    const st = document.createElement('style');
-    st.textContent = CSS;
-    document.head.append(st);
+    addCss(CSS);
     this.el = document.createElement('div');
     this.el.id = 'hint';
     document.body.append(this.el);
@@ -257,6 +256,8 @@ export class KeyHints {
     if (new URLSearchParams(location.search).get('hints') === 'reset') { this.learned.clear(); this.save(); }
   }
 
+  /** Taught already: nothing more to watch for. */
+  knows(id: Id) { return this.learned.has(id); }
   get helpOpen() { return !this.help.hidden; }
 
   /** The controls list up: every key is its own, Esc puts it away. True if the key was taken. */

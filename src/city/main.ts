@@ -9,28 +9,37 @@
  */
 import '@fontsource/ibm-plex-mono/400.css';
 import './city.css';
-import { faceCanvas } from '../render/faceGen';
-import { onWall } from '../render/portrait/backdrop';
 import { loadLayers } from '../render/portrait/bust';
 import { pixelText } from './font';
 import { Rng } from '../core/rng';
 import {
-  ACT_TEXT, FT, GD, weekday, MH, MW, NX, NY, T, T0, blocksSight, homeAddress, inMap, litAt, aveX, aveY, roadWX, roadWY, roadX, roadY, streetLabel, streetNear,
-  type Building, type Cam, type Person, type Place,
-  dressed, faceAt, headName, lookAt, onShift, pedAt, signalAt, restOn, clearOfThin, SPEED,
+  FT, GD, weekday, MH, MW, T, inMap, streetLabel, streetNear,
+  type Building, type Person, type Place,
+  lookAt, onShift, signalAt, restOn, clearOfThin, SPEED,
 } from './gen';
 import type { Side } from '../core/types';
 import { fromDoor, locate, realize, stairStep, stairZone, stayAt, toDoor, type Spot as Tile } from './move';
 import { Squad } from './game/squad';
-import { canvas, corners, drawBusy, drawCarAt, drawFlash, figurePass, headingOf, drawDog, drawLying, drawPerson, paintFloor, SHADOW_ALPHA, paintGround, paintOverlay, drawAwning, paintRoofs, shade, signAt, type Look } from './paint';
+import { chores, type Job } from './engine/chores';
+import { glow, headlights, hexRgb, mix, sized, type Ctx } from './engine/draw';
+import { Lru } from './engine/lru';
+import { setText } from './ui/dom';
+import { WD_SHORT, cap, hhmm } from './words';
+import { CamLog } from './cams';
+import { Menu, type MenuItem } from './menu';
+import { showPerson } from './person';
+import { Rain } from './rain';
+import { Sky } from './sky';
+import { Lamps, signalCorners } from './streetlights';
+import { drawBusy, drawCarAt, drawFlash, figurePass, headingOf, drawDog, drawLying, drawPerson, paintFloor, SHADOW_ALPHA, paintGround, paintOverlay, drawAwning, paintRoofs, shade, signAt, type Look } from './paint';
 import { drawMark } from './mark';
 import { DoorPlate, Dwell, drawTape, spanOf, type Sign } from './doorsigns';
 import { choose, clearLine, type Cand } from './aim';
 import { actionsFor, drawAnimals, inReach, pet, spawnAnimals, stepAnimals, type Animal } from './animals';
-import { LAMP_ARM, drawCorner, drawHedge, drawLamp, drawParkLamp, drawTree, lift, type Glint, type Ped, type Signal } from './props';
-import { drawSlab, facadeSig, paintFacade, specFor, type Env, type Face, type Facade, type Lit, type Shape, type Slab, type Spot } from './relief';
+import { drawCorner, drawHedge, drawTree, type Glint } from './props';
+import { drawSlab, facadeSig, paintFacade, specFor, type Env, type Face, type Facade, type Lit, type Shape, type Slab, type Spot, type View } from './relief';
 import { STATION_ROOMS } from './precinct';
-import { startCase, type CaseUI, type MenuItem, type Target } from './caseui';
+import { startCase, type CaseUI, type Target } from './caseui';
 import { World, type Body } from './engine/world';
 import { aabb, circle } from './engine/shapes';
 import { BEAST, CAR_L, Layer, WALKER } from './core/bodies';
@@ -39,9 +48,7 @@ import { Taxi } from './game/taxi';
 import { Garage } from './game/garage';
 import { MODELS, type ModelId } from './core/models';
 import { CityMap } from './map';
-import { buildCity, openGame, openWorld, saveWorld, setWorld, world as theWorld } from './world';
-import { lifeOf } from './story';
-import { hasDos, type DosLine } from './dossier';
+import { buildCity, openGame, openWorld, saveWorld, setWorld } from './world';
 import { dkey, drawFloorDoors, makeDoors, stepDoorSwing, type Door } from './doors';
 import { WEATHER, WINTER } from './season';
 import { CitySound, type HeardCar } from './sound';
@@ -50,14 +57,13 @@ import { Lights, Plows, SnowField, Snowfall, Tractors, beaconOn, drawFir, drawSn
 import { KeyHints } from './keyhints';
 import { Grade } from './grade';
 import { onPlate, unit } from './frame';
-import { Card, row } from './card';
+import { Card } from './card';
 import { Toast, type Tone } from './toast';
 import { Notebook } from './notebook';
 import { PauseMenu, playIntro, wantsIntro } from './pause';
 
 const q = new URLSearchParams(location.search);
 await loadLayers(); // the portraits, before anyone can speak
-const WD_SHORT = ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'];
 // The world: ?seed=N opens that city's own save (the lab), else the game in play, else a new city.
 const W0 = q.has('seed') ? openWorld(Number(q.get('seed'))) : openGame();
 /** A city never played: the game opens on its intro (?intro=1 / 0 forces it either way). */
@@ -77,13 +83,9 @@ const roofs = paintRoofs(city);
 const overlay = paintOverlay(city);
 console.info(`city #${seed}: ${city.buildings.length} buildings, ${city.units.length} units, ${city.people.filter((p) => p.resident).length} residents, ${city.people.length} people in all, ${Math.round(performance.now() - t0)} ms`);
 
-const floorCache = new Map<string, HTMLCanvasElement>();
-const floorImg = (b: Building, f: number) => {
-  const k = `${b.id}:${f}`;
-  let c = floorCache.get(k);
-  if (!c) { c = paintFloor(b, f); floorCache.set(k, c); }
-  return c;
-};
+/** The floors seen last; with every plan open some dozens are in view at once. */
+const floorCache = new Lru<string, HTMLCanvasElement>(96);
+const floorImg = (b: Building, f: number) => floorCache.of(`${b.id}:${f}`, () => paintFloor(b, f));
 
 // ---- state ----------------------------------------------------------------------------------------
 
@@ -136,7 +138,7 @@ let introUp = false;
 let eWhat: string | null = null;
 /** Q is worth showing: a close-up with prints, the scanner put away. */
 let scanQ = false;
-/** How light it is round him on screen (0–255), measured from the finished picture every so often. */
+/** How light it is round him on screen (0–255), measured from the finished picture while the torch is still to be taught. */
 let lum = 255, lumT = 0, darkFor = 0;
 /** Below this he can hardly see: the torch is worth a word. */
 const DARK_LUM = 20;
@@ -175,9 +177,9 @@ function resize() {
   sg.imageSmoothingEnabled = false;
   sw = Math.ceil(W / zoom) + 1;
   sh = Math.ceil(H / zoom) + 1;
-  [scene, S] = canvas(sw, sh);
-  [light, L] = canvas(Math.ceil(sw * LS) + 2, Math.ceil(sh * LS) + 2);
-  [roofMask, RM] = canvas(light.width, light.height);
+  [scene, S] = sized(scene && [scene, S], sw, sh);
+  [light, L] = sized(light && [light, L], Math.ceil(sw * LS) + 2, Math.ceil(sh * LS) + 2);
+  [roofMask, RM] = sized(roofMask && [roofMask, RM], light.width, light.height);
 }
 addEventListener('resize', resize);
 resize();
@@ -198,7 +200,7 @@ addEventListener('keydown', (e) => {
   // The pause menu (Esc with nothing else open): the game waits while it is up.
   if (pause.open) { e.preventDefault(); keys.clear(); if (!e.repeat) pause.key(e.code); return; }
   if (hints.key(e.code)) { e.preventDefault(); keys.clear(); return; }
-  if (e.code === 'Escape' && !e.repeat && menuEl.hidden && !card.open && !cityMap.open && !kase?.busy) {
+  if (e.code === 'Escape' && !e.repeat && !menu.open && !card.open && !cityMap.open && !kase?.busy) {
     e.preventDefault(); keys.clear(); hints.escUsed(); pause.show(); return;
   }
   if (e.code === 'Tab') { e.preventDefault(); if (!e.repeat) { closeMenu(); cityMap.toggle(); if (cityMap.open) hints.used('tab'); } return; }
@@ -206,9 +208,9 @@ addEventListener('keydown', (e) => {
   // The colour's strength: at any moment, over a talk too.
   if (e.code === 'KeyG' && !e.repeat && grade.works) { grade.next(); say(grade.strength ? `Цвет: ${grade.strength}%` : 'Цвет: как нарисовано'); return; }
   keys.add(e.code);
-  if (!menuEl.hidden) {
+  if (menu.open) {
     const n = Number(e.code.replace('Digit', ''));
-    if (e.code.startsWith('Digit') && n >= 1) { pick(n - 1); return; }
+    if (e.code.startsWith('Digit') && n >= 1) { menu.pick(n - 1); return; }
     if (e.code === 'KeyF' || e.code === 'Escape') { closeMenu(); return; }
   }
   if (kase?.key(e.code, e.repeat)) { e.preventDefault(); if (e.code === 'KeyB' && kase.busy) hints.used('b'); if (e.code === 'KeyQ' && scanQ) hints.used('q'); return; }
@@ -234,12 +236,15 @@ addEventListener('keydown', (e) => {
     }
     else if (aim?.k === 'car') openCaseMenu([...garage.menu(), ...taxi.menu()], null);
     else if (!(aim?.k === 'door' && openMenu(aim.d)) && !busy) openCaseMenu([...taxi.menu(), ...(kase?.placeMenu() ?? [])], null);
-    if (!menuEl.hidden) hints.used('f');
+    if (menu.open) hints.used('f');
   }
 });
 addEventListener('keyup', (e) => { keys.delete(e.code); hints.released(e.code); });
 addEventListener('blur', () => keys.clear());
-addEventListener('wheel', (e) => { zoom = Math.max(2, Math.min(5, zoom + (e.deltaY < 0 ? 1 : -1))); resize(); }, { passive: true });
+addEventListener('wheel', (e) => {
+  const z = Math.max(2, Math.min(5, zoom + (e.deltaY < 0 ? 1 : -1)));
+  if (z !== zoom) { zoom = z; resize(); }
+}, { passive: true });
 
 // ---- the detective --------------------------------------------------------------------------------
 
@@ -718,7 +723,6 @@ function doorAsk(p: Person) {
   });
   return out;
 }
-const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 function knock(d: Door) {
   sound.fx('door-knock', 0, 0.9);
   if (kase) {
@@ -765,33 +769,32 @@ function knock(d: Door) {
 
 // ---- F: what can be done with it ----------------------------------------------------------------
 
-const menuEl = document.getElementById('menu')!;
-const menuPlate = onPlate(menuEl);
+const menu = new Menu(document.getElementById('menu')!, document.getElementById('hud')!);
 let menuDoor: Door | null = null;
 let menuAnimal: Animal | null = null;
-let menuItems: { text: string; ok: boolean; note?: string; run: () => void }[] = [];
 
 function openMenu(d: Door): boolean {
   if (busy) return true;
   menuDoor = d;
   const locked = isLocked(d);
   const key = kit.keys.has(d.id);
-  menuItems = [];
-  if (!d.broken) menuItems.push(d.open ? { text: 'Закрыть', ok: !onTile(d), run: () => setOpen(d, false) } : { text: 'Открыть', ok: !locked, note: locked ? 'заперто' : undefined, run: () => setOpen(d, true) });
+  const items: MenuItem[] = [];
+  if (!d.broken) items.push(d.open ? { text: 'Закрыть', ok: !onTile(d), run: () => setOpen(d, false) } : { text: 'Открыть', ok: !locked, note: locked ? 'заперто' : undefined, run: () => setOpen(d, true) });
   if (d.lock > 0 && !d.broken) {
-    menuItems.push(locked
+    items.push(locked
       ? { text: 'Отпереть ключом', ok: key, note: key ? undefined : 'нет ключа', run: () => { d.hours = false; d.locked = false; say('Ключ повернулся.'); } }
       : { text: 'Запереть ключом', ok: key && !d.open, note: !key ? 'нет ключа' : d.open ? 'открыта' : undefined, run: () => { d.hours = false; d.locked = true; say('Заперто на ключ.'); } });
     if (locked) {
-      menuItems.push({ text: 'Вскрыть отмычкой', ok: kit.picks, note: d.lock === 2 ? 'хороший замок' : 'простой замок', run: () => { busy = { d, kind: 'pick', t: 0, dur: d.lock === 2 ? (kase?.picksFast ? 3 : 6) : 2.5 }; } });
-      menuItems.push({ text: 'Выбить', ok: true, note: 'шумно', run: () => { busy = { d, kind: 'kick', t: 0, dur: 0.7 }; } });
+      items.push({ text: 'Вскрыть отмычкой', ok: kit.picks, note: d.lock === 2 ? 'хороший замок' : 'простой замок', run: () => { busy = { d, kind: 'pick', t: 0, dur: d.lock === 2 ? (kase?.picksFast ? 3 : 6) : 2.5 }; } });
+      items.push({ text: 'Выбить', ok: true, note: 'шумно', run: () => { busy = { d, kind: 'kick', t: 0, dur: 0.7 }; } });
     }
   }
-  if (!d.open && !d.broken) menuItems.push({ text: 'Постучать', ok: true, run: () => knock(d) });
-  if (kase) menuItems.push(...kase.lockMenu(d));
-  if (kase && d.kind === 'front') menuItems.push(...kase.doorMenu(city.buildings[d.b]));
-  if (!menuItems.length) { menuDoor = null; return false; }
-  return showMenu();
+  if (!d.open && !d.broken) items.push({ text: 'Постучать', ok: true, run: () => knock(d) });
+  if (kase) items.push(...kase.lockMenu(d));
+  if (kase && d.kind === 'front') items.push(...kase.doorMenu(city.buildings[d.b]));
+  if (!items.length) { menuDoor = null; return false; }
+  menu.show(items);
+  return true;
 }
 /** The case's menus: a person or a thing in reach, or what the place offers. */
 let menuCase: { target: Target | null; x: number; y: number; follow?: boolean } | null = null;
@@ -799,44 +802,16 @@ function openCaseMenu(items: MenuItem[], t: Target | null): boolean {
   if (!items.length) return false;
   const [x, y] = t ? (t.k === 'clue' ? [t.c.x, t.c.y] : [t.x, t.y]) : [det.x, det.y];
   menuCase = { target: t, x, y };
-  menuItems = items;
-  return showMenu();
+  menu.show(items);
+  return true;
 }
 function openAnimalMenu(a: Animal): boolean {
   menuAnimal = a;
-  menuItems = [...actionsFor(a), ...taxi.menu()];
-  return showMenu();
-}
-function showMenu(): boolean {
-  menuEl.innerHTML = '';
-  menuItems.forEach((it, i) => {
-    const row = document.createElement('div');
-    row.className = it.ok ? 'mi' : 'mi off';
-    row.innerHTML = `<span class="k">${i + 1}</span><span>${it.text}</span>${it.note ? `<span class="n">${it.note}</span>` : ''}`;
-    row.addEventListener('click', (e) => { e.stopPropagation(); pick(i); });
-    menuEl.append(row);
-  });
-  menuEl.hidden = false;
-  menuPlate();
-  placeMenu();
+  menu.show([...actionsFor(a), ...taxi.menu()]);
   return true;
 }
-function closeMenu() { menuEl.hidden = true; menuDoor = null; menuAnimal = null; menuCase = null; }
-function pick(i: number) {
-  const it = menuItems[i];
-  if (!it || !it.ok) return;
-  closeMenu();
-  it.run();
-}
-/** Beside the thing, all of it on the screen and off the map's plate. */
-function putMenu(x: number, y: number) {
-  const m = 5 * unit(), w = menuEl.offsetWidth, h = menuEl.offsetHeight, hud = document.getElementById('hud')!.getBoundingClientRect();
-  let left = Math.min(x, innerWidth - m - w);
-  const top = Math.max(m, Math.min(y, innerHeight - m - h));
-  if (hud.width && top + h > hud.top - m) left = Math.min(left, hud.left - m - w);
-  menuEl.style.left = `${Math.round(Math.max(m, left))}px`;
-  menuEl.style.top = `${Math.round(top)}px`;
-}
+function closeMenu() { menu.close(); menuDoor = null; menuAnimal = null; menuCase = null; }
+menu.closed = closeMenu;
 function placeMenu() {
   if (menuCase) {
     const m = menuCase;
@@ -844,17 +819,17 @@ function placeMenu() {
     if (m.follow) { m.x = det.x; m.y = det.y; }
     const gone = m.target ? !near.some((c) => c.v.k === 'case' && sameTarget(c.v.t, m.target!)) : Math.hypot(det.x - m.x, det.y - m.y) > 1;
     if (gone) { closeMenu(); return; }
-    putMenu(((m.x + 0.8) * T - vx) * zoom, ((m.y - 0.8) * T - vy) * zoom);
+    menu.put(((m.x + 0.8) * T - vx) * zoom, ((m.y - 0.8) * T - vy) * zoom);
     return;
   }
   if (menuAnimal) {
     if (!near.some((c) => c.v.k === 'animal' && c.v.a === menuAnimal)) { closeMenu(); return; }
-    putMenu(((menuAnimal.x + 0.8) * T - vx) * zoom, ((menuAnimal.y - 0.8) * T - vy) * zoom);
+    menu.put(((menuAnimal.x + 0.8) * T - vx) * zoom, ((menuAnimal.y - 0.8) * T - vy) * zoom);
     return;
   }
   if (!menuDoor) return;
   if (!doorNear(menuDoor)) { closeMenu(); return; }
-  putMenu(((menuDoor.gx + 1.2) * T - vx) * zoom, ((menuDoor.gy - 0.2) * T - vy) * zoom);
+  menu.put(((menuDoor.gx + 1.2) * T - vx) * zoom, ((menuDoor.gy - 0.2) * T - vy) * zoom);
 }
 
 /** Doors a passer-by opened to walk through: shut again once they are past (they have the keys). */
@@ -938,7 +913,7 @@ function sign(dt: number, here: Door | null, lock: boolean, tip: { x: number; y:
   meant = it;
   const at = here ?? (it || kase?.busy ? null : flatNear());
   const u = at?.kind === 'unit' ? city.units[at.unit] : undefined;
-  if (!menuEl.hidden) { doorPlate.show(null); return; }
+  if (menu.open) { doorPlate.show(null); return; }
   if (!at || !u?.label) {
     doorPlate.show(it && tip && settled ? { x: tip.x * zoom, y: (tip.y - 10) * zoom, ...signOf(it) } : null);
     return;
@@ -1065,37 +1040,6 @@ if (kase) kase.squad = new Squad({ city, world, traffic, light: lightFor, clock:
 let flashes: { x: number; y: number; rgb: string }[] = [];
 
 let glints: Glint[] = [];
-/**
- * The four signal poles of every crossing (right-hand traffic, far-side heads, as in New York):
- * southbound cars look at the arm from the south-west pole, northbound at the north-east one,
- * eastbound at the south-east one, westbound at the north-west one. Each arm reaches to the middle
- * of its lanes. Every pole also carries the walk heads for the two crosswalks that start there.
- */
-function signalCorners() {
-  const ew = lightFor(true);
-  const ns = lightFor(false);
-  const pe = pedAt(true, gameT);
-  const pn = pedAt(false, gameT);
-  const out: { px: number; py: number; ax: number; ay: number; fx: number; fy: number; sig: Signal; ped: { dx: number; dy: number; s: Ped }[] }[] = [];
-  for (let i = 0; i <= NX; i++)
-    for (let j = 0; j <= NY; j++) {
-      if (!litAt(i, j)) continue;
-      const [nw, ne, sw_, se] = corners(i, j);
-      const x0 = roadX(i) * T;
-      const y0 = roadY(j) * T;
-      // To the middle of its way's lanes: on an avenue the arm reaches over both.
-      const w = roadWX(i), h = roadWY(j), nx = aveX(i) ? 2 : 1, ny = aveY(j) ? 2 : 1;
-      const ped = (sx: number, sy: number) => [{ dx: 3 * sx, dy: 0, s: pe }, { dx: 0, dy: 3 * sy, s: pn }];
-      out.push(
-        { px: sw_[0], py: sw_[1], ax: x0 + (2 + nx) * T, ay: sw_[1], fx: 0, fy: -1, sig: ns, ped: ped(1, -1) },
-        { px: ne[0], py: ne[1], ax: x0 + (w - 2 - nx) * T, ay: ne[1], fx: 0, fy: 1, sig: ns, ped: ped(-1, 1) },
-        { px: se[0], py: se[1], ax: se[0], ay: y0 + (h - 2 - ny) * T, fx: -1, fy: 0, sig: ew, ped: ped(-1, -1) },
-        { px: nw[0], py: nw[1], ax: nw[0], ay: y0 + (2 + ny) * T, fx: 1, fy: 0, sig: ew, ped: ped(1, 1) },
-      );
-    }
-  return out;
-}
-
 /** The detective, the people out on the street and the animals, as bodies in the world. */
 const detBody = world.add(Layer.PLAYER, WALKER, det.x * T, det.y * T);
 const folk: Body[] = [];
@@ -1197,60 +1141,8 @@ const openNow = (b: Building) => { if (!b.open) return false; const h = gameT % 
 
 // ---- day & night ----------------------------------------------------------------------------------
 
-/** Sky over the hours: [hour, multiply colour, darkness 0 day … 1 night]. Late dusk, an overcast rainy day. */
-const SKY: [number, string, number][] = [
-  [0, '#2e3256', 1], [5, '#2e3256', 1], [6, '#5a4e74', 0.8], [7, '#a89aa4', 0.45], [8.5, '#d8d6dc', 0.1],
-  [12, '#e6e6ea', 0], [16.5, '#dcd8dc', 0.05], [18.5, '#c09080', 0.35], [19.5, '#6a4e70', 0.7], [20.5, '#3a3a62', 0.92], [21.5, '#2e3256', 1], [24, '#2e3256', 1],
-];
-// A snowy night is lighter: the snow gives back what little light there is. Winter days are short and grey.
-if (WINTER) for (const s of SKY) if (s[1] === '#2e3256') s[1] = '#383e6c';
-const mix = (a: string, b: string, k: number) => {
-  const pa = parseInt(a.slice(1), 16); const pb = parseInt(b.slice(1), 16);
-  const ch = (s: number) => Math.round(((pa >> s) & 255) * (1 - k) + ((pb >> s) & 255) * k);
-  return `rgb(${ch(16)},${ch(8)},${ch(0)})`;
-};
-const sky = { color: '#2e3256', dark: 1 };
-function updateSky() {
-  const h = (gameT / 3600) % 24;
-  let i = 0;
-  while (SKY[i + 1][0] <= h) i++;
-  const [h0, c0, d0] = SKY[i];
-  const [h1, c1, d1] = SKY[i + 1];
-  const k = (h - h0) / (h1 - h0);
-  sky.color = mix(c0, c1, k);
-  sky.dark = d0 + (d1 - d0) * k;
-}
-/** The two arms of a lamp reach across the pavement: one over the road, one over the walk. */
-const lampAxes = new Map<object, [number, number] | null>();
-/** The arms' direction for a street lamp; null for a lamp in the park (single, post-top). */
-function lampAxis(l: { x: number; y: number }): [number, number] | null {
-  let a = lampAxes.get(l);
-  if (a === undefined) {
-    const tx = Math.floor(l.x / T), ty = Math.floor(l.y / T);
-    const road = (x: number, y: number) => { const g = city.ground[y * MW + x]; return g === GD.ROAD || g === GD.PARK; };
-    const h = [1, 2, 3].some((d) => road(tx + d, ty) || road(tx - d, ty));
-    const vtc = [1, 2, 3].some((d) => road(tx, ty + d) || road(tx, ty - d));
-    a = h ? [1, 0] : vtc ? [0, 1] : null;
-    lampAxes.set(l, a);
-  }
-  return a;
-}
-type Lamp = import('./gen').City['lamps'][number];
-/** Where a lamp's heads hang (world px): one per arm, or the lantern itself; empty for none known. */
-function lampHeads(l: Lamp): [number, number][] {
-  if (l.kind === 'post') return [[l.x, l.y]];
-  if (l.kind === 'arm') return [[l.x + l.ax! * LAMP_ARM, l.y + l.ay! * LAMP_ARM]];
-  const ax = l.kind === 'double' ? [l.ax!, l.ay!] : lampAxis(l);
-  if (!ax) return [[l.x, l.y]];
-  return [-1, 1].map((s) => [l.x + ax[0] * s * LAMP_ARM, l.y + ax[1] * s * LAMP_ARM]);
-}
-function drawAnyLamp(v: import('./relief').View, l: Lamp) {
-  if (l.kind === 'post') { drawParkLamp(S, v, l.x, l.y); return; }
-  if (l.kind === 'arm') { drawLamp(S, v, l.x, l.y, l.ax!, l.ay!, [1]); return; }
-  if (l.kind === 'double') { drawLamp(S, v, l.x, l.y, l.ax!, l.ay!); return; }
-  const ax = lampAxis(l);
-  if (ax) drawLamp(S, v, l.x, l.y, ax[0], ax[1]); else drawParkLamp(S, v, l.x, l.y);
-}
+const sky = new Sky();
+const lamps = new Lamps(city);
 /** Street lamps come on one by one in the dusk, off again at dawn. */
 const lampOn = (x: number, y: number) => sky.dark > 0.3 + (((x * 7 + y * 13) % 100) / 100) * 0.25;
 
@@ -1275,7 +1167,7 @@ const slabs: Slab[] = [
 ];
 let roofsRelief: HTMLCanvasElement | null = null;
 /** This frame's relief projection, null in the flat view. */
-let rv: import('./relief').View | null = null;
+let rv: View | null = null;
 const env: Env = {
   open: (b) => openNow(b),
   lit: (b, face) => (f, i): Lit => {
@@ -1301,143 +1193,12 @@ let spots: Spot[] = [];
 let shapes: Shape[] = [];
 
 
-interface Seen { cam: Cam; set: Set<number> }
-const seen: Seen[] = city.cams.map((cam) => ({ cam, set: new Set() }));
-let lastScan = gameT;
-
-function inCone(cam: Cam, x: number, y: number) {
-  const dx = x - cam.x;
-  const dy = y - cam.y;
-  const d = Math.hypot(dx, dy);
-  if (d > cam.range || d < 0.3) return false;
-  let a = Math.atan2(dy, dx) - cam.dir;
-  while (a > Math.PI) a -= Math.PI * 2;
-  while (a < -Math.PI) a += Math.PI * 2;
-  if (Math.abs(a) > cam.fov / 2) return false;
-  for (let s = 0.4; s < d; s += 0.25) if (blocksSight(city, cam.x + (dx / d) * s, cam.y + (dy / d) * s)) return false;
-  return true;
-}
-
-const hhmm = (t: number) => { const m = Math.floor(t / 60); return `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; };
-const heading = (dx: number, dy: number) => (Math.abs(dy) >= Math.abs(dx) ? (dy < 0 ? 'на север' : 'на юг') : dx < 0 ? 'на запад' : 'на восток');
-
-function scanCams() {
-  if (gameT === lastScan) return;
-  lastScan = gameT;
-  const outside = drawn.filter((d) => !d.inside);
-  const all: { id: number; x: number; y: number; dx: number; dy: number; moving: boolean; desc: (cam: Cam) => string }[] = outside.map((d) => ({
-    id: d.p!.id, x: d.x, y: d.y, dx: d.dx, dy: d.dy, moving: d.moving,
-    desc: (cam) => {
-      const p = lookAt(d.p!, gameT); // in uniform on shift
-      const est = Math.round((p.height + (((p.id * 31 + cam.id * 17) % 9) - 4)) / 5) * 5;
-      const head = headName(p) || 'без головного убора';
-      return `фигура ~${est} см, ${p.coatName}, ${head}${p.dog ? ', с собакой' : ''}`;
-    },
-  }));
-  if (det.b < 0) all.push({ id: -1, x: det.x, y: det.y, dx: det.dx, dy: det.dy, moving: det.moving, desc: () => 'фигура ~185 см, светлый плащ, шляпа' });
-  for (const s of seen) {
-    const now = new Set<number>();
-    for (const a of all) {
-      if (!inCone(s.cam, a.x, a.y)) continue;
-      now.add(a.id);
-      if (s.set.has(a.id)) continue;
-      const row = document.createElement('div');
-      row.className = 'entry';
-      row.innerHTML = `<span class="t">${hhmm(gameT)}</span> <span class="c">${s.cam.name}</span><br>${a.desc(s.cam)}, ${a.moving ? heading(a.dx, a.dy) : 'стоит'}`;
-      entriesEl.prepend(row);
-      while (entriesEl.childElementCount > 80) entriesEl.lastElementChild!.remove();
-    }
-    s.set = now;
-  }
-}
+const camLog = new CamLog(city, entriesEl, gameT);
 
 // ---- card -----------------------------------------------------------------------------------------
 
-/** Debug only: everything the city's log holds about him. */
-function lifeHtml(p: Person) {
-  const w = theWorld();
-  const lines = lifeOf(city, w.events, w.cases, p);
-  if (!lines.length) return '';
-  const rows = lines.map((l) => `<li><span class="t">день ${l.day}</span> ${l.text}${l.private ? '' : ' <span class="dim">· в документах</span>'}</li>`).join('');
-  return `<h4>Журнал города (отладка)</h4><ul>${rows}</ul>`;
-}
-
-const srcTag = (l: DosLine) => `<span class="dim"> · ${l.src}</span>`;
-/**
- * The department's dossier on him: only what the player has learned, each line with its source. What he
- * sees with his own eyes (height, coat) is always there; a name, a record, ties and stories only once
- * someone has given them.
- */
-function dossierHtml(p: Person, look: Person) {
-  const w = theWorld();
-  const d = w.dossier?.[p.id];
-  const named = hasDos(w, p.id);
-  const f = d?.f ?? {};
-  let h = row('На глаз', `~${Math.round(p.height / 5) * 5} см, ${look.coatName}${headName(look) ? `, ${headName(look)}` : ''}${p.dog ? ', с собакой' : ''}`);
-  if (f.age) h += row('Возраст', `${f.age.text}${srcTag(f.age)}`);
-  if (f.address) h += row('Адрес', `${f.address.text}${srcTag(f.address)}`);
-  if (f.work) h += row('Работа', `${f.work.text}${srcTag(f.work)}`);
-  if (!named) return h;
-  // The base's records: what happened to him that some paper has (a job, a move, a hospital, a jail, a divorce).
-  const rec = lifeOf(city, w.events, w.cases, p).filter((l) => !l.private).slice(-4);
-  if (rec.length) h += `<h4>В базе отдела</h4><ul>${rec.map((l) => `<li>${l.text}</li>`).join('')}</ul>`;
-  // Ties: what he said of others, and what others said he is to them.
-  const ties: string[] = [];
-  for (const [id, l] of Object.entries(d?.links ?? {})) ties.push(`<li>${city.people[Number(id)].name} — ${l.text}${srcTag(l)}</li>`);
-  for (const [id, o] of Object.entries(w.dossier ?? {})) {
-    const l = o.links[p.id];
-    if (l && Number(id) !== p.id && !d?.links[Number(id)]) ties.push(`<li>${city.people[Number(id)].name}: «${l.text}»${srcTag(l)}</li>`);
-  }
-  if (ties.length) h += `<h4>Связи</h4><ul>${ties.join('')}</ul>`;
-  // What was said of him, case by case.
-  const byCase = new Map<number, DosLine[]>();
-  for (const l of d?.told ?? []) byCase.set(l.n, [...(byCase.get(l.n) ?? []), l]);
-  for (const [n, ls] of [...byCase].sort((a, b) => a[0] - b[0])) {
-    const c = w.cases.find((x) => x.n === n);
-    const head = `Дело ${n}${c ? `: ${city.people[c.victim].name}` : ''}`;
-    h += `<h4>${head}</h4><ul>${ls.map((l) => `<li>${l.text.replace(/^Вечер дела:/, '<span class="dim">$&</span>')}${srcTag(l)}</li>`).join('')}</ul>`;
-  }
-  return h;
-}
-
-function openCard(p: Person) {
-  const photo = onWall(faceCanvas(faceAt(p, gameT), undefined, true));
-  if (!q.get('debug')) {
-    // He sees a face and what a person wears; the rest is the department's dossier.
-    const known = hasDos(theWorld(), p.id);
-    card.show({ photo, known, name: known ? p.name : p.sex === 'm' ? 'Незнакомец' : 'Незнакомка', sub: theWorld().dossier?.[p.id]?.f.name?.src, html: dossierHtml(p, lookAt(p, gameT)) });
-    return;
-  }
-  const segs = realize(city, p);
-  const home = p.home !== null ? city.units[p.home] : null;
-  // Merge stays that read the same (two rooms of one bar, say).
-  const stays: { t0: number; t1: number; what: string }[] = [];
-  for (const s of segs) {
-    if (s.k !== 'stay') continue;
-    if (s.place.k === 'edge' && s.t1 === Infinity && s.t0 > gameT + 3600 * 8) continue;
-    const prevStay = stays[stays.length - 1];
-    if (prevStay && prevStay.what === s.place.what) prevStay.t1 = s.t1;
-    else stays.push({ t0: s.t0, t1: s.t1, what: s.place.what });
-  }
-  const rows = stays.map((s) => {
-    const now = gameT >= s.t0 && gameT < s.t1 ? ' class="now"' : '';
-    return `<li${now}><span class="t">${hhmm(Math.max(s.t0, T0))}–${s.t1 === Infinity ? '…' : hhmm(s.t1)}</span> ${s.what}</li>`;
-  }).join('');
-  const w = locate(city, p, gameT);
-  const nowText = w.place ? w.place.what : w.b < 0 ? 'идёт по улице' : `идёт: ${city.buildings[w.b].name}`;
-  const work = p.job
-    ? `${p.job.title}, ${p.job.where}${p.status === 'работает' ? `, смена ${hhmm(p.job.from)}–${hhmm(p.job.to)}` : ''}`
-    : p.status;
-  const links = p.links.map((l) => `<span class="link" data-id="${l.to}">${city.people[l.to].name}</span> <span class="dim">— ${l.kind}</span>`).join('<br>');
-  const info = card.show({ photo, known: true, name: p.name, sub: `${p.age}`, html: row('Работа', work) + row('Живёт', home ? homeAddress(city, home) : 'не в районе')
-    + row('На вид', `рост ${p.height}, ${p.coatName}${dressed(p).umbrella ? `, ${p.umbrellaName}` : ''}${p.dog ? ', собака' : ''}`)
-    + (p.habits.length ? row('Дома обычно', p.habits.map((h) => ACT_TEXT[h]).join(', ')) : '')
-    + row('Сейчас', nowText)
-    + (links ? `<h4>Связи</h4>${links}` : '')
-    + lifeHtml(p)
-    + `<h4>День</h4><ul>${rows}</ul>` });
-  for (const el of info.querySelectorAll<HTMLElement>('.link')) el.addEventListener('click', () => openCard(city.people[Number(el.dataset.id)]));
-}
+/** His card, on the right of the screen. */
+const openCard = (p: Person) => showPerson(card, city, p, gameT, !!q.get('debug'));
 
 screen.addEventListener('click', (e) => {
   const wx = vx + e.clientX / zoom;
@@ -1455,16 +1216,6 @@ screen.addEventListener('click', (e) => {
 
 // ---- lights ---------------------------------------------------------------------------------------
 
-function glow(g: CanvasRenderingContext2D, x: number, y: number, r: number, rgb: string, a: number) {
-  const gr = g.createRadialGradient(x, y, 0, x, y, r);
-  gr.addColorStop(0, `rgba(${rgb},${a})`);
-  gr.addColorStop(0.45, `rgba(${rgb},${a * 0.45})`);
-  gr.addColorStop(1, `rgba(${rgb},0)`);
-  g.fillStyle = gr;
-  g.fillRect(x - r, y - r, r * 2, r * 2);
-}
-
-const hexRgb = (hex: string) => { const n = parseInt(hex.slice(1), 16); return `${(n >> 16) & 255},${(n >> 8) & 255},${n & 255}`; };
 /** A failing lamp: steady most of the time, a short stutter every 8–14 s. */
 const flick = (seedN: number) => { const cyc = 8 + (Math.abs(Math.round(seedN)) % 7); const t = (realT + seedN) % cyc; return t > 0.8 ? 1 : Math.sin(t * 38) > 0.1 ? 1 : 0.2; };
 
@@ -1537,8 +1288,8 @@ function lighting(interiors: { b: Building; f: number }[]) {
     const a = (l.mode === 'flicker' ? flick(l.x + l.y) : 1) * sky.dark;
     // A pool of light on the ground under each head; a lantern's is smaller and warmer.
     // On snow a pool of light shows twice as bright: a little less of it.
-    const heads = lampHeads(l);
-    const post = l.kind === 'post' || (!l.kind && !lampAxis(l));
+    const heads = lamps.heads(l);
+    const post = l.kind === 'post' || (!l.kind && !lamps.axis(l));
     for (const [hx, hy] of heads) glow(L, hx, hy, post ? 60 : heads.length > 1 ? 64 : 72, post ? '255,200,140' : '255,190,120', (post ? 0.75 : WINTER ? 0.62 : 0.8) * a);
   }
   for (const b of city.buildings) {
@@ -1572,20 +1323,7 @@ function lighting(interiors: { b: Building; f: number }[]) {
   for (const { car, x, y, a } of traffic.each()) {
       if (sky.dark < 0.25 || !inView(x - 120, y - 120, 240, 240)) continue;
       const ux = Math.cos(a), uy = Math.sin(a);
-      // Two beams, one from each headlight.
-      for (const side of [-7, 7]) {
-        const fx = x + (ux * CAR_L) / 2 - uy * side;
-        const fy = y + (uy * CAR_L) / 2 + ux * side;
-        const gr = L.createRadialGradient(fx, fy, 0, fx, fy, 95);
-        gr.addColorStop(0, `rgba(255,240,200,${0.6 * sky.dark})`);
-        gr.addColorStop(1, 'rgba(255,240,200,0)');
-        L.fillStyle = gr;
-        L.beginPath();
-        L.moveTo(fx, fy);
-        L.arc(fx, fy, 95, a - 0.2, a + 0.2);
-        L.closePath();
-        L.fill();
-      }
+      headlights(L, { x, y, a }, CAR_L / 2, 95, 0.2, 0.6 * sky.dark);
       glow(L, x - ux * MODELS[car.model ?? 'sedan'].hl, y - uy * MODELS[car.model ?? 'sedan'].hl, 16, '255,40,40', 0.5);
     }
   taxi.light(L, glow, sky.dark, realT);
@@ -1791,11 +1529,9 @@ function beacons(): { x: number; y: number; ph: number }[] {
   return out;
 }
 
-// ---- rain -----------------------------------------------------------------------------------------
+// ---- weather --------------------------------------------------------------------------------------
 
-const drops = Array.from({ length: 420 }, (_, i) => ({ x: (i * 97.3) % 2000, y: (i * 61.7) % 1400, v: 380 + (i % 7) * 30, l: 3 + (i % 3) }));
-const splashes: { x: number; y: number; t: number }[] = [];
-const ripples: { x: number; y: number; t: number }[] = [];
+const rain = WEATHER === 'rain' ? new Rain(city) : null;
 
 /** Under a roof we can see through: the building he is in, or any building with the plans open. */
 function insideCurrent(wx: number, wy: number) {
@@ -1809,46 +1545,6 @@ function insideCurrent(wx: number, wy: number) {
   return wx >= b.x * T && wy >= b.y * T && wx < (b.x + b.w) * T && wy < (b.y + b.h) * T;
 }
 
-function rain(dt: number) {
-  S.fillStyle = 'rgba(165,185,225,0.32)';
-  for (const d of drops) {
-    d.y += d.v * dt;
-    d.x -= d.v * 0.22 * dt;
-    if (d.y > sh + 10) d.y -= sh + 20;
-    if (d.x < -10) d.x += sw + 20;
-    if (d.y > sh + 10 || d.x > sw + 10) continue;
-    const sx = d.x % (sw + 20);
-    if (insideCurrent(sx + vx, d.y + vy)) continue;
-    for (let k = 0; k < d.l; k++) S.fillRect(Math.round(sx + k * 0.22), Math.round(d.y - k), 1, 1);
-  }
-  for (let k = 0; k < 5; k++) splashes.push({ x: Math.random() * sw + vx, y: Math.random() * sh + vy, t: 0 });
-  S.fillStyle = 'rgba(170,190,230,0.28)';
-  for (let i = splashes.length - 1; i >= 0; i--) {
-    const s = splashes[i];
-    s.t += dt;
-    if (s.t > 0.22) { splashes.splice(i, 1); continue; }
-    if (insideCurrent(s.x, s.y)) continue;
-    const r = 1 + Math.round(s.t * 10);
-    const x = Math.round(s.x - vx);
-    const y = Math.round(s.y - vy);
-    S.fillRect(x - r, y, 1, 1); S.fillRect(x + r, y, 1, 1); S.fillRect(x, y - r, 1, 1); S.fillRect(x, y + r, 1, 1);
-  }
-  if (Math.random() < 0.6) {
-    const p = city.puddles[Math.floor(Math.random() * city.puddles.length)];
-    ripples.push({ x: p.x + (Math.random() - 0.5) * p.rx, y: p.y + (Math.random() - 0.5) * p.ry, t: 0 });
-  }
-  S.strokeStyle = 'rgba(160,180,225,0.28)';
-  for (let i = ripples.length - 1; i >= 0; i--) {
-    const r = ripples[i];
-    r.t += dt;
-    if (r.t > 0.7) { ripples.splice(i, 1); continue; }
-    if (!inView(r.x - 10, r.y - 10, 20, 20)) continue;
-    S.beginPath();
-    S.ellipse(Math.round(r.x - vx) + 0.5, Math.round(r.y - vy) + 0.5, 1 + r.t * 7, 0.5 + r.t * 3.5, 0, 0, Math.PI * 2);
-    S.stroke();
-  }
-}
-
 // ---- frame ----------------------------------------------------------------------------------------
 
 function streetName(): string {
@@ -1860,7 +1556,7 @@ function hud() {
   // After midnight it is already the next day of the week.
   const day = WD_SHORT[weekday(city.day + Math.floor(gameT / (24 * 3600)))], html = `<i>${day}${speed === 2 ? '' : ` ×${speed / 2}`}</i>${hhmm(gameT)}`;
   if (html !== clockWas) clockEl.innerHTML = clockWas = html;
-  if (det.b < 0) { whereEl.textContent = streetName(); return; }
+  if (det.b < 0) { setText(whereEl, streetName()); return; }
   const b = city.buildings[det.b];
   const fl = b.floors[det.f];
   const ri = fl.room[(Math.floor(det.y) - b.y) * b.w + (Math.floor(det.x) - b.x)];
@@ -1871,7 +1567,7 @@ function hud() {
   // On a landing: which flats are on it.
   const here = !unit && !det.half ? b.units.map((u) => city.units[u]).filter((u) => u.floor === det.f && (u.kind === 'flat' || u.kind === 'office') && u.label) : [];
   const flats = here.length ? `, ${here[0].kind === 'flat' ? 'кв.' : 'офис'} ${spanOf(here.map((u) => u.label))}` : '';
-  whereEl.textContent = `${b.name}${room ? `, ${room}` : b.kind !== 'police' && unit?.label ? `, ${unit.label}` : ''} · ${level}${flats}`;
+  setText(whereEl, `${b.name}${room ? `, ${room}` : b.kind !== 'police' && unit?.label ? `, ${unit.label}` : ''} · ${level}${flats}`);
 }
 
 // ---- sound ----------------------------------------------------------------------------------------
@@ -1937,8 +1633,20 @@ function frame(now: number) {
   if (cityMap.open) cityMap.drawBig(now / 1000);
   // The case's board open: the same, the town waits.
   else if (!kase?.boardOpen && !pause.open && !hints.helpOpen && !notebook.open && !introUp) step(dt);
+  chores.run();
   requestAnimationFrame(frame);
 }
+
+/**
+ * Everyone's way through the day, worked out while he plays, those about to come out first: a street of new
+ * faces, or a camera's recording, then finds it ready.
+ */
+function* townsfolk(): Job {
+  const soon = (p: Person) => (p.appears > gameT ? p.appears - gameT : 1e6);
+  for (const p of city.people.filter((x) => !x.segs).sort((a, b) => soon(a) - soon(b))) if (!p.segs) { realize(city, p); yield; }
+}
+if (kase) chores.add(kase.warm(), 4);
+chores.add(townsfolk());
 
 function step(dt: number) {
   realT += dt;
@@ -1946,7 +1654,7 @@ function step(dt: number) {
   const ff = skip > 0 ? Math.min(skip, Math.max(600, skip * 2.5) * dt) : 0;
   skip -= ff;
   gameT += dt * speed + ff;
-  updateSky();
+  sky.at(gameT);
   moveDetective(dt);
   taxi.tick(dt);
   garage.tick(dt);
@@ -1958,7 +1666,9 @@ function step(dt: number) {
   // Traffic keeps pace with the clock (small steps so the cars still brake in time).
   let left = Math.min((dt * speed + ff) / 2, 3);
   syncBodies(left);
-  while (left > 1e-6) { const h = Math.min(0.05, left); traffic.step(h, lightFor); taxi.drive(h); garage.drive(h); kase?.squad.drive(h); left -= h; }
+  const began = performance.now();
+  // Hours run by after a search: as many of the street's steps as a frame has room for, one at least.
+  while (left > 1e-6 && performance.now() - began < 8) { const h = Math.min(0.05, left); traffic.step(h, lightFor); taxi.drive(h); garage.drive(h); kase?.squad.drive(h); left -= h; }
   if (snow) {
     const dtG = dt * speed + ff;
     const seenW = (x: number, y: number) => inView(x - 40, y - 40, 80, 80);
@@ -1979,7 +1689,7 @@ function step(dt: number) {
   if (kase && kase.shakeUntil > gameT) { vx += Math.round((Math.random() - 0.5) * 6); vy += Math.round((Math.random() - 0.5) * 6); }
 
   drawn = gather();
-  if (kase) kase.tick(); else scanCams();
+  if (kase) kase.tick(); else camLog.scan(gameT, drawn.filter((d) => !d.inside), det.b < 0 ? { p: null, x: det.x, y: det.y, dx: det.dx, dy: det.dy, moving: det.moving } : null);
   takeAim();
   listen(dt);
   S.globalCompositeOperation = 'source-over';
@@ -2043,7 +1753,7 @@ function step(dt: number) {
     drawAnimals(S, animals, vx, vy, sw, sh, realT, aim?.k === 'animal' ? aim.a : null);
     drawAwnings(dt);
     roofsRelief ??= paintRoofs(city, false);
-    const v = { cx: sw / 2, cy: sh / 2, vx, vy, sw, sh, k: LEAN / (Math.max(sw, sh) / 2) };
+    const v: View = { cx: sw / 2, cy: sh / 2, vx, vy, sw, sh, k: LEAN / (Math.max(sw, sh) / 2) };
     const wx = vx + v.cx;
     const wy = vy + v.cy;
     const dist = (s: Slab) => Math.hypot(s.x + s.w / 2 - wx, s.y + s.h / 2 - wy);
@@ -2060,8 +1770,8 @@ function step(dt: number) {
       for (const f of xmas.firs) if (near(f.x, f.y, 90)) items.push({ d: at(f.x, f.y), draw: () => drawFir(S, v, f) });
       for (const m of xmas.snowmen) if (near(m.x, m.y, 40)) items.push({ d: at(m.x, m.y), draw: () => drawSnowman(S, v, m) });
     }
-    for (const l of city.lamps) if (near(l.x, l.y, 60)) items.push({ d: at(l.x, l.y), draw: () => drawAnyLamp(v, l) });
-    for (const c of signalCorners()) if (near(c.px, c.py, 60)) items.push({ d: at(c.px, c.py), draw: () => drawCorner(S, v, c.px, c.py, c.ax, c.ay, c.fx, c.fy, c.sig, c.ped, realT, glints) });
+    for (const l of city.lamps) if (near(l.x, l.y, 60)) items.push({ d: at(l.x, l.y), draw: () => lamps.draw(S, v, l) });
+    for (const c of signalCorners(gameT, near)) if (near(c.px, c.py, 60)) items.push({ d: at(c.px, c.py), draw: () => drawCorner(S, v, c.px, c.py, c.ax, c.ay, c.fx, c.fy, c.sig, c.ped, realT, glints) });
     items.sort((a, b) => b.d - a.d);
     for (const it of items) it.draw();
     drawInteriors();
@@ -2083,8 +1793,8 @@ function step(dt: number) {
       for (const m of xmas.snowmen) if (inView(m.x - 20, m.y - 20, 40, 40)) drawSnowman(S, flat, m);
     }
     for (const h of city.hedges) if (inView(h.x0 - 10, h.y0 - 10, h.x1 - h.x0 + 20, h.y1 - h.y0 + 20)) drawHedge(S, flat, h, !!snow);
-    for (const l of city.lamps) if (inView(l.x - 20, l.y - 20, 40, 40)) drawAnyLamp(flat, l);
-    for (const c of signalCorners()) if (inView(c.px - 60, c.py - 60, 120, 120)) drawCorner(S, flat, c.px, c.py, c.ax, c.ay, c.fx, c.fy, c.sig, c.ped, realT, glints);
+    for (const l of city.lamps) if (inView(l.x - 20, l.y - 20, 40, 40)) lamps.draw(S, flat, l);
+    for (const c of signalCorners(gameT, (x, y, m) => inView(x - m, y - m, 2 * m, 2 * m))) if (inView(c.px - 60, c.py - 60, 120, 120)) drawCorner(S, flat, c.px, c.py, c.ax, c.ay, c.fx, c.fy, c.sig, c.ped, realT, glints);
   }
   lighting(interiors);
   emissive();
@@ -2103,9 +1813,12 @@ function step(dt: number) {
     eWhat = a ? 'Погладить' : it?.k === 'case' ? kase!.eText(it.t) : it?.k === 'taxi' ? (taxi.canLeave ? 'Выйти из такси' : 'Сесть в такси') : car ? 'Сесть в машину' : d ? (d.open ? 'Закрыть дверь' : 'Открыть дверь') : null;
     scanQ = !!kase?.scanHint;
     // How dark it really is round him: the finished picture's light, a couple of tiles square, sampled
-    // twice a second; the torch hint waits for it to stay dark a while.
-    if ((lumT -= dt) <= 0) {
-      lumT = 0.5;
+    // once a second; the torch hint waits for it to stay dark a while.
+    // Reading the picture back stops everything until the graphics card has caught up: only while the hint
+    // may still be needed, and never by day.
+    if (det.torch || hints.knows('t') || sky.dark < 0.3) lum = 255;
+    else if ((lumT -= dt) <= 0) {
+      lumT = 1;
       const r = T * 2, sx = Math.round(det.x * T - vx - r / 2), sy = Math.round(det.y * T - vy - r / 2);
       if (sx >= 0 && sy >= 0 && sx + r <= sw && sy + r <= sh) {
         const px = S.getImageData(sx, sy, r, r).data;
@@ -2116,7 +1829,7 @@ function step(dt: number) {
     }
     darkFor = lum < DARK_LUM ? darkFor + dt : 0;
     hints.tick(dt, {
-      blocked: (!!kase?.busy && !scanQ) || cityMap.open || !menuEl.hidden || (taxi.holds && !taxi.canLeave) || garage.holds,
+      blocked: (!!kase?.busy && !scanQ) || cityMap.open || menu.open || (taxi.holds && !taxi.canLeave) || garage.holds,
       moving: det.moving, running: who().running, e: eWhat, f: !!eWhat, more: it?.k === 'case' ? kase!.moreOf(it.t) : d?.kind === 'front' && kase?.wantsFootage(city.buildings[d.b]) ? { id: 'cams', text: 'Записи камер' } : null,
       board: !!kase && kase.notes.length > 0, scanner: scanQ,
       dark: darkFor > 3 && !det.torch, outside: det.b < 0,
@@ -2126,7 +1839,7 @@ function step(dt: number) {
     if (tip) drawMark(S, tip.x, tip.y, realT);
   }
   if (flakes) flakes.draw(S, dt, vx, vy, sw, sh, snowfall(gameT), sky.dark, insideCurrent);
-  else if (WEATHER === 'rain') rain(dt);
+  else rain?.draw(S, dt, vx, vy, sw, sh, insideCurrent);
 
   sg.imageSmoothingEnabled = false;
   sg.drawImage(grade.apply(scene), 0, 0, sw, sh, 0, 0, sw * zoom, sh * zoom);
@@ -2150,7 +1863,6 @@ function turnTo(id: number, target: number, dt: number): number {
   headings.set(id, h);
   return h;
 }
-type Ctx = CanvasRenderingContext2D;
 /** Shadows of everyone in view, drawn solid here and laid on the scene once. */
 let shadowLayer: HTMLCanvasElement | null = null;
 let SL: CanvasRenderingContext2D;
@@ -2165,7 +1877,7 @@ function drawFolk(inside: boolean, extra: ((g: Ctx) => void)[] = []) {
   gatherFolk(inside, figs, bodyOnly);
   figs.push(...extra);
   if (!figs.length && !bodyOnly.length) return;
-  if (!shadowLayer || shadowLayer.width !== sw || shadowLayer.height !== sh) [shadowLayer, SL] = canvas(sw, sh);
+  if (!shadowLayer || shadowLayer.width !== sw || shadowLayer.height !== sh) [shadowLayer, SL] = sized(shadowLayer && [shadowLayer, SL], sw, sh);
   else SL.clearRect(0, 0, sw, sh);
   figurePass('shadow');
   for (const f of figs) f(SL);
@@ -2248,4 +1960,4 @@ Object.defineProperty(window, 'gameT', { get: () => gameT });
 Object.defineProperty(window, 'drawnNow', { get: () => drawn });
 /** Runs n frames by hand (a hidden tab gets no animation frames). */
 Object.assign(window, { tick: (n = 1, dt = 1 / 30) => { for (let i = 0; i < n; i++) step(dt); } });
-Object.assign(window, { openCard, animals, doors, kit, kase, taxi, world, traffic, garage, snow, tractors, plows, xmas });
+Object.assign(window, { openCard, animals, doors, kit, kase, taxi, world, traffic, garage, snow, tractors, plows, xmas, chores });

@@ -2,6 +2,7 @@
  * The card of whoever, or whatever, he clicked on, in the bottom left corner: laid out as a talk is — the picture
  * in its frame with the name on the amber tab under it, what is known on the right, the keys at the foot.
  */
+import { addCss } from './ui/dom';
 import { hintCap } from './keyhints';
 import { behind, nameTab, onSize, plate, unit } from './frame';
 
@@ -42,9 +43,7 @@ export const row = (label: string, html: string) => `<div class="row"><span>${la
 export class Card {
   private tab: HTMLElement | null = null;
   constructor(private el: HTMLElement) {
-    const st = document.createElement('style');
-    st.textContent = CSS;
-    document.head.append(st);
+    addCss(CSS);
     // Its own scroll: the town's zoom is not meant.
     el.addEventListener('wheel', (e) => e.stopPropagation(), { passive: true });
     onSize(() => this.draw());

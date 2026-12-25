@@ -6,7 +6,8 @@
  */
 import { pixelText } from './font';
 import { FT, T, type Building } from './gen';
-import { canvas, shade } from './paint';
+import { canvas, hash, hexRgb } from './engine/draw';
+import { shade } from './paint';
 
 export type Face = 'N' | 'S' | 'E' | 'W';
 export type Lit = false | 'warm' | 'tv';
@@ -34,8 +35,6 @@ export type Shape =
   | { k: 'wall'; p: number[]; bx: number; by: number; tx: number; ty: number }
   | { k: 'roof'; x: number; y: number; w: number; h: number };
 
-const hash = (x: number, y: number, s = 0) => (((x * 73856093) ^ (y * 19349663) ^ (s * 83492791)) >>> 0);
-const hexRgb = (hex: string) => { const n = parseInt(hex.slice(1), 16); return `${(n >> 16) & 255},${(n >> 8) & 255},${n & 255}`; };
 
 // ---- facades --------------------------------------------------------------------------------------
 

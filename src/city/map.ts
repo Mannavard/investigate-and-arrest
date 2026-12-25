@@ -297,7 +297,6 @@ export class CityMap {
       if (!best) return;
       k.routeTo(best.x, best.y, 'mark');
     }
-    k.renderBanner();
     k.renderBoard();
   }
 
@@ -305,7 +304,6 @@ export class CityMap {
     const k = this.h.kase();
     if (!k?.route || k.route.label !== 'mark') return;
     k.route = null;
-    k.renderBanner();
     k.renderBoard();
   }
 

@@ -3,6 +3,7 @@
  * wherever the line shows (the talk, a close-up, the board's notes) and can be taken to the player's
  * wall as a card of its own. It only finds and names them: what they mean is the player's.
  */
+import { esc } from './ui/dom';
 import { homeAddress, streetLabel, type City, type Person } from './gen';
 import { nameForms } from './speech';
 
@@ -120,7 +121,6 @@ export function spansOf(city: City, text: string, cx: Context): Span[] {
   return out;
 }
 
-const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 /** The line as HTML with its facts lit; `shown` — how much of it is typed out so far (the rest laid out unseen). */
 export function litHtml(text: string, spans: Span[], taken: (f: Fact) => boolean, shown = text.length): string {
   const part = (a: number, b: number) => {

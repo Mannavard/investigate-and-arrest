@@ -4,7 +4,8 @@
  *
  * A task says no more than the notes do: who called is named only once the patrolman has said it.
  */
-import { he, type Clue } from './case';
+import type { Clue } from './case';
+import { he } from './words';
 import { homeAddress } from './gen';
 import type { CaseUI } from './caseui';
 import type { BoardTab, Question } from './board';

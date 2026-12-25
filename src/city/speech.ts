@@ -3,11 +3,10 @@
  * it, in order and without a clock; then, asked for the hours, with them. Nothing here is made up: both tellings
  * are of the same stays, and the first only leaves out what the second gives.
  */
+import { cap, he } from './words';
 import type { Person } from './gen';
 
 type Case = 'gen' | 'dat' | 'acc' | 'ins';
-const he = (p: { sex: 'm' | 'f' }, m: string, f: string) => (p.sex === 'm' ? m : f);
-const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 const hhmm = (t: number) => { const m = Math.round(t / 900) * 15; return `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; };
 
 // ---- names ---------------------------------------------------------------------------------------------

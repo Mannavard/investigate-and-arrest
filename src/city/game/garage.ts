@@ -14,8 +14,9 @@ import type { Tone } from '../toast';
 import { row, type CardOf } from '../card';
 import { MW, NX, NY, T, type City, type Parked } from '../gen';
 import { corners, drawCarAt, drawFlash, shade } from '../paint';
-import type { MenuItem } from '../caseui';
+import type { MenuItem } from '../menu';
 import type { Body, World } from '../engine/world';
+import { headlights, type Glow } from '../engine/draw';
 import type { Pt } from '../engine/geom';
 import { box, circle } from '../engine/shapes';
 import { CAR, Layer } from '../core/bodies';
@@ -26,7 +27,6 @@ import { leaveCar, type Animal } from '../animals';
 import { pixelText } from '../font';
 
 type Ctx = CanvasRenderingContext2D;
-type Glow = (g: Ctx, x: number, y: number, r: number, rgb: string, a: number) => void;
 const SAVE = 'city.garage';
 const TIP_KEYS = 'city.garage.tip.keys';
 const TIP_DRIVE = 'city.garage.tip.drive';
@@ -556,18 +556,7 @@ export class Garage {
     const ux = Math.cos(D.a), uy = Math.sin(D.a);
     const { hl } = o.model;
     if (dark >= 0.25)
-      for (const side of [-7, 7]) {
-        const fx = D.x + ux * hl - uy * side, fy = D.y + uy * hl + ux * side;
-        const gr = L.createRadialGradient(fx, fy, 0, fx, fy, 110);
-        gr.addColorStop(0, `rgba(255,240,200,${0.65 * dark})`);
-        gr.addColorStop(1, 'rgba(255,240,200,0)');
-        L.fillStyle = gr;
-        L.beginPath();
-        L.moveTo(fx, fy);
-        L.arc(fx, fy, 110, D.a - 0.22, D.a + 0.22);
-        L.closePath();
-        L.fill();
-      }
+      headlights(L, D, hl, 110, 0.22, 0.65 * dark);
     glow(L, D.x - ux * hl, D.y - uy * hl, 16, '255,40,40', D.braking ? 0.7 : 0.45);
     if (D.reversing) glow(L, D.x - ux * hl, D.y - uy * hl, 12, '240,240,240', 0.5);
   }

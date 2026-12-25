@@ -3,12 +3,12 @@
  * rear door swinging open, its lamps and light at night, and the detective's hand raised for it.
  */
 import { T } from '../gen';
-import { canvas, shade } from '../paint';
+import { canvas, headlights, type Glow } from '../engine/draw';
+import { shade } from '../paint';
 import { CAR_L } from '../core/bodies';
 import { TAXI, type Cab, type Rider } from '../core/cab';
 
 type Ctx = CanvasRenderingContext2D;
-export type Glow = (g: Ctx, x: number, y: number, r: number, rgb: string, a: number) => void;
 
 const sprites = new Map<boolean, HTMLCanvasElement>();
 /** The cab as drawCar draws it, with the roof sign lit or not. Origin at (24, 12). */
@@ -108,19 +108,7 @@ export function lightCab(L: Ctx, cab: Cab, glow: Glow, dark: number, t: number) 
   if (cab.state === 'off') return;
   const ux = Math.cos(cab.a), uy = Math.sin(cab.a);
   if (dark >= 0.25)
-    for (const side of [-7, 7]) {
-      const fx = cab.x + (ux * CAR_L) / 2 - uy * side;
-      const fy = cab.y + (uy * CAR_L) / 2 + ux * side;
-      const gr = L.createRadialGradient(fx, fy, 0, fx, fy, 95);
-      gr.addColorStop(0, `rgba(255,240,200,${0.6 * dark})`);
-      gr.addColorStop(1, 'rgba(255,240,200,0)');
-      L.fillStyle = gr;
-      L.beginPath();
-      L.moveTo(fx, fy);
-      L.arc(fx, fy, 95, cab.a - 0.2, cab.a + 0.2);
-      L.closePath();
-      L.fill();
-    }
+    headlights(L, cab, CAR_L / 2, 95, 0.2, 0.6 * dark);
   glow(L, cab.x - (ux * CAR_L) / 2, cab.y - (uy * CAR_L) / 2, 16, '255,40,40', cab.v < 10 ? 0.65 : 0.5);
   if (cab.free) glow(L, cab.x, cab.y, 12, '255,220,130', 0.45 * dark);
   if (blinkOn(t)) for (const sd of blinkSides(cab)) for (const ox of [20, -21]) { const p = cab.car.local(ox, sd * 9); glow(L, p.x, p.y, 9, '255,170,60', 0.55); }

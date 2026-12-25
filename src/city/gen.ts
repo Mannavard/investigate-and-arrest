@@ -2,6 +2,7 @@
  * Lab (dev only): a generated city district — streets, blocks, buildings with floors, flats and rooms,
  * residents with a night's schedule. Seeded: same seed, same city, same night.
  */
+import { he } from './words';
 import { MODELS, SALE_COLORS, SALE_IDS, modelFor, type ModelId } from './core/models';
 import { Rng } from '../core/rng';
 import { HOUSES, houseCells, houseMirror, planFits, planFlat, roomsOf, type Laid } from './plans';
@@ -3433,7 +3434,6 @@ function habitsOf(rng: Rng, p: Person): Act[] {
   return out;
 }
 
-const he = (p: Person, m: string, f: string) => (p.sex === 'm' ? m : f);
 
 function link(a: Person, b: Person, ab: string, ba: string) {
   if (a === b || a.links.some((l) => l.to === b.id)) return;
@@ -4216,6 +4216,8 @@ export function liveNight(city: City, day: number) {
         const last = p.stays[p.stays.length - 1];
         if (!last || last.place.k !== 'edge') continue;
         last.until = sh[0] - 600;
+        // Off tonight, he was not to come at all: now he does, a day later.
+        p.appears = Math.min(p.appears, last.until - 60);
         p.stays.push({ place: atWork(p), until: sh[1] }, { place: edge(), until: Infinity });
       }
     }

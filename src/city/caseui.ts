@@ -2,6 +2,12 @@
  * Lab (dev only): the case on screen — the call at the top, the board on the right, talking to people,
  * the scene in the flat, the lab, camera recordings, the arrest and the court.
  */
+import { recordings, type CamRow } from './cams';
+import { chores, type Job } from './engine/chores';
+import { addCss, el, esc } from './ui/dom';
+import { longList } from './ui/longlist';
+import type { MenuItem } from './menu';
+import { WD_SHORT, cap, he, hhmm, short } from './words';
 import type { Tone } from './toast';
 import { faceCanvas, makeGenome, type Genome } from '../render/faceGen';
 import { onWall, unknownFace } from '../render/portrait/backdrop';
@@ -24,8 +30,8 @@ import { taskOf } from './tasks';
 import { PHOTO, POL } from './paper';
 import { BOARD_CSS, currentQ, drawBoard, pinTo, stepTab, unpin, type BoardTab, type SignId, type Signs } from './board';
 import {
-  fibreColour, footage, he, hhmm, makeCase, motiveSays, nowOf, sawOf, tellEvening, tellWitnesses, evening, unitDoor, witnessesFor,
-  type Case, type Cat, type Clue, type CamRow, type Motive, type Note, type Tag,
+  fibreColour, makeCase, motiveSays, nowOf, sawOf, tellEvening, tellWitnesses, evening, unitDoor, witnessesFor,
+  type Case, type Cat, type Clue, type Motive, type Note, type Tag,
 } from './case';
 import type { Cand } from './aim';
 
@@ -58,7 +64,6 @@ export type Target = { k: 'clue'; c: Clue; d: number } | { k: 'person'; p: Perso
   | { k: 'pros'; d: number; x: number; y: number }
   /** What he uses in the station: his own desk, the case board, the property counter. */
   | { k: 'use'; use: StationUse; d: number; x: number; y: number; p: Furn };
-export interface MenuItem { text: string; ok: boolean; note?: string; run: () => void }
 
 // ---- what carries over between cases ------------------------------------------------------------------
 
@@ -109,14 +114,6 @@ const CSS = `
 #verdict .acts, #shop .acts { margin-top: 14px; display: flex; gap: 8px; justify-content: flex-end; }
 `;
 
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', html = ''): HTMLElementTagNameMap[K] {
-  const e = document.createElement(tag);
-  if (cls) e.className = cls;
-  if (html) e.innerHTML = html;
-  return e;
-}
-const WD_SHORT = ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'];
-const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
 
 // ---- the case -----------------------------------------------------------------------------------------
 
@@ -263,9 +260,7 @@ export class CaseUI {
     this.police = host.city.buildings.find((b) => b.kind === 'police')!;
     this.courthouse = host.city.buildings.find((b) => b.kind === 'court') ?? this.police;
     this.pros = prosSpot(this.courthouse);
-    const style = el('style');
-    style.textContent = CSS + BOARD_CSS + FACT_CSS;
-    document.head.append(style);
+    addCss(CSS + BOARD_CSS + FACT_CSS);
     this.banner.id = 'banner';
     this.board.id = 'board';
     this.board.hidden = true;
@@ -300,7 +295,6 @@ export class CaseUI {
     this.things();
     const body = kase.clues.find((c) => c.kind === 'body');
     if (body) body.name = 'тело';
-    this.renderBanner();
     this.renderBoard();
   }
 
@@ -336,9 +330,15 @@ export class CaseUI {
   }
   /** A note's facts: in an answer, not in the question he put himself. */
   noteSpans(n: Note): Span[] {
+    // Whom a name means changes only as he gets to know people.
+    const v = `${this.known.size}:${this.identified}`, had = this.spansMade.get(n);
+    if (had && had.v === v && had.text === n.text) return had.spans;
     const q = n.kind === 'talk' && n.key.startsWith('talk:') ? n.text.indexOf('» — ') + 4 : 0;
-    return this.spans(n.text.slice(q > 3 ? q : 0), n.src, n.who).map((s) => (q > 3 ? { ...s, a: s.a + q, b: s.b + q } : s));
+    const spans = this.spans(n.text.slice(q > 3 ? q : 0), n.src, n.who).map((s) => (q > 3 ? { ...s, a: s.a + q, b: s.b + q } : s));
+    this.spansMade.set(n, { v, text: n.text, spans });
+    return spans;
   }
+  private spansMade = new WeakMap<Note, { v: string; text: string; spans: Span[] }>();
   noteHtml(n: Note): string { return litHtml(n.text, this.noteSpans(n), (f) => this.has(f)); }
   /** On the wall already (the victim is there from the start). */
   has(f: Fact) { return f.key === 'v' || this.wall.has(f.key); }
@@ -435,10 +435,10 @@ export class CaseUI {
     const r = this.route;
     if (r?.spot && d.b === r.spot.b && d.f === r.spot.f && !d.half) {
       const B = this.h.city.buildings[r.spot.b];
-      if (Math.hypot(d.x - (B.x + r.spot.x + 0.5), d.y - (B.y + r.spot.y + 0.5)) < 1.6) { this.route = null; this.renderBanner(); this.renderBoard(); }
+      if (Math.hypot(d.x - (B.x + r.spot.x + 0.5), d.y - (B.y + r.spot.y + 0.5)) < 1.6) { this.route = null; this.renderBoard(); }
     } else if (r && !r.spot && d.b >= 0 && this.h.city.bidx[Math.floor(r.y) * MW + Math.floor(r.x)] === d.b) this.route = null;
     // A mark on the street: standing on it.
-    else if (r && !r.spot && d.b < 0 && Math.hypot(d.x - r.x - 0.5, d.y - r.y - 0.5) < 1.6) { this.route = null; this.renderBanner(); this.renderBoard(); }
+    else if (r && !r.spot && d.b < 0 && Math.hypot(d.x - r.x - 0.5, d.y - r.y - 0.5) < 1.6) { this.route = null; this.renderBoard(); }
   }
 
   // ---- what is in reach ----
@@ -728,7 +728,6 @@ export class CaseUI {
         this.eyeOn.spot(this.things(), c.spot!, hhmm(this.h.now()), (ev) => this.read(ev));
         break;
     }
-    this.renderBanner();
     this.renderBoard();
     if (shots.length) this.eyeOn.look(shots);
     else if (pages.length) this.dlg.show(pages);
@@ -911,25 +910,49 @@ export class CaseUI {
     this.renderBoard();
   }
 
-  private fetch(cam: Cam) {
-    const now = this.h.now();
-    const rows = footage(this.h.city, cam, T0, now);
-    const old = this.tapes.find((t) => t.cam === cam);
-    if (old) { old.rows = rows; old.t1 = now; } else this.tapes.push({ cam, t1: now, rows });
-    this.h.say(`Запись камеры «${cam.name}»: ${rows.length} человек.`, 'news');
-    this.tab = 'cams';
-    this.fresh.add('cams');
-    this.renderBoard();
+  /** The recordings being pulled up now. */
+  private pulling = new Set<Cam>();
+  /** The recordings of these cameras up to now: thousands of people's evenings are gone through, a little each frame. */
+  private pull(cams: Cam[], done: (rows: CamRow[][]) => void) {
+    if (cams.some((c) => this.pulling.has(c))) return;
+    const now = this.h.now(), job = recordings(this.h.city, cams, T0, now);
+    for (const c of cams) this.pulling.add(c);
+    // The town is still being worked out: it takes seconds, not a blink.
+    if (!chores.idle) this.h.say('Поднимаем запись…');
+    const run = function* (ui: CaseUI): Job {
+      try {
+        const rows = yield* job;
+        cams.forEach((cam, i) => {
+          const old = ui.tapes.find((t) => t.cam === cam);
+          if (old) { old.rows = rows[i]; old.t1 = now; } else ui.tapes.push({ cam, t1: now, rows: rows[i] });
+        });
+        done(rows);
+        ui.tab = 'cams';
+        ui.renderBoard();
+      } finally { for (const c of cams) ui.pulling.delete(c); }
+    };
+    chores.add(run(this), 8);
   }
-  private fetchAll() {
-    const now = this.h.now();
-    for (const cam of this.h.city.cams) {
-      const rows = footage(this.h.city, cam, T0, now);
-      const old = this.tapes.find((t) => t.cam === cam);
-      if (old) { old.rows = rows; old.t1 = now; } else this.tapes.push({ cam, t1: now, rows });
+  private fetch(cam: Cam) {
+    this.pull([cam], ([rows]) => { this.h.say(`Запись камеры «${cam.name}»: ${rows.length} человек.`, 'news'); this.fresh.add('cams'); });
+  }
+  private fetchAll() { this.pull(this.h.city.cams, () => {}); }
+
+  /**
+   * Made ready while he walks, so nothing stops when it is first needed: the words that light up in a talk,
+   * the faces of those the case is about, as the board and a talk show them.
+   */
+  *warm(): Job {
+    this.spans('', '');
+    yield;
+    const k = this.k;
+    for (const who of ['harris', 'cop', 'medic', 'labMan', 'prosecutor'] as const) { void this[who]; yield; }
+    for (const p of new Set([null, k.caller, k.victim, ...k.suspects.map((s) => s.p)])) {
+      if (p) { this.speakerOf(p); yield; }
+      for (const size of ['small', 'head', 'bust'] as const) { this.boardFace(p, size); yield; }
+      this.photo(p);
+      yield;
     }
-    this.tab = 'cams';
-    this.renderBoard();
   }
 
   // ---- people ----
@@ -1637,7 +1660,6 @@ export class CaseUI {
     this.verdictEl.innerHTML = '';
     this.verdictEl.append(paper);
     this.verdictEl.hidden = false;
-    this.renderBanner();
     this.renderBoard();
   }
 
@@ -1751,8 +1773,8 @@ export class CaseUI {
     return img;
   }
 
+  /** Everything that shows how the case stands: the board if it is open, the banner, Harris's next line. */
   renderBoard() {
-
     if (!this.board.hidden) drawBoard(this, this.board);
     this.renderBanner();
     this.coach();
@@ -1807,7 +1829,7 @@ export class CaseUI {
     else if (label === 'home' && this.home) this.routeToB(this.home.b, label, this.home.unit);
     else if (label === 'office') this.routeToB(this.police, label);
     else if (p && p.home !== null) { const u = this.h.city.units[p.home]; this.routeToB(this.h.city.buildings[u.b], label, u.id); }
-    this.renderBoard(); this.renderBanner();
+    this.renderBoard();
   }
   private placeRow(body: HTMLElement, name: string, b: Building, label: string, extra = '') {
     const row = el('div', 'row', `<div><span class="dim">${esc(name)}</span><br>${esc(extra || b.address)}</div>`);
@@ -1869,7 +1891,7 @@ export class CaseUI {
           r.addEventListener('click', () => {
             if (this.route?.label === label) this.route = null;
             else this.routeTo(jail.door.x, jail.door.y, label, { b: jail.id, ...tier });
-            this.renderBoard(); this.renderBanner();
+            this.renderBoard();
           });
           row.append(r);
           body.append(row);
@@ -1897,6 +1919,9 @@ export class CaseUI {
   private camFrom = '';
   private camTo = '';
   private camLook = '';
+  /** How much of the list is made so far; a new filter starts it over. */
+  private camShown = { n: 0 };
+  private camLater = 0;
   boardCams(side: HTMLElement, body: HTMLElement) {
     if (!this.tapes.length) { body.append(el('div', 'dim', 'Записей нет.')); return; }
     const k = this.k;
@@ -1905,8 +1930,8 @@ export class CaseUI {
     const field = (name: string, i: HTMLElement) => { const l = el('label', '', name); l.append(i); side.append(l); };
     const i0 = el('input'); i0.type = 'time'; i0.value = this.camFrom;
     const i1 = el('input'); i1.type = 'time'; i1.value = this.camTo;
-    i0.addEventListener('change', () => { this.camFrom = i0.value; this.renderBoard(); });
-    i1.addEventListener('change', () => { this.camTo = i1.value; this.renderBoard(); });
+    i0.addEventListener('change', () => { this.camFrom = i0.value; this.camShown.n = 0; this.renderBoard(); });
+    i1.addEventListener('change', () => { this.camTo = i1.value; this.camShown.n = 0; this.renderBoard(); });
     field('С', i0);
     field('До', i1);
     // A word of the look: «коричнев», «185», «зонт».
@@ -1914,17 +1939,30 @@ export class CaseUI {
     look.type = 'search';
     look.placeholder = 'зонт, 185…';
     look.value = this.camLook;
-    look.addEventListener('input', () => { this.camLook = look.value; this.renderBoard(); const again = this.board.querySelector<HTMLInputElement>('input[type=search]'); again?.focus(); again?.setSelectionRange(look.value.length, look.value.length); });
+    look.addEventListener('input', () => { 
+      this.camLook = look.value;
+      this.camShown.n = 0;
+      // Once he stops typing, not at every letter.
+      clearTimeout(this.camLater);
+      this.camLater = window.setTimeout(() => {
+        if (!look.isConnected) return;
+        this.renderBoard();
+        const again = this.board.querySelector<HTMLInputElement>('input[type=search]');
+        again?.focus();
+        again?.setSelectionRange(look.value.length, look.value.length);
+      }, 150);
+    });
     field('Приметы', look);
     const sec = (s: string) => { const [h, m] = s.split(':').map(Number); const v = h * 3600 + m * 60; return v < 12 * 3600 ? v + 86400 : v; };
     const a = sec(this.camFrom);
     const b = sec(this.camTo);
+    const words = this.camLook.toLowerCase().split(/\s+/).filter(Boolean);
+    const lines: (() => HTMLElement)[] = [];
     for (const tp of this.tapes) {
-      body.append(el('h3', '', `${esc(tp.cam.name)} <span class="dim">· до ${hhmm(tp.t1)}</span>`));
-      const words = this.camLook.toLowerCase().split(/\s+/).filter(Boolean);
+      lines.push(() => el('h3', '', `${esc(tp.cam.name)} <span class="dim">· до ${hhmm(tp.t1)}</span>`));
       const rows = tp.rows.filter((r) => r.t >= a && r.t <= b && words.every((w) => r.text.toLowerCase().includes(w)));
-      if (!rows.length) body.append(el('div', 'row dim', 'никого'));
-      for (const r of rows) {
+      if (!rows.length) lines.push(() => el('div', 'row dim', 'никого'));
+      for (const r of rows) lines.push(() => {
         const key = `cam:${tp.cam.id}:${r.t}:${r.pid}`;
         const pin = this.pinned.has(key);
         const row = el('div', 'nt cam', `<span class="t">${hhmm(r.t)}</span><div>${esc(r.text)}</div><span class="btn${pin ? ' on' : ''}">${pin ? 'в записях' : 'в записи'}</span>`);
@@ -1938,9 +1976,10 @@ export class CaseUI {
           }
           this.renderBoard();
         });
-        body.append(row);
-      }
+        return row;
+      });
     }
+    longList(body, lines.length, (i) => lines[i](), this.camShown);
   }
 
   boardCharge(body: HTMLElement) {
@@ -2080,8 +2119,6 @@ function prosSpot(b: Building): { b: number; f: number; x: number; y: number } {
   return { b: b.id, f: 0, x: b.door.x + 0.5, y: b.door.y + (b.front === 'S' ? -1.5 : 2.5) };
 }
 
-const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
-const short = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
 
 function drawThing(S: Ctx, c: Clue, px: number, py: number, weapon: string) {
   const r = (col: string, x: number, y: number, w: number, h: number) => { S.fillStyle = col; S.fillRect(px + x, py + y, w, h); };

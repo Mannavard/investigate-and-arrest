@@ -7,6 +7,7 @@
  * Esc steps back (a paper → the desk → away). Nothing about the case lives here: devices.ts says
  * what lies where, caseui.ts what reaches the board (`seen`).
  */
+import { addCss, div, esc } from './ui/dom';
 
 import { pixelText } from './font';
 import { TOUCH } from './touch';
@@ -435,9 +436,7 @@ export class Closeup {
   private uvToggle: (() => void) | null = null;
 
   constructor() {
-    const style = document.createElement('style');
-    style.textContent = CSS;
-    document.head.append(style);
+    addCss(CSS);
     this.el.id = 'closeup';
     this.el.hidden = true;
     this.el.addEventListener('mousedown', (e) => { if (e.target === this.el) this.back(); });
@@ -1743,8 +1742,6 @@ function liftHint() {
   lmbLifts++;
   localStorage.setItem(LMB_STORE, String(lmbLifts));
 }
-function div(cls: string, html = '') { const d = document.createElement('div'); if (cls) d.className = cls; d.innerHTML = html; return d; }
-const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
 // ---- the torn paper: its sheet with the words in ink, its scraps, the mouse hints ----
 

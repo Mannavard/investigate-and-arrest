@@ -10,11 +10,13 @@
  * court reads only those, never the player's guesses.
  */
 import type { Doc } from './devices';
+import { footage } from './cams';
+import { cap, he, hhmm, way } from './words';
 import { fitCorpse, type CorpsePose } from './paint';
 import { Rng } from '../core/rng';
 import {
-  dressed, headName, FT, MW, SPEED, blocksSight, homeAddress, isHome, streetLabel, streetNear,
-  type Building, type Cam, type City, type Person, type Place, type Seg, type Stay, type Unit,
+  dressed, FT, MW, SPEED, homeAddress, isHome, streetLabel, streetNear,
+  type Building, type City, type Person, type Place, type Seg, type Stay, type Unit,
 } from './gen';
 import { findPath, locate, realize, stayAt } from './move';
 import { arcKey, stepsBetween, stepTold } from './story';
@@ -82,8 +84,6 @@ export interface Case {
 
 // ---- small words -------------------------------------------------------------------------------------
 
-export const he = (p: Person, m: string, f: string) => (p.sex === 'm' ? m : f);
-export const hhmm = (t: number) => { const m = Math.floor(t / 60); return `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; };
 /** People round the clock to the quarter. */
 export const about = (t: number) => hhmm(Math.round(t / 900) * 900);
 const r5 = (t: number) => hhmm(Math.round(t / 300) * 300);
@@ -97,7 +97,6 @@ export const fibreColour = (p: Person) => p.coatName.split(' ')[0].replace(/ое
 export const headWear = (p0: Person) => { const p = dressed(p0); return p.umbrella ? `под ${p.umbrellaName.split(' ')[0].replace(/ый$/, 'ым').replace(/ий$/, 'им')} зонтом` : p.hat === 'hood' ? 'в капюшоне' : p.hat === 'hat' ? 'в шляпе' : p.hat === 'cap' ? 'в кепке' : p.hat === 'beanie' ? 'в вязаной шапке' : 'без шапки'; };
 export const lightCoat = (p: Person) => { const n = parseInt(p.coat.slice(1), 16); return ((n >> 16) & 255) * 0.3 + ((n >> 8) & 255) * 0.59 + (n & 255) * 0.11 > 110; };
 export const tallWord = (h: number, f: boolean) => (h >= 183 ? (f ? 'высокая' : 'высокий') : h <= 168 ? (f ? 'невысокая' : 'невысокий') : 'среднего роста');
-const way = (dx: number, dy: number) => (Math.abs(dy) >= Math.abs(dx) ? (dy < 0 ? 'на север' : 'на юг') : dx < 0 ? 'на запад' : 'на восток');
 
 export const streetAt = (city: City, x: number, y: number) => streetNear(city, x, y);
 
@@ -660,64 +659,6 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
 }
 
 export const motiveSays = (m: Motive, s: Person, v: Person) => MOTIVES[m].says(s, v);
-const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
-
-// ---- cameras ------------------------------------------------------------------------------------------
-
-export interface CamRow { t: number; pid: number; text: string }
-
-function inCone(city: City, cam: Cam, x: number, y: number) {
-  const dx = x - cam.x;
-  const dy = y - cam.y;
-  const d = Math.hypot(dx, dy);
-  if (d > cam.range || d < 0.3) return false;
-  let a = Math.atan2(dy, dx) - cam.dir;
-  while (a > Math.PI) a -= Math.PI * 2;
-  while (a < -Math.PI) a += Math.PI * 2;
-  if (Math.abs(a) > cam.fov / 2) return false;
-  for (let s = 0.4; s < d; s += 0.25) if (blocksSight(city, cam.x + (dx / d) * s, cam.y + (dy / d) * s)) return false;
-  return true;
-}
-
-/** How a figure reads on a grainy night camera. */
-export function camLook(p: Person, cam: Cam) {
-  const est = Math.round((p.height + (((p.id * 31 + cam.id * 17) % 9) - 4)) / 5) * 5;
-  const head = headName(dressed(p)) || 'без головного убора';
-  return `фигура ~${est} см, ${p.coatName}, ${head}${p.dog ? ', с собакой' : ''}`;
-}
-
-/** Everyone who passed through a camera's view between t0 and t1, from the recording. */
-export function footage(city: City, cam: Cam, t0: number, t1: number, who: Person[] = city.people): CamRow[] {
-  const rows: CamRow[] = [];
-  for (const p of who) {
-    if (p.appears > t1) continue;
-    for (const s of realize(city, p)) {
-      if (s.t1 < t0 || s.t0 > t1) continue;
-      if (s.k === 'stay') {
-        const pl = s.place;
-        if (pl.k === 'out' && inCone(city, cam, pl.x, pl.y)) rows.push({ t: Math.max(s.t0, t0), pid: p.id, text: `${camLook(p, cam)}, стоит` });
-        continue;
-      }
-      // Cameras look at the street only.
-      if (s.k === 'iwalk' || s.k === 'ride') continue;
-      let was = false;
-      for (let i = 0; i < s.path.length; i++) {
-        const t = s.at[i];
-        if (t < t0 || t > t1) { was = false; continue; }
-        const x = (s.path[i] % MW) + 0.5 + p.ox;
-        const y = Math.floor(s.path[i] / MW) + 0.5 + p.oy;
-        if (Math.abs(x - cam.x) > cam.range + 1 || Math.abs(y - cam.y) > cam.range + 1) { was = false; continue; }
-        const now = inCone(city, cam, x, y);
-        if (now && !was) {
-          const nx = s.path[Math.min(i + 1, s.path.length - 1)];
-          rows.push({ t, pid: p.id, text: `${camLook(p, cam)}, ${way((nx % MW) - (s.path[i] % MW), Math.floor(nx / MW) - Math.floor(s.path[i] / MW))}` });
-        }
-        was = now;
-      }
-    }
-  }
-  return rows.sort((a, c) => a.t - c.t);
-}
 
 // ---- what people say -----------------------------------------------------------------------------------
 

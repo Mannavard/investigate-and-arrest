@@ -9,6 +9,7 @@
  *
  * Also the opening (intro): a few lines over the dark, once per new city, then the night begins.
  */
+import { addCss } from './ui/dom';
 import { newGame, saveWorld, world } from './world';
 import { hintCap } from './keyhints';
 import { mainPlate, onSize } from './frame';
@@ -65,9 +66,7 @@ export class PauseMenu {
   private back: (() => void) | null = null;
 
   constructor(private h: { controls: () => void; seed: number; label: () => string }) {
-    const st = document.createElement('style');
-    st.textContent = CSS;
-    document.head.append(st);
+    addCss(CSS);
     this.el = document.createElement('div');
     this.el.id = 'pause';
     this.el.hidden = true;

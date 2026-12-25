@@ -11,7 +11,8 @@
  * Whether it is winter: season.ts.
  */
 import { BH, BW, FT, GD, MH, MW, NX, NY, SW, T, roadWX, roadWY, roadX, roadY, type City } from './gen';
-import { canvas, disc, shade } from './paint';
+import { canvas, hash, rect, type Ctx, type Glow } from './engine/draw';
+import { disc, shade } from './paint';
 import { TREE_TRUNK, lift } from './props';
 import { FH, FH0, heightOf, type View } from './relief';
 import { SNOW, SNOW_HI, SNOW_LO, SNOW_SH, snowRect } from './season';
@@ -21,9 +22,6 @@ import type { Body, World } from './engine/world';
 import type { Car, Cross, Lane, Traffic } from './core/traffic';
 import { LEFT, RIGHT, findLane, isH, laneH, laneOfLat, laneRoad, lanesOf, type H } from './core/roads';
 
-type Ctx = CanvasRenderingContext2D;
-const hash = (x: number, y: number, s = 0) => (((x * 73856093) ^ (y * 19349663) ^ (s * 83492791)) >>> 0);
-const rect = (g: Ctx, c: string, x: number, y: number, w: number, h: number) => { g.fillStyle = c; g.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h)); };
 
 /** How hard it snows now, 0.25 … 1: it eases off and comes on again over the hours. */
 export const snowfall = (gameT: number) => {
@@ -83,6 +81,7 @@ export class SnowField {
   /** It keeps settling while it falls (only then), the same everywhere; on the salted lanes it never gets past slush. */
   tick(dtG: number, gameT: number) {
     const add = FALL * snowfall(gameT) * Math.min(dtG, 600);
+    if (!add) return; // none falls: nothing to lay
     const d = this.depth, k = this.kind, top = this.top;
     for (let i = 0; i < d.length; i++) if (k[i] && d[i] < top[i]) d[i] = Math.min(top[i], d[i] + add);
   }
@@ -616,7 +615,7 @@ export class Lights {
   }
 
   /** Colour on the snow round the lights at night, into the light map (world px; the map is set up for it). */
-  light(L: Ctx, glow: (g: Ctx, x: number, y: number, r: number, rgb: string, a: number) => void, dark: number, inView: (x: number, y: number, w: number, h: number) => boolean) {
+  light(L: Ctx, glow: Glow, dark: number, inView: (x: number, y: number, w: number, h: number) => boolean) {
     if (dark < 0.2) return;
     for (const p of this.pools) if (inView(p.x - p.r, p.y - p.r, p.r * 2, p.r * 2)) glow(L, p.x, p.y, p.r, p.rgb, p.a * dark);
   }

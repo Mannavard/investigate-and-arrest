@@ -7,13 +7,13 @@
  * cases a handful of things happen — someone falls out with a neighbour, someone borrows, now and then an
  * affair, a divorce, an old man dies in his sleep.
  */
+import { he } from './words';
 import { outsideJob, sleepRoom, type City, type Person } from './gen';
 import type { Ev } from './world';
 import { Rng } from '../core/rng';
 import { motiveOf, type Motive } from './case';
 import { ARC_STEPS, arcGrows, arcKey } from './story';
 
-const he = (p: Person, m: string, f: string) => (p.sex === 'm' ? m : f);
 const FAMILY = /^(муж|жена|сын|дочь|отец|мать|племянни(к|ца)|дядя|тётя)$/;
 /** Ties that are already something more than knowing each other: not to be overwritten by a quarrel. */
 const CHARGED = /ссор|долг|должни|любовни|бывш|компаньон/;
