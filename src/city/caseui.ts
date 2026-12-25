@@ -30,9 +30,10 @@ import { nameIn, placeIn } from './speech';
 import { dossier, hasDos, learnField, learnLink, learnTold } from './dossier';
 import { drawCorpse } from './paint';
 import { taskOf } from './tasks';
+import { QuestList } from './quests';
 import { FIBRES, clothOf, colourWord, fibreColour } from './wear';
 import { PHOTO, POL } from './paper';
-import { BOARD_CSS, currentQ, drawBoard, pinTo, stepTab, unpin, type BoardTab, type SignId, type Signs } from './board';
+import { BOARD_CSS, currentQ, drawBoard, questions, pinTo, stepTab, unpin, type BoardTab, type SignId, type Signs } from './board';
 import {
   makeCase, motiveSays, nowOf, sawOf, tellEvening, tellWitnesses, evening, unitDoor, witnessesFor,
   type Case, type Cat, type Clue, type Motive, type Note, type Tag,
@@ -51,7 +52,7 @@ export interface Host {
   /** Where on the screen someone (or a spot, in tiles) is; null: not in the picture. */
   onScreen?(who: Person | { x: number; y: number }): { x: number; y: number } | null;
   /** A sound of the hands: a click, a paper. */
-  sfx?(n: 'ui-click' | 'paper'): void;
+  sfx?(n: 'ui-click' | 'paper' | 'quest-done'): void;
   /** Questions for whoever stands in his own doorway: who the detective is, whom he is after, to call them, to come in. */
   doorAsk?(p: Person): { key: string; text: string; ask: () => Answer }[];
   /** At the door before the detective has said who he is: only the doorway's questions. */
@@ -86,14 +87,13 @@ const UPGRADES: { id: string; name: string; what: string; cost: number; has: () 
 // ---- styles & DOM -------------------------------------------------------------------------------------
 
 const CSS = `
-/* The case, low and wide in the top right corner: what and where, what he is after, the key that lays the way. */
+/* The case in the top right corner: what and where, the key that lays the way; the quests under it (quests.ts). */
 #bannerWrap { position: fixed; right: calc(var(--u) * 5); top: calc(var(--u) * 5); max-width: calc(100vw - var(--u) * 10); pointer-events: none; }
-#banner { pointer-events: auto; position: relative; isolation: isolate; box-sizing: border-box; display: flex; align-items: center; gap: calc(var(--u) * 6); padding: calc(var(--u) * 3) calc(var(--u) * 5) calc(var(--u) * 4) calc(var(--u) * 6); font: calc(var(--u) * 2.9)/calc(var(--u) * 7.5) 'Head', monospace; color: #f4e6c8; letter-spacing: .5px; }
+#banner { pointer-events: auto; position: relative; z-index: 1; isolation: isolate; box-sizing: border-box; min-width: min(calc(var(--u) * 132), calc(100vw - var(--u) * 10)); display: flex; align-items: center; justify-content: space-between; gap: calc(var(--u) * 6); padding: calc(var(--u) * 3) calc(var(--u) * 5) calc(var(--u) * 4) calc(var(--u) * 6); font: calc(var(--u) * 2.9)/calc(var(--u) * 7.5) 'Head', monospace; color: #f4e6c8; letter-spacing: .5px; }
 #banner[hidden] { display: none; }
 #banner .red { color: #ef8070; letter-spacing: 1px; }
 #banner .addr { font-size: calc(var(--u) * 4.5); line-height: calc(var(--u) * 10.5); }
 #banner .dim { color: #b9b3bd; }
-#banner .now { max-width: calc(var(--u) * 66); padding-left: calc(var(--u) * 6); border-left: var(--u) solid #4a4768; text-wrap: balance; }
 #banner .way { position: relative; flex: none; padding: 0; border: 0; background: none; cursor: pointer; }
 #banner .way canvas { display: block; width: calc(var(--u) * 21); height: calc(var(--u) * 18); image-rendering: pixelated; }
 #banner .way:hover canvas, #banner .way:focus-visible canvas { filter: brightness(1.15); }
@@ -248,8 +248,15 @@ export class CaseUI {
   talking: Person | null = null;
   private asked = new Set<string>();
   tab: BoardTab = 'case';
-  /** The question the player chose to work on (the banner shows it); null — the next open one. */
+  /** The question the player chose to work on; null — the next open one. */
   focusQ: string | null = null;
+  /** The quests in sight under the plate, and those he has put away himself: these do not come back unasked. */
+  private inSight = new Set<string>();
+  private putAway = new Set<string>();
+  private quests = new QuestList((id) => {
+    // The one he is on already: its card on the board.
+    if (currentQ(this)?.id === id) { this.tab = 'case'; this.toggleBoard(true); } else this.pickQuest(id);
+  }, () => this.h.sfx?.('quest-done'));
   fresh = new Set<string>();
   closed = false;
   home: { b: Building; unit: number } | null = null;
@@ -308,7 +315,7 @@ export class CaseUI {
     this.shopEl.hidden = true;
     const wrap = el('div');
     wrap.id = 'bannerWrap';
-    wrap.append(this.banner);
+    wrap.append(this.banner, this.quests.el);
     this.bannerPlate = onPlate(this.banner);
     this.dlg.facts = {
       of: (p) => this.spans(p.text, p.src ?? p.who?.name ?? 'Осмотр', p.ids),
@@ -539,8 +546,10 @@ export class CaseUI {
 
   // ---- time ----
 
-  tick() {
+  /** `covered`: the town's map or a menu lies over the picture. */
+  tick(covered = false) {
     const now = this.h.now();
+    this.quests.tick(!covered && !this.busy);
     this.tickArrest(now);
     for (const j of this.lab.slice()) {
       if (now < j.ready) continue;
@@ -1849,24 +1858,43 @@ export class CaseUI {
     // At the scene it is known where: the floor and the house go.
     const small = this.banner.classList.contains('small');
     this.banner.append(el('div', 'what', `<span class="red">Убийство</span> <span class="dim">· вызов ${hhmm(k.call)}${small ? '' : ` · ${esc(where)}`}</span><div class="addr">${esc(k.address)}</div>`));
-    // What he is to do now: the task on the board; a click opens it.
-    const q = currentQ(this);
-    if (q) {
-      const line = el('div', 'now', esc(taskOf(this, q).title));
-      line.addEventListener('click', () => { this.tab = 'case'; this.toggleBoard(true); });
-      this.banner.append(line);
-    }
-    const on = this.route?.label === 'scene', way = document.createElement('button');
+    this.showQuests();
+    // The way to where the quest he is on is done; one with no place of its own — to the scene.
+    const q = currentQ(this), to = (q && taskOf(this, q).where?.route) ?? 'scene';
+    const on = this.route?.label === to, way = document.createElement('button');
     way.className = 'way';
     way.setAttribute('aria-label', on ? 'Убрать маршрут' : 'Проложить маршрут');
     way.setAttribute('aria-pressed', String(on));
     way.append(wayButton(on));
     // The keys stay the detective's: the button never keeps the focus a click gives it.
     way.addEventListener('mousedown', (e) => e.preventDefault());
-    way.addEventListener('click', () => { if (this.route?.label === 'scene') this.route = null; else this.routeToScene(); this.renderBanner(); });
+    way.addEventListener('click', () => this.toggleWay(to));
     this.banner.append(way);
     this.bannerPlate();
   }
+
+  /** The list under the plate: three quests come up by themselves, and the one he is on; the rest is his to say. */
+  private showQuests() {
+    const qs = this.closed ? [] : questions(this), open = qs.filter((q) => q.a === null), cur = currentQ(this);
+    for (const id of [...this.inSight]) if (!open.some((q) => q.id === id)) this.inSight.delete(id);
+    if (cur && !this.putAway.has(cur.id)) this.inSight.add(cur.id);
+    // One he has put away keeps its place empty: nothing else comes up for it.
+    const room = 3 - open.filter((q) => this.putAway.has(q.id)).length;
+    for (const q of open) if (this.inSight.size < room && !this.putAway.has(q.id)) this.inSight.add(q.id);
+    this.quests.set(open.filter((q) => this.inSight.has(q.id)).map((q) => {
+      const t = taskOf(this, q);
+      return { id: q.id, title: t.title, at: t.where && t.where.route !== 'scene' ? t.where.text : undefined, now: q.id === cur?.id };
+    }), new Set(qs.filter((q) => q.a !== null).map((q) => q.id)));
+  }
+  questInSight(id: string) { return this.inSight.has(id); }
+  /** The eye at a quest: in sight in the town, or put away. */
+  toggleQuest(id: string) {
+    if (this.inSight.delete(id)) this.putAway.add(id);
+    else { this.putAway.delete(id); this.inSight.add(id); }
+    this.renderBoard();
+  }
+  /** The quest he takes up now: it is in sight, whatever he said before. */
+  pickQuest(id: string) { this.focusQ = id; this.putAway.delete(id); this.renderBoard(); }
 
   /**
    * A face for the board, a picture made once a size: `bust` as in a talk, `head` the head and shoulders cut out
@@ -1932,8 +1960,9 @@ export class CaseUI {
 
   /** Everything that shows how the case stands: the board if it is open, the banner, Harris's next line. */
   renderBoard() {
-    if (!this.board.hidden) drawBoard(this, this.board);
+    // The banner first: it settles which quests are in sight, and the board's eyes show it.
     this.renderBanner();
+    if (!this.board.hidden) drawBoard(this, this.board);
     this.coach();
   }
   get boardOpen() { return !this.board.hidden; }

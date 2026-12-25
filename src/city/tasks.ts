@@ -1,6 +1,6 @@
 /**
  * The open questions of the case as things to do: what, why, and where. The board's «Дело» shows the one he
- * works on as a card with a way there, the banner over the town its title.
+ * works on as a card with a way there, the list under the case's plate (quests.ts) those he keeps in sight.
  *
  * A task says no more than the notes do: who called is named only once the patrolman has said it.
  */
@@ -46,6 +46,12 @@ export function taskOf(ui: CaseUI, q: Question): Task {
     case 'court': return { title: 'Передай дело прокурору', why: `Нужны мотив, возможность и экспертиза. Готово ${Object.values(ui.charge).filter(Boolean).length} из 3.`, where: { text: ui.courthouse.name, route: 'pros' } };
     default: return { title: 'Реши, кто это сделал', why: 'Сравни подозреваемых и задержи того, на ком всё сходится.', tab: { text: 'подозреваемые', to: 'people' } };
   }
+}
+
+/** What a quest that is done is called: the last thing it asked for. */
+export function doneTitle(ui: CaseUI, q: Question): string {
+  const id = q.id.split(':')[0];
+  return id === 'lab' ? 'Сдай улики в лабораторию' : id === 'proof' ? 'Добудь улику для суда' : taskOf(ui, q).title;
 }
 
 type Where = NonNullable<Task['where']>;
