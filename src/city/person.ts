@@ -3,7 +3,7 @@ import { faceCanvas } from '../render/faceGen';
 import { onWall } from '../render/portrait/backdrop';
 import { row, type Card } from './card';
 import { hasDos, type DosLine } from './dossier';
-import { ACT_TEXT, T0, dressed, faceAt, headName, homeAddress, lookAt, type City, type Person } from './gen';
+import { ACT_TEXT, T0, dressed, faceAt, headName, homeAddress, lookAt, underName, type City, type Person } from './gen';
 import { locate, realize } from './move';
 import { lifeOf } from './story';
 import { hhmm } from './words';
@@ -24,12 +24,12 @@ const srcTag = (l: DosLine) => `<span class="dim"> · ${l.src}</span>`;
  * sees with his own eyes (height, coat) is always there; a name, a record, ties and stories only once
  * someone has given them.
  */
-function dossierHtml(city: City, p: Person, look: Person) {
+function dossierHtml(city: City, p: Person, look: Person, under: string | null) {
   const w = theWorld();
   const d = w.dossier?.[p.id];
   const named = hasDos(w, p.id);
   const f = d?.f ?? {};
-  let h = row('На глаз', `~${Math.round(p.height / 5) * 5} см, ${look.coatName}${headName(look) ? `, ${headName(look)}` : ''}${p.dog ? ', с собакой' : ''}`);
+  let h = row('На глаз', `~${Math.round(p.height / 5) * 5} см, ${under ? `${under}; для улицы — ` : ''}${look.coatName}${headName(look) ? `, ${headName(look)}` : ''}${p.dog ? ', с собакой' : ''}`);
   if (f.age) h += row('Возраст', `${f.age.text}${srcTag(f.age)}`);
   if (f.address) h += row('Адрес', `${f.address.text}${srcTag(f.address)}`);
   if (f.work) h += row('Работа', `${f.work.text}${srcTag(f.work)}`);
@@ -58,11 +58,12 @@ function dossierHtml(city: City, p: Person, look: Person) {
 
 /** Opens the card on someone. `debug` (the lab): everything about him, not only what the detective has learned. */
 export function showPerson(card: Card, city: City, p: Person, gameT: number, debug: boolean) {
-  const photo = onWall(faceCanvas(faceAt(p, gameT), undefined, true));
+  const inside = locate(city, p, gameT).b >= 0;
+  const photo = onWall(faceCanvas(faceAt(p, gameT, inside), undefined, true));
   if (!debug) {
     // He sees a face and what a person wears; the rest is the department's dossier.
     const known = hasDos(theWorld(), p.id);
-    card.show({ photo, known, name: known ? p.name : p.sex === 'm' ? 'Незнакомец' : 'Незнакомка', sub: theWorld().dossier?.[p.id]?.f.name?.src, html: dossierHtml(city, p, lookAt(p, gameT)) });
+    card.show({ photo, known, name: known ? p.name : p.sex === 'm' ? 'Незнакомец' : 'Незнакомка', sub: theWorld().dossier?.[p.id]?.f.name?.src, html: dossierHtml(city, p, lookAt(p, gameT), inside ? underName(p, gameT) : null) });
     return;
   }
   const segs = realize(city, p);

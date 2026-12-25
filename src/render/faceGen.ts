@@ -28,7 +28,9 @@ type Hair =
   | 'long' | 'bob' | 'bun' | 'pixie' | 'curlyF' | 'wavy';
 type Facial = 'none' | 'stubble' | 'moustache' | 'beard' | 'goatee';
 type Glasses = 'none' | 'round' | 'square' | 'dark';
-type Clothes = 'shirt' | 'tie' | 'tee' | 'turtle' | 'coat' | 'blouse';
+/** The second line is worn in the street over the rest and given by the city (city/wear.ts), never rolled here. */
+type Clothes = 'shirt' | 'tie' | 'tee' | 'turtle' | 'coat' | 'blouse'
+  | 'hoodie' | 'zip' | 'bomber' | 'denim' | 'parka' | 'puffer' | 'flannel' | 'cardigan';
 /** Work clothes: given by the job, never rolled by the seed. */
 export type Uniform = 'police' | 'guard' | 'doctor' | 'nurse' | 'chef' | 'waiter' | 'worker' | 'hivis' | 'judge' | 'apron' | 'inmate';
 
@@ -769,6 +771,7 @@ function dressNeck(p: Px, g: Genome, nw: number, chin: number, c: { cloth: strin
       for (let y = chin + 2; y <= 28; y++) for (let x = CX - nw - 1; x < CX; x++) p.sym(x, y, y === chin + 2 || y === 28 ? clothS : cloth);
       p.set(CX + nw, chin + 3, clothS);
       break;
+    case 'hoodie': case 'zip': case 'bomber': case 'denim': case 'parka': case 'puffer': case 'flannel': case 'cardigan': // a plain neck, until the drawn layers are in
     case 'tee':
       for (let x = CX - nw + 1; x < CX; x++) p.sym(x, 27, kb);
       for (let x = CX - nw; x < CX; x++) p.sym(x, 28, x === CX - nw ? clothS : cloth);

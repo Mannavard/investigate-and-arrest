@@ -27,10 +27,11 @@ import { nameIn, placeIn } from './speech';
 import { dossier, hasDos, learnField, learnLink, learnTold } from './dossier';
 import { drawCorpse } from './paint';
 import { taskOf } from './tasks';
+import { FIBRES, clothOf, colourWord, fibreColour } from './wear';
 import { PHOTO, POL } from './paper';
 import { BOARD_CSS, currentQ, drawBoard, pinTo, stepTab, unpin, type BoardTab, type SignId, type Signs } from './board';
 import {
-  fibreColour, makeCase, motiveSays, nowOf, sawOf, tellEvening, tellWitnesses, evening, unitDoor, witnessesFor,
+  makeCase, motiveSays, nowOf, sawOf, tellEvening, tellWitnesses, evening, unitDoor, witnessesFor,
   type Case, type Cat, type Clue, type Motive, type Note, type Tag,
 } from './case';
 import type { Cand } from './aim';
@@ -132,7 +133,7 @@ export function startCase(host: Host, n: number) {
   // The case goes into the city's record now: whatever comes of it, she is dead in the cases after.
   const w = world();
   const had = w.cases.find((e) => e.n === n);
-  if (!had || had.victim !== kase.victim.id) {
+  if (!had || had.victim !== kase.victim.id || (!had.verdict && had.killer !== kase.killer.id)) {
     w.cases = w.cases.filter((e) => e.n !== n);
     w.events = w.events.filter((e) => !(e.k === 'dead' && e.p === had?.victim && e.day === had.day));
     w.cases.push({ n, day: city.day, victim: kase.victim.id, killer: kase.killer.id, verdict: null, motive: kase.stranger ? 'stranger' : kase.suspects.find((s) => s.killer)?.motive });
@@ -165,9 +166,9 @@ export class CaseUI {
   /** The note the player laid under a suspect's motive or chance: `<person>:m`, `<person>:a` → the note. */
   proofs = new Map<string, number>();
   /** The signs strip: what the player has marked of the killer; `locked`: what the lab's paper says. */
-  signs: Signs = { sex: null, tall: null, tone: null, colour: null };
+  signs: Signs = { sex: null, tall: null, tone: null, colour: null, wear: null };
   locked = new Set<SignId>();
-  /** The coat's word for the fibres the lab found (the chip's name). */
+  /** The word for the fibres the lab found (the chip's name). */
   colourWord: string | null = null;
   /** The person whose file is open beside the cards. */
   sel: number | null = null;
@@ -419,7 +420,7 @@ export class CaseUI {
       this.note('lab', 'Лаборатория', j.c.lab!.text, j.c.lab!.tags, j.c.pid !== undefined ? `lab:${j.c.kind}:${j.c.pid}` : `lab:${j.c.kind}`, j.c.pid !== undefined ? [this.h.city.people[j.c.pid]] : []);
       // The lab's paper marks the strip itself: the fibres' colour, the DNA's sex.
       const K = this.k.killer;
-      if (j.c.kind === 'weapon') { this.signs.colour = fibreColour(K); this.colourWord = K.coatName.split(' ')[0]; this.locked.add('colour'); }
+      if (j.c.kind === 'weapon') { this.signs.colour = fibreColour(K); this.colourWord = colourWord(K); this.locked.add('colour'); }
       if (j.c.kind === 'cups' || j.c.kind === 'nails') { this.signs.sex = K.sex; this.locked.add('sex'); }
       this.calls.push({ who: this.labMan, text: `Готово. ${j.c.lab!.text}`, ids });
       this.renderBoard();
@@ -818,10 +819,11 @@ export class CaseUI {
     const p = this.h.city.people[c.pid!];
     const K = this.k.killer;
     if (c.kind === 'coat') {
-      if (!this.k.clues.some((x) => x.kind === 'weapon' && x.taken)) return { text: `Пальто, ${p.name}: сравнить не с чем — орудие с места не изъято.`, tags: [] };
+      const what = `${cap(p.coatName)}, ${p.name}`;
+      if (!this.k.clues.some((x) => x.kind === 'weapon' && x.taken)) return { text: `${what}: сравнить не с чем — орудие с места не изъято.`, tags: [] };
       return p === K
-        ? { text: `Пальто, ${p.name}: волокна с орудия идентичны волокнам пальто — тот же состав шерсти, тот же краситель. На рукаве — замытое пятно, кровь погибшей.`, tags: [{ cat: 'phys', about: p.id }] }
-        : { text: `Пальто, ${p.name}: волокна с орудия не совпадают — другой состав, другой краситель.`, tags: [] };
+        ? { text: `${what}: волокна с орудия идентичны — ${FIBRES[clothOf(p)].of}, тот же состав, тот же краситель. На рукаве — замытое пятно, кровь погибшей.`, tags: [{ cat: 'phys', about: p.id }] }
+        : { text: `${what}: волокна с орудия не совпадают — ${clothOf(p) !== clothOf(K) ? 'другая ткань' : fibreColour(p) !== fibreColour(K) ? 'ткань похожа, краситель другой' : 'ткань и цвет похожи, но состав красителя другой'}.`, tags: [] };
     }
     if (c.kind === 'shoes') {
       return p === K
@@ -883,7 +885,7 @@ export class CaseUI {
       this.renderBoard();
     } })), () => this.dlg.close(), 'Назад');
   }
-  /** His home searched: the coat from the hall and, if there was a print, his shoes — to the lab. */
+  /** His home searched: what he wears from the hall and, if there was a print, his shoes — to the lab. */
   private search(p: Person) {
     this.searched.add(p.id);
     this.h.advance(1500);
@@ -1321,16 +1323,18 @@ export class CaseUI {
   private speakerOf(p: Person): Speaker {
     // in uniform while on shift: the same person met off duty has his own clothes on (a second face, cached apart)
     const now = this.h.now();
-    const key = onShift(p, now) && p.work ? p.id + 0.5 : p.id;
+    // … and at home in the winter he has no parka on (a third)
+    const inside = locate(this.h.city, p, now).b >= 0;
+    const key = onShift(p, now) && p.work ? p.id + 0.5 : inside && p.under ? p.id + 0.25 : p.id;
     let s = this.faces.get(key);
-    if (!s) { s = { name: '', face: faceCanvas(faceAt(p, now), '#2a2440', true), at: () => this.h.onScreen?.(p) ?? null }; this.faces.set(key, s); }
+    if (!s) { s = { name: '', face: faceCanvas(faceAt(p, now, inside), '#2a2440', true), at: () => this.h.onScreen?.(p) ?? null }; this.faces.set(key, s); }
     s.nameless = !this.introduced(p);
     s.name = s.nameless ? he(p, 'Незнакомец', 'Незнакомка') : p.name;
     s.sub = !s.nameless && dossier(world(), p.id).f.work ? (p.job ? `${p.job.title}, ${p.job.where}` : p.status) : undefined;
     return s;
   }
   /** People of the job, not of the city: a face made from a name. */
-  private staff(key: string, name: string, sub: string, sex: 'm' | 'f', age: 0 | 1 | 2, dress: Partial<Genome> = { clothes: 'coat' }): Speaker {
+  private staff(key: string, name: string, sub: string, sex: 'm' | 'f', age: 0 | 1 | 2, dress: Partial<Genome>): Speaker {
     const id = -1 - [...key].reduce((h, c) => h * 31 + c.charCodeAt(0), 7) % 100000;
     let s = this.faces.get(id);
     if (!s) { s = { name, sub, face: faceCanvas({ ...makeGenome(`${key}${this.h.city.seed}`, { sex, age }), ...dress }, '#2a2440', true) }; this.faces.set(id, s); }
@@ -1338,7 +1342,7 @@ export class CaseUI {
   }
   private get cop() { return this.staff('cop', 'Патрульный', '', 'm', 1, { uniform: 'police', cap: true }); }
   private get medic() { return this.staff('medic', 'Судмедэксперт', 'на месте', 'f', 1, { uniform: 'doctor' }); }
-  private get labMan() { return this.staff('lab', 'Лаборатория', 'по телефону', 'm', 0); }
+  private get labMan() { return this.staff('lab', 'Лаборатория', 'по телефону', 'm', 0, { uniform: 'doctor' }); }
   private get prosecutor() { return Object.assign(this.staff('pros', 'Прокурор', 'дежурный', 'm', 2, { clothes: 'tie', cloth: 4 }), { at: () => this.h.onScreen?.(this.pros) ?? null }); }
 
   /** His last words: they stay up while the questions are gone through. */
@@ -1717,24 +1721,16 @@ export class CaseUI {
 
   /**
    * A face for the board, a picture made once a size: `bust` as in a talk, `head` the head and shoulders cut out
-   * of it, `small` the same for a list. Its pixels fall on whole screen px at any size of the art's own. Nobody: a question mark.
+   * of it, `small` the same for a list. Nobody: a question mark.
    */
   private boardFaces = new Map<string, string>();
   boardFace(p: Person | null, size: 'bust' | 'head' | 'small'): HTMLImageElement {
     const w = { bust: 64, head: 39, small: 26 }[size];
-    // The 128 px bust as drawn where two of its px make one of the art's evenly, else halved.
-    const n = size !== 'small' && unit() % 2 === 0 ? w * 2 : w, key = `${p?.id}:${size}:${n}`;
+    const n = Math.round(w * unit() * (window.devicePixelRatio || 1)), key = `${p?.id}:${size}:${n}`;
     let src = this.boardFaces.get(key);
     if (!src) {
-      const f = p ? onWall(faceCanvas(p.genome)) : unknownFace(), k = f.width / 128;
       const [x, y, s] = size === 'bust' ? [0, 0, 128] : [25, 16, 78];
-      const c = document.createElement('canvas');
-      c.width = c.height = n;
-      const g = c.getContext('2d')!;
-      g.imageSmoothingEnabled = n < s;
-      g.imageSmoothingQuality = 'high';
-      g.drawImage(f, x * k, y * k, s * k, s * k, 0, 0, n, n);
-      src = c.toDataURL();
+      src = this.faceCut(p, x, y, s, s, n, n);
       this.boardFaces.set(key, src);
     }
     const img = document.createElement('img');
@@ -1745,25 +1741,37 @@ export class CaseUI {
     return img;
   }
 
+  /**
+   * A piece of the 128 px bust at the very size the screen shows it, W×H of the screen's own px: whole px stay hard,
+   * the rest are softened evenly (three times over with hard edges, then down with soft ones).
+   */
+  private faceCut(p: Person | null, x: number, y: number, w: number, h: number, W: number, H: number): string {
+    const f = p ? onWall(faceCanvas(p.genome)) : unknownFace(), k = f.width / 128;
+    const c = document.createElement('canvas'), g = c.getContext('2d')!;
+    c.width = W; c.height = H;
+    if (W % w === 0 && H % h === 0) {
+      g.imageSmoothingEnabled = false;
+      g.drawImage(f, x * k, y * k, w * k, h * k, 0, 0, W, H);
+      return c.toDataURL();
+    }
+    const big = document.createElement('canvas');
+    big.width = w * 3; big.height = h * 3;
+    const b = big.getContext('2d')!;
+    b.imageSmoothingEnabled = false;
+    b.drawImage(f, x * k, y * k, w * k, h * k, 0, 0, big.width, big.height);
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(big, 0, 0, W, H);
+    return c.toDataURL();
+  }
+
   /** A photo for the wall's polaroid, every px of the bust kept: softened evenly where they miss the screen's. Nobody: a question mark. */
   private photos = new Map<string, string>();
   photo(p: Person | null): HTMLImageElement {
     const S = unit() * POL * (window.devicePixelRatio || 1), W = Math.round(PHOTO.w * S), H = Math.round(PHOTO.h * S), id = `${p?.id}:${W}`;
     let src = this.photos.get(id);
     if (!src) {
-      const f = p ? onWall(faceCanvas(p.genome)) : unknownFace(), k = f.width / 128, c = document.createElement('canvas');
       // Four of the bust's px to one of the polaroid's.
-      const w = PHOTO.w * 4, h = PHOTO.h * 4, big = document.createElement('canvas');
-      big.width = w * 3; big.height = h * 3;
-      const b = big.getContext('2d')!;
-      b.imageSmoothingEnabled = false;
-      b.drawImage(f, 14 * k, 10 * k, w * k, h * k, 0, 0, big.width, big.height);
-      c.width = W; c.height = H;
-      const g = c.getContext('2d')!;
-      g.imageSmoothingEnabled = W % w !== 0;
-      g.imageSmoothingQuality = 'high';
-      g.drawImage(big, 0, 0, W, H);
-      src = c.toDataURL();
+      src = this.faceCut(p, 14, 10, PHOTO.w * 4, PHOTO.h * 4, W, H);
       this.photos.set(id, src);
     }
     const img = document.createElement('img');
@@ -1805,10 +1813,10 @@ export class CaseUI {
       motive: 'Взлома нет — открыли сами. Ищи, с кем были ссоры: бумаги и телефон.',
       heard: `Это подозреваемые, но ещё не ответ. Поговори с ${he(k.caller, 'соседом', 'соседкой')}, ${he(k.caller, 'который', 'которая')} звонил${he(k.caller, '', 'а')}: соседи знают время.`,
       lab: 'Орудие и всё, что мог оставить убийца, забирай с собой и вези в Отдел, на приём улик. Лаборатория скажет, какой он, но не кто он: для суда нужно совпадение с образцом.',
-      look: 'Собирай приметы: рост, пальто, что на голове. Отмечай, что знаешь наверняка, — и круг сузится сам.',
+      look: 'Собирай приметы: рост, одежда, что на голове. Отмечай, что знаешь наверняка, — и круг сузится сам.',
       where: 'Спроси каждого, где был в то время. На слово не верь: у домов висят камеры, подними записи.',
       who: 'Подходит один — задерживай. Образец ДНК можно попросить и заранее: невиновный обычно не отказывает.',
-      proof: 'Найти мало — надо доказать. Нужен образец ДНК: попроси или возьми у задержанного. Откажется — проси у прокурора ордер на обыск: пальто и обувь. Всё — в лабораторию: совпадение со следом и есть улика.',
+      proof: 'Найти мало — надо доказать. Нужен образец ДНК: попроси или возьми у задержанного. Откажется — проси у прокурора ордер на обыск: одежда и обувь. Всё — в лабораторию: совпадение со следом и есть улика.',
       court: `Теперь к прокурору, в суд. Нужны мотив, возможность и экспертиза — по записи на каждое. Тогда ${he(V, 'его', 'её')} дело закроют.`,
     };
     const text = LINES[q.id.split(':')[0]];

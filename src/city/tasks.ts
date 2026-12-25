@@ -69,6 +69,6 @@ function proof(ui: CaseUI, office: Where, homeOf: (pid: number) => Where | undef
   const out = own.filter((c) => ui.labReady(c));
   if (out.length) return waiting(ui, out);
   const open = [...ui.warrants].find((id) => !ui.searched.has(id));
-  if (open !== undefined) return { title: `Обыщи дом: ${ui.h.city.people[open].name}`, why: 'Ордер подписан. Ищи пальто и обувь.', where: homeOf(open) };
+  if (open !== undefined) return { title: `Обыщи дом: ${ui.h.city.people[open].name}`, why: 'Ордер подписан. Ищи одежду и обувь.', where: homeOf(open) };
   return { title: 'Добудь улику для суда', why: 'Попроси у подозреваемого образец ДНК. Откажется — проси у прокурора ордер.', tab: { text: 'подозреваемые', to: 'people' } };
 }

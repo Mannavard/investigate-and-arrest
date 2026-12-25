@@ -15,7 +15,8 @@ import { el, esc } from './ui/dom';
 import { he, hhmm } from './words';
 import '../styles/fonts.css';
 import type { Person } from './gen';
-import { fibreColour, lightCoat, type Note } from './case';
+import { type Note } from './case';
+import { WEAR, WEARS, colourWord, fibreColour, light, type Wear } from './wear';
 import type { CaseUI } from './caseui';
 import { FACT_NAME, type Fact } from './facts';
 import { paperEl } from './closeup';
@@ -48,20 +49,20 @@ function printStrip(ui: CaseUI, id: number, small = false): HTMLElement | null {
   return box;
 }
 
-export type SignId = 'sex' | 'tall' | 'tone' | 'colour';
+export type SignId = 'sex' | 'tall' | 'tone' | 'colour' | 'wear';
 export type Signs = Record<SignId, string | null>;
 export type BoardTab = 'case' | 'people' | 'notes' | 'cams' | 'wall' | 'charge';
 
-const SIGN_IDS: SignId[] = ['sex', 'tall', 'tone', 'colour'];
-const SIGN_HEAD: Record<SignId, string> = { sex: 'Пол', tall: 'Рост', tone: 'Пальто', colour: 'Цвет пальто' };
+const SIGN_IDS: SignId[] = ['sex', 'tall', 'tone', 'colour', 'wear'];
+const SIGN_HEAD: Record<SignId, string> = { sex: 'Пол', tall: 'Рост', tone: 'Одежда', colour: 'Цвет одежды', wear: 'Что надето' };
 const tallKey = (h: number) => (h >= 183 ? 'high' : h <= 168 ? 'low' : 'mid');
-const coatWord = (p: Person) => p.coatName.split(' ')[0];
 
 /** What he is by this sign: the value the strip's chips are keyed by. */
 export function signOf(p: Person, s: SignId): string {
   if (s === 'sex') return p.sex;
   if (s === 'tall') return tallKey(p.height);
-  if (s === 'tone') return lightCoat(p) ? 'light' : 'dark';
+  if (s === 'tone') return light(p) ? 'light' : 'dark';
+  if (s === 'wear') return p.genome.clothes;
   return fibreColour(p);
 }
 /** null: the sign is not marked; else whether he fits it. */
@@ -71,13 +72,17 @@ export function fits(ui: CaseUI, p: Person, s: SignId): boolean | null {
 }
 const struck = (ui: CaseUI, p: Person) => SIGN_IDS.some((s) => fits(ui, p, s) === false);
 
-/** The chips of a sign: fixed for the body, the coats as far as the people met have them. */
+/** The chips of a sign: fixed for the body, the clothes as far as the people met have them. */
 function chips(ui: CaseUI, s: SignId): [string, string][] {
   if (s === 'sex') return [['m', 'мужчина'], ['f', 'женщина']];
   if (s === 'tall') return [['low', 'невысокий'], ['mid', 'среднего роста'], ['high', 'высокий']];
-  if (s === 'tone') return [['dark', 'тёмное'], ['light', 'светлое']];
+  if (s === 'tone') return [['dark', 'тёмная'], ['light', 'светлая']];
+  if (s === 'wear') {
+    const worn = new Set<string>(people(ui).map((p) => p.genome.clothes));
+    return WEARS.filter((w) => worn.has(w) || ui.signs.wear === w).map((w): [Wear, string] => [w, WEAR[w].name]);
+  }
   const m = new Map<string, string>();
-  for (const p of people(ui)) m.set(fibreColour(p), coatWord(p));
+  for (const p of people(ui)) m.set(fibreColour(p), colourWord(p));
   const lk = ui.signs.colour;
   if (lk && !m.has(lk)) m.set(lk, ui.colourWord ?? lk);
   return [...m.entries()].sort((a, b) => a[1].localeCompare(b[1]));
@@ -119,7 +124,7 @@ export function questions(ui: CaseUI): Question[] {
     });
   }
   const marked = SIGN_IDS.filter((s) => ui.signs[s] !== null);
-  out.push({ id: 'look', q: 'Как выглядит убийца?', a: marked.length >= 2 ? marked.filter((s) => s !== 'tone' || ui.signs.colour === null).map((s) => chipName(ui, s, ui.signs[s]!) + (s === 'tone' || s === 'colour' ? ' пальто' : '')).join(', ') + '.' : null, hint: marked.length === 1 ? 'одна примета' : undefined });
+  out.push({ id: 'look', q: 'Как выглядит убийца?', a: marked.length >= 2 ? lookOf(ui) + '.' : null, hint: marked.length === 1 ? 'одна примета' : undefined });
   for (const id of motiveIds) {
     const p = P[id];
     const n = ui.notes.find((x) => x.kind === 'talk' && talkOf(x).pid === id && talkOf(x).key === 'where');
@@ -538,7 +543,7 @@ function drawCase(ui: CaseUI, col: Col) {
 /** The cell opened on the right; null — the file of the one picked. */
 let cell: 'm' | 'a' | 'look' | null = null;
 interface Cell { st: string; cls: 'ok' | 'warn' | 'bad' | 'dim'; sub: string; note?: Note }
-const KIN: Partial<Record<string, string>> = { sample: 'образец ДНК', coat: 'пальто', shoes: 'обувь' };
+const KIN: Partial<Record<string, string>> = { sample: 'образец ДНК', coat: 'одежда', shoes: 'обувь' };
 const said = (n: Note) => shortT(n.key.startsWith('talk:') ? after(n.text) : n.text.replace(/\n+/g, ' '), 100);
 const from = (n: Note) => (n.kind === 'talk' ? `со слов: ${n.src}` : n.src.toLowerCase());
 const laid = (ui: CaseUI, p: Person, c: 'm' | 'a') => ui.notes.find((n) => n.id === ui.proofs.get(`${p.id}:${c}`));
@@ -576,11 +581,12 @@ function labCell(ui: CaseUI, p: Person): Cell {
 
 const signCls = (ui: CaseUI, p: Person, s: SignId) => { const f = fits(ui, p, s); return f === null ? 'dim' : f ? 'ok' : 'bad'; };
 const tallWord = (p: Person) => ({ high: he(p, 'высокий', 'высокая'), low: he(p, 'невысокий', 'невысокая'), mid: 'среднего роста' })[tallKey(p.height)];
-const coatSign = (ui: CaseUI): SignId => (ui.signs.colour !== null ? 'colour' : 'tone');
+/** His clothes against every sign marked of them: one that does not fit is enough. */
+const wearCls = (ui: CaseUI, p: Person) => { const f = (['tone', 'colour', 'wear'] as const).map((s) => fits(ui, p, s)).filter((x) => x !== null); return !f.length ? 'dim' : f.every(Boolean) ? 'ok' : 'bad'; };
 /** The marked signs in words. */
 function lookOf(ui: CaseUI): string {
   const out: string[] = [];
-  for (const s of SIGN_IDS) if (ui.signs[s] !== null && !(s === 'tone' && ui.signs.colour !== null)) out.push(chipName(ui, s, ui.signs[s]!) + (s === 'tone' || s === 'colour' ? ' пальто' : ''));
+  for (const s of SIGN_IDS) if (ui.signs[s] !== null && !(s === 'tone' && ui.signs.colour !== null)) out.push(chipName(ui, s, ui.signs[s]!) + (s === 'tone' || s === 'colour' ? ' одежда' : ''));
   return out.join(', ');
 }
 
@@ -611,7 +617,7 @@ function drawPeople(ui: CaseUI, col: Col) {
       d.addEventListener('click', (e) => { e.stopPropagation(); ui.sel = p.id; cell = id; ui.renderBoard(); });
       return d;
     };
-    const lk = el('div', `cell${p === sel && cell === 'look' ? ' on' : ''}`, `<div class="${signCls(ui, p, 'sex')}">${p.sex === 'f' ? 'женщина' : 'мужчина'}</div>${ui.signs.tall !== null ? `<div class="${signCls(ui, p, 'tall')}">${tallWord(p)}</div>` : ''}<div class="${signCls(ui, p, coatSign(ui))}">${esc(p.coatName)}</div>`);
+    const lk = el('div', `cell${p === sel && cell === 'look' ? ' on' : ''}`, `<div class="${signCls(ui, p, 'sex')}">${p.sex === 'f' ? 'женщина' : 'мужчина'}</div>${ui.signs.tall !== null ? `<div class="${signCls(ui, p, 'tall')}">${tallWord(p)}</div>` : ''}<div class="${wearCls(ui, p)}">${esc(p.coatName)}</div>`);
     lk.addEventListener('click', (e) => { e.stopPropagation(); ui.sel = p.id; cell = 'look'; ui.renderBoard(); });
     r.append(who, put(motiveCell(ui, p), 'm'), put(opp, 'a'), lk, put(labCell(ui, p), null));
     r.addEventListener('click', () => { ui.sel = p.id; cell = null; ui.renderBoard(); });

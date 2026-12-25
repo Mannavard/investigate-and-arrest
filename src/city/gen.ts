@@ -12,6 +12,7 @@ import { GARAGE, GARAGE_POSTS, GROUND_EXTRAS, POSTS, ROUNDS, STATION, type Piece
 import { THING_DEFS } from './things';
 import { WEATHER } from './season';
 import { FACE_PALETTES, makeGenome, uniformColour, uniformFor, uniformNoun, type Genome, type Uniform } from '../render/faceGen';
+import { WEAR, underFor, wearFor, wearName, wearOf, type Wear } from './wear';
 import { giveFace } from '../render/portrait/faces';
 
 export const T = 12;
@@ -264,6 +265,8 @@ export interface Person {
   height: number;
   coat: string;
   coatName: string;
+  /** Under the coat when it snows: what he is seen in indoors. None: the same as outside. */
+  under?: Wear;
   hair: string;
   skin: string;
   bald: boolean;
@@ -389,8 +392,6 @@ const STREETS_H = ['Портовая', 'Кленовый бульвар', 'Ме�
 const STREETS_V = ['Каштановая', 'Литейная', 'Часовая', 'Озёрный бульвар', 'Садовая', 'Вязовая', 'Дубовая'];
 const BARS = ['«Якорь»', '«Синяя сова»', '«Полночь»'];
 
-/** Names for the face generator's clothes colours (same order): the coat in the street is the one in the portrait. */
-const COAT_NAMES = ['синее пальто', 'бордовое пальто', 'зелёное пальто', 'серо-бежевое пальто', 'чёрное пальто', 'лиловое пальто', 'коричневое пальто', 'серое пальто', 'винное пальто'];
 /** Who rents an office building, and the people who work there (he, she). */
 export const TENANTS: { name: string; titles: [string, string][] }[] = [
   { name: 'юридическая фирма «Харт и Вос»', titles: [['юрист', 'юрист'], ['помощник юриста', 'помощница юриста'], ['секретарь', 'секретарь']] },
@@ -3320,11 +3321,13 @@ function wornAt(p: Person, t: number): { uniform: Uniform; cap: boolean } | null
   return p.work && onShift(p, t) ? p.work : null;
 }
 
-/** The face as seen at `t`: in work clothes during the shift, in orange in jail, else in his own. */
-export function faceAt(p: Person, t: number): Genome {
+/** The face as seen at `t`: in work clothes during the shift, in orange in jail, else in his own; `inside`, with the warm things off. */
+export function faceAt(p: Person, t: number, inside = false): Genome {
   const w = wornAt(p, t);
-  return w ? { ...p.genome, ...w } : p.genome;
+  return w ? { ...p.genome, ...w } : inside && p.under ? { ...p.genome, clothes: p.under } : p.genome;
 }
+/** What he has on indoors, in words; null: what he wears outside, or his work clothes. */
+export const underName = (p: Person, t: number) => (p.under && !wornAt(p, t) ? wearName(p.under, p.genome.cloth) : null);
 
 /**
  * The figure as seen at `t`, matching faceAt: on shift the coat is the uniform's colour, a patrolman wears
@@ -3363,9 +3366,9 @@ const KNITS = ['#8a2a2a', '#2a4a7a', '#d8d0c0', '#3a5a3a', '#5a3a5a', '#c0782a',
  * What he wears in the snow, from what he is like (a hat man keeps his hat, a cap goes for a knitted one);
  * fixed by who he is, not drawn from the town's dice, so the rest of the town comes out the same.
  */
-function winterWear(seed: number, id: number, hat: Person['hat'], age: number): Pick<Person, 'winterHat' | 'winterColor'> {
+function winterWear(seed: number, id: number, hat: Person['hat'], age: number, hooded: boolean): Pick<Person, 'winterHat' | 'winterColor'> {
   const h = (((seed * 73856093) ^ (id * 19349663) ^ 0x5bd1e995) >>> 0) % 1000 / 1000;
-  const winterHat = hat === 'hat' ? 'hat' : hat === 'hood' ? (h < 0.6 ? 'hood' : 'beanie') : h < 0.08 && age < 45 ? null : h < 0.3 ? 'hood' : 'beanie';
+  const winterHat = hat === 'hat' ? 'hat' : hat === 'hood' ? (h < 0.6 && hooded ? 'hood' : 'beanie') : h < 0.08 && age < 45 ? null : h < 0.3 && hooded ? 'hood' : 'beanie';
   return { winterHat, winterColor: hat === 'hat' ? '#2a2420' : KNITS[Math.floor(h * 977) % KNITS.length] };
 }
 
@@ -3391,23 +3394,25 @@ function newPerson(rng: Rng, city: City, resident: boolean, want: { sex?: 'm' | 
   const age = want.age ?? rng.int(18, 84);
   const band = age < 36 ? 0 : age < 61 ? 1 : 2;
   const id = city.people.length;
-  const genome: Genome = giveFace({ ...makeGenome(`city${city.seed}-${id}`, { sex, age: band }), clothes: 'coat' }, district(city), want.crowd);
+  const genome: Genome = giveFace(makeGenome(`city${city.seed}-${id}`, { sex, age: band }), district(city), want.crowd);
   const um = rng.chance(UMBRELLA_CHANCE) ? rng.pick(UMBRELLAS) : null;
   const hatR = rng.next();
   const hat = um ? (hatR < 0.12 ? 'hat' : null) : hatR < 0.3 ? 'hood' : hatR < 0.42 ? 'hat' : hatR < 0.52 ? 'cap' : null;
   const coat = FACE_PALETTES.CLOTH[genome.cloth];
+  const wear = wearFor(city.seed, id, age, hat, genome.cloth);
+  genome.clothes = wear;
   return {
     id,
     name: `${rng.pick(sex === 'm' ? MALE : FEMALE)} ${want.last ?? rng.pick(LAST)}`,
     sex, age, genome,
     height: sex === 'm' ? rng.int(165, 196) : rng.int(154, 182),
-    coat, coatName: COAT_NAMES[genome.cloth] ?? 'пальто',
+    coat, coatName: wearName(wear, genome.cloth), under: underFor(city.seed, id, age),
     hair: FACE_PALETTES.HAIR[genome.hairColor].c[1],
     skin: FACE_PALETTES.SKIN[genome.skin][1],
     bald: genome.hair === 'bald',
     hat, hatColor: hat === 'hood' ? coat : rng.pick(['#2a2420', '#1c1c22', '#3a3026', '#4a2a2a']),
     umbrella: um?.[0] ?? null, umbrellaName: um?.[1] ?? '',
-    ...winterWear(city.seed, id, hat, age),
+    ...winterWear(city.seed, id, hat, age, !!WEAR[wear].hood),
     status: 'работает', job: null, work: null, resident, home: null, links: [], habits: [], dog: false,
     traits: { temper: 0.5, greed: 0.5, nerve: 0.3, loyal: 0.7, vice: null },
     sleepAt: hm(23), stays: [], segs: null, appears: T0,
@@ -3678,9 +3683,9 @@ function giveTraits(rng: Rng, city: City, residents: Person[]) {
 }
 
 const GANGS: { name: string; cloth: number; jacket: string }[] = [
-  { name: '«Портовые»', cloth: 2, jacket: 'тёмно-зелёная куртка' },
-  { name: '«Ястребы»', cloth: 8, jacket: 'винно-красная куртка' },
-  { name: '«Северяне»', cloth: 0, jacket: 'синяя куртка' },
+  { name: '«Портовые»', cloth: 2, jacket: 'тёмно-зелёный бомбер' },
+  { name: '«Ястребы»', cloth: 8, jacket: 'винно-красный бомбер' },
+  { name: '«Северяне»', cloth: 0, jacket: 'синий бомбер' },
 ];
 
 /**
@@ -3717,10 +3722,12 @@ function makeGangs(rng: Rng, city: City, residents: Person[]) {
       p.gang = g.id;
       p.rank = i === 0 ? 'главарь' : i === 1 ? 'правая рука' : 'боец';
       // The colours: a jacket in the gang's colour, the same in the portrait.
-      p.genome = { ...p.genome, cloth: g.cloth };
+      p.genome = { ...p.genome, cloth: g.cloth, clothes: 'bomber' };
       p.coat = FACE_PALETTES.CLOTH[g.cloth];
       p.coatName = g.jacket;
-      if (p.hat === 'hood') p.hatColor = p.coat;
+      // A bomber has no hood: a cap instead, in the snow a knitted one.
+      if (p.hat === 'hood') { p.hat = 'cap'; p.hatColor = '#1c1c22'; }
+      if (p.winterHat === 'hood') p.winterHat = 'beanie';
       if (i > 0) link(p, ms[0], he(ms[0], 'главарь', 'главарь'), he(p, 'из его людей', 'из его людей'));
     });
     g.boss = ms[0]?.id ?? -1;
@@ -3776,8 +3783,11 @@ function dutyCrew(city: City, b: Building, posts: Post[], tag: string) {
       const who = new Rng(city.seed).fork(`crew${key}`);
       const p = newPerson(who, city, false, { age: who.int(27, 58) });
       // His face goes by his place on the roster, not by how many people the night has.
-      p.genome = { ...makeGenome(`city${city.seed}-crew${key}`, { sex: p.sex, age: p.age < 36 ? 0 : 1 }), clothes: 'coat' };
-      p.coat = FACE_PALETTES.CLOTH[p.genome.cloth]; p.coatName = COAT_NAMES[p.genome.cloth] ?? 'пальто';
+      p.genome = { ...makeGenome(`city${city.seed}-crew${key}`, { sex: p.sex, age: p.age < 36 ? 0 : 1 }) };
+      const wear = wearFor(city.seed, `crew${key}`, p.age, p.hat, p.genome.cloth);
+      p.genome.clothes = wear; p.coat = FACE_PALETTES.CLOTH[p.genome.cloth]; p.coatName = wearName(wear, p.genome.cloth); p.under = underFor(city.seed, `crew${key}`, p.age);
+      if (p.hat === 'hood') p.hatColor = p.coat;
+      if (p.winterHat === 'hood' && !wearOf(p).hood) p.winterHat = 'beanie';
       p.hair = FACE_PALETTES.HAIR[p.genome.hairColor].c[1]; p.skin = FACE_PALETTES.SKIN[p.genome.skin][1]; p.bald = p.genome.hair === 'bald';
       p.crew = true;
       const title = he(p, post.he, post.she);

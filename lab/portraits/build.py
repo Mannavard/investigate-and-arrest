@@ -337,11 +337,22 @@ for f in sorted(os.listdir(os.path.join(D, 'src', 'parts'))):
                 elif (x, y) in neck: out[x, y] = (255, 0, 16*skin_tone(p, base))
                 elif abs(x-CX) > 23 or (lum(p) < 95 and near((x, y), green) and not any(lum(px[x+i, y+j]) > 130 for i in (-1, 0, 1) for j in (-1, 0, 1))): out[x, y] = (0, 255, 0)
                 else: k = .84; out[x, y] = tuple(int(c*k) for c in p[:3])
+        # a hood or a high collar stands up beside the jaw: all that was not there on the bare head
+        ref = base_im[b]; far = lambda p, q: not q[3] or sum(abs(p[i]-q[i]) for i in range(3)) > 90
+        own = head_mask(ref, m, jaw(ref, m, BASE[b]))  # fur that touches an ear would pass for the head in its own picture
+        tall = {(x, y) for x in range(1, N-1) for y in range(m[1], m[3]+3) if px[x, y][3] and (x, y) not in own and (x, y) not in out and far(px[x, y], ref[x, y]) and abs(x-CX) > 15}
+        todo = [q for q in tall if near(q, out)]; up = set(todo)  # and joined to the clothes
+        while todo:
+            x, y = todo.pop()
+            for q in ((x+1, y), (x-1, y), (x, y+1), (x, y-1)):
+                if q in tall and q not in up: up.add(q); todo.append(q)
+        if w == 'parka':
+            for q in up: p = px[q]; out[q] = (0, 255, 16*gt[q]) if q in gt else INK if lum(p) < 34 else tuple(int(c*.86) for c in p[:3])
         for (x, y), c in list(out.items()):  # crumbs of the old chin line on the bare neck
             nb = [out.get((x+i, y+j)) for i in (-1, 0, 1) for j in (-1, 0, 1) if i or j]
             sk = sorted(q[2] for q in nb if q and q[:2] == (255, 0))
             if c == INK and len(sk) > 5: out[x, y] = (255, 0, sk[len(sk)//2])
-        for _ in range(3):  # and off the air beside it
+        for _ in range(0 if w == 'parka' else 3):  # and off the air beside it (fur is ragged by itself)
             for x, y in [q for q, c in out.items() if c != INK and q[1] < m[3]+16 and 0 < q[0] < N-1 and sum((q[0]+i, q[1]+j) not in out for i in (-1, 0, 1) for j in (-1, 0, 1)) > 3 and not near(q, {p for p in hm if abs(p[0]-q[0]) < 3 and abs(p[1]-q[1]) < 3}, 2)]: del out[x, y]
         for y in range(m[4], N):  # stretch the frame's cut edge columns
             for x, s in ((0, 1), (N-1, N-2)):

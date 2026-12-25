@@ -21,6 +21,7 @@ import {
 import { findPath, locate, realize, stayAt } from './move';
 import { arcKey, stepsBetween, stepTold } from './story';
 import { exactly, loosely, nameIn, placeIn, vouch, type Told } from './speech';
+import { FIBRES, clothOf, fibreColour, inWear, wearAfar } from './wear';
 
 export type Motive = 'debt' | 'work' | 'ex' | 'heir' | 'partner' | 'grudge' | 'jealous' | 'gang';
 export type Cat = 'motive' | 'opp' | 'phys';
@@ -89,13 +90,8 @@ export const about = (t: number) => hhmm(Math.round(t / 900) * 900);
 const r5 = (t: number) => hhmm(Math.round(t / 300) * 300);
 const first = (p: Person) => p.name.split(' ')[0];
 
-/** «бордовое пальто» → «в бордовом пальто». */
-export const inCoat = (p: Person) => 'в ' + p.coatName.replace(/ое(?= |$)/g, 'ом').replace(/ее(?= |$)/g, 'ем');
-/** «бордовое пальто» → «бордовые». */
-export const fibreColour = (p: Person) => p.coatName.split(' ')[0].replace(/ое$/, 'ые').replace(/ее$/, 'ие');
 /** What a witness saw on his head, dressed for the weather (an umbrella in the rain, a knitted cap in the snow). */
 export const headWear = (p0: Person) => { const p = dressed(p0); return p.umbrella ? `под ${p.umbrellaName.split(' ')[0].replace(/ый$/, 'ым').replace(/ий$/, 'им')} зонтом` : p.hat === 'hood' ? 'в капюшоне' : p.hat === 'hat' ? 'в шляпе' : p.hat === 'cap' ? 'в кепке' : p.hat === 'beanie' ? 'в вязаной шапке' : 'без шапки'; };
-export const lightCoat = (p: Person) => { const n = parseInt(p.coat.slice(1), 16); return ((n >> 16) & 255) * 0.3 + ((n >> 8) & 255) * 0.59 + (n & 255) * 0.11 > 110; };
 export const tallWord = (h: number, f: boolean) => (h >= 183 ? (f ? 'высокая' : 'высокий') : h <= 168 ? (f ? 'невысокая' : 'невысокий') : 'среднего роста');
 
 export const streetAt = (city: City, x: number, y: number) => streetNear(city, x, y);
@@ -104,15 +100,15 @@ export const streetAt = (city: City, x: number, y: number) => streetNear(city, x
 
 /**
  * What tells the killer apart from someone else, from what the player can find: the fibres on the weapon
- * (the coat's colour), the DNA on the cup (man or woman), the shoe print (size), the street witness
- * (height, coat, hat), and being by the scene near the time on a camera or not. An empty list: nothing.
+ * (the colour and the stuff of his clothes), the DNA on the cup (man or woman), the shoe print (size), the street witness
+ * (height, clothes, hat), and being by the scene near the time on a camera or not. An empty list: nothing.
  */
 export function tellsApart(city: City, K: Person, S: Person, o: { near: (p: Person) => boolean; saw: boolean; stranger: boolean }): string[] {
   const out: string[] = [];
-  if (fibreColour(K) !== fibreColour(S)) out.push('волокна');
+  if (fibreColour(K) !== fibreColour(S) || clothOf(K) !== clothOf(S)) out.push('волокна');
   if (!o.stranger && K.sex !== S.sex) out.push('ДНК');
   if (o.stranger && shoeSize(K) !== shoeSize(S)) out.push('след');
-  if (o.saw && (K.sex !== S.sex || tallWord(K.height, K.sex === 'f') !== tallWord(S.height, S.sex === 'f') || inCoat(K) !== inCoat(S))) out.push('свидетель');
+  if (o.saw && (K.sex !== S.sex || tallWord(K.height, K.sex === 'f') !== tallWord(S.height, S.sex === 'f') || inWear(K) !== inWear(S))) out.push('свидетель');
   if (o.near(K) && !o.near(S)) out.push('камера');
   return out;
 }
@@ -461,8 +457,8 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
       const back = qb.front !== b.front && Math.abs(qb.x - b.x) < 6;
       const from = back ? 'из-за забора, от соседей' : 'с улицы, со стороны дома напротив';
       const steps = homeAt(city, q, leave + 60) ? ` Минут через пять хлопнула входная дверь, кто-то быстро ушёл по дорожке к улице${he(K, '', '; по шагам — женщина')}.` : '';
-      // Across the road the porch light shows someone at the door, no more than a shape and a coat.
-      const porch = awakeAtDoor && !back ? `Около ${r5(arr)} видел${he(q, '', 'а')} в окно: у ${he(V, 'его', 'её')} двери под фонарём кто-то стоял — ${lightCoat(K) ? 'в светлом пальто' : 'в тёмном пальто'}, ${headWear(K)}. Потом ${he(V, 'он', 'она')} ${he(K, 'его', 'её')} впустил${he(V, '', 'а')}. ` : '';
+      // Across the road the porch light shows someone at the door, no more than a shape, dark or light.
+      const porch = awakeAtDoor && !back ? `Около ${r5(arr)} видел${he(q, '', 'а')} в окно: у ${he(V, 'его', 'её')} двери под фонарём кто-то стоял — ${wearAfar(K)}, ${headWear(K)}. Потом ${he(V, 'он', 'она')} ${he(K, 'его', 'её')} впустил${he(V, '', 'а')}. ` : '';
       heard.set(q.id, `${porch}Около ${heardAt} ${from} — крик, потом что-то тяжело упало.${steps}`);
       continue;
     }
@@ -498,7 +494,7 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
         const f = close && K.sex === 'f';
         const subj = close ? (f ? 'женщина' : 'мужчина') : 'человек';
         // Under the lamps a colour reads only close by; further off, just dark or light.
-        const coat = close ? inCoat(K) : lightCoat(K) ? 'в светлом пальто' : 'в тёмном пальто';
+        const coat = close ? inWear(K) : wearAfar(K);
         const text = `Около ${r5(t)}, ${streetLabel(streetAt(city, x, y))}: мимо ${f ? 'прошла' : 'прошёл'} ${subj} — ${tallWord(K.height, f)}, ${coat}, ${headWear(K)}. ${f ? 'Шла' : 'Шёл'} ${way((nx % MW) + 0.5 - x, Math.floor(nx / MW) + 0.5 - y)}, быстро.`;
         saw.set(q.id, { about: K.id, text, tags: [{ cat: 'opp', about: K.id }] });
       }
@@ -627,7 +623,7 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
       ? clue('print', g(tiles.filter((q) => !taken.has(`${q.x},${q.y}`)).sort((a, c) => Math.hypot(a.x - door.ix, a.y - door.iy) - Math.hypot(c.x - door.ix, c.y - door.iy))[0] ?? spare()), 'След ботинка', true)
       : clue('cups', at(furn(['table', 'counter']), tiles[tiles.length - 1]), 'Две чашки', true),
   ];
-  clues.find((c) => c.kind === 'weapon')!.lab = { text: `${cap(weapon.name)}: отпечатков нет — вытерт. Волокна шерсти, ${fibreColour(K)} — как от пальто. Для сравнения нужна его одежда.`, tags: [] };
+  clues.find((c) => c.kind === 'weapon')!.lab = { text: `${cap(weapon.name)}: отпечатков нет — вытерт. Волокна ${fibreColour(K)}, ${FIBRES[clothOf(K)].of} — как ${FIBRES[clothOf(K)].from}. Для сравнения нужна его одежда.`, tags: [] };
   const cups = clues.find((c) => c.kind === 'cups');
   if (cups) cups.lab = { text: `Вторая чашка: следы слюны. ДНК — ${he(K, 'мужчина', 'женщина')}, в базе не числится. Пригодна для сравнения с образцом.`, tags: [] };
   const print = clues.find((c) => c.kind === 'print');

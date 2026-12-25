@@ -6,6 +6,7 @@
 import { esc } from './ui/dom';
 import { homeAddress, streetLabel, type City, type Person } from './gen';
 import { nameForms } from './speech';
+import { WEAR_RE } from './wear';
 
 export type FactKind = 'who' | 'place' | 'time' | 'look' | 'thing';
 export interface Fact {
@@ -69,7 +70,7 @@ function lexicon(city: City): Lexicon {
     `(?<time>(?:${L}(?:с|между|до|около|после|к) )?(?<!\\d)${HM}(?:(?:\\s?[–—-]\\s?| до | и )${HM})?)`,
     `(?<place>(?<![\\p{L}\\d])(?:${oneOf(places.keys())}|кв\\. \\d+)(?![\\p{L}\\d]))`,
     `(?<who>${L}(?:${oneOf(firsts)}) (?:${oneOf(lasts)})${R})`,
-    `(?<look>${L}(?:[а-яё-]+(?:ое|ее|ом|ем) пальто|[а-яё-]+(?:ая|ой) куртк[аеу]|(?:не)?высок(?:ий|ая)|среднего роста|в капюшоне|в шляпе|в кепке|в вязаной шапке|без шапки|под [а-яё-]+ зонтом)${R}|~\\d{3} см)`,
+    `(?<look>${L}(?:${WEAR_RE}|(?:не)?высок(?:ий|ая)|среднего роста|в капюшоне|в шляпе|в кепке|в вязаной шапке|без шапки|под [а-яё-]+ зонтом)${R}|~\\d{3} см)`,
     `(?<thing>${L}(?:узор [A-Z]|кухонный нож|бронзовая статуэтка|\\d[\\d ]* долларов)${R})`,
   ].join('|'), 'giu');
   const lx = { re, places, names };

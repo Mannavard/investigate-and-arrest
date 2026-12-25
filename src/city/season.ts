@@ -2,7 +2,8 @@
  * The season the town is drawn in, and its weather. Winter (the default for the holidays): snow instead of
  * rain, snow on the lawns and roofs, the pavements and roads under snow that the plows clear, the New Year
  * lights. Autumn: the rain. ?season=autumn|winter picks one (?winter=0 is autumn). The people are made the
- * same in any season: what they own stays theirs, the weather decides what they put on (gen.ts dressed).
+ * same in any season: what they own stays theirs, the weather decides what they put on (gen.ts dressed,
+ * wear.ts).
  * No imports from the painters: they import this.
  */
 import { hash } from './engine/draw';
