@@ -1631,8 +1631,9 @@ function frame(now: number) {
   last = now;
   // The whole map open: the town stands still behind it.
   if (cityMap.open) cityMap.drawBig(now / 1000);
-  // The case's board open: the same, the town waits.
-  else if (!kase?.boardOpen && !pause.open && !hints.helpOpen && !notebook.open && !introUp) step(dt);
+  // The case's board open, a menu, the notebook: the same, the town waits, and so do the hints about it.
+  if (cityMap.open || kase?.boardOpen || pause.open || hints.helpOpen || notebook.open || introUp) hints.wait();
+  else step(dt);
   chores.run();
   requestAnimationFrame(frame);
 }
@@ -1829,7 +1830,7 @@ function step(dt: number) {
     }
     darkFor = lum < DARK_LUM ? darkFor + dt : 0;
     hints.tick(dt, {
-      blocked: (!!kase?.busy && !scanQ) || cityMap.open || menu.open || (taxi.holds && !taxi.canLeave) || garage.holds,
+      blocked: (!!kase?.busy && !scanQ) || cityMap.open || menu.open || card.open || (taxi.holds && !taxi.canLeave) || garage.holds,
       moving: det.moving, running: who().running, e: eWhat, f: !!eWhat, more: it?.k === 'case' ? kase!.moreOf(it.t) : d?.kind === 'front' && kase?.wantsFootage(city.buildings[d.b]) ? { id: 'cams', text: 'Записи камер' } : null,
       board: !!kase && kase.notes.length > 0, scanner: scanQ,
       dark: darkFor > 3 && !det.torch, outside: det.b < 0,

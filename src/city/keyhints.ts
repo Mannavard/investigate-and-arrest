@@ -182,6 +182,7 @@ const CSS = `
 #hint { position: fixed; left: 18px; bottom: 28px; display: flex; align-items: center; gap: 14px;
   pointer-events: none; opacity: 0; transition: opacity .45s ease; z-index: 35; }
 #hint.on { opacity: 1; }
+#hint.aside { visibility: hidden; }
 #hint .caps { display: grid; gap: 3px; justify-items: center; }
 #hint .row { display: flex; gap: 3px; }
 #hint .cap { image-rendering: pixelated; display: block; transition: opacity .3s, filter .3s; }
@@ -273,6 +274,8 @@ export class KeyHints {
   /** Every key the player presses: what he has tried. */
   pressed(code: string) {
     const m: Record<string, string> = { KeyW: 'W', ArrowUp: 'W', KeyA: 'A', ArrowLeft: 'A', KeyS: 'S', ArrowDown: 'S', KeyD: 'D', ArrowRight: 'D' };
+    // Over a window the keys are the window's: nothing of the world is learned by them.
+    if (this.aside) return;
     if (m[code]) {
       this.wasd.add(m[code]);
       if (this.shown === 'move') { const c = this.caps.get(m[code]); if (c) c.classList.add('used'); }
@@ -296,7 +299,20 @@ export class KeyHints {
   }
   private more: HintState['more'] = null;
 
+  /** A window is over the world (the board, the map, a menu, a talk): what is taught of the world waits, gone at once. */
+  private aside = false;
+  private setAside(on: boolean) {
+    if (on) { this.doneT = 0; this.show(null); }
+    if (on === this.aside) return;
+    this.aside = on;
+    this.el.classList.toggle('aside', on);
+  }
+  /** In place of `tick` while the world stands still behind a window. */
+  wait() { this.setAside(true); }
+
   tick(dt: number, s: HintState) {
+    // The scanner's key belongs to the close-up itself: used, it fades there as any other.
+    this.setAside(s.blocked && !(this.shown === 'q' && this.doneT > 0));
     this.played += dt;
     if (!s.blocked) this.more = s.more;
     if (s.moving) this.walked += dt;
@@ -305,7 +321,7 @@ export class KeyHints {
     if (!this.learned.has('run') && this.ran > 1.5) this.learn('run');
 
     if (this.doneT > 0) { this.doneT -= dt; if (this.doneT <= 0) this.show(null); return; }
-    this.show(s.blocked || this.helpOpen ? null : this.pick(s), s);
+    this.show(s.blocked ? null : this.pick(s), s);
   }
 
   /** The one key worth showing now, the first not yet learned whose moment has come. */
