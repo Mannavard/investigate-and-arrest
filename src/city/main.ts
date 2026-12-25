@@ -9,6 +9,7 @@
  */
 import '@fontsource/ibm-plex-mono/400.css';
 import './city.css';
+import { loaded, stage } from './loading';
 import { loadLayers } from '../render/portrait/bust';
 import { pixelText } from './font';
 import { Rng } from '../core/rng';
@@ -66,6 +67,7 @@ import { stampOf, type Night } from './save/night';
 import { loadPeople, savePeople } from './save/people';
 
 const q = new URLSearchParams(location.search);
+await stage('Знакомимся с горожанами', 0.4, 300);
 await loadLayers(); // the portraits, before anyone can speak
 // The world: ?seed=N opens that city's own save (the lab), else the game in play, else a new city.
 // A lab's page (any of its parameters) neither opens the night in play nor writes over it.
@@ -83,12 +85,8 @@ const seed = W0.seed;
 const caseN = saved ? saved.n : q.get('case') && q.get('case') !== '0' ? Number(q.get('case')) : W0.cases.find((c) => c.verdict === null)?.n ?? W0.cases.length + 1;
 const night = saved ? saved.day : q.get('day') ? Number(q.get('day')) : W0.cases.find((c) => c.n === caseN)?.day ?? W0.day;
 const t0 = performance.now();
+await stage('Строим улицы', 0.5, 400);
 const city = buildCity(W0, night);
-// In winter the ground comes in two: what the snow lies on, and what stands over it (the live snow between).
-let ground = paintGround(city, WINTER ? 'base' : 'all');
-let groundTop = WINTER ? paintGround(city, 'top') : null;
-const roofs = paintRoofs(city);
-const overlay = paintOverlay(city);
 console.info(`city #${seed}: ${city.buildings.length} buildings, ${city.units.length} units, ${city.people.filter((p) => p.resident).length} residents, ${city.people.length} people in all, ${Math.round(performance.now() - t0)} ms`);
 
 /** The floors seen last; with every plan open some dozens are in view at once. */
@@ -163,6 +161,8 @@ onPlate(document.getElementById('hud')!);
 document.getElementById('seed')!.textContent = `seed ${seed}`;
 const whereEl = document.getElementById('where')!;
 const entriesEl = document.getElementById('entries')!;
+// What the cameras saw, line by line: only in the lab, without a case.
+document.getElementById('log')!.hidden = q.get('case') !== '0';
 const card = new Card(document.getElementById('card')!);
 let W = 0;
 let H = 0;
@@ -429,10 +429,16 @@ function onScreen(who: Person | { x: number; y: number }): { x: number; y: numbe
   const d = 'genome' in who ? drawn.find((e) => e.p === who) : who;
   return d ? { x: (d.x * T - vx) * zoom, y: (d.y * T - vy) * zoom } : null;
 }
+await stage('Открываем дело', 0.65, 300);
 const kase: CaseUI | null = caseOn ? startCase({ city, now: () => gameT + skip, advance: (s) => { skip += s; }, det, say, onScreen, sfx: (n) => sound.fx(n), doorAsk, inDoorway: (p) => answer?.p === p, sit: (x, y, dx, dy) => { if (!det.seat) det.seat = { x: det.x, y: det.y }; det.x = x + 0.5; det.y = y + 0.5; det.dx = dx; det.dy = dy; }, doorOnly: (p) => answer?.p === p && !answer.intro, doorHello }, caseN, saved ? saved.kind : q.get('kind')) : null;
 const cityMap = new CityMap({ city, det, kase: () => kase });
-// A murder at a house brings the patrol car and the ambulance to its kerb: paint them in.
-if (kase?.k.house) { ground = paintGround(city, WINTER ? 'base' : 'all'); if (WINTER) groundTop = paintGround(city, 'top'); }
+await stage('Зажигаем фонари', 0.8, 500);
+// Painted once the case is there: a murder at a house brings the patrol car and the ambulance to its kerb.
+// In winter the ground comes in two: what the snow lies on, and what stands over it (the live snow between).
+const ground = paintGround(city, WINTER ? 'base' : 'all');
+const groundTop = WINTER ? paintGround(city, 'top') : null;
+/** Seen only with the town drawn flat (V): painted when it first is. */
+let flatRoofs: ReturnType<typeof paintRoofs> | null = null, flatOver: ReturnType<typeof paintOverlay> | null = null;
 const COP_LOOK: Look = { coat: '#1e2a4a', hair: '#2a1c14', skin: '#d8a888', hat: 'cap', hatColor: '#141c34', umbrella: null };
 /** The duty prosecutor: a dark plum suit, grey hair. */
 const PROS_LOOK: Look = { coat: '#3e2c44', hair: '#a8a8b0', skin: '#e0b898', hat: null, hatColor: '#000', umbrella: null };
@@ -1791,14 +1797,14 @@ function step(dt: number) {
     if (det.b >= 0) drawArm();
   } else {
     rv = null;
-    S.drawImage(roofs, vx, vy, sw, sh, 0, 0, sw, sh);
+    S.drawImage(flatRoofs ??= paintRoofs(city), vx, vy, sw, sh, 0, 0, sw, sh);
     drawInteriors();
     drawFolk(false);
     drawAnimals(S, animals, vx, vy, sw, sh, realT, aim?.k === 'animal' ? aim.a : null);
     drawFolk(true, detFig());
     drawArm();
     drawAwnings(dt);
-    S.drawImage(overlay, vx, vy, sw, sh, 0, 0, sw, sh);
+    S.drawImage(flatOver ??= paintOverlay(city), vx, vy, sw, sh, 0, 0, sw, sh);
     const flat = { cx: sw / 2, cy: sh / 2, vx, vy, sw, sh, k: 0 };
     if (xmas) {
       for (const f of xmas.firs) if (inView(f.x - 40, f.y - 40, 80, 80)) drawFir(S, flat, f);
@@ -2019,6 +2025,11 @@ function keep() {
 addEventListener('pagehide', keep);
 document.addEventListener('visibilitychange', () => { if (document.hidden) keep(); });
 
+// The first picture is the slowest, every wall of it painted anew: done while the loading screen is still up.
+await stage('Выходим в город', 1, 1200);
+step(1 / 60);
+await loaded();
+last = performance.now();
 // A new city opens on a few lines over the dark; the night starts as they fade.
 if (introOn) {
   introUp = true;
