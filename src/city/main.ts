@@ -473,6 +473,8 @@ if (kase) {
 }
 /** How the doors stand as the night opens. */
 const doors0 = doorBits(doors);
+/** … and what it was made as, before anything of the player's own (his car) stands in it. */
+const stamp = stampOf(city, kase?.k ?? null, doors.size);
 
 function setOpen(d: Door, open: boolean) {
   if (d.broken || d.open === open) return;
@@ -1959,8 +1961,6 @@ function gatherFolk(inside: boolean, figs: ((g: Ctx) => void)[], bodyOnly: (() =
   }
 }
 // ---- saves ----------------------------------------------------------------------------------------
-
-const stamp = stampOf(city, kase?.k ?? null, doors.size);
 
 /** The night as it stands: what differs from the one the seed makes (save/night.ts). */
 function saveNight(): Night {

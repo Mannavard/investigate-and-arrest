@@ -15,68 +15,77 @@ import {
   FT, GD, MW, SIM0, SPEED, T, T0, crossingOf, litAt, nextWalk,
   type Building, type City, type Person, type Place, type Pt, type Seg,
 } from './gen';
+import { Lru } from './engine/lru';
 import type { Side } from '../core/types';
 
 // ---- the street ----------------------------------------------------------------------------------
 
 const pedOk = (v: number) => v === GD.WALK || v === GD.CROSS || v === GD.YARD || v === GD.GRASS || v === GD.LOT || v === GD.DRIVE;
-let prev = new Int32Array(0);
-let queue = new Int32Array(0);
-const grow = (n: number) => { if (prev.length < n) { prev = new Int32Array(n); queue = new Int32Array(n); } };
+/** The eight steps, in the order they are tried: straight ones first. */
+const STEPS = [-1, 1, -MW, MW, -MW - 1, -MW + 1, MW - 1, MW + 1];
 
 /** Street paths already found, door to door (people share most of them: home ↔ the bar on the corner). */
 const streetMemo = new Map<number, Int32Array>();
-/** The memo belongs to one city's ground. */
+/** The ways from the doors walked from last: for each tile, the step it is come to by (its number in STEPS + 1; 0 — no way). */
+let trees = new Lru<number, Uint8Array>(128);
+/** For each tile: which of STEPS lead somewhere from it, never cutting a corner; and whether one walks there. */
+let exits = new Uint8Array(0), walk = new Uint8Array(0), queue = new Int32Array(0);
+/** All of these belong to one city's ground. */
 let memoFor: Uint8Array | null = null;
 
+function survey(g: Uint8Array) {
+  const n = g.length, MH = n / MW;
+  memoFor = g;
+  streetMemo.clear();
+  trees = new Lru(128);
+  walk = Uint8Array.from(g, (v) => (pedOk(v) ? 1 : 0));
+  exits = new Uint8Array(n);
+  queue = new Int32Array(n);
+  for (let i = 0; i < n; i++) {
+    const x = i % MW, y = (i - x) / MW;
+    const l = x > 0, r = x < MW - 1, u = y > 0, d = y < MH - 1;
+    // Diagonals too, but never cutting a corner: both straight neighbours must be walkable.
+    const okL = l && walk[i - 1], okR = r && walk[i + 1], okU = u && walk[i - MW], okD = d && walk[i + MW];
+    exits[i] = (l ? 1 : 0) | (r ? 2 : 0) | (u ? 4 : 0) | (d ? 8 : 0) | (okL && okU ? 16 : 0) | (okR && okU ? 32 : 0) | (okL && okD ? 64 : 0) | (okR && okD ? 128 : 0);
+  }
+}
+
+/** Breadth first from `s` over the whole street: a door (not walked on itself) is come to, and gone no further from. */
+function treeFrom(s: number): Uint8Array {
+  const by = new Uint8Array(walk.length);
+  by[s] = 255;
+  let qh = 0, qt = 0;
+  queue[qt++] = s;
+  while (qh < qt) {
+    const i = queue[qh++], out = exits[i];
+    for (let k = 0; k < 8; k++) {
+      if (!(out >> k & 1)) continue;
+      const j = i + STEPS[k];
+      if (by[j]) continue;
+      by[j] = k + 1;
+      if (walk[j]) queue[qt++] = j;
+    }
+  }
+  return by;
+}
+
 /**
- * Shortest walk on pavements and crossings (8-way BFS, never cutting a corner). Global tile indices.
+ * Shortest walk on pavements and crossings (8-way, never cutting a corner). Global tile indices.
  * The result is shared (memoized): don't change it.
  */
 export function findPath(city: City, from: Pt, to: Pt): Int32Array {
-  const n = city.ground.length;
-  if (memoFor !== city.ground) { streetMemo.clear(); memoFor = city.ground; }
+  if (memoFor !== city.ground) survey(city.ground);
   const s = from.y * MW + from.x;
   const e = to.y * MW + to.x;
-  const key = s * n + e;
+  const key = s * walk.length + e;
   const hit = streetMemo.get(key);
   if (hit) return hit;
-  grow(n);
-  prev.fill(-2, 0, n);
-  let qh = 0;
-  let qt = 0;
-  queue[qt++] = s;
-  prev[s] = -1;
-  const g = city.ground;
-  const MH = n / MW;
-  const ok = (j: number) => pedOk(g[j]);
-  const visit = (i: number, j: number) => {
-    if (prev[j] !== -2 || (j !== e && !pedOk(g[j]))) return;
-    prev[j] = i;
-    queue[qt++] = j;
-  };
-  while (qh < qt) {
-    const i = queue[qh++];
-    if (i === e) break;
-    const x = i % MW;
-    const y = (i - x) / MW;
-    const l = x > 0, r = x < MW - 1, u = y > 0, d = y < MH - 1;
-    if (l) visit(i, i - 1);
-    if (r) visit(i, i + 1);
-    if (u) visit(i, i - MW);
-    if (d) visit(i, i + MW);
-    // Diagonals too, but never cutting a corner: both straight neighbours must be walkable.
-    const okL = l && ok(i - 1), okR = r && ok(i + 1), okU = u && ok(i - MW), okD = d && ok(i + MW);
-    if (okL && okU) visit(i, i - MW - 1);
-    if (okR && okU) visit(i, i - MW + 1);
-    if (okL && okD) visit(i, i + MW - 1);
-    if (okR && okD) visit(i, i + MW + 1);
-  }
+  const by = trees.of(s, () => treeFrom(s));
   let out: Int32Array;
-  if (prev[e] === -2) out = new Int32Array([s, e]);
+  if (!by[e]) out = new Int32Array([s, e]);
   else {
-    const way: number[] = [];
-    for (let i = e; i !== -1; i = prev[i]) way.push(i);
+    const way = [e];
+    for (let i = e; i !== s;) way.push((i -= STEPS[by[i] - 1]));
     out = Int32Array.from(way.reverse());
   }
   streetMemo.set(key, out);
