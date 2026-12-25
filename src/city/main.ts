@@ -1697,7 +1697,7 @@ function step(dt: number) {
   if (kase && kase.shakeUntil > gameT) { vx += Math.round((Math.random() - 0.5) * 6); vy += Math.round((Math.random() - 0.5) * 6); }
 
   drawn = gather();
-  if (kase) kase.tick(); else camLog.scan(gameT, drawn.filter((d) => !d.inside), det.b < 0 ? { p: null, x: det.x, y: det.y, dx: det.dx, dy: det.dy, moving: det.moving } : null);
+  if (kase) kase.tick(cityMap.open || menu.open); else camLog.scan(gameT, drawn.filter((d) => !d.inside), det.b < 0 ? { p: null, x: det.x, y: det.y, dx: det.dx, dy: det.dy, moving: det.moving } : null);
   takeAim();
   listen(dt);
   S.globalCompositeOperation = 'source-over';

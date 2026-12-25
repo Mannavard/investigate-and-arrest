@@ -23,7 +23,8 @@ import { paperEl } from './closeup';
 import { behind, onSize, plate, unit } from './frame';
 import { hintCap, hintMouse } from './keyhints';
 import { artUrl, dress, PHOTO, POL, POLAROID, type Paper } from './paper';
-import { taskOf } from './tasks';
+import { doneTitle, taskOf } from './tasks';
+import { eyeCanvas } from './quests';
 
 /** The polaroid's size in screen px: it grows with the window as the notes do. */
 const polW = () => POLAROID.w * POL * unit(), polH = () => POLAROID.h * POL * unit();
@@ -233,6 +234,12 @@ body.board-open #hud, body.board-open #bannerWrap, body.board-open #keys, body.b
 #board .todo:hover { color: #f7cb7c; }
 #board .todo i { flex: none; width: ${U(5)}; height: ${U(5)}; box-sizing: border-box; border: var(--u) solid #837f9c; transform: translateY(var(--u)); }
 #board .todo:hover i { border-color: #f7cb7c; }
+#board .qrow { display: flex; align-items: center; gap: ${U(4)}; }
+#board .qrow > :first-child { flex: 1; min-width: 0; }
+#board .eye { flex: none; padding: ${U(1)} ${U(2)}; border: 0; background: none; cursor: pointer; }
+#board .eye canvas { display: block; width: ${U(13)}; height: ${U(7)}; image-rendering: pixelated; }
+#board .eye:hover, #board .eye:focus-visible { background: #37324f; outline: none; }
+#board .was { width: max-content; max-width: 100%; color: #837f9c; text-decoration: underline var(--u) #837f9c; text-underline-offset: ${U(-2.5)}; text-decoration-skip-ink: none; }
 #board .found + .found { margin-top: ${U(3)}; }
 #board .vic { display: flex; gap: ${U(6)}; }
 #board .vic > :last-child { min-width: 0; padding-top: ${U(2)}; }
@@ -364,9 +371,6 @@ body.board-open #hud, body.board-open #bannerWrap, body.board-open #keys, body.b
 #board .th > * { transform-origin: 0 0; pointer-events: none; }
 #board .strip .none { color: #837f9c; padding-top: calc(var(--u) * 8); }
 #board .ghost { position: fixed !important; z-index: 50; pointer-events: none; transform: rotate(-2deg); }
-#banner .now { color: #f7cb7c; cursor: pointer; }
-#banner .now:hover { color: #f4e6c8; }
-#banner .now .h { display: block; color: #b9b3bd; font-size: calc(var(--u) * 2.6); line-height: calc(var(--u) * 6); }
 `;
 
 /** A slight tilt per card, the same every time it is drawn. */
@@ -392,7 +396,7 @@ export function stepTab(ui: CaseUI, d: 1 | -1) {
 }
 /** What the mouse does in a tab. */
 const TIP: Record<BoardTab, string> = {
-  case: 'Выбрать другую задачу',
+  case: 'Сделать активным',
   people: 'Щёлкни по клетке, чтобы подложить под неё запись',
   notes: 'Щёлкни по цветному слову, чтобы отправить его на версию',
   cams: 'Щёлкни по строке, чтобы она попала в записи',
@@ -477,13 +481,27 @@ function wayBtn(ui: CaseUI, route: string, cls = '') {
 
 // ---- ДЕЛО: what to do now, and all that is known --------------------------------------------------------
 
+/** A quest's line with the eye at its end: whether it is in sight in the town. */
+function withEye(ui: CaseUI, id: string, line: HTMLElement) {
+  const on = ui.questInSight(id), row = el('div', 'qrow'), b = document.createElement('button');
+  b.className = 'eye';
+  b.title = on ? 'Убрать с экрана' : 'Показывать на экране';
+  b.setAttribute('aria-label', b.title);
+  b.setAttribute('aria-pressed', String(on));
+  b.append(eyeCanvas(on));
+  b.addEventListener('mousedown', (e) => e.preventDefault());
+  b.addEventListener('click', () => ui.toggleQuest(id));
+  row.append(line, b);
+  return row;
+}
+
 function drawCase(ui: CaseUI, col: Col) {
   const k = ui.k, V = k.victim, P = ui.h.city.people;
   const left = col('case'), right = col('case:right');
   const qs = questions(ui), cur = currentQ(ui), now = qs.find((q) => q.id === cur?.id);
   if (now) {
     const t = taskOf(ui, now), card = el('div', 'task');
-    card.append(nameTab('Задача'), el('div', 'ti', esc(t.title)), el('div', 'why', esc(t.why)));
+    card.append(nameTab('Активное'), withEye(ui, now.id, el('div', 'ti', esc(t.title))), el('div', 'why', esc(t.why)));
     if (t.where || t.tab) {
       const w = el('div', 'wh');
       if (t.where) w.append(el('span', '', `<span class="dim">Где</span> ${esc(t.where.text)}`), wayBtn(ui, t.where.route, 'big'));
@@ -497,16 +515,16 @@ function drawCase(ui: CaseUI, col: Col) {
     left.append(card);
   }
   const open = qs.filter((q) => q.a === null && q !== now);
-  if (open.length) left.append(el('h3', '', 'Потом'));
+  if (open.length) left.append(el('h3', '', 'Доступные'));
   for (const q of open) {
     const r = el('div', 'todo', `<i></i>${esc(taskOf(ui, q).title)}`);
-    r.addEventListener('click', () => { ui.focusQ = q.id; ui.renderBoard(); });
-    left.append(r);
+    r.addEventListener('click', () => ui.pickQuest(q.id));
+    left.append(withEye(ui, q.id, r));
   }
-  // What the right side does not show already.
-  const done = qs.filter((q) => q.a !== null && !['what', 'door', 'motive'].includes(q.id));
-  if (done.length) left.append(el('h3', '', 'Выяснено'));
-  for (const q of done) left.append(el('div', 'found', `<div class="dim">${esc(q.q)}</div>${esc(q.a!)}`));
+  // The last one first, each with what came of it.
+  const done = qs.filter((q) => q.a !== null).reverse();
+  if (done.length) left.append(el('h3', '', `Выполнено <span class="dim">${done.length}</span>`));
+  for (const q of done) left.append(el('div', 'found', `<div class="was">${esc(doneTitle(ui, q))}</div>${esc(q.a!)}`));
 
   // The victim.
   const seen = !!k.clues.find((c) => c.kind === 'body')?.seen, door = qs.find((q) => q.id === 'door')?.a;

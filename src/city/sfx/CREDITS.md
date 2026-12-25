@@ -35,5 +35,6 @@ levelled and looped with ffmpeg (loops are seamless wav).
 | door-knock | [725660](https://freesound.org/s/725660/) | bakejt | three knocks on a wood door |
 | door-kick | [362633](https://freesound.org/s/362633/) | iamadam19 | banging on a closed door (the last bang) |
 | door-break | [160213](https://freesound.org/s/160213/) | qubodup | a wooden door kicked in |
-| paper-1, paper-2 | [265020](https://freesound.org/s/265020/) | sethlind | paper handling (two short handlings cut out) |
+| paper-1 | [265020](https://freesound.org/s/265020/) | sethlind | paper handling (a short handling cut out) |
+| quest-done | [181056](https://freesound.org/s/181056/) | jakobhandersen | a check mark made with a pencil on paper |
 | ui-click | [528561](https://freesound.org/s/528561/) | Jummit | soft UI button click |
