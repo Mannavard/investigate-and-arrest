@@ -5,6 +5,7 @@
  */
 import { MW, T, type Building, type City } from '../gen';
 import type { Signal } from '../props';
+import type { Tone } from '../toast';
 import type { CaseUI, MenuItem } from '../caseui';
 import type { World } from '../engine/world';
 import { Cab, type CabEvent, type Rider } from '../core/cab';
@@ -22,7 +23,7 @@ export interface TaxiHost {
   det: Rider;
   look: { coat: string; skin: string };
   light(horiz: boolean): Signal;
-  say(text: string): void;
+  say(text: string, tone?: Tone): void;
   /** Show a menu that rides along with him. */
   menu(items: MenuItem[]): void;
   /** The detective's figure at screen px. */
@@ -47,8 +48,12 @@ export class Taxi {
 
   /** The driver has asked where to, and waits for the answer. */
   get asking() { return this.cab.state === 'choosing'; }
-  /** The cab waits and he is at it: E gets in, before anything else in reach. World px. */
-  target(): { x: number; y: number } | null { const c = this.cab; return c.state === 'waiting' && c.canBoard() ? { x: c.x, y: c.y } : null; }
+  /** The cab waits and he is at it: E gets in, before anything else in reach; it stands with him in it: E gets out. World px. */
+  target(): { x: number; y: number } | null { const c = this.cab; return this.canLeave || (c.state === 'waiting' && c.canBoard()) ? { x: c.x, y: c.y } : null; }
+
+  /** He can get out now: it stands, at its stop or at a light. */
+  get canLeave() { return this.cab.state === 'riding' && this.cab.still; }
+  private out() { if (!this.cab.still) this.h.say('На ходу не выйти.', 'no'); else if (!this.cab.alight()) this.h.say('Дверь не открыть: тесно.', 'no'); }
 
   private on(e: CabEvent) {
     const say = this.h.say;
@@ -62,7 +67,7 @@ export class Taxi {
     const c = this.cab;
     if (this.h.det.b >= 0) return [];
     if (c.state === 'coming' || c.state === 'waiting') return [{ text: 'Отпустить такси', ok: true, run: () => c.dismiss() }];
-    if (c.state !== 'off' && c.state !== 'leaving') return [];
+    if (c.state !== 'off') return [];
     const kb = c.kerb();
     return kb ? [{ text: 'Поймать такси', ok: true, run: () => { c.hail(kb); } }] : [];
   }
@@ -72,7 +77,9 @@ export class Taxi {
     if (repeat) return c.holds && (code === 'KeyE' || code === 'KeyF');
     if (c.state === 'waiting' && code === 'KeyE') { if (!c.canBoard()) return false; c.board(); return true; }
     if (c.state === 'choosing' && (code === 'KeyE' || code === 'KeyF')) { this.ask(); return true; }
-    if (c.state === 'riding' && code === 'KeyF') { this.h.menu([{ text: 'Остановить здесь', ok: true, run: () => this.stopHere() }, ...this.destItems()]); return true; }
+    // E gets him out wherever it stands: in a jam, at a light, not only where he asked to go.
+    if (c.state === 'riding' && code === 'KeyE') { this.out(); return true; }
+    if (c.state === 'riding' && code === 'KeyF') { this.h.menu([{ text: 'Выйти', ok: c.still, note: c.still ? undefined : 'на ходу', run: () => this.out() }, { text: 'Остановить здесь', ok: true, run: () => this.stopHere() }, ...this.destItems()]); return true; }
     return c.holds && (code === 'KeyE' || code === 'KeyF');
   }
 
@@ -106,11 +113,11 @@ export class Taxi {
     });
   }
 
-  private ask() { this.h.menu([...this.destItems(), { text: 'Выйти', ok: true, run: () => this.cab.alight() }]); }
+  private ask() { this.h.menu([...this.destItems(), { text: 'Выйти', ok: true, run: () => this.out() }]); }
 
   private go(p: Place) {
     const say = this.h.say;
-    const to = doorKerb(this.h.city, p.b);
+    const to = doorKerb(this.h.city, p.b, this.h.world);
     const r = to ? this.cab.goTo(to) : 'none';
     if (r === 'none') { say('Таксист: «Туда не проехать».'); return; }
     if (r === 'turn') { say('Таксист: «Сейчас, за поворотом».'); return; }

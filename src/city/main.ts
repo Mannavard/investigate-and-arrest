@@ -17,12 +17,12 @@ import { Rng } from '../core/rng';
 import {
   ACT_TEXT, FT, GD, weekday, MH, MW, NX, NY, T, T0, blocksSight, homeAddress, inMap, litAt, aveX, aveY, roadWX, roadWY, roadX, roadY, streetLabel, streetNear,
   type Building, type Cam, type Person, type Place,
-  dressed, faceAt, headName, lookAt, onShift, pedAt, signalAt, restOn, clearOfThin,
+  dressed, faceAt, headName, lookAt, onShift, pedAt, signalAt, restOn, clearOfThin, SPEED,
 } from './gen';
 import type { Side } from '../core/types';
 import { fromDoor, locate, realize, stairStep, stairZone, stayAt, toDoor, type Spot as Tile } from './move';
 import { Squad } from './game/squad';
-import { canvas, corners, drawBusy, drawCarAt, drawFlash, figurePass, headingOf, drawCar, drawDog, drawLying, drawPerson, paintFloor, SHADOW_ALPHA, paintGround, paintOverlay, drawAwning, paintRoofs, shade, signAt, type Look } from './paint';
+import { canvas, corners, drawBusy, drawCarAt, drawFlash, figurePass, headingOf, drawDog, drawLying, drawPerson, paintFloor, SHADOW_ALPHA, paintGround, paintOverlay, drawAwning, paintRoofs, shade, signAt, type Look } from './paint';
 import { drawMark } from './mark';
 import { DoorPlate, Dwell, drawTape, spanOf, type Sign } from './doorsigns';
 import { choose, clearLine, type Cand } from './aim';
@@ -34,7 +34,7 @@ import { startCase, type CaseUI, type MenuItem, type Target } from './caseui';
 import { World, type Body } from './engine/world';
 import { aabb, circle } from './engine/shapes';
 import { BEAST, CAR_L, Layer, WALKER } from './core/bodies';
-import { Traffic, type Car, type Lane } from './core/traffic';
+import { Traffic } from './core/traffic';
 import { Taxi } from './game/taxi';
 import { Garage } from './game/garage';
 import { MODELS, type ModelId } from './core/models';
@@ -395,7 +395,7 @@ function takeAim() {
   const last = aim;
   aim = choose(det, near, last ? (v) => sameAim(v, last) : undefined);
 }
-/** What E does now: a cab that waits by him comes first (taxi.key), F still has the rest. */
+/** What E does now: a cab that waits by him (or that stands with him in it) comes first (taxi.key), F still has the rest. */
 const onE = (): OnE | null => (kase?.busy ? null : taxi.target() ? { k: 'taxi' } : aim);
 const doorNear = (d: Door) => near.some((c) => c.v.k === 'door' && c.v.d === d);
 
@@ -924,7 +924,7 @@ let meant: OnE | null = null;
 function signOf(it: OnE): Pick<Sign, 'name' | 'act' | 'done'> {
   if (it.k === 'case') return kase!.signOf(it.t);
   if (it.k === 'animal') return { name: it.a.owner ? it.a.name : it.a.kind === 'cat' ? 'Кошка' : 'Собака', act: 'погладить' };
-  if (it.k === 'taxi') return { name: 'Такси', act: 'сесть' };
+  if (it.k === 'taxi') return { name: 'Такси', act: taxi.canLeave ? 'выйти' : 'сесть' };
   if (it.k === 'car') return { name: 'Ваша машина', act: 'сесть' };
   return { name: 'Дверь', act: it.d.open ? 'закрыть' : 'открыть' };
 }
@@ -1032,12 +1032,11 @@ function moveDetective(dt: number) {
 /** Everything solid on the street, for collisions and for the cars to brake for (engine/world.ts). */
 const world = new World(64);
 const traffic = new Traffic(world, city);
-const lanes: Lane[] = traffic.lanes;
 let realT = 0;
 // Winter: the snow on the ground, the tractors on the pavements, the plows in the traffic, the lights, the flakes.
 const snow = WINTER ? new SnowField(city) : null;
 const tractors = snow ? new Tractors(snow, world) : null;
-const plows = snow ? new Plows(lanes, { xy: (l, c) => traffic.xy(l, c), take: (l, c) => traffic.take(l, c), put: (l, c) => traffic.put(l, c) }) : null;
+const plows = snow ? new Plows(traffic) : null;
 const xmas = WINTER ? new Lights(city) : null;
 const flakes = WINTER ? new Snowfall() : null;
 /** The lights run on the game clock, the same one the walkers wait on. */
@@ -1101,15 +1100,26 @@ function signalCorners() {
 const detBody = world.add(Layer.PLAYER, WALKER, det.x * T, det.y * T);
 const folk: Body[] = [];
 const beasts = animals.map((a) => world.add(Layer.ANIMAL, BEAST, a.x * T, a.y * T, 0, a));
-function syncBodies() {
-  detBody.off = det.b >= 0 || taxi.holds || garage.holds;
-  world.move(detBody, det.x * T, det.y * T);
+/** `dt`: the traffic's seconds since the last time. */
+function syncBodies(dt: number) {
+  // Walking to a car's door or from it, he is on foot like anyone: the traffic brakes for him.
+  const m = taxi.cab.man.shown ? taxi.cab.man : garage.man.shown ? garage.man : null;
+  detBody.off = det.b >= 0 || (!m && (taxi.holds || garage.holds));
+  const x = m ? m.x : det.x * T, y = m ? m.y : det.y * T;
+  // His pace in the street's own seconds; a jump (in or out of a car, through a door) is no pace.
+  const far = Math.hypot(x - detBody.x, y - detBody.y);
+  detBody.vx = dt > 0 && far < 2 * T ? (x - detBody.x) / dt : 0;
+  detBody.vy = dt > 0 && far < 2 * T ? (y - detBody.y) / dt : 0;
+  world.move(detBody, x, y);
   const out = drawn.filter((d) => !d.inside);
   while (folk.length < out.length) folk.push(world.add(Layer.PERSON, WALKER, 0, 0));
-  folk.forEach((b, i) => { const d = out[i]; b.off = !d; if (d) world.move(b, d.x * T, d.y * T); });
+  folk.forEach((b, i) => { const d = out[i]; b.off = !d; if (!d) return;
+    const n = Math.hypot(d.dx, d.dy) || 1, v = d.moving ? SPEED * T * 2 : 0;
+    b.vx = (d.dx / n) * v; b.vy = (d.dy / n) * v;
+    world.move(b, d.x * T, d.y * T);
+  });
   animals.forEach((a, i) => world.move(beasts[i], a.x * T, a.y * T));
 }
-const carXY = (lane: Lane, car: Car) => traffic.xy(lane, car);
 
 // ---- people & cameras -----------------------------------------------------------------------------
 
@@ -1559,13 +1569,9 @@ function lighting(interiors: { b: Building; f: number }[]) {
       L.fillRect((b.x + r.x) * T - 2, (b.y + r.y) * T - 2, r.w * T + 4, r.h * T + 4);
     });
   }
-  for (const lane of lanes)
-    for (const car of lane.cars) {
-      const { x, y } = carXY(lane, car);
+  for (const { car, x, y, a } of traffic.each()) {
       if (sky.dark < 0.25 || !inView(x - 120, y - 120, 240, 240)) continue;
-      const ux = lane.horiz ? lane.dir : 0;
-      const uy = lane.horiz ? 0 : lane.dir;
-      const a = Math.atan2(uy, ux);
+      const ux = Math.cos(a), uy = Math.sin(a);
       // Two beams, one from each headlight.
       for (const side of [-7, 7]) {
         const fx = x + (ux * CAR_L) / 2 - uy * side;
@@ -1666,21 +1672,20 @@ function emissive() {
     if (w.ny) S.fillRect(px + 3, py + (w.ny > 0 ? T - 1 : 0), T - 6, 1);
     else S.fillRect(px + (w.nx > 0 ? T - 1 : 0), py + 3, 1, T - 6);
   }
-  for (const lane of lanes)
-    for (const car of lane.cars) {
-      const { x, y } = carXY(lane, car);
+  for (const { car, x, y, a, signal } of traffic.each()) {
       if (!inView(x - 30, y - 30, 60, 60)) continue;
-      const ux = lane.horiz ? lane.dir : 0;
-      const uy = lane.horiz ? 0 : lane.dir;
+      const ux = Math.cos(a), uy = Math.sin(a);
       const px = (ox: number, oy: number) => [Math.round(x - vx + ux * ox - uy * oy), Math.round(y - vy + uy * ox + ux * oy)];
       const hl = MODELS[car.model ?? 'sedan'].hl;
       S.fillStyle = '#fff6d8';
-      for (const oy of [-7, 6]) { const [a, b] = px(hl - 1, oy); S.fillRect(a - 1, b - 1, 2, 2); }
+      for (const oy of [-7, 6]) { const [lx, ly] = px(hl - 1, oy); S.fillRect(lx - 1, ly - 1, 2, 2); }
       S.fillStyle = car.v < 10 ? '#ff4040' : '#c02828';
-      for (const oy of [-7, 6]) { const [a, b] = px(-hl, oy); S.fillRect(a - 1, b - 1, 2, 2); }
+      for (const oy of [-7, 6]) { const [lx, ly] = px(-hl, oy); S.fillRect(lx - 1, ly - 1, 2, 2); }
+      // Its indicator, before a turn and in it, or as it pulls out.
+      if (signal && Math.floor(realT * 2.6) % 2 === 0) { S.fillStyle = '#ffb030'; for (const ox of [hl - 2, -hl + 1]) { const [lx, ly] = px(ox, signal * 9); S.fillRect(lx - 1, ly - 1, 2, 2); } }
       // A patrol car or an ambulance on a call.
       if (car.siren && car.model) {
-        const f = drawFlash(S, x - vx, y - vy, Math.atan2(uy, ux), car.model, realT + car.vmax * 0.07);
+        const f = drawFlash(S, x - vx, y - vy, a, car.model, realT + car.vmax * 0.07);
         if (f) flashes.push({ x: f.x + vx, y: f.y + vy, rgb: f.rgb });
       }
     }
@@ -1777,11 +1782,9 @@ function cutCovered(g: CanvasRenderingContext2D) {
 function beacons(): { x: number; y: number; ph: number }[] {
   const out = tractors ? tractors.beacons() : [];
   if (!plows) return out;
-  for (const lane of lanes)
-    for (const car of lane.cars) {
+  for (const { car, x, y, a } of traffic.each()) {
       if (!plows.isPlow(car)) continue;
-      const { x, y } = carXY(lane, car);
-      const ux = lane.horiz ? lane.dir : 0, uy = lane.horiz ? 0 : lane.dir;
+      const ux = Math.cos(a), uy = Math.sin(a);
       const ax = MODELS.plow.hl - 10;
       for (const [o, ph] of [[-6, 0], [5, 0.45]]) out.push({ x: x + ux * ax - uy * o, y: y + uy * ax + ux * o, ph: ph + car.vmax * 0.01 });
     }
@@ -1880,8 +1883,7 @@ const heardBarks = new WeakSet<object>();
 function listen(dt: number) {
   const cars: HeardCar[] = [];
   const kind = (m: ModelId | undefined) => ({ loud: MODELS[m ?? 'sedan'].loud, heavy: m === 'van' || m === 'truck' || m === 'plow' });
-  for (const lane of lanes) for (const car of lane.cars) {
-    const { x, y } = carXY(lane, car);
+  for (const { car, x, y } of traffic.each()) {
     cars.push({ id: car, x: x / T, y: y / T, siren: !!car.siren, police: car.model === 'police', ...kind(car.model) });
   }
   if (kase) for (const u of kase.squad.units) if (u.shown) cars.push({ id: u, x: u.x / T, y: u.y / T, siren: u.lit(gameT), police: u.model === 'police', ...kind(u.model) });
@@ -1955,13 +1957,13 @@ function step(dt: number) {
   stepAnimals(city, animals, who(), dt, world.bodies(Layer.CAR | Layer.MACHINE).filter((b) => !b.off).map((b) => { const [x0, y0, x1, y1] = aabb(b.shape, b); return { x: b.x / T, y: b.y / T, hw: (x1 - x0) / 2 / T, hh: (y1 - y0) / 2 / T }; }));
   // Traffic keeps pace with the clock (small steps so the cars still brake in time).
   let left = Math.min((dt * speed + ff) / 2, 3);
-  syncBodies();
+  syncBodies(left);
   while (left > 1e-6) { const h = Math.min(0.05, left); traffic.step(h, lightFor); taxi.drive(h); garage.drive(h); kase?.squad.drive(h); left -= h; }
   if (snow) {
     const dtG = dt * speed + ff;
     const seenW = (x: number, y: number) => inView(x - 40, y - 40, 80, 80);
     snow.tick(dtG, gameT);
-    plows!.tick(snow, dtG, seenW);
+    plows!.tick(snow);
     tractors!.tick(dtG, seenW, gameT);
   }
 
@@ -1987,11 +1989,7 @@ function step(dt: number) {
     S.drawImage(groundTop!, vx, vy, sw, sh, 0, 0, sw, sh);
     tractors!.draw(S, vx, vy, sw, sh);
   }
-  for (const lane of lanes)
-    for (const car of lane.cars) {
-      const { x, y } = carXY(lane, car);
-      if (inView(x - 30, y - 30, 60, 60)) drawCar(S, x - vx, y - vy, lane.horiz, lane.dir, car.color, car.model);
-    }
+  for (const { car, x, y, a } of traffic.each()) if (inView(x - 30, y - 30, 60, 60)) drawCarAt(S, x - vx, y - vy, a, car.color, car.model);
   // The case's own cars: the patrol taking someone in, the backup.
   if (kase) for (const u of kase.squad.units) {
     if (!u.shown || !inView(u.x - 30, u.y - 30, 60, 60)) continue;
@@ -2102,7 +2100,7 @@ function step(dt: number) {
     const d = it?.k === 'door' ? it.d : null;
     // The lock to look at is on a door too.
     doorHere = d ?? (it?.k === 'case' && it.t.k === 'clue' && it.t.c.kind === 'door' ? doorAtTile(Math.floor(it.t.c.x), Math.floor(it.t.c.y)) ?? null : null);
-    eWhat = a ? 'Погладить' : it?.k === 'case' ? kase!.eText(it.t) : it?.k === 'taxi' ? 'Сесть в такси' : car ? 'Сесть в машину' : d ? (d.open ? 'Закрыть дверь' : 'Открыть дверь') : null;
+    eWhat = a ? 'Погладить' : it?.k === 'case' ? kase!.eText(it.t) : it?.k === 'taxi' ? (taxi.canLeave ? 'Выйти из такси' : 'Сесть в такси') : car ? 'Сесть в машину' : d ? (d.open ? 'Закрыть дверь' : 'Открыть дверь') : null;
     scanQ = !!kase?.scanHint;
     // How dark it really is round him: the finished picture's light, a couple of tiles square, sampled
     // twice a second; the torch hint waits for it to stay dark a while.
@@ -2118,7 +2116,7 @@ function step(dt: number) {
     }
     darkFor = lum < DARK_LUM ? darkFor + dt : 0;
     hints.tick(dt, {
-      blocked: (!!kase?.busy && !scanQ) || cityMap.open || !menuEl.hidden || taxi.holds || garage.holds,
+      blocked: (!!kase?.busy && !scanQ) || cityMap.open || !menuEl.hidden || (taxi.holds && !taxi.canLeave) || garage.holds,
       moving: det.moving, running: who().running, e: eWhat, f: !!eWhat, more: it?.k === 'case' ? kase!.moreOf(it.t) : d?.kind === 'front' && kase?.wantsFootage(city.buildings[d.b]) ? { id: 'cams', text: 'Записи камер' } : null,
       board: !!kase && kase.notes.length > 0, scanner: scanQ,
       dark: darkFor > 3 && !det.torch, outside: det.b < 0,

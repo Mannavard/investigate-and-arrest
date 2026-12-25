@@ -18,7 +18,8 @@ import { SNOW, SNOW_HI, SNOW_LO, SNOW_SH, snowRect } from './season';
 import { MODELS, type ModelId } from './core/models';
 import { Layer, MACHINE_STOPS_FOR, TRACTOR } from './core/bodies';
 import type { Body, World } from './engine/world';
-import type { Car, Lane } from './core/traffic';
+import type { Car, Cross, Lane, Traffic } from './core/traffic';
+import { LEFT, RIGHT, findLane, isH, laneH, laneOfLat, laneRoad, lanesOf, type H } from './core/roads';
 
 type Ctx = CanvasRenderingContext2D;
 const hash = (x: number, y: number, s = 0) => (((x * 73856093) ^ (y * 19349663) ^ (s * 83492791)) >>> 0);
@@ -331,21 +332,20 @@ function tractorSprite(): HTMLCanvasElement {
 
 interface Was { model?: ModelId; color: string; vmax: number }
 
-/** What the plows need of the traffic: where a car is, and moving one from lane to lane. */
-export interface PlowRoads { xy(lane: Lane, car: Car): { x: number; y: number }; take(lane: Lane, car: Car): void; put(lane: Lane, car: Car): void }
-
 /**
  * The plows: a fleet of the street's cars turned plow trucks. Each works the streets as a plow driver
  * does: down its lane, and at every crossing on to the next stretch that has the most snow on it —
- * straight on, round the corner, or back up the other side of the same street; never off the map.
+ * straight on or round the corner; never off the map.
  */
 export class Plows {
   private was = new Map<Car, Was>();
   private last = new Map<Car, [number, number]>();
-  /** The crossing each plow last turned at (key), so it decides once a crossing. */
-  private at = new Map<Car, number>();
+  private snow: SnowField | null = null;
+  private readonly lanes: Lane[];
 
-  constructor(private lanes: Lane[], private roads: PlowRoads, n = 16) {
+  constructor(private traffic: Traffic, n = 16) {
+    const lanes = this.lanes = traffic.lanes;
+    traffic.chooser = (lane, car, x) => (this.was.has(car) ? this.choose(lane, car, x) : null);
     // Spread over the lanes: every few lanes, its first car that is no service car.
     for (let i = 0; i < n; i++) {
       const lane = lanes[Math.floor((i * lanes.length) / n)];
@@ -364,10 +364,10 @@ export class Plows {
 
   isPlow(car: Car) { return this.was.has(car); }
 
-  /** The snow on a lane's stretch from `p0` on, to its next crossing (a sum over its tiles). */
+  /** The snow on a lane's stretch from `p0` on, to its next crossing (a mean over its tiles); -1: the map's edge, no way on. */
   private snowAhead(snow: SnowField, L: Lane, p0: number): number {
-    const next = L.xs.map((x) => (x.s - p0) * L.dir).filter((d) => d > T).sort((a, b) => a - b)[0];
-    if (next === undefined) return -1; // the map's edge: no way on
+    const next = L.xs.map((x) => (x.s - p0) * L.dir).filter((d) => d > 5 * T).sort((a, b) => a - b)[0];
+    if (next === undefined) return -1;
     let sum = 0;
     for (let d = T; d < next; d += T) {
       const p = p0 + L.dir * d;
@@ -378,70 +378,53 @@ export class Plows {
     return sum / Math.max(1, next / T);
   }
 
-  /** Past the middle of a crossing: on along the snowiest stretch (a little for going straight on; least for back). */
-  private choose(snow: SnowField, lane: Lane, car: Car, key: number) {
-    const { x, y } = this.roads.xy(lane, car);
-    const along = lane.horiz ? x : y;
-    const opts: { L: Lane; p: number; dl: number; s: number }[] = [];
-    const straight = this.snowAhead(snow, lane, along);
-    if (straight >= 0) opts.push({ L: lane, p: along, dl: 0, s: straight + 0.08 });
-    for (const L of this.lanes) {
-      if (L === lane) continue;
-      if (L.horiz === lane.horiz) {
-        // Back the other way on the same street: the lane beside it, going the other way.
-        if (L.dir === lane.dir || Math.abs(L.pos - lane.pos) > 4 * T) continue;
-        const s = this.snowAhead(snow, L, along);
-        if (s >= 0) opts.push({ L, p: along, dl: lane.pos - L.pos, s: s - 0.05 });
-      } else {
-        // Round the corner: a lane of the crossing street, through this very crossing.
-        if (Math.abs(L.pos - along) > 4 * T) continue;
-        const s = this.snowAhead(snow, L, lane.pos);
-        if (s >= 0) opts.push({ L, p: lane.pos, dl: along - L.pos, s });
-      }
-    }
-    if (!opts.length) return;
+  /**
+   * Coming up to a crossing: on along the snowiest stretch (a little for going straight on). Right from the
+   * kerb lane, left from the inner one; the turn itself is driven like any car's (traffic.ts). Null: straight on.
+   */
+  private choose(lane: Lane, car: Car, x: Cross): H | null {
+    const snow = this.snow;
+    if (!snow) return null;
+    const h = laneH(lane), road = laneRoad(lane);
+    const k = laneOfLat(h, road, lane.pos), many = lanesOf(h, road) > 1;
+    const [i, j] = [Math.floor(x.key / 32), x.key % 32];
+    const mid = (x.s + x.end) / 2;
     // Two plows do not take the same stretch if another one is open.
     const busy = (L: Lane) => L.cars.some((c) => c !== car && this.was.has(c));
-    opts.sort((a, b) => (b.s - (busy(b.L) ? 0.5 : 0)) - (a.s - (busy(a.L) ? 0.5 : 0)) + (Math.random() - 0.5) * 0.04);
-    const o = opts[0];
-    this.at.set(car, key);
-    if (o.L === lane) return;
-    this.roads.take(lane, car);
-    car.p = o.p;
-    car.dl = o.dl;
-    car.dlTo = 0;
-    car.v = Math.min(car.v, 14);
-    this.roads.put(o.L, car);
+    const opts: { h: H | null; s: number }[] = [];
+    const add = (to: H | null, L: Lane | undefined, p: number, more: number) => {
+      const s = L ? this.snowAhead(snow, L, p) : -1;
+      if (L && s >= 0) opts.push({ h: to, s: s + more - (busy(L) ? 0.5 : 0) + (Math.random() - 0.5) * 0.02 });
+    };
+    add(null, lane, mid, 0.08);
+    for (const to of [RIGHT[h], LEFT[h]]) {
+      const left = to === LEFT[h];
+      if (many && left !== (k > 0)) continue;
+      const r = isH(to) ? j : i;
+      const L = findLane(this.lanes, to, r, left ? lanesOf(to, r) - 1 : 0) as Lane | undefined;
+      add(to, L, lane.pos, 0);
+    }
+    opts.sort((a, b) => b.s - a.s);
+    return opts[0]?.h ?? null;
   }
 
-  /** Each plow scrapes its lane to the asphalt and throws the snow onto the kerbside strip; at a crossing it picks its way on. */
-  tick(snow: SnowField, dtG: number, seen: (x: number, y: number) => boolean) {
-    void dtG; void seen;
-    const turns: [Lane, Car, number][] = [];
-    for (const lane of this.lanes)
-      for (const car of lane.cars) {
-        if (!this.was.has(car)) continue;
-        const { x, y } = this.roads.xy(lane, car);
-        const ux = lane.horiz ? lane.dir : 0, uy = lane.horiz ? 0 : lane.dir;
-        const prev = this.last.get(car);
-        this.last.set(car, [x, y]);
-        let [px, py] = prev ?? [x, y];
-        if (Math.hypot(x - px, y - py) > 400) [px, py] = [x, y];
-        const n = Math.max(1, Math.ceil(Math.hypot(x - px, y - py) / 6));
-        for (let s = 0; s <= n; s++) {
-          const cx = px + ((x - px) * s) / n, cy = py + ((y - py) * s) / n;
-          for (const o of [-10, -4, 4, 10]) snow.scrape(cx - uy * o, cy + ux * o);
-          snow.heap(cx - uy * 22, cy + ux * 22, 0.06, [GD.PARK]);
-        }
-        // In the middle of a crossing it has not yet decided at: it decides now.
-        // (Crossed its middle since the last frame, however fast the clock runs.)
-        const along = lane.horiz ? x : y, before = lane.horiz ? px : py;
-        for (const xc of lane.xs) {
-          const mid = (xc.s + xc.end) / 2;
-          if ((before - mid) * lane.dir <= 0 && (along - mid) * lane.dir > 0 && this.at.get(car) !== xc.key) turns.push([lane, car, xc.key]);
-        }
+  /** Each plow scrapes its lane to the asphalt and throws the snow onto the kerbside strip. */
+  tick(snow: SnowField) {
+    this.snow = snow;
+    for (const { car, x, y, a } of this.traffic.each()) {
+      if (!this.was.has(car)) continue;
+      const ux = Math.cos(a), uy = Math.sin(a);
+      const prev = this.last.get(car);
+      this.last.set(car, [x, y]);
+      let [px, py] = prev ?? [x, y];
+      if (Math.hypot(x - px, y - py) > 400) [px, py] = [x, y];
+      const n = Math.max(1, Math.ceil(Math.hypot(x - px, y - py) / 6));
+      for (let s = 0; s <= n; s++) {
+        const cx = px + ((x - px) * s) / n, cy = py + ((y - py) * s) / n;
+        for (const o of [-10, -4, 4, 10]) snow.scrape(cx - uy * o, cy + ux * o);
+        snow.heap(cx - uy * 22, cy + ux * 22, 0.06, [GD.PARK]);
       }
-    for (const [lane, car, key] of turns) this.choose(snow, lane, car, key);
+    }
   }
 }
 

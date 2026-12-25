@@ -40,6 +40,8 @@ export class Path {
    * px), the point where the turn crosses it. Past `s` it is committed.
    */
   yields: { s: number; h: H; road: number; at: number }[] = [];
+  /** Lane changes: at `s` it moves over to the line `lat` of its road, into a gap. */
+  merges: { s: number; h: H; lat: number }[] = [];
   get end() { return this.s.length ? this.s[this.s.length - 1] : 0; }
   push(x: number, y: number, run: { h: H; road: number } | null, vlim: number, blink: number, turn = false) {
     const n = this.x.length;
@@ -56,6 +58,15 @@ export class Path {
     for (const a of [this.x, this.y, this.s, this.run, this.vlim, this.blink, this.turn]) a.length = n;
     this.gates = this.gates.filter((g) => g.s <= this.s[i]);
     this.yields = this.yields.filter((g) => g.s <= this.s[i]);
+    this.merges = this.merges.filter((g) => g.s <= this.s[i]);
+  }
+  /** On along another drive from its distance `s` (where this one ends), with its lines and turns. */
+  join(o: Path, s: number) {
+    const d = this.end - s;
+    for (let i = o.at(s) + 1; i < o.s.length; i++) this.push(o.x[i], o.y[i], o.run[i], o.vlim[i], o.blink[i], o.turn[i]);
+    for (const g of o.gates) if (g.s >= s) this.gates.push({ ...g, s: g.s + d, end: g.end + d });
+    for (const y of o.yields) if (y.s >= s) this.yields.push({ ...y, s: y.s + d });
+    for (const m of o.merges) if (m.s >= s) this.merges.push({ ...m, s: m.s + d });
   }
   /** The index of the last point at or before s. */
   at(s: number, from = 0): number {
@@ -96,7 +107,7 @@ export function straight(P: Path, h: H, road: number, from: number, to: number, 
     const k = ((d > 0 ? a : b) - from) * d;
     const [ci, cj] = isH(h) ? [n, road] : [road, n];
     // The stop line is three tiles (the crosswalk) short of the crossing; the gate is for the car's centre.
-    if (k > 0 && k <= len) P.gates.push({ s: s0 + k - 3 * T - 3 - CAR_L / 2, horiz: isH(h), lit: litAt(ci, cj), key: crossKey(ci, cj), end: s0 + k + (b - a) + 3 * T + CAR_L });
+    if (k > 0 && k <= len) P.gates.push({ s: s0 + k - 3 * T - 3 - CAR_L / 2, horiz: isH(h), lit: litAt(ci, cj), key: crossKey(ci, cj), end: s0 + k + (b - a) + 3 * T + CAR_L / 2 });
   });
   const n = Math.max(1, Math.ceil(len / STEP));
   for (let i = 0; i <= n; i++) { const [x, y] = pt(h, from + (d * len * i) / n, lat); P.push(x, y, { h, road }, lim, 0); }
@@ -114,6 +125,7 @@ export function slide(P: Path, h: H, from: number, latA: number, latB: number, b
 const sideOf = (h: H, latA: number, latB: number) => (Math.sign(latB - latA) === (h === 'E' || h === 'N' ? 1 : -1) ? 1 : -1);
 /** A lane change takes this much road, at this speed. */
 const CHANGE = SHIFT * 1.5;
+const canChange = (len: number) => len >= SHIFT + 4;
 
 /**
  * Along road (h, road) from `from` to `to`, starting in lane k0 and ending in lane k1: a lane change
@@ -123,17 +135,20 @@ const CHANGE = SHIFT * 1.5;
 function run(P: Path, h: H, road: number, from: number, to: number, k0: number, k1: number): number {
   const d = sgn(h);
   const len = (to - from) * d;
-  if (k0 === k1 || len < CHANGE + 40) { straight(P, h, road, from, to, k0); return k0; }
-  const at = to - d * (CHANGE + 30);
+  if (k0 === k1 || !canChange(len)) { straight(P, h, road, from, to, k0); return k0; }
+  // Close to the turn it changes over at once, in less road.
+  const over = len < CHANGE + 40 ? SHIFT : CHANGE;
+  const at = len < CHANGE + 40 ? from : to - d * (CHANGE + 30);
   straight(P, h, road, from, at, k0);
   const a = laneAt(h, road, k0), b = laneAt(h, road, k1);
-  const n = Math.ceil(CHANGE / STEP);
+  P.merges.push({ s: P.end, h, lat: b });
+  const n = Math.ceil(over / STEP);
   for (let i = 0; i <= n; i++) {
     const t = i / n;
-    const [x, y] = pt(h, at + d * CHANGE * t, a + (b - a) * ease(t));
-    P.push(x, y, null, Infinity, sideOf(h, a, b));
+    const [x, y] = pt(h, at + d * over * t, a + (b - a) * ease(t));
+    P.push(x, y, null, over < CHANGE ? 45 : Infinity, sideOf(h, a, b));
   }
-  straight(P, h, road, at + d * CHANGE, to, k1);
+  straight(P, h, road, at + d * over, to, k1);
   return k1;
 }
 /** A turn at a crossing: a curve round the corner (cx, cy) where the two lane lines meet. */
@@ -204,6 +219,78 @@ function plan(h0: H, r0: number, l0: number, hd: H, rd: number, ld: number, lead
   return steps.reverse();
 }
 
+/**
+ * Along its road from `long` in lane k up to the crossing, and round the corner: right from the kerb lane
+ * into the kerb lane, left from the inner lane into the inner lane. Too near to change over, it turns from
+ * the lane it is in. Returns where that leaves it.
+ */
+function corner(P: Path, st: Step, road: number, long: number, k: number): { h: H; road: number; long: number; k: number } {
+  const left = st.hout === LEFT[st.hin];
+  const roadOut = isH(st.hout) ? st.j : st.i;
+  const kOut = left ? lanesOf(st.hout, roadOut) - 1 : 0;
+  const vert = isH(st.hin) ? st.hout : st.hin;
+  const hor = isH(st.hin) ? st.hin : st.hout;
+  const entry = isH(st.hin) ? BANDS_H[st.i][sgn(st.hin) > 0 ? 0 : 1] : BANDS_V[st.j][sgn(st.hin) > 0 ? 0 : 1];
+  const exit = isH(st.hout) ? BANDS_H[st.i][sgn(st.hout) > 0 ? 1 : 0] : BANDS_V[st.j][sgn(st.hout) > 0 ? 1 : 0];
+  const at = (kIn: number) => {
+    const cx = laneAt(vert, st.i, isH(st.hin) ? kOut : kIn);
+    const cy = laneAt(hor, st.j, isH(st.hin) ? kIn : kOut);
+    const cin = longOf(st.hin, cx, cy), cout = longOf(st.hout, cx, cy);
+    // As wide as the crossing allows: in from its near edge, out by its far edge.
+    const r = Math.min(Math.abs(cin - entry), Math.abs(exit - cout)) - 2;
+    return { cx, cy, cin, cout, r, to: cin - sgn(st.hin) * r };
+  };
+  let kIn = left ? lanesOf(st.hin, road) - 1 : 0;
+  if (kIn !== k && !canChange((at(kIn).to - long) * sgn(st.hin))) kIn = k;
+  const c = at(kIn);
+  run(P, st.hin, road, long, c.to, k, kIn);
+  // A left turn crosses the oncoming lanes: it waits for a gap at the start of the turn.
+  if (left) P.yields.push({ s: P.end, h: OPP[st.hin], road, at: c.cin });
+  curve(P, c.cx, c.cy, st.hin, st.hout, c.r);
+  return { h: st.hout, road: roadOut, long: c.cout + sgn(st.hout) * c.r, k: kOut };
+}
+
+/** From lane k of its road round one corner — crossing (i, j), out on heading hout — and a car's length on. */
+export function turnPath(hin: H, road: number, long: number, k: number, i: number, j: number, hout: H): Path {
+  const P = new Path();
+  const o = corner(P, { i, j, hin, hout }, road, long, k);
+  straight(P, o.h, o.road, o.long, o.long + sgn(o.h) * (CAR_L + 20), o.k);
+  return P;
+}
+
+/**
+ * Out round what stands ahead and back: from (long, latA) over to latB in `over` px, along it till `past`
+ * (long px), and back to latC the same way (latC = latB: it stays there).
+ */
+export function roundPath(h: H, road: number, long: number, latA: number, latB: number, past: number, latC: number, over: number): Path {
+  const P = new Path();
+  const d = sgn(h), lim = 45;
+  const seg = (from: number, len: number, a: number, b: number) => {
+    const n = Math.max(1, Math.ceil(len / STEP));
+    for (let i = 0; i <= n; i++) { const [x, y] = pt(h, from + (d * len * i) / n, a + (b - a) * ease(i / n)); P.push(x, y, null, lim, a === b ? 0 : sideOf(h, a, b)); }
+  };
+  seg(long, over, latA, latB);
+  const mid = (past - long) * d - over;
+  if (mid > 0) seg(long + d * over, mid, latB, latB);
+  const at = long + d * (over + Math.max(0, mid));
+  if (Math.abs(latC - latB) > 0.5) seg(at, over, latB, latC);
+  const end = at + (Math.abs(latC - latB) > 0.5 ? d * over : 0);
+  straight(P, h, road, end, end + d * 4, laneOfLat(h, road, latC));
+  // Back in line slowly enough to stop at once: a stop line, or the tail of a queue, may be right there.
+  P.vlim[P.vlim.length - 1] = 18;
+  return P;
+}
+
+/** On in lane k for `on` px more, and only then over to lane `to` of the same road. */
+export function laterPath(h: H, road: number, long: number, k: number, to: number, on: number): Path {
+  const P = new Path();
+  const d = sgn(h), a = laneAt(h, road, k), b = laneAt(h, road, to);
+  straight(P, h, road, long, long + d * on, k);
+  P.merges.push({ s: P.end, h, lat: b });
+  slide(P, h, long + d * on, a, b, sideOf(h, a, b), 45);
+  return P;
+}
+
 /** The drive from a (on its lane, or at the kerb when `out`) to the spot b (kerb or lane). */
 export function route(a: Spot, out: boolean, b: Spot): Path | null {
   const l0 = out ? a.long + sgn(a.h) * SHIFT : a.long;
@@ -218,29 +305,7 @@ export function route(a: Spot, out: boolean, b: Spot): Path | null {
   let k = out ? 0 : laneOfLat(a.h, a.road, a.lat);
   for (const st of steps) {
     if (st.hout === st.hin) continue;
-    const left = st.hout === LEFT[st.hin];
-    const roadOut = isH(st.hout) ? st.j : st.i;
-    // Right from the kerb lane into the kerb lane; left from the inner lane into the inner lane.
-    const kIn = left ? lanesOf(st.hin, road) - 1 : 0;
-    const kOut = left ? lanesOf(st.hout, roadOut) - 1 : 0;
-    const vert = isH(st.hin) ? st.hout : st.hin;
-    const hor = isH(st.hin) ? st.hin : st.hout;
-    const cx = laneAt(vert, st.i, isH(st.hin) ? kOut : kIn);
-    const cy = laneAt(hor, st.j, isH(st.hin) ? kIn : kOut);
-    const entry = isH(st.hin) ? BANDS_H[st.i][sgn(st.hin) > 0 ? 0 : 1] : BANDS_V[st.j][sgn(st.hin) > 0 ? 0 : 1];
-    const exit = isH(st.hout) ? BANDS_H[st.i][sgn(st.hout) > 0 ? 1 : 0] : BANDS_V[st.j][sgn(st.hout) > 0 ? 1 : 0];
-    const cin = longOf(st.hin, cx, cy);
-    const cout = longOf(st.hout, cx, cy);
-    // As wide as the crossing allows: in from its near edge, out by its far edge.
-    const r = Math.min(Math.abs(cin - entry), Math.abs(exit - cout)) - 2;
-    k = run(P, h, road, long, cin - sgn(st.hin) * r, k, kIn);
-    // A left turn crosses the oncoming lanes: it waits for a gap at the start of the turn.
-    if (left) P.yields.push({ s: P.end, h: OPP[st.hin], road, at: cin });
-    curve(P, cx, cy, st.hin, st.hout, r);
-    h = st.hout;
-    road = roadOut;
-    long = cout + sgn(h) * r;
-    k = kOut;
+    ({ h, road, long, k } = corner(P, st, road, long, k));
   }
   // To the kerb from the kerb lane.
   const want = laneOfLat(h, road, b.lat);

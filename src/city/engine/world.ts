@@ -15,6 +15,9 @@ export interface Body extends Pose {
   shape: Shape;
   /** Off: in the world, but nothing finds it. */
   off: boolean;
+  /** How it moves now (px/s), for those that say so (people on foot): what comes its way can reckon with it. */
+  vx: number;
+  vy: number;
   /** Whatever the body stands for (a car, a person). */
   owner: unknown;
   /** The grid cells it is filed in, as [x0, y0, x1, y1]. */
@@ -32,7 +35,7 @@ export class World {
   constructor(private readonly cell = 64) {}
 
   add(layer: number, shape: Shape, x: number, y: number, a = 0, owner: unknown = null): Body {
-    const b: Body = { id: this.nid++, layer, shape, x, y, a, off: false, owner, cells: null };
+    const b: Body = { id: this.nid++, layer, shape, x, y, a, off: false, vx: 0, vy: 0, owner, cells: null };
     this.all.add(b);
     this.file(b);
     return b;
@@ -83,16 +86,16 @@ export class World {
   /**
    * How far the shape can go straight ahead (along its angle) before it touches something: 0..len, or
    * Infinity if the way is clear. Bodies of `pass` it already overlaps at the start are passed through
-   * (two cars that met by a wrap of the road must not lock up for good).
+   * (two cars that met by a wrap of the road must not lock up for good), and those of any layer `skip` says so of.
    */
-  sweep(shape: Shape, p: Pose, len: number, mask: number, ignore?: Body | null, pass = 0, step = 3): number {
+  sweep(shape: Shape, p: Pose, len: number, mask: number, ignore?: Body | null, pass = 0, step = 3, skip?: (b: Body) => boolean): number {
     const ux = Math.cos(p.a), uy = Math.sin(p.a);
     const end = { x: p.x + ux * len, y: p.y + uy * len, a: p.a };
     const [a0, a1, a2, a3] = aabb(shape, p);
     const [b0, b1, b2, b3] = aabb(shape, end);
     let cands = this.inRect(Math.min(a0, b0), Math.min(a1, b1), Math.max(a2, b2), Math.max(a3, b3), mask, ignore);
     if (!cands.length) return Infinity;
-    if (pass) cands = cands.filter((b) => !(b.layer & pass) || !overlap(shape, p, b.shape, b));
+    if (pass || skip) cands = cands.filter((b) => !((b.layer & pass) || skip?.(b)) || !overlap(shape, p, b.shape, b));
     for (let d = 0; d <= len; d += step) {
       const q = { x: p.x + ux * d, y: p.y + uy * d, a: p.a };
       for (const b of cands) if (overlap(shape, q, b.shape, b)) return d;

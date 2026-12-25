@@ -10,14 +10,18 @@
 import { GD, MW, NX, NY, T, aveX, aveY, litAt, roadWX, roadWY, roadX, roadY, type Building, type City } from '../gen';
 import { ease, type Pt } from '../engine/geom';
 import { overlap, type Pose } from '../engine/shapes';
-import { CAR, CAR_L, CAR_W, KEEP, WALKER, WHEELBASE } from './bodies';
+import type { World } from '../engine/world';
+import { staysPut } from './ahead';
+import { CAR, CAR_L, CAR_W, KEEP, Layer, WALKER, WHEELBASE } from './bodies';
 import type { ModelId } from './models';
 
 export { CAR_L, CAR_W };
 /** How long the slide between a lane and the kerb is. */
 export const SHIFT = 64;
-/** Kerb stops keep this far from a crossing: room to slide out and still stop at the line. */
+/** Kerb stops keep this far from the crossing behind them: room to slide in. */
 const MARGIN = SHIFT + 3 * T + 10;
+/** And this far from the one ahead: room to slide out and still stop at the line. */
+const MARGIN_ON = SHIFT + 3 * T + CAR_L / 2 + 12;
 
 // ---- headings ----------------------------------------------------------------------------------------
 
@@ -68,7 +72,7 @@ export const bands = (h: H) => (isH(h) ? BANDS_H : BANDS_V);
 /** The stretch of kerb between two crossings that holds `long`, less the margins; null in a crossing. */
 export function block(h: H, long: number): [number, number] | null {
   const bs = bands(h);
-  for (let k = 0; k + 1 < bs.length; k++) if (long >= bs[k][1] && long < bs[k + 1][0]) return [bs[k][1] + MARGIN, bs[k + 1][0] - MARGIN];
+  for (let k = 0; k + 1 < bs.length; k++) if (long >= bs[k][1] && long < bs[k + 1][0]) return [bs[k][1] + (sgn(h) > 0 ? MARGIN : MARGIN_ON), bs[k + 1][0] - (sgn(h) > 0 ? MARGIN_ON : MARGIN)];
   return null;
 }
 /** The next crossing ahead as grid indices (i, j), or null when the road runs off the map. */
@@ -84,6 +88,8 @@ export const nodeBehind = (h: H, road: number, long: number) => nodeAhead(OPP[h]
 
 // ---- stop signs ----------------------------------------------------------------------------------------
 
+/** The middle of crossing (i, j), where its roads meet: [x0, y0, x1, y1], px. */
+export const boxOf = (key: number): [number, number, number, number] => { const i = Math.floor(key / 32), j = key % 32; return [BANDS_H[i][0], BANDS_V[j][0], BANDS_H[i][1], BANDS_V[j][1]]; };
 /** A crossing's key. */
 export const crossKey = (i: number, j: number) => i * 32 + j;
 export { litAt };
@@ -100,11 +106,13 @@ export class Stops {
   clock = 0;
   /** How long a car stands at the line before it may go. */
   static DWELL = 0.7;
-  private held = new Map<number, Map<object, { horiz: boolean; t: number }>>();
+  private held = new Map<number, Map<object, { horiz: boolean; t: number; dir: number; left: boolean }>>();
+  /** Who is turning left at a crossing now: one at a time, or two from opposite sides would each wait for the other in the middle. */
+  private lefts = new Map<number, { who: object; seen: number }>();
   private waiting = new Map<number, Map<object, { horiz: boolean; t: number; seen: number }>>();
 
   /** Stopped at the line of crossing `key`, going along (`horiz`): may it go now? If so the crossing is its. */
-  ask(key: number, horiz: boolean, who: object): boolean {
+  ask(key: number, horiz: boolean, who: object, dir: number, left = false): boolean {
     const W = this.waiting.get(key) ?? new Map();
     this.waiting.set(key, W);
     const H = this.held.get(key) ?? new Map();
@@ -116,12 +124,20 @@ export class Stops {
     for (const [o, w] of W) if (this.clock - w.seen > 1) W.delete(o);
     for (const [o, h] of H) if (this.clock - h.t > 120) H.delete(o);
     if (this.clock - me.t < Stops.DWELL) return false;
-    for (const h of H.values()) if (h.horiz !== horiz) return false;
+    // Along the same road both ways go at once, unless one of them turns left across the other.
+    for (const h of H.values()) if (h.horiz !== horiz || (h.dir !== dir && (h.left || left))) return false;
     // Across its way: one that has waited longer goes first; and while the crossing is this way's, one
     // waiting across stops any more from going in after the first.
     for (const [o, w] of W) if (o !== who && w.horiz !== horiz && (w.t < me.t || H.size)) return false;
     W.delete(who);
-    H.set(who, { horiz, t: this.clock });
+    H.set(who, { horiz, t: this.clock, dir, left });
+    return true;
+  }
+  /** May it turn left there: true, and the left turn is its till it is not asked for any more. */
+  askLeft(key: number, who: object): boolean {
+    const l = this.lefts.get(key);
+    if (l && l.who !== who && this.clock - l.seen < 0.5) return false;
+    this.lefts.set(key, { who, seen: this.clock });
     return true;
   }
   /** Out of the crossing (or off the road): its turn is over. */
@@ -138,13 +154,12 @@ export interface TCar {
   /** The stop-sign crossing it has its turn at, and where along the lane it will have left it. */
   pass?: number;
   passEnd?: number;
-  /** Going round something stopped in its lane: off its lane line by dl px, heading for dlTo, back once p is past `back`. */
-  dl?: number;
-  dlTo?: number;
-  back?: number;
-  /** How long it has stood behind something that does not move; how long it has stood out there going round. */
+  /** How long it has stood behind something that does not move. */
   held?: number;
-  stall?: number;
+  /** Off the map: gone off the far end of its road, it waits out of sight till there is room to come in again. */
+  out?: boolean;
+  /** The crossing it last chose its way on at (the plows). */
+  chose?: number;
 }
 export interface TLane { horiz: boolean; dir: 1 | -1; pos: number; len: number; cars: TCar[] }
 
@@ -159,8 +174,7 @@ export const findLane = (lanes: TLane[], h: H, road: number, k = 0) => lanes.fin
 export const lanesAt = (lanes: TLane[], h: H, road: number) => lanes.filter((l) => laneH(l) === h && Math.abs(l.pos - roadAt(h, road) * T - widthOf(h, road) * T / 2) < widthOf(h, road) * T / 2);
 /** A lane car's centre and angle. */
 export function carPose(l: TLane, c: TCar): { x: number; y: number; a: number } {
-  const d = c.dl ?? 0;
-  return { x: l.horiz ? c.p : l.pos + d, y: l.horiz ? l.pos + d : c.p, a: angleOf(laneH(l)) };
+  return { x: l.horiz ? c.p : l.pos, y: l.horiz ? l.pos : c.p, a: angleOf(laneH(l)) };
 }
 
 // ---- kerb spots --------------------------------------------------------------------------------------
@@ -173,12 +187,15 @@ export interface Spot { h: H; road: number; long: number; lat: number }
  * the slide), touches no parked car: the tail swings into the car behind on the way in, the nose into
  * the car ahead on the way out.
  */
-function slideClear(city: City, h: H, from: number, latA: number, latB: number): boolean {
+function slideClear(city: City, h: H, from: number, latA: number, latB: number, world?: World): boolean {
   const [fx, fy] = pt(h, from, latA);
   const near = city.parked.filter((p) => Math.abs(p.x - fx) < SHIFT + 2 * CAR_L && Math.abs(p.y - fy) < SHIFT + 2 * CAR_L);
-  if (!near.length) return true;
-  for (const q of slidePoses(h, from, latA, latB))
+  // A cab or a patrol standing at the kerb is as good as parked.
+  if (!near.length && !world) return true;
+  for (const q of slidePoses(h, from, latA, latB)) {
+    if (world?.touching(CAR, q, Layer.CAR, null, KEEP).some((b) => staysPut(b))) return false;
     for (const p of near) if (overlap(CAR, q, CAR, { x: p.x, y: p.y, a: p.a ?? (p.horiz ? 0 : Math.PI / 2) }, KEEP)) return false;
+  }
   return true;
 }
 
@@ -198,7 +215,7 @@ export function slidePoses(h: H, from: number, latA: number, latB: number): Pose
   return out;
 }
 /** A kerb spot a car can pull into and out of: parking strip the whole length, and room past the parked cars both ways. */
-export function kerbFree(city: City, h: H, road: number, c: number): boolean {
+export function kerbFree(city: City, h: H, road: number, c: number, world?: World): boolean {
   const lat = stripAt(h, road);
   for (let t = c - CAR_L / 2 - 2; t <= c + CAR_L / 2 + 2; t += 4) {
     const [x, y] = pt(h, t, lat);
@@ -210,7 +227,14 @@ export function kerbFree(city: City, h: H, road: number, c: number): boolean {
     const [x, y] = pt(h, c - sgn(h) * SHIFT * (1 - f), lane + (lat - lane) * f);
     if (city.ground[Math.floor(y / T) * MW + Math.floor(x / T)] === GD.WALK) return false;
   }
-  return slideClear(city, h, c - sgn(h) * SHIFT, lane, lat) && slideClear(city, h, c, lat, lane);
+  return slideClear(city, h, c - sgn(h) * SHIFT, lane, lat, world) && slideClear(city, h, c, lat, lane, world);
+}
+/** Stopped in the lane at `c`: its kerb-side rear door opens on a gap between the parked cars, and he can walk through to the pavement. */
+export function wayOut(city: City, h: H, road: number, c: number): boolean {
+  const at = c - sgn(h) * 6, edge = edgeAt(h, road), lane = laneAt(h, road);
+  const [px, py] = pt(h, at, (edge + lane) / 2);
+  return !city.parked.some((p) => Math.abs(p.x - px) < 60 && Math.abs(p.y - py) < 60
+    && [CAR_W / 2 + 6, CAR_W / 2 + 14, CAR_W / 2 + 22].some((o) => { const [x, y] = pt(h, at, lane + kerbSide(h) * o); return overlap(WALKER, { x, y, a: 0 }, CAR, { x: p.x, y: p.y, a: p.a ?? (p.horiz ? 0 : Math.PI / 2) }, 1); }));
 }
 
 /**
@@ -218,33 +242,35 @@ export function kerbFree(city: City, h: H, road: number, c: number): boolean {
  * double-parked in the lane. `avoid`: someone standing out in the road — the car must not pull in on
  * top of him, nor slide into him on the way.
  */
-export function stopNear(city: City, h: H, road: number, want: number, reach: number, avoid?: Pt): Spot | null {
+export function stopNear(city: City, h: H, road: number, want: number, reach: number, avoid?: Pt, world?: World): Spot | null {
   const rg = block(h, want);
   if (!rg) return null;
   // The body on its way in, as the car will brake for him (KEEP), with a pixel to spare.
   const lane = laneAt(h, road);
   const me = { x: avoid?.x ?? 0, y: avoid?.y ?? 0, a: 0 };
   const inWay = (c: number, lat: number) => !!avoid && slidePoses(h, c - sgn(h) * SHIFT, lane, lat).some((q) => overlap(CAR, q, WALKER, me, KEEP + 1));
-  const find = (lat: number, free: boolean) => {
+  const find = (lat: number, free: ((c: number) => boolean) | null, reach: number) => {
     let best = -1;
     let bd = Infinity;
     for (let c = rg[0]; c <= rg[1]; c += 2) {
       const d = Math.abs(c - want);
-      if (d > reach || d >= bd || inWay(c, lat) || (free && !kerbFree(city, h, road, c))) continue;
+      if (d > reach || d >= bd || inWay(c, lat) || (free && !free(c))) continue;
       best = c;
       bd = d;
     }
     return best;
   };
   const lat = stripAt(h, road);
-  const c = find(lat, true);
+  const c = find(lat, (c) => kerbFree(city, h, road, c, world), Math.max(reach, Math.min(reach * 1.4, 30 * T)));
   if (c >= 0) return { h, road, long: c, lat };
-  const c2 = find(laneAt(h, road), false);
+  // Double-parked: where he can get from its door to the pavement, not up against a parked car.
+  const w = find(lane, (c) => wayOut(city, h, road, c), reach);
+  const c2 = w >= 0 ? w : find(lane, null, reach);
   return c2 >= 0 ? { h, road, long: c2, lat: laneAt(h, road) } : null;
 }
 
 /** The kerb someone at world px (px, py) stands at, and where a car would stop for him; null away from any road. */
-export function kerbAt(city: City, px: number, py: number, reach = 10 * T): Spot | null {
+export function kerbAt(city: City, px: number, py: number, reach = 10 * T, world?: World): Spot | null {
   let best: Spot | null = null;
   let bd = Infinity;
   for (const h of HS)
@@ -253,7 +279,7 @@ export function kerbAt(city: City, px: number, py: number, reach = 10 * T): Spot
       const o = (latOf(h, px, py) - edgeAt(h, road)) * kerbSide(h);
       if (o < -2.5 * T || o > 3.6 * T) continue;
       const long = longOf(h, px, py);
-      const sp = stopNear(city, h, road, long, reach, { x: px, y: py });
+      const sp = stopNear(city, h, road, long, reach, { x: px, y: py }, world);
       if (!sp) continue;
       const score = Math.abs(o) + Math.abs(sp.long - long) * 0.3 + (Math.abs(sp.lat - laneAt(h, road)) < 1 ? 4 * T : 0);
       if (score < bd) { bd = score; best = sp; }
@@ -262,7 +288,7 @@ export function kerbAt(city: City, px: number, py: number, reach = 10 * T): Spot
 }
 
 /** The kerb by a building's street door. */
-export function doorKerb(city: City, b: Building): Spot | null {
+export function doorKerb(city: City, b: Building, world?: World): Spot | null {
   // A door on the south wall looks onto the road below it: its kerb is that road's north side.
   const h: H = b.front === 'S' ? 'W' : 'E';
   let road = -1;
@@ -271,5 +297,5 @@ export function doorKerb(city: City, b: Building): Spot | null {
     if (b.front === 'N' && roadY(j) + roadWY(j) <= b.door.y) road = j;
   }
   if (road < 0) return null;
-  return stopNear(city, h, road, (b.door.x + 0.5) * T, 30 * T);
+  return stopNear(city, h, road, (b.door.x + 0.5) * T, 30 * T, undefined, world);
 }

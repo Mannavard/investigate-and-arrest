@@ -242,7 +242,7 @@ export function stepAnimals(city: City, animals: Animal[], who: Who, dt: number,
   const detMoving = !!lastWho && Math.hypot(who.x - lastWho.x, who.y - lastWho.y) > 1e-3;
   lastWho = { ...who };
   const blocked = (a: Animal, x: number, y: number) =>
-    !ground(city, x, y, a.kind, a.kind === 'cat' || a.owner || a.mode === 'flee') || parked.some((b) => inBox(b, x, y)) || moving.some((b) => inBox(b, x, y, 0.3));
+    !ground(city, x, y, a.kind, a.kind === 'cat' || a.owner || a.mode === 'flee') || parked.some((b) => inBox(b, x, y)) || moving.some((b) => inBox(b, x, y, 0.3) && !inBox(b, a.x, a.y, 0.3));
 
   for (const a of animals) {
     for (const p of a.pops) p.t -= dt;

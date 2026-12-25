@@ -13,7 +13,10 @@ import type { Signal } from '../props';
 import type { Pt } from '../engine/geom';
 import type { World } from '../engine/world';
 import { Driver } from './driver';
-import { CAR_L, edgeAt, kerbAt, kerbSide, laneAt, laneH, laneRoad, latOf, longOf, isH, sgn, type Spot, type TCar, type TLane } from './roads';
+import { circle } from '../engine/shapes';
+import { CAR, Layer } from './bodies';
+import { footway, onPavement } from './onfoot';
+import { CAR_L, kerbAt, kerbSide, laneAt, laneH, laneRoad, pt, latOf, longOf, isH, sgn, type Spot, type TCar, type TLane } from './roads';
 import { pullAway, route, type Path } from './route';
 import type { Traffic } from './traffic';
 
@@ -23,7 +26,7 @@ const WALK = 3.2 * T;
 /** A cab further than this along the roads is not sent: one comes from up the street instead. */
 const SEND = 700;
 
-export type CabState = 'off' | 'coming' | 'waiting' | 'boarding' | 'choosing' | 'riding' | 'alighting' | 'leaving';
+export type CabState = 'off' | 'coming' | 'waiting' | 'boarding' | 'choosing' | 'riding' | 'alighting';
 /** waiting: it stands at the kerb for him; seated: he is in and the door shut; there: arrived where he asked. */
 export type CabEvent = 'waiting' | 'seated' | 'there';
 
@@ -43,11 +46,12 @@ interface Beat { dur: number; run: (k: number) => void; done?: () => void }
 
 export class Cab {
   state: CabState = 'off';
-  readonly car: Driver;
+  car: Driver;
   /** Where the drive ends: the kerb spot (or double-parked in the lane). */
   stop: Spot | null = null;
-  /** The rear door on the kerb side: 0 shut … 1 open. */
+  /** The rear door he uses: 0 shut … 1 open; on the kerb side (1), or the road side (-1) when a car stands against the other. */
   door = 0;
+  side: 1 | -1 = 1;
   /** Where he raised his hand, and the way he faces (to the road). */
   hailAt: Pt | null = null;
   toRoad: [number, number] = [0, 1];
@@ -56,6 +60,8 @@ export class Cab {
   /** The rider while the cab moves him: world px; shown = out of the car, on foot. */
   readonly man = { x: 0, y: 0, dx: 0, dy: 1, phase: 0, moving: false, shown: false };
   private carVmax = 90;
+  /** How far he was from its stop when he hailed it (px). */
+  private far = 0;
   private beats: Beat[] = [];
   private beatT = 0;
 
@@ -68,7 +74,7 @@ export class Cab {
   /** The rider is the cab's: he doesn't walk, it moves him. */
   get holds() { return this.state === 'boarding' || this.state === 'choosing' || this.state === 'riding' || this.state === 'alighting'; }
   /** For hire: the roof sign lit. */
-  get free() { return this.state === 'coming' || this.state === 'waiting' || this.state === 'leaving'; }
+  get free() { return this.state === 'coming' || this.state === 'waiting'; }
   get hazards() { return this.state === 'waiting' || this.state === 'boarding' || this.state === 'alighting' || this.state === 'choosing'; }
   get signal() { return this.state === 'waiting' ? 0 : this.car.signal; }
   /** How much of the drive is left (px). */
@@ -79,13 +85,11 @@ export class Cab {
   /** The kerb the rider stands at, where a cab would stop for him; null if not at one. */
   kerb(): Spot | null {
     const r = this.h.rider;
-    return r.b >= 0 ? null : kerbAt(this.h.city, r.x * T, r.y * T);
+    return r.b >= 0 ? null : kerbAt(this.h.city, r.x * T, r.y * T, 14 * T, this.h.world);
   }
 
   /** Send for a cab to this kerb spot. */
   hail(at: Spot): boolean {
-    // The last one is still pulling away: it is the traffic's now.
-    if (this.state === 'leaving') this.rejoin();
     if (this.state !== 'off') return false;
     const { traffic } = this.h;
     let best: { P: Path; L: TLane; c: TCar } | null = null;
@@ -99,6 +103,7 @@ export class Cab {
       }
     }
     if (best) {
+      this.car = new Driver(this.h.world);
       traffic.take(best.L, best.c);
       this.carVmax = best.c.vmax;
       this.car.follow(best.P, { v: best.c.v });
@@ -106,10 +111,14 @@ export class Cab {
       // None about: one comes round the corner from up the street.
       const L = traffic.lanes.find((l) => laneH(l) === at.h && Math.abs(l.pos - laneAt(at.h, at.road)) < 1);
       if (!L) return false;
-      const p0 = Math.max(-CAR_L, Math.min(L.len + CAR_L, at.long - sgn(at.h) * 520));
+      // Where there is room for it on the road, further off if need be.
+      const p0 = [520, 600, 680, 760, 440].map((d) => Math.max(-CAR_L, Math.min(L.len + CAR_L, at.long - sgn(at.h) * d)))
+        .find((p) => !L.cars.some((c) => !c.out && Math.abs(c.p - p) < CAR_L * 2) && !this.h.world.any(CAR, { x: L.horiz ? p : L.pos, y: L.horiz ? L.pos : p, a: L.horiz ? 0 : Math.PI / 2 }, Layer.CAR, null, 10));
+      if (p0 === undefined) return false;
       const P = route({ h: at.h, road: at.road, long: p0, lat: L.pos }, false, at);
       if (!P) return false;
       this.carVmax = 90;
+      this.car = new Driver(this.h.world);
       this.car.follow(P, { v: 70 });
     }
     this.car.vmax = VMAX;
@@ -119,6 +128,7 @@ export class Cab {
     this.cancel = false;
     const r = this.h.rider;
     this.hailAt = { x: r.x * T, y: r.y * T };
+    this.far = Math.hypot(...this.toStop());
     // He faces the road: away from the kerb.
     const k = -kerbSide(at.h);
     this.toRoad = isH(at.h) ? [0, k] : [k, 0];
@@ -133,23 +143,27 @@ export class Cab {
     if (this.state === 'waiting') this.leave();
   }
 
-  /** Back into the traffic from the kerb (or straight on, if it stopped in the lane). */
-  private leave() {
-    const st = this.stop!;
-    const long = longOf(st.h, this.x, this.y);
-    const lat = latOf(st.h, this.x, this.y);
-    this.car.vmax = this.carVmax;
-    this.car.follow(pullAway(st.h, st.road, long, lat), { v: 0, from: { ...st, long, lat }, halts: false });
-    this.state = 'leaving';
+  /** From him to where it is to stop (px). */
+  private toStop(): [number, number] {
+    const st = this.stop!, r = this.h.rider;
+    const [x, y] = pt(st.h, st.long, st.lat);
+    return [x - r.x * T, y - r.y * T];
   }
 
-  /** One of the street's cars again. */
-  private rejoin() {
-    const r = this.car.onLane ?? (this.stop ? { h: this.stop.h, road: this.stop.road } : null);
-    this.car.show(false);
-    if (r) this.h.traffic.join(r.h, r.road, { p: longOf(r.h, this.x, this.y), v: this.v, vmax: this.carVmax, color: TAXI, model: 'sedan' }, latOf(r.h, this.x, this.y));
+  /**
+   * One of the street's cars again: out from the kerb into a gap; let go on its way, on from where it is.
+   */
+  private leave() {
+    const st = this.stop;
+    const midway = !this.car.arrived;
+    if (!midway && st) {
+      const long = longOf(st.h, this.x, this.y), lat = latOf(st.h, this.x, this.y);
+      this.car.follow(pullAway(st.h, st.road, long, lat), { v: 0, from: { ...st, long, lat }, halts: false });
+    }
+    this.h.traffic.adopt({ p: 0, v: this.v, vmax: this.carVmax, color: TAXI, model: 'sedan' }, this.car, true);
+    // The next one is another car.
+    this.car = new Driver(this.h.world);
     this.state = 'off';
-    this.car.path = null;
     this.stop = null;
     this.hailAt = null;
   }
@@ -160,8 +174,12 @@ export class Cab {
   canBoard(): boolean {
     if (this.state !== 'waiting') return false;
     const r = this.h.rider;
-    const door = this.car.local(-6, 17);
-    return Math.hypot(r.x * T - door.x, r.y * T - door.y) < 5.5 * T;
+    return ([1, -1] as const).some((side) => { const door = this.car.local(-6, 17 * side); return Math.hypot(r.x * T - door.x, r.y * T - door.y) < 5.5 * T; });
+  }
+
+  /** Room to open that rear door and stand by it. */
+  private doorClear(side: 1 | -1) {
+    return !this.h.world.any(circle(3.5), { ...this.car.local(-6, 17 * side), a: 0 }, Layer.CAR | Layer.PARKED, this.car.body);
   }
 
   board() {
@@ -170,35 +188,46 @@ export class Cab {
     Object.assign(m, { x: r.x * T, y: r.y * T, dx: r.dx, dy: r.dy, phase: r.phase, moving: false, shown: true });
     this.state = 'boarding';
     const L = (lx: number, ly: number) => this.car.local(lx, ly);
-    const pts: Pt[] = [{ x: m.x, y: m.y }];
-    const [lx, ly] = this.car.toLocal(pts[0]);
-    // Round the back of the car if he stands on the road side of it, then along the kerb to the door.
-    if (ly < 12) pts.push(L(Math.min(lx, -32), ly), L(-32, 28));
-    else if (Math.abs(lx + 6) > 8 || ly > 30) pts.push(L(-6, Math.min(Math.max(ly, 24), 30)));
-    pts.push(L(-6, 17));
+    // To the kerb-side door if he can get to it, else round to the other; never through a car on the way.
+    const from = { x: m.x, y: m.y };
+    let pts: Pt[] | null = null;
+    for (const side of [1, -1] as const) {
+      if (!this.doorClear(side)) continue;
+      pts = footway(this.h.world, this.h.city, from, L(-6, 17 * side), 10 * T);
+      if (pts) { this.side = side; break; }
+    }
+    if (!pts) { this.side = 1; pts = [from, L(-6, 17)]; }
+    const sd = this.side;
     this.beats = [];
     for (let i = 1; i < pts.length; i++) { const a = pts[i - 1], b = pts[i]; if (Math.hypot(b.x - a.x, b.y - a.y) > 0.5) this.beats.push(this.walk(a, b)); }
-    const inward = L(0, -1);
+    const inward = L(0, -sd);
     const face = () => { m.dx = inward.x - this.x; m.dy = inward.y - this.y; };
     this.beats.push(
       { dur: 0.35, run: (k) => { this.door = k; m.moving = false; face(); } },
       { dur: 0.15, run: () => {} },
-      this.walk(L(-6, 17), L(-6, 1), face),
+      this.walk(L(-6, 17 * sd), L(-6, sd), face),
       { dur: 0.3, run: (k) => { m.shown = false; this.door = 1 - k; } },
       { dur: 0.25, run: () => {}, done: () => { this.state = 'choosing'; this.h.on('seated'); } },
     );
     this.beatT = 0;
   }
 
-  alight() {
+  /** It stands: at its stop, at a light, in a queue — he can get out. */
+  get still() { return this.state === 'choosing' || (this.state === 'riding' && this.v < 6); }
+
+  /** Out where it stands. False: a car against either door. */
+  alight(): boolean {
+    const side = ([1, -1] as const).find((q) => this.doorClear(q));
+    if (!side) return false;
+    this.side = side;
+    this.car.v = 0;
     const m = this.man;
     const L = (lx: number, ly: number) => this.car.local(lx, ly);
-    const out = L(0, 1);
-    const seat = L(-6, 1);
-    const door = L(-6, 17);
-    // Onto the pavement: past the kerb edge however far out it stopped.
-    const st = this.stop;
-    const kerb = L(-6, st ? Math.abs(edgeAt(st.h, st.road) - latOf(st.h, this.x, this.y)) + 14 : 28);
+    const out = L(0, side);
+    const seat = L(-6, side);
+    const door = L(-6, 17 * side);
+    // On to the pavement if it is near, round whatever stands between; else he is left standing by the door.
+    const way = footway(this.h.world, this.h.city, door, (x, y) => onPavement(this.h.city, x, y), 7 * T) ?? [door];
     const face = () => { m.dx = out.x - this.x; m.dy = out.y - this.y; };
     Object.assign(m, { x: seat.x, y: seat.y, moving: false, shown: false });
     face();
@@ -206,7 +235,7 @@ export class Cab {
     this.beats = [
       { dur: 0.35, run: (k) => { this.door = k; } },
       this.walk(seat, door, () => { m.shown = true; face(); }),
-      this.walk(door, kerb, (k) => { this.door = 1 - k; }),
+      ...(way.length > 1 ? way.slice(1).map((p, i) => this.walk(way[i], p, (k) => { this.door = i ? 0 : 1 - k; })) : [{ dur: 0.3, run: (k: number) => { this.door = 1 - k; m.moving = false; } }]),
       {
         dur: 0.35, run: () => { m.moving = false; },
         done: () => {
@@ -219,6 +248,7 @@ export class Cab {
       },
     ];
     this.beatT = 0;
+    return true;
   }
 
   /** A walk from a to b; where it starts is read when it begins (an earlier beat may have moved him). */
@@ -267,6 +297,7 @@ export class Cab {
   pullOver(): boolean {
     const sp = this.car.pullOver(this.h.city);
     if (sp) this.stop = sp;
+    this.car.held = 0;
     return !!sp;
   }
 
@@ -275,8 +306,8 @@ export class Cab {
   /** Real time: the walk to the door, the door, the waiting. */
   tick(dt: number) {
     const r = this.h.rider;
-    if (this.state === 'coming' && !this.cancel && this.hailAt && (r.b >= 0 || Math.hypot(r.x * T - this.hailAt.x, r.y * T - this.hailAt.y) > 6 * T)) this.cancel = true;
-    if (this.state === 'waiting' && (this.cancel || r.b >= 0 || Math.hypot(r.x * T - this.x, r.y * T - this.y) > 9 * T)) this.leave();
+    if (this.state === 'coming' && !this.cancel && this.hailAt && (r.b >= 0 || (Math.hypot(r.x * T - this.hailAt.x, r.y * T - this.hailAt.y) > 6 * T && Math.hypot(...this.toStop()) > this.far + 6 * T))) this.cancel = true;
+    if (this.state === 'waiting' && (this.cancel || r.b >= 0 || Math.hypot(r.x * T - this.x, r.y * T - this.y) > Math.max(9 * T, this.far + 5 * T))) this.leave();
     if (this.state === 'boarding' || this.state === 'alighting') {
       const b = this.beats[0];
       if (b) {
@@ -291,14 +322,15 @@ export class Cab {
 
   /** Game time (the traffic's small steps): the drive. */
   drive(dt: number) {
-    if (this.state !== 'coming' && this.state !== 'riding' && this.state !== 'leaving') return;
+    if (this.state !== 'coming' && this.state !== 'riding') return;
     this.car.step(dt, { lanes: this.h.traffic.lanes, light: this.h.light, stops: this.h.traffic.stops });
-    if (this.cancel && this.state === 'coming' && this.car.onLane) { this.rejoin(); return; }
+    if (this.cancel && this.state === 'coming' && this.car.onLane) { this.leave(); return; }
+    // Someone took its place at the kerb meanwhile: the next one along.
+    if (this.car.shutOut) this.pullOver();
     if (this.car.arrived) this.arrive();
   }
 
   private arrive() {
-    if (this.state === 'leaving') { this.rejoin(); return; }
     if (this.stop) this.car.squareTo(this.stop.h);
     if (this.state === 'coming') {
       if (this.cancel) { this.leave(); return; }
@@ -307,6 +339,7 @@ export class Cab {
       return;
     }
     this.h.on('there');
-    this.alight();
+    // No room at either door: he stays in and says when.
+    if (!this.alight()) this.state = 'choosing';
   }
 }

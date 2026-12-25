@@ -34,7 +34,7 @@ export const BEAST = circle(0.22 * T);
 export const TRACTOR = box(12, 8);
 
 /** What a car brakes for. */
-export const BRAKES_FOR = Layer.PLAYER | Layer.PERSON | Layer.ANIMAL | Layer.CAR | Layer.MACHINE;
+export const BRAKES_FOR = Layer.PLAYER | Layer.PERSON | Layer.ANIMAL | Layer.CAR | Layer.PARKED | Layer.MACHINE;
 /** What a machine on the pavement stops for. */
 export const MACHINE_STOPS_FOR = Layer.PLAYER | Layer.PERSON | Layer.ANIMAL | Layer.CAR | Layer.PARKED | Layer.MACHINE;
 /** What a walker can't walk through. */

@@ -10,6 +10,8 @@
 import { T, type City } from '../gen';
 import type { Signal } from '../props';
 import type { World } from '../engine/world';
+import { box } from '../engine/shapes';
+import { CAR_W, Layer } from '../core/bodies';
 import { Driver } from '../core/driver';
 import { MODELS, type ModelId } from '../core/models';
 import type { Traffic } from '../core/traffic';
@@ -32,7 +34,7 @@ const STUCK = 150;
 
 export class Unit {
   readonly car: Driver;
-  state: 'waiting' | 'driving' | 'there' | 'leaving' | 'off' = 'waiting';
+  state: 'waiting' | 'driving' | 'there' | 'off' = 'waiting';
   /** It leaves where it stands at this game time, for `to`; null — it stays. */
   departAt: number | null = null;
   to: Spot | null = null;
@@ -95,12 +97,12 @@ export class Squad {
   }
 
   /** The kerb by building b's street door. */
-  doorSpot(b: Parameters<typeof doorKerb>[1]): Spot | null { return this.free(doorKerb(this.h.city, b)); }
+  doorSpot(b: Parameters<typeof doorKerb>[1]): Spot | null { return this.free(doorKerb(this.h.city, b, this.h.world)); }
 
   /** The kerb nearest a point (tiles) out in the street; by the nearest street door if it's off the roads. */
   spotNear(x: number, y: number): Spot | null {
     const city = this.h.city;
-    const sp = kerbAt(city, x * T, y * T, 14 * T);
+    const sp = kerbAt(city, x * T, y * T, 14 * T, this.h.world);
     if (sp) return this.free(sp);
     const b = [...city.buildings].sort((p, q) => Math.hypot(p.door.x - x, p.door.y - y) - Math.hypot(q.door.x - x, q.door.y - y))[0];
     return b ? this.doorSpot(b) : null;
@@ -116,7 +118,7 @@ export class Squad {
     const tries: Spot[] = [];
     for (const h of [sp.h, OPP[sp.h]])
       for (const d of [60, -60, 120, -120, 180, -180, 240, -240, 300, -300]) {
-        const c = stopNear(city, h, sp.road, sp.long + d, 3 * T);
+        const c = stopNear(city, h, sp.road, sp.long + d, 3 * T, undefined, this.h.world);
         if (c && !taken(c)) tries.push(c);
       }
     // The nearest: across the road counts a little further than this side.
@@ -130,8 +132,8 @@ export class Squad {
     const now = this.h.clock();
     const roads = { lanes: this.h.traffic.lanes, light: this.h.light, stops: this.h.traffic.stops };
     for (const u of this.units) {
-      if (u.state === 'waiting' && u.standing && !u.shown) u.car.show(true);
-      if ((u.state === 'waiting' || u.state === 'there') && u.departAt !== null && now >= u.departAt) {
+      if (u.state === 'waiting' && u.standing && !u.shown && this.clear(u)) u.car.show(true);
+      if ((u.state === 'waiting' || u.state === 'there') && u.departAt !== null && now >= u.departAt && (u.shown || this.clear(u))) {
         u.departAt = null;
         if (!u.to) { this.leave(u); continue; }
         const to = u.to;
@@ -147,18 +149,22 @@ export class Squad {
         u.state = 'driving';
         continue;
       }
-      if (u.state === 'driving' || u.state === 'leaving') {
+      if (u.state === 'driving') {
         u.car.step(dt, roads);
         // Stuck behind something that won't move for a long while: the driver works his way round it.
         u.still = u.car.v < 1 ? u.still + dt : 0;
         if (u.still > STUCK && u.car.path) { u.car.s = u.car.path.end; u.car.v = 0; u.still = 0; u.car.step(0, roads); }
+        // Its place at the kerb is taken: the next one along.
+        if (u.car.shutOut) { const sp = u.car.pullOver(this.h.city); u.car.held = 0; if (sp) u.stop = sp; }
         if (!u.car.arrived) continue;
-        if (u.state === 'leaving') { this.rejoin(u); continue; }
         this.arrive(u, now);
       }
     }
     for (let i = this.units.length - 1; i >= 0; i--) if (this.units[i].state === 'off') this.units.splice(i, 1);
   }
+
+  /** Nobody is where it is to appear, nor about to be. */
+  private clear(u: Unit) { return !this.h.world.any(box(CAR_L * 2, CAR_W / 2), u.car, Layer.CAR, null, 6); }
 
   /** Where it stands now as along/across the road it is leaving. */
   private standAt(u: Unit) { const s = u.stop; return { long: longOf(s.h, u.x, u.y), lat: latOf(s.h, u.x, u.y) }; }
@@ -172,18 +178,13 @@ export class Squad {
     f?.(now);
   }
 
+  /** Away from the kerb, and one of the street's patrol cars again. */
   private leave(u: Unit) {
     const s = u.stop;
     const long = longOf(s.h, u.x, u.y), lat = latOf(s.h, u.x, u.y);
+    u.car.show(true);
     u.car.follow(pullAway(s.h, s.road, long, lat), { v: 0, from: { ...s, long, lat }, halts: false });
-    u.state = 'leaving';
-  }
-
-  /** One of the street's patrol cars again. */
-  private rejoin(u: Unit) {
-    const r = u.car.onLane ?? { h: u.stop.h, road: u.stop.road };
-    u.car.show(false);
-    this.h.traffic.join(r.h, r.road, { p: longOf(r.h, u.x, u.y), v: u.car.v, vmax: u.car.vmax, color: u.color, model: u.model }, latOf(r.h, u.x, u.y));
+    this.h.traffic.adopt({ p: 0, v: 0, vmax: u.car.vmax, color: u.color, model: u.model }, u.car, true);
     u.state = 'off';
   }
 }

@@ -55,9 +55,10 @@ export function drawCab(g: Ctx, cab: Cab, vx: number, vy: number, drawMan: (x: n
   if (cab.door > 0.02) {
     // The opening, and the leaf swung out on its front hinge.
     g.fillStyle = '#141a24';
-    g.fillRect(-11, 8, 10, 2);
-    g.translate(-1, 9);
-    g.rotate(-cab.door * 1.15);
+    const sd = cab.side;
+    g.fillRect(-11, sd > 0 ? 8 : -10, 10, 2);
+    g.translate(-1, 9 * sd);
+    g.rotate(-sd * cab.door * 1.15);
     g.fillStyle = shade(TAXI, -0.12);
     g.fillRect(-10, -1, 10, 2);
     g.fillStyle = '#2a3446';

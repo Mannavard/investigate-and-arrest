@@ -21,6 +21,9 @@ export function toLocal(x: number, y: number, a: number, p: Pt): [number, number
 
 /** Do two turned boxes (centre, angle, half length, half width) overlap? Separating axes. */
 export function boxesMeet(ax: number, ay: number, aa: number, ahl: number, ahw: number, bx: number, by: number, ba: number, bhl: number, bhw: number): boolean {
+  // Too far apart whichever way they are turned: most pairs asked about are.
+  const far = Math.hypot(ahl, ahw) + Math.hypot(bhl, bhw);
+  if ((bx - ax) ** 2 + (by - ay) ** 2 > far * far) return false;
   for (const t of [aa, aa + Math.PI / 2, ba, ba + Math.PI / 2]) {
     const ux = Math.cos(t), uy = Math.sin(t);
     const ext = (hl: number, hw: number, a: number) => hl * Math.abs(Math.cos(a - t)) + hw * Math.abs(Math.sin(a - t));
