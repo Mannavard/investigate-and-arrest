@@ -454,6 +454,8 @@ if (kase) {
     det.x = b.door.x + 0.5; det.y = b.door.y + out * 2 + 0.5;
     // Two tiles out on the pavement; nearer if something stands there.
     for (const step of [2, 1, 3]) if (walkTile(b.door.x, b.door.y + out * step)) { det.y = b.door.y + out * step + 0.5; break; }
+    // The first case: the way to the body is laid for him, he does not know yet that there is one to ask for.
+    if (k.n === 1) kase.toggleWay('scene');
   }
   // The patrol left the street door and the flat's door open — over a shop that has shut for the night too.
   for (const d of doors.values())

@@ -179,7 +179,8 @@ function press(c: HTMLCanvasElement, on: boolean) {
 // ---- styles ---------------------------------------------------------------------------------------
 
 const CSS = `
-#hint { position: fixed; left: 18px; bottom: 28px; display: flex; align-items: center; gap: 14px;
+/* Half-way up the left edge, where the close-ups' mouse hint is too (closeup.ts). */
+#hint { position: fixed; left: 18px; top: 50%; transform: translateY(-50%); display: flex; align-items: center; gap: 14px;
   pointer-events: none; opacity: 0; transition: opacity .45s ease; z-index: 35; }
 #hint.on { opacity: 1; }
 #hint.aside { visibility: hidden; }
