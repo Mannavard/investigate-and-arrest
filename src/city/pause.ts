@@ -2,30 +2,20 @@
  * The game's own menu (Esc with nothing else open): the town stops behind it.
  * Продолжить · Новая игра (a new city, a new seed) · Сохранить · Загрузить · Управление.
  *
- * A save is the city as world.ts keeps it — its seed, the nights lived, the log of what happened, the
- * department's score — with the garage (money, car). The case of the night in play is not in it: loading
- * opens that night's case from its start. Three slots; a slot is a copy of those localStorage entries,
- * loading writes them back and opens the page again.
+ * A save is the city and the night in play as they stand (save/file.ts). Three slots; loading one makes it
+ * the game in play and opens the page again.
  *
  * Also the opening (intro): a few lines over the dark, once per new city, then the night begins.
  */
 import { addCss } from './ui/dom';
-import { newGame, saveWorld, world } from './world';
+import { newGame } from './world';
+import { SLOTS, dropNow, loadSlot, saveSlot, slotInfo, type SaveFile, type SlotInfo } from './save/file';
+import { hhmm } from './words';
 import { hintCap } from './keyhints';
 import { mainPlate, onSize } from './frame';
 
-const SLOTS = 3;
-const slotKey = (n: number) => `city.slot.${n}`;
-/** What a save carries besides the world itself. */
-const EXTRA = ['city.case.meta', 'city.garage'];
 /** Set by «Новая игра»: the next page opens on the intro. */
 const INTRO_KEY = 'city.intro';
-
-interface Slot { at: number; seed: number; day: number; solved: number; lost: number; keys: Record<string, string> }
-
-const readSlot = (n: number): Slot | null => {
-  try { return JSON.parse(localStorage.getItem(slotKey(n)) ?? 'null'); } catch { return null; }
-};
 
 const CSS = `
 #pause { position: fixed; inset: 0; z-index: 40; background: rgba(7,6,26,.72); font: calc(var(--u) * 5.25)/calc(var(--u) * 15) 'Head', monospace; letter-spacing: .5px; color: #f4e6c8; }
@@ -65,7 +55,7 @@ export class PauseMenu {
   private sel = 0;
   private back: (() => void) | null = null;
 
-  constructor(private h: { controls: () => void; seed: number; label: () => string }) {
+  constructor(private h: { controls: () => void; label: () => string; /** The game as it stands. */ file: () => SaveFile; /** On to the next call, once this case has been to court. */ next: () => (() => void) | null }) {
     addCss(CSS);
     this.el = document.createElement('div');
     this.el.id = 'pause';
@@ -111,11 +101,13 @@ export class PauseMenu {
   private ask: string | null = null;
 
   private main() {
+    const next = this.h.next();
     this.page('ПАУЗА', [
       { text: 'Продолжить', run: () => this.close() },
+      ...(next ? [{ text: 'Следующее дело', run: next }] : []),
       { text: 'Новая игра', note: 'Другой город', run: () => this.confirmNew() },
       { text: 'Сохранить', run: () => this.slots('save') },
-      { text: 'Загрузить', off: !Array.from({ length: SLOTS }, (_, i) => readSlot(i + 1)).some(Boolean), run: () => this.slots('load') },
+      { text: 'Загрузить', off: !Array.from({ length: SLOTS }, (_, i) => slotInfo(i + 1)).some(Boolean), run: () => this.slots('load') },
       { text: 'Управление', run: () => { this.close(); this.h.controls(); } },
     ], null);
   }
@@ -127,32 +119,28 @@ export class PauseMenu {
     ], () => this.main(), 'Новый город, новые люди. Несохранённое в этом городе пропадёт.');
   }
 
-  private slots(mode: 'save' | 'load') {
+  private slots(mode: 'save' | 'load', ask?: string) {
     const items: Item[] = [];
     for (let n = 1; n <= SLOTS; n++) {
-      const s = readSlot(n);
+      const s = slotInfo(n);
       items.push({
         text: `Ячейка ${n}`,
         note: s ? describe(s) : 'пусто',
         off: mode === 'load' && !s,
-        run: () => (mode === 'save' ? this.save(n) : load(n)),
+        run: () => (mode === 'save' ? this.save(n) : this.load(n)),
       });
     }
-    this.page(mode === 'save' ? 'СОХРАНИТЬ' : 'ЗАГРУЗИТЬ', items, () => this.main(),
-      mode === 'load' ? 'Ночь откроется с начала дела.' : undefined);
+    this.page(mode === 'save' ? 'СОХРАНИТЬ' : 'ЗАГРУЗИТЬ', items, () => this.main(), ask);
   }
 
   private save(n: number) {
-    const w = world();
-    saveWorld(w);
-    const keys: Record<string, string> = {};
-    for (const k of [`city.world.${w.seed}`, ...EXTRA]) { const v = localStorage.getItem(k); if (v !== null) keys[k] = v; }
-    const meta = JSON.parse(keys['city.case.meta'] ?? '{}') as { solved?: number; lost?: number };
-    const slot: Slot = { at: Date.now(), seed: w.seed, day: w.day, solved: meta.solved ?? 0, lost: meta.lost ?? 0, keys };
-    localStorage.setItem(slotKey(n), JSON.stringify(slot));
-    this.slots('save');
+    const ok = saveSlot(n, this.h.file());
+    this.slots('save', ok ? undefined : 'Не сохранено: в браузере нет места.');
     this.sel = n - 1;
     this.draw();
+  }
+  private load(n: number) {
+    if (loadSlot(n)) reopen(); else this.slots('load', 'Не загружено: в браузере нет места.');
   }
 
   private draw() {
@@ -188,30 +176,19 @@ export class PauseMenu {
   }
 }
 
-function describe(s: Slot) {
+function describe(s: SlotInfo) {
   const d = new Date(s.at);
   const when = `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-  const cases = s.solved + s.lost;
-  return `Город ${s.seed} · дел: ${cases}${cases ? ` (раскрыто ${s.solved})` : ''} · ${when}`;
+  return `${s.night ? `Дело ${s.night.n}, ${hhmm(s.night.t)}` : `Город ${s.seed}, с начала дела`} · ${when}`;
 }
 
 /** The page again, without lab parameters: the game opens on what storage now holds. */
 const reopen = () => { location.href = location.pathname; };
 
 function startNew() {
+  dropNow();
   newGame();
-  // Money and car belong to the old city.
-  localStorage.removeItem('city.garage');
   localStorage.setItem(INTRO_KEY, '1');
-  reopen();
-}
-
-function load(n: number) {
-  const s = readSlot(n);
-  if (!s) return;
-  for (const k of EXTRA) localStorage.removeItem(k);
-  for (const [k, v] of Object.entries(s.keys)) localStorage.setItem(k, v);
-  localStorage.setItem('city.game', String(s.seed));
   reopen();
 }
 

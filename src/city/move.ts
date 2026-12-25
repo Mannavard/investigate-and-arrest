@@ -303,8 +303,12 @@ export function realize(city: City, p: Person): Seg[] {
     if (next.k === 'in') inside(city.buildings[next.b], 'door', next);
   });
   p.segs = segs;
+  plans.set(p, segs);
   return segs;
 }
+/** Each one's day as first worked out: whoever has another by now was turned from it by the game. */
+const plans = new WeakMap<Person, Seg[]>();
+export const strayed = (p: Person, segs: Seg[] | null) => !!segs && plans.get(p) !== segs;
 
 // ---- where he is ---------------------------------------------------------------------------------
 

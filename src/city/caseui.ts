@@ -2,7 +2,10 @@
  * Lab (dev only): the case on screen — the call at the top, the board on the right, talking to people,
  * the scene in the flat, the lab, camera recordings, the arrest and the court.
  */
-import { recordings, type CamRow } from './cams';
+import { packTape, recordings, unpackTape, type CamRow, type TapeSave } from './cams';
+import { dropNow } from './save/file';
+import { packRuns, packT, unpackRuns, unpackT, type SegSave } from './save/pack';
+import { loadAside, saveAside } from './save/people';
 import { chores, type Job } from './engine/chores';
 import { addCss, el, esc } from './ui/dom';
 import { longList } from './ui/longlist';
@@ -14,7 +17,7 @@ import { onWall, unknownFace } from '../render/portrait/backdrop';
 import { FACT_CSS, litHtml, spansOf, type Fact, type Span } from './facts';
 import { onPlate, unit, wayButton } from './frame';
 import { Dialogue, type Choice, type Page, type Speaker } from './dialogue';
-import { Closeup, type ThingShot } from './closeup';
+import { Closeup, type CloseupSave, type ThingShot } from './closeup';
 import { SURFACES, things, type Ev, type Things } from './devices';
 import { fingersOf, latents, PRINTED, type Latent } from './prints';
 import { USES, type StationUse } from './precinct';
@@ -70,7 +73,7 @@ export type Target = { k: 'clue'; c: Clue; d: number } | { k: 'person'; p: Perso
 
 interface Meta { points: number; lab: number; archive: boolean; picks: boolean; solved: number; lost: number }
 const META_KEY = 'city.case.meta';
-const meta: Meta = { points: 0, lab: 1, archive: false, picks: false, solved: 0, lost: 0, ...JSON.parse(localStorage.getItem(META_KEY) ?? '{}') };
+const meta: Meta = { points: 0, lab: 1, archive: false, picks: false, solved: 0, lost: 0 };
 const saveMeta = () => localStorage.setItem(META_KEY, JSON.stringify(meta));
 const LAB_MIN = [0, 40, 20, 10];
 const UPGRADES: { id: string; name: string; what: string; cost: number; has: () => boolean; buy: () => void; place: 'office' | 'home' }[] = [
@@ -119,12 +122,46 @@ const CSS = `
 // ---- the case -----------------------------------------------------------------------------------------
 
 /** `toB`: the building the car is driving to now; `dest` may have changed on the way. */
-interface Convoy { unit: Unit; dest: Place & { k: 'in' }; phase: 'coming' | 'riding' | 'done'; toB: number; arrive: (t: number) => void }
+interface Convoy { unit: Unit; dest: Place & { k: 'in' }; phase: 'coming' | 'riding' | 'done'; toB: number }
 
-export function startCase(host: Host, n: number) {
+/** The court's decision, as its paper shows it; `up`: the paper is still on the screen. */
+interface Verdict { p: number; rows: { name: string; ok: boolean; text: string | null }[]; guilty: boolean; years: number; pts: number; jail: string | null; up: boolean }
+
+type Role = 'harris' | 'cop' | 'labMan';
+/**
+ * The case in a save: the player's work on it, and what is under way. People by id, clues, prints and cars
+ * by their numbers; times with no end are null. The case itself (who, where, what lies in the flat) is made again.
+ */
+export interface CaseSave {
+  notes: Note[]; nid: number; known: number[]; marks: [number, { m: number; a: number }][]; proofs: [string, number][];
+  signs: Signs; locked: SignId[]; colourWord: string | null; sel: number | null;
+  wall: [string, { x: number; y: number }][]; threads: { a: string; b: string }[]; facts: [string, Fact][];
+  coached: string[]; refused: number[]; warrants: number[]; searched: number[]; pinned: [string, number][];
+  /** The clues made with the case: seen 1, taken 2, sent 4. Those added since, whole. */
+  clues: number[]; added: Clue[];
+  lab: { c: number; ready: number }[];
+  tapes: TapeSave[]; pulling: number[];
+  prints: { lifted: number[]; letters: [number, string][]; rolled: number[] } | null; scanner: boolean;
+  things: CloseupSave | null; identified: boolean;
+  arrested: number | null; aside: SegSave[] | null;
+  convoys: { p: number; unit: number; dest: Place & { k: 'in' }; phase: Convoy['phase']; toB: number }[];
+  chase: { p: number; t1: number; hide: number } | null; pickup: { p: number; t: number; hide: number } | null;
+  struggle: { p: number; t1: number; loose: boolean } | null;
+  standoff: { p: number; t1: number | null; next: number; backup: number[] } | null;
+  jailed: { p: number; b: number; place: Place & { k: 'in' }; tier: Spot } | null;
+  charge: Record<Cat, number>;
+  route: { x: number; y: number; label: string; path: number[] | null; inner: number[] | null; at: number; spot: (Spot & { b: number }) | null; unit?: number } | null;
+  asked: string[]; tab: BoardTab; focusQ: string | null; fresh: string[]; cam: [string, string, string]; small: boolean;
+  calls: (Omit<Page, 'who'> & { who: Role })[];
+  closed: boolean; verdict: Verdict | null;
+}
+
+/** `kind`: ?kind= of the lab, or as the save has it. */
+export function startCase(host: Host, n: number, kind: string | null = null) {
   const { city } = host;
   const t0 = performance.now();
-  const kind = new URLSearchParams(location.search).get('kind');
+  // Read here, not as the file loads: a save opened by then has laid out its own.
+  try { Object.assign(meta, JSON.parse(localStorage.getItem(META_KEY) ?? '{}')); } catch { /* a broken entry is none */ }
   const recent = world().cases.filter((e) => e.n < n).slice(-2).map((e) => e.motive).filter((m): m is Motive => !!m && m !== 'stranger');
   const kase = makeCase(city, n, kind === 'stranger' || kind === 'known' ? kind : null, recent);
   if (!kase) { console.warn('no case could be made in this city'); return null; }
@@ -296,7 +333,102 @@ export class CaseUI {
     this.things();
     const body = kase.clues.find((c) => c.kind === 'body');
     if (body) body.name = 'тело';
+    this.made = kase.clues.length;
     this.renderBoard();
+  }
+
+  // ---- saves ----
+
+  /** How many clues the case was made with; those after them were added by the player's work. */
+  private made: number;
+
+  save(): CaseSave {
+    const { k } = this, { people, cams } = this.h.city;
+    const carId = (c: unknown) => this.squad.units.indexOf(c as Unit);
+    const roles: Role[] = ['harris', 'cop', 'labMan'];
+    const r = this.route, a = this.arrested;
+    return {
+      notes: this.notes, nid: this.nid, known: [...this.known], marks: [...this.marks], proofs: [...this.proofs],
+      signs: this.signs, locked: [...this.locked], colourWord: this.colourWord, sel: this.sel,
+      wall: [...this.wall], threads: this.threads, facts: [...this.facts],
+      coached: [...this.coached], refused: [...this.refused], warrants: [...this.warrants], searched: [...this.searched], pinned: [...this.pinned],
+      clues: k.clues.slice(0, this.made).map((c) => (c.seen ? 1 : 0) | (c.taken ? 2 : 0) | (c.sent ? 4 : 0)), added: k.clues.slice(this.made),
+      lab: this.lab.map((j) => ({ c: k.clues.indexOf(j.c), ready: j.ready })),
+      tapes: this.tapes.map((t) => packTape(this.h.city, t.cam, t.t1, t.rows)), pulling: [...this.pulling].map((c) => cams.indexOf(c)),
+      prints: this.fp ? { lifted: this.fp.l.flatMap((l, i) => (l.lifted ? [i] : [])), letters: [...this.letters], rolled: [...this.rolled] } : null, scanner: this.scanner,
+      things: this.eyeOn.save(), identified: this.identified,
+      arrested: a?.id ?? null, aside: a && saveAside(a, this.savedSegs, carId),
+      convoys: [...this.convoys].filter(([, c]) => c.phase !== 'done').map(([p, c]) => ({ p: p.id, unit: carId(c.unit), dest: c.dest, phase: c.phase, toB: c.toB })),
+      chase: this.chase && { ...this.chase, p: this.chase.p.id, hide: this.chase.hide.id },
+      pickup: this.pickup && { ...this.pickup, p: this.pickup.p.id, hide: this.pickup.hide.id },
+      struggle: this.struggle && { ...this.struggle, p: this.struggle.p.id },
+      standoff: this.standoff && { p: this.standoff.p.id, t1: packT(this.standoff.t1), next: this.standoff.next, backup: this.standoff.backup.map(carId) },
+      jailed: this.jailed && { ...this.jailed, p: this.jailed.p.id, b: this.jailed.b.id },
+      charge: this.charge,
+      route: r && { ...r, path: r.path && packRuns(r.path), inner: r.inner && packRuns(r.inner) },
+      asked: [...this.asked], tab: this.tab, focusQ: this.focusQ, fresh: [...this.fresh], cam: [this.camFrom, this.camTo, this.camLook], small: this.banner.classList.contains('small'),
+      calls: this.calls.flatMap((c) => { const who = roles.find((x) => this[x] === c.who); return who ? [{ ...c, who }] : []; }),
+      closed: this.closed, verdict: this.verdict,
+    };
+  }
+
+  /** Over the case just made. The people and the squad's cars are to be as they were already. */
+  load(s: CaseSave) {
+    const { k } = this, { people, buildings, cams } = this.h.city;
+    const units = this.squad.units;
+    Object.assign(this, {
+      notes: s.notes, nid: s.nid, signs: s.signs, colourWord: s.colourWord, sel: s.sel, threads: s.threads, identified: s.identified,
+      scanner: s.scanner, charge: s.charge, tab: s.tab, focusQ: s.focusQ, closed: s.closed, verdict: s.verdict,
+    });
+    this.known = new Set(s.known);
+    this.marks = new Map(s.marks);
+    this.proofs = new Map(s.proofs);
+    this.locked = new Set(s.locked);
+    this.wall = new Map(s.wall);
+    this.facts = new Map(s.facts);
+    this.coached = new Set(s.coached);
+    this.refused = new Set(s.refused);
+    this.warrants = new Set(s.warrants);
+    this.searched = new Set(s.searched);
+    this.pinned = new Map(s.pinned);
+    this.asked = new Set(s.asked);
+    this.fresh = new Set(s.fresh);
+    [this.camFrom, this.camTo, this.camLook] = s.cam;
+    s.clues.forEach((v, i) => Object.assign(k.clues[i], { seen: !!(v & 1), taken: !!(v & 2), sent: !!(v & 4) }));
+    k.clues.push(...s.added);
+    const body = k.clues.find((c) => c.kind === 'body');
+    if (body && s.identified) body.name = k.victim.name;
+    this.lab = s.lab.map((j) => ({ c: k.clues[j.c], ready: j.ready }));
+    this.tapes = s.tapes.map((t) => unpackTape(this.h.city, t));
+    if (s.prints) {
+      const l = this.latents();
+      this.letters = new Map(s.prints.letters);
+      this.rolled = new Set(s.prints.rolled);
+      for (const i of s.prints.lifted) { l[i].lifted = true; if (l[i].pid !== null) l[i].label = this.letterOf(l[i].pid!); }
+    }
+    if (s.things) this.eyeOn.load(this.things(), s.things);
+    if (s.arrested !== null) {
+      this.arrested = people[s.arrested];
+      this.savedSegs = loadAside(this.h.city, this.arrested, s.aside, (i) => units[i]);
+    }
+    for (const c of s.convoys) {
+      const conv: Convoy = { unit: units[c.unit], dest: c.dest, phase: c.phase, toB: c.toB };
+      this.convoys.set(people[c.p], conv);
+      this.meetCar(people[c.p], conv);
+    }
+    this.chase = s.chase && { ...s.chase, p: people[s.chase.p], hide: buildings[s.chase.hide] };
+    this.pickup = s.pickup && { ...s.pickup, p: people[s.pickup.p], hide: buildings[s.pickup.hide] };
+    this.struggle = s.struggle && { ...s.struggle, p: people[s.struggle.p] };
+    this.standoff = s.standoff && { p: people[s.standoff.p], t1: unpackT(s.standoff.t1), next: s.standoff.next, backup: s.standoff.backup.map((i) => units[i]) };
+    this.jailed = s.jailed && { ...s.jailed, p: people[s.jailed.p], b: buildings[s.jailed.b] };
+    this.route = s.route && { ...s.route, path: s.route.path && unpackRuns(s.route.path), inner: s.route.inner && unpackRuns(s.route.inner) };
+    this.calls = s.calls.map((c) => ({ ...c, who: this[c.who] }));
+    this.banner.classList.toggle('small', s.small);
+    this.renderBanner();
+    this.renderBoard();
+    if (s.verdict?.up) this.showVerdict();
+    // A recording that was being pulled up: from the start.
+    if (s.pulling.length) this.pull(s.pulling.map((i) => cams[i]), () => {});
   }
 
   // ---- notes ----
@@ -1086,28 +1218,36 @@ export class CaseUI {
     const pick = ready ? ready.stop : w.b >= 0 ? sq.doorSpot(city.buildings[w.b]) : sq.spotNear(w.x, w.y);
     const unit = ready ?? (base && pick ? sq.send(base, pick, t) : null);
     if (!unit || !sq.doorSpot(city.buildings[dest.b])) { p.segs = [...cutAt(p.segs, t), { k: 'stay', place: dest, t0: t, t1: Infinity }]; return; }
-    const conv: Convoy = { unit, dest, phase: 'coming', toB: dest.b, arrive: () => {} };
+    const conv: Convoy = { unit, dest, phase: 'coming', toB: dest.b };
     this.convoys.set(p, conv);
-    conv.arrive = (tC) => {
-      const on = conv.dest.b !== conv.toB ? sq.doorSpot(city.buildings[conv.dest.b]) : null;
-      if (on) { conv.toB = conv.dest.b; sq.go(unit, on, tC + 2, conv.arrive); return; }
-      conv.phase = 'done';
-      const inn = this.bookIn(p, unit.walk(), tC + 1, conv.dest);
-      p.segs = [...cutAt(p.segs ?? [], tC + 1), ...inn.segs];
-      sq.retire(unit, inn.t + 10);
-      this.renderBoard();
-    };
-    const board = (tA: number) => {
-      tA = Math.max(tA, t);
-      const out = walkOut(city, p, tA, unit.walk());
-      p.segs = [...cutAt(p.segs ?? [], tA), ...out.segs, { k: 'ride', car: unit, t0: out.t, t1: Infinity }];
-      conv.phase = 'riding';
-      conv.toB = conv.dest.b;
-      sq.go(unit, sq.doorSpot(city.buildings[conv.dest.b])!, out.t + 2, conv.arrive);
-      this.renderBoard();
-    };
-    if (ready && ready.state === 'there') board(t);
-    else unit.onThere = board;
+    if (ready && ready.state === 'there') this.boardCar(p, conv, t);
+    else this.meetCar(p, conv);
+  }
+  /** What is to happen when the car pulls up, by how far they have got: said again when a save is opened. */
+  private meetCar(p: Person, conv: Convoy) {
+    conv.unit.onThere = conv.phase === 'coming' ? (t) => this.boardCar(p, conv, t) : conv.phase === 'riding' ? (t) => this.leaveCar(p, conv, t) : null;
+  }
+  /** It is here for him: out to it, in, and off. */
+  private boardCar(p: Person, conv: Convoy, t: number) {
+    const city = this.h.city, sq = this.squad, { unit } = conv;
+    const out = walkOut(city, p, t, unit.walk());
+    p.segs = [...cutAt(p.segs ?? [], t), ...out.segs, { k: 'ride', car: unit, t0: out.t, t1: Infinity }];
+    conv.phase = 'riding';
+    conv.toB = conv.dest.b;
+    sq.go(unit, sq.doorSpot(city.buildings[conv.dest.b])!, out.t + 2, null);
+    this.meetCar(p, conv);
+    this.renderBoard();
+  }
+  /** Where it was going: in with him — or on, if by now he is wanted elsewhere. */
+  private leaveCar(p: Person, conv: Convoy, t: number) {
+    const city = this.h.city, sq = this.squad, { unit } = conv;
+    const on = conv.dest.b !== conv.toB ? sq.doorSpot(city.buildings[conv.dest.b]) : null;
+    if (on) { conv.toB = conv.dest.b; sq.go(unit, on, t + 2, null); this.meetCar(p, conv); return; }
+    conv.phase = 'done';
+    const inn = this.bookIn(p, unit.walk(), t + 1, conv.dest);
+    p.segs = [...cutAt(p.segs ?? [], t + 1), ...inn.segs];
+    sq.retire(unit, inn.t + 10);
+    this.renderBoard();
   }
 
   /**
@@ -1634,37 +1774,48 @@ export class CaseUI {
         this.transport(acc, now, this.jailed.place);
       }
     } else { this.free(acc); this.closeRec('lost', null); }
+    this.verdict = { p: acc.id, rows: res.map((r) => ({ name: r.name, ok: r.ok, text: r.n ? short(r.n.text, 110) : null })), guilty, years, pts, jail: this.jailed?.b.name ?? null, up: true };
+    this.showVerdict();
+    this.renderBoard();
+  }
+  private verdict: Verdict | null = null;
+  private showVerdict() {
+    const k = this.k, { p, rows, guilty, years, pts, jail } = this.verdict!;
+    const acc = this.h.city.people[p];
     const paper = el('div', 'paper');
     paper.append(el('h2', '', 'Приговор'));
     paper.append(el('div', guilty ? 'stamp ok' : 'stamp', guilty ? 'ЗАКРЫТО' : 'ОТЛОЖЕНО'));
     paper.append(el('div', 'row', `Обвиняем${he(acc, 'ый', 'ая')}: <b>${esc(acc.name)}</b>`));
-    for (const r of res) paper.append(el('div', 'row', `<span class="${r.ok ? 'ok' : 'no'}">${r.ok ? '✓' : '✗'}</span> ${r.name}: <span class="dim">${r.n ? esc(short(r.n.text, 110)) : 'не указано'}</span>`));
+    for (const r of rows) paper.append(el('div', 'row', `<span class="${r.ok ? 'ok' : 'no'}">${r.ok ? '✓' : '✗'}</span> ${r.name}: <span class="dim">${r.text === null ? 'не указано' : esc(r.text)}</span>`));
     paper.append(el('div', 'row', guilty
-      ? `${he(acc, 'Виновен', 'Виновна')}. ${years} ${years % 10 >= 2 && years % 10 <= 4 && (years % 100 < 12 || years % 100 > 14) ? 'года' : 'лет'}${this.jailed ? `, ${this.jailed.b.name}` : ''}. <span class="dim">Отделу: +${pts}</span>`
+      ? `${he(acc, 'Виновен', 'Виновна')}. ${years} ${years % 10 >= 2 && years % 10 <= 4 && (years % 100 < 12 || years % 100 > 14) ? 'года' : 'лет'}${jail ? `, ${jail}` : ''}. <span class="dim">Отделу: +${pts}</span>`
       : acc === k.killer ? `Суд отпустил за недостатком доказательств. Дело отложено.` : `Суд оправдал. Дело отложено.`));
     const acts = el('div', 'acts');
     const next = el('span', 'btn', 'Следующее дело');
-    next.addEventListener('click', () => {
-      const q = new URLSearchParams(location.search);
-      if (q.has('case')) q.set('case', String(k.n + 1));
-      q.delete('day');
-      location.search = q.toString();
-    });
+    next.addEventListener('click', () => this.nextCase());
     const fresh = el('span', 'btn', 'Новая игра');
     fresh.addEventListener('click', () => {
+      dropNow();
       newGame();
       const q = new URLSearchParams(location.search);
       for (const x of ['seed', 'case', 'day']) q.delete(x);
       location.search = q.toString();
     });
     const stay = el('span', 'btn', 'Остаться в городе');
-    stay.addEventListener('click', () => { this.verdictEl.hidden = true; });
+    stay.addEventListener('click', () => { this.verdictEl.hidden = true; this.verdict!.up = false; });
     acts.append(stay, next, fresh);
     paper.append(acts);
     this.verdictEl.innerHTML = '';
     this.verdictEl.append(paper);
     this.verdictEl.hidden = false;
-    this.renderBoard();
+  }
+  /** This night is over: the page again, on the next call. */
+  nextCase() {
+    dropNow();
+    const q = new URLSearchParams(location.search);
+    if (q.has('case')) q.set('case', String(this.k.n + 1));
+    q.delete('day');
+    location.search = q.toString();
   }
 
   private openShop(place: 'office' | 'home') {

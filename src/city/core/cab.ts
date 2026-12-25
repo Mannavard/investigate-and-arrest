@@ -12,7 +12,7 @@ import { T, type City } from '../gen';
 import type { Signal } from '../props';
 import type { Pt } from '../engine/geom';
 import type { World } from '../engine/world';
-import { Driver } from './driver';
+import { Driver, type DriveSave } from './driver';
 import { circle } from '../engine/shapes';
 import { CAR, Layer } from './bodies';
 import { footway, onPavement } from './onfoot';
@@ -43,6 +43,12 @@ export interface CabHost {
 }
 
 interface Beat { dur: number; run: (k: number) => void; done?: () => void }
+
+/** The cab in a save. `left`: he was getting out of it, and it is one of the street's again. */
+export type CabSave = { state: 'off' } | { state: 'left' } | {
+  state: 'coming' | 'waiting' | 'choosing' | 'riding'; at: [number, number, number]; stop: Spot; drive: DriveSave | null; vmax: number;
+  hailAt: Pt | null; toRoad: [number, number]; far: number; cancel: boolean;
+};
 
 export class Cab {
   state: CabState = 'off';
@@ -228,6 +234,7 @@ export class Cab {
     const door = L(-6, 17 * side);
     // On to the pavement if it is near, round whatever stands between; else he is left standing by the door.
     const way = footway(this.h.world, this.h.city, door, (x, y) => onPavement(this.h.city, x, y), 7 * T) ?? [door];
+    this.landing = way[way.length - 1];
     const face = () => { m.dx = out.x - this.x; m.dy = out.y - this.y; };
     Object.assign(m, { x: seat.x, y: seat.y, moving: false, shown: false });
     face();
@@ -243,6 +250,7 @@ export class Cab {
           Object.assign(r, { x: m.x / T, y: m.y / T, dx: m.dx, dy: m.dy, phase: m.phase, moving: false, b: -1, f: 0, half: false });
           m.shown = false;
           this.door = 0;
+          this.landing = null;
           this.leave();
         },
       },
@@ -299,6 +307,41 @@ export class Cab {
     if (sp) this.stop = sp;
     this.car.held = 0;
     return !!sp;
+  }
+
+  // ---- saves ----
+
+  /** Getting out: the spot he is walking to (world px). */
+  landing: Pt | null = null;
+
+  save(): CabSave {
+    if (this.state === 'off' || !this.stop) return { state: 'off' };
+    if (this.state === 'alighting') return { state: 'left' };
+    return {
+      state: this.state === 'boarding' ? 'waiting' : this.state, at: [this.x, this.y, this.a], stop: this.stop,
+      drive: this.state === 'coming' || this.state === 'riding' ? this.car.save() : null, vmax: this.carVmax,
+      hailAt: this.hailAt, toRoad: this.toRoad, far: this.far, cancel: this.cancel,
+    };
+  }
+  load(s: CabSave) {
+    if (s.state === 'off') return;
+    if (s.state === 'left') { this.h.traffic.comeIn({ p: 0, v: 0, vmax: this.carVmax, color: TAXI, model: 'sedan' }); return; }
+    const [x, y, a] = s.at;
+    Object.assign(this.car, { x, y, a, vmax: VMAX });
+    this.stop = s.stop;
+    this.carVmax = s.vmax;
+    this.hailAt = s.hailAt;
+    this.toRoad = s.toRoad;
+    this.far = s.far;
+    this.cancel = s.cancel;
+    this.state = s.state;
+    const moving = s.state === 'coming' || s.state === 'riding';
+    const there = moving && !this.car.resume(s.drive, s.stop);
+    if (there) this.car.standAt(s.stop);
+    this.car.show(true);
+    this.h.traffic.makeRoom(this.car.body!);
+    // Pulling in when it was saved: there now.
+    if (there) this.arrive();
   }
 
   // ---- time ----

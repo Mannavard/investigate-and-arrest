@@ -190,6 +190,24 @@ export function leaveCar(animals: Animal[], ci: number, gone = false) {
   }
 }
 
+// ---- saves ----
+
+/** `on`: where the car stands that he is on, under or going to; `then`: what he does after this. */
+export type AnimalSave = Omit<Animal, 'pops' | 'car'> & { on: [number, number] | null; then?: Mode };
+
+export const saveAnimals = (animals: Animal[], city: City): AnimalSave[] => animals.map(({ pops: _, car, ...a }) => ({ ...a, on: city.parked[car] ? [city.parked[car].x, city.parked[car].y] : null, then: next.get({ ...a, car, pops: _ }) }));
+
+export function loadAnimals(animals: Animal[], saved: AnimalSave[], city: City) {
+  animals.length = 0;
+  for (const { on, then, ...s } of saved) {
+    const a: Animal = { ...s, pops: [], car: on ? city.parked.findIndex((c) => Math.hypot(c.x - on[0], c.y - on[1]) < 2) : -1 };
+    animals.push(a);
+    if (then) next.set(a, then);
+    // Its car has driven off meanwhile: it sits where it is.
+    if (a.car < 0 && ['toCar', 'hop', 'onCar', 'underCar'].includes(a.mode)) { a.hop = null; a.under = false; setMode(a, 'sit', 2); }
+  }
+}
+
 function setMode(a: Animal, m: Mode, t: number, after?: Mode) {
   a.mode = m;
   a.t = t;

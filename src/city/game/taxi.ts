@@ -9,7 +9,7 @@ import type { Tone } from '../toast';
 import type { CaseUI } from '../caseui';
 import type { MenuItem } from '../menu';
 import type { World } from '../engine/world';
-import { Cab, type CabEvent, type Rider } from '../core/cab';
+import { Cab, type CabEvent, type CabSave as Drive, type Rider } from '../core/cab';
 import { doorKerb } from '../core/roads';
 import type { Traffic } from '../core/traffic';
 import { drawArm, drawCab, drawLamps, lightCab } from './taxiLook';
@@ -34,6 +34,7 @@ export interface TaxiHost {
 }
 
 interface Place { label: string; b: Building }
+export interface TaxiSave { cab: Drive; dest: { label: string; b: number } | null }
 
 export class Taxi {
   readonly cab: Cab;
@@ -131,6 +132,18 @@ export class Taxi {
     if (!this.cab.pullOver()) { this.h.say('Таксист: «Тут не встать, чуть дальше».'); return; }
     this.dest = null;
     this.h.say('Таксист: «Здесь остановлю».');
+  }
+
+  // ---- saves ----
+
+  /** Getting out: where he will stand (world px). */
+  get landing() { return this.cab.landing; }
+  save(): TaxiSave { return { cab: this.cab.save(), dest: this.dest && { label: this.dest.label, b: this.dest.b.id } }; }
+  load(s: TaxiSave) {
+    this.dest = s.dest && { label: s.dest.label, b: this.h.city.buildings[s.dest.b] };
+    this.cab.load(s.cab);
+    // Still sat there with the driver waiting for an address.
+    if (this.asking) this.ask();
   }
 
   // ---- time and pictures ----

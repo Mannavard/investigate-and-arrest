@@ -19,6 +19,7 @@ import { SNOW, SNOW_HI, SNOW_LO, SNOW_SH, snowRect } from './season';
 import { MODELS, type ModelId } from './core/models';
 import { Layer, MACHINE_STOPS_FOR, TRACTOR } from './core/bodies';
 import type { Body, World } from './engine/world';
+import { packLevels, unpackLevels } from './save/pack';
 import type { Car, Cross, Lane, Traffic } from './core/traffic';
 import { LEFT, RIGHT, findLane, isH, laneH, laneOfLat, laneRoad, lanesOf, type H } from './core/roads';
 
@@ -84,6 +85,13 @@ export class SnowField {
     if (!add) return; // none falls: nothing to lay
     const d = this.depth, k = this.kind, top = this.top;
     for (let i = 0; i < d.length; i++) if (k[i] && d[i] < top[i]) d[i] = Math.min(top[i], d[i] + add);
+  }
+
+  /** For a save: how deep it lies, in 64 levels. */
+  save(): string { return packLevels(Uint8Array.from(this.depth, (d) => Math.round(d * 63))); }
+  load(s: string) {
+    const v = new Uint8Array(this.depth.length);
+    if (unpackLevels(s, v)) for (let i = 0; i < v.length; i++) if (this.kind[i]) this.depth[i] = v[i] / 63;
   }
 
   /** A blade over world px (x, y): scraped down to the paving. */
@@ -245,6 +253,20 @@ export class Tractors {
     t.laps = 1 + (hash(n, 3) % 2);
   }
 
+  /** For a save, each one's block and how far round it he is: [bx, by, side, along it, rounds left, …]. */
+  save(): number[] { return this.all.flatMap((t) => [t.bx, t.by, t.seg, Math.round(t.s), t.laps]); }
+  load(s: number[]) {
+    this.all.forEach((t, i) => {
+      if (s.length < i * 5 + 5) return;
+      [t.bx, t.by, t.seg, t.s, t.laps] = s.slice(i * 5, i * 5 + 5);
+      t.pts = ring(t.bx, t.by);
+      const [ax, ay] = t.pts[t.seg], [bx, by] = t.pts[t.seg + 1], len = Math.hypot(bx - ax, by - ay);
+      t.dx = (bx - ax) / len; t.dy = (by - ay) / len;
+      t.x = ax + t.dx * t.s; t.y = ay + t.dy * t.s;
+      this.world.move(this.bodies.get(t)!, t.x, t.y, Math.atan2(t.dy, t.dx));
+    });
+  }
+
   /** `seen`: is world px (x, y) on screen (a tractor moves on to another block only out of sight). */
   tick(dtG: number, seen: (x: number, y: number) => boolean, gameT: number) {
     for (const t of this.all) {
@@ -329,39 +351,35 @@ function tractorSprite(): HTMLCanvasElement {
 
 // ---- the plows in the traffic ----------------------------------------------------------------------
 
-interface Was { model?: ModelId; color: string; vmax: number }
-
 /**
  * The plows: a fleet of the street's cars turned plow trucks. Each works the streets as a plow driver
  * does: down its lane, and at every crossing on to the next stretch that has the most snow on it —
  * straight on or round the corner; never off the map.
  */
 export class Plows {
-  private was = new Map<Car, Was>();
   private last = new Map<Car, [number, number]>();
   private snow: SnowField | null = null;
   private readonly lanes: Lane[];
 
   constructor(private traffic: Traffic, n = 16) {
     const lanes = this.lanes = traffic.lanes;
-    traffic.chooser = (lane, car, x) => (this.was.has(car) ? this.choose(lane, car, x) : null);
+    traffic.chooser = (lane, car, x) => (this.isPlow(car) ? this.choose(lane, car, x) : null);
     // Spread over the lanes: every few lanes, its first car that is no service car.
     for (let i = 0; i < n; i++) {
       const lane = lanes[Math.floor((i * lanes.length) / n)];
       const car = lane?.cars.find((c) => !c.model || !MODELS[c.model].service);
-      if (car && !this.was.has(car)) this.make(car);
+      if (car && !this.isPlow(car)) this.make(car);
     }
   }
 
   private make(car: Car) {
-    this.was.set(car, { model: car.model, color: car.color, vmax: car.vmax });
     car.model = 'plow';
     car.color = MODELS.plow.service!.color;
     car.vmax = Math.min(car.vmax, 45);
     car.v = Math.min(car.v, car.vmax);
   }
 
-  isPlow(car: Car) { return this.was.has(car); }
+  isPlow(car: Car) { return car.model === 'plow'; }
 
   /** The snow on a lane's stretch from `p0` on, to its next crossing (a mean over its tiles); -1: the map's edge, no way on. */
   private snowAhead(snow: SnowField, L: Lane, p0: number): number {
@@ -389,7 +407,7 @@ export class Plows {
     const [i, j] = [Math.floor(x.key / 32), x.key % 32];
     const mid = (x.s + x.end) / 2;
     // Two plows do not take the same stretch if another one is open.
-    const busy = (L: Lane) => L.cars.some((c) => c !== car && this.was.has(c));
+    const busy = (L: Lane) => L.cars.some((c) => c !== car && this.isPlow(c));
     const opts: { h: H | null; s: number }[] = [];
     const add = (to: H | null, L: Lane | undefined, p: number, more: number) => {
       const s = L ? this.snowAhead(snow, L, p) : -1;
@@ -411,7 +429,7 @@ export class Plows {
   tick(snow: SnowField) {
     this.snow = snow;
     for (const { car, x, y, a } of this.traffic.each()) {
-      if (!this.was.has(car)) continue;
+      if (!this.isPlow(car)) continue;
       const ux = Math.cos(a), uy = Math.sin(a);
       const prev = this.last.get(car);
       this.last.set(car, [x, y]);

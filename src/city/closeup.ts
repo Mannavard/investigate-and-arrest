@@ -410,6 +410,12 @@ const SVG = {
 
 interface Win { id: string; kind: 'files' | 'mail' | 'view' | 'web'; x: number; y: number; w: number; h: number; file?: PcFile; folder?: string; box?: Mail['box']; open?: Mail | null }
 
+/** What has been opened, unlocked and pieced together of the victim's things; items by [spot, item]. */
+export interface CloseupSave {
+  read: string[]; pc: boolean; tries: number; phone: boolean; lids: number[];
+  solved: [number, number][]; tears: [number, number, [x: number, y: number, a: number, ok: number][]][];
+}
+
 export class Closeup {
   private el = document.createElement('div');
   private stack: View[] = [];
@@ -442,6 +448,30 @@ export class Closeup {
     this.el.addEventListener('mousedown', (e) => { if (e.target === this.el) this.back(); });
     document.body.append(this.el);
     addEventListener('resize', () => { if (this.open) this.render(); });
+  }
+
+  // ---- saves ----
+
+  /** Null: nothing has been looked at yet. */
+  save(): CloseupSave | null {
+    const t = this.t;
+    if (!t) return null;
+    const solved: [number, number][] = [], tears: CloseupSave['tears'] = [];
+    t.spots.forEach((sp, i) => sp.items.forEach((it, j) => {
+      const st = this.tears.get(it);
+      if (it.solved) solved.push([i, j]);
+      else if (st) tears.push([i, j, st.map((q) => [Math.round(q.x), Math.round(q.y), q.a, q.ok ? 1 : 0])]);
+    }));
+    return { read: [...this.read], pc: this.pc.open, tries: this.pc.tries, phone: this.phoneOpen, lids: [...this.lids], solved, tears };
+  }
+  load(t: Things, s: CloseupSave) {
+    this.t = t;
+    this.read = new Set(s.read);
+    this.pc = { open: s.pc, tries: s.tries, wins: [], z: [] };
+    this.phoneOpen = s.phone;
+    this.lids = new Set(s.lids);
+    for (const [i, j] of s.solved) t.spots[i].items[j].solved = true;
+    for (const [i, j, st] of s.tears) this.tears.set(t.spots[i].items[j], st.map(([x, y, a, ok]) => ({ x, y, a, ok: !!ok })));
   }
 
   get open() { return !this.el.hidden; }

@@ -92,6 +92,32 @@ export function makeDoors(city: City, seed: number): { doors: Map<string, Door>;
   return { doors, doorsOf };
 }
 
+// ---- saves ----
+
+const bitsOf = (d: Door, open = d.open) => (open ? 1 : 0) | (d.locked ? 2 : 0) | (d.hours ? 4 : 0) | (d.broken ? 8 : 0);
+/** How every door stands, by its number (the order they are made in). */
+export const doorBits = (doors: Map<string, Door>) => Uint8Array.from([...doors.values()], (d) => bitsOf(d));
+/** The doors that stand otherwise than at the `start`: [number, state, …]. `passing`: open only for someone walking through. */
+export function saveDoors(doors: Map<string, Door>, start: Uint8Array, passing: Set<Door>): number[] {
+  const out: number[] = [];
+  let i = 0;
+  for (const d of doors.values()) {
+    // A public door is open while someone is by it, and shuts by itself.
+    const v = bitsOf(d, d.auto && !d.broken ? !!(start[i] & 1) : d.open && !passing.has(d));
+    if (v !== start[i]) out.push(i, v);
+    i++;
+  }
+  return out;
+}
+export function loadDoors(doors: Map<string, Door>, saved: number[]) {
+  const all = [...doors.values()];
+  for (let i = 0; i < saved.length; i += 2) {
+    const d = all[saved[i]], v = saved[i + 1];
+    d.open = !!(v & 1); d.locked = !!(v & 2); d.hours = !!(v & 4); d.broken = !!(v & 8);
+    d.ang = d.open ? 1 : 0;
+  }
+}
+
 const LEAF = { front: '#6d3c1b', unit: '#7a4620', room: '#8a5a2e' };
 const BROKEN = '#4a2c16';
 const KNOB = '#c9a24a';

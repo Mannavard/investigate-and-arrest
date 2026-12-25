@@ -35,7 +35,7 @@ import { drawBusy, drawCarAt, drawFlash, figurePass, headingOf, drawDog, drawLyi
 import { drawMark } from './mark';
 import { DoorPlate, Dwell, drawTape, spanOf, type Sign } from './doorsigns';
 import { choose, clearLine, type Cand } from './aim';
-import { actionsFor, drawAnimals, inReach, pet, spawnAnimals, stepAnimals, type Animal } from './animals';
+import { actionsFor, drawAnimals, inReach, loadAnimals, pet, saveAnimals, spawnAnimals, stepAnimals, type Animal } from './animals';
 import { drawCorner, drawHedge, drawTree, type Glint } from './props';
 import { drawSlab, facadeSig, paintFacade, specFor, type Env, type Face, type Facade, type Lit, type Shape, type Slab, type Spot, type View } from './relief';
 import { STATION_ROOMS } from './precinct';
@@ -49,7 +49,7 @@ import { Garage } from './game/garage';
 import { MODELS, type ModelId } from './core/models';
 import { CityMap } from './map';
 import { buildCity, openGame, openWorld, saveWorld, setWorld } from './world';
-import { dkey, drawFloorDoors, makeDoors, stepDoorSwing, type Door } from './doors';
+import { dkey, doorBits, drawFloorDoors, loadDoors, makeDoors, saveDoors, stepDoorSwing, type Door } from './doors';
 import { WEATHER, WINTER } from './season';
 import { CitySound, type HeardCar } from './sound';
 import { Asides } from './aside';
@@ -61,19 +61,27 @@ import { Card } from './card';
 import { Toast, type Tone } from './toast';
 import { Notebook } from './notebook';
 import { PauseMenu, playIntro, wantsIntro } from './pause';
+import { dropNight, fileOf, keepNow, nightLost, openNow as openFile, type SaveFile } from './save/file';
+import { stampOf, type Night } from './save/night';
+import { loadPeople, savePeople } from './save/people';
 
 const q = new URLSearchParams(location.search);
 await loadLayers(); // the portraits, before anyone can speak
 // The world: ?seed=N opens that city's own save (the lab), else the game in play, else a new city.
-const W0 = q.has('seed') ? openWorld(Number(q.get('seed'))) : openGame();
+// A lab's page (any of its parameters) neither opens the night in play nor writes over it.
+const lab = ['seed', 'case', 'day', 'time', 'start', 'at', 'kind', 'arrest', 'cash'].some((x) => q.has(x));
+const file: SaveFile | null = lab ? null : openFile();
+/** The night to go on with, laid over the city once it stands (openNight). */
+const saved: Night | null = file?.night ?? null;
+const W0 = file?.world ?? (q.has('seed') ? openWorld(Number(q.get('seed'))) : openGame());
 /** A city never played: the game opens on its intro (?intro=1 / 0 forces it either way). */
-const introOn = q.has('intro') ? q.get('intro') === '1' : wantsIntro(!q.has('seed') && W0.day === 0 && !W0.sim && !W0.cases.length);
+const introOn = q.has('intro') ? q.get('intro') === '1' : wantsIntro(!saved && !q.has('seed') && W0.day === 0 && !W0.sim && !W0.cases.length);
 setWorld(W0);
 saveWorld(W0);
 const seed = W0.seed;
 // Tonight's case: the one left open, else the next. ?case=N and ?day=D pick them by hand.
-const caseN = q.get('case') && q.get('case') !== '0' ? Number(q.get('case')) : W0.cases.find((c) => c.verdict === null)?.n ?? W0.cases.length + 1;
-const night = q.get('day') ? Number(q.get('day')) : W0.cases.find((c) => c.n === caseN)?.day ?? W0.day;
+const caseN = saved ? saved.n : q.get('case') && q.get('case') !== '0' ? Number(q.get('case')) : W0.cases.find((c) => c.verdict === null)?.n ?? W0.cases.length + 1;
+const night = saved ? saved.day : q.get('day') ? Number(q.get('day')) : W0.cases.find((c) => c.n === caseN)?.day ?? W0.day;
 const t0 = performance.now();
 const city = buildCity(W0, night);
 // In winter the ground comes in two: what the snow lies on, and what stands over it (the live snow between).
@@ -131,7 +139,7 @@ const keys = new Set<string>();
 /** The soft tutorial: a key shown when it is of use, gone once used; Esc lists them all. */
 const hints = new KeyHints();
 const notebook = new Notebook();
-const pause = new PauseMenu({ controls: () => hints.openHelp(), seed, label: () => `город ${seed}` });
+const pause = new PauseMenu({ controls: () => hints.openHelp(), label: () => `город ${seed}`, file: () => fileOf(W0, saveNight()), next: () => (kase?.closed ? () => kase.nextCase() : null) });
 /** The intro is over the screen: the town has not begun yet. */
 let introUp = false;
 /** What E would do this frame, for the hint (null: nothing in reach). */
@@ -421,7 +429,7 @@ function onScreen(who: Person | { x: number; y: number }): { x: number; y: numbe
   const d = 'genome' in who ? drawn.find((e) => e.p === who) : who;
   return d ? { x: (d.x * T - vx) * zoom, y: (d.y * T - vy) * zoom } : null;
 }
-const kase: CaseUI | null = caseOn ? startCase({ city, now: () => gameT + skip, advance: (s) => { skip += s; }, det, say, onScreen, sfx: (n) => sound.fx(n), doorAsk, inDoorway: (p) => answer?.p === p, sit: (x, y, dx, dy) => { if (!det.seat) det.seat = { x: det.x, y: det.y }; det.x = x + 0.5; det.y = y + 0.5; det.dx = dx; det.dy = dy; }, doorOnly: (p) => answer?.p === p && !answer.intro, doorHello }, caseN) : null;
+const kase: CaseUI | null = caseOn ? startCase({ city, now: () => gameT + skip, advance: (s) => { skip += s; }, det, say, onScreen, sfx: (n) => sound.fx(n), doorAsk, inDoorway: (p) => answer?.p === p, sit: (x, y, dx, dy) => { if (!det.seat) det.seat = { x: det.x, y: det.y }; det.x = x + 0.5; det.y = y + 0.5; det.dx = dx; det.dy = dy; }, doorOnly: (p) => answer?.p === p && !answer.intro, doorHello }, caseN, saved ? saved.kind : q.get('kind')) : null;
 const cityMap = new CityMap({ city, det, kase: () => kase });
 // A murder at a house brings the patrol car and the ambulance to its kerb: paint them in.
 if (kase?.k.house) { ground = paintGround(city, WINTER ? 'base' : 'all'); if (WINTER) groundTop = paintGround(city, 'top'); }
@@ -457,6 +465,8 @@ if (kase) {
   }
   kase.renderBoard();
 }
+/** How the doors stand as the night opens. */
+const doors0 = doorBits(doors);
 
 function setOpen(d: Door, open: boolean) {
   if (d.broken || d.open === open) return;
@@ -1635,6 +1645,7 @@ function frame(now: number) {
   if (cityMap.open || kase?.boardOpen || pause.open || hints.helpOpen || notebook.open || introUp) hints.wait();
   else step(dt);
   chores.run();
+  if (now - kept > 60_000) keep();
   requestAnimationFrame(frame);
 }
 
@@ -1941,6 +1952,73 @@ function gatherFolk(inside: boolean, figs: ((g: Ctx) => void)[], bodyOnly: (() =
     else { const lk = d.inside ? { ...look, umbrella: null } : look; figs.push((g) => drawPerson(g, px, py, lk, d.dx, d.dy, ph, d.moving, hd)); }
   }
 }
+// ---- saves ----------------------------------------------------------------------------------------
+
+const stamp = stampOf(city, kase?.k ?? null, doors.size);
+
+/** The night as it stands: what differs from the one the seed makes (save/night.ts). */
+function saveNight(): Night {
+  const carId = (c: unknown) => kase?.squad.units.indexOf(c as never) ?? -1;
+  // Getting out of a car: he is out of it.
+  const out = taxi.landing ?? garage.landing;
+  return {
+    n: caseN, day: night, kind: saved ? saved.kind : q.get('kind'), stamp, t: gameT, skip, zoom,
+    det: { x: out ? out.x / T : det.x, y: out ? out.y / T : det.y, b: det.b, f: det.f, half: det.half, dx: det.dx, dy: det.dy, phase: det.phase, torch: det.torch, seat: det.seat },
+    doors: saveDoors(doors, doors0, passing), kicks: [...kicks], knocked: [...knocked],
+    answer: answer && { ...answer, d: answer.d.id, p: answer.p.id, asked: [...answer.asked] },
+    roused: roused && { ...roused, ps: roused.ps.map((p) => p.id) },
+    people: savePeople(city, carId), units: kase?.squad.save() ?? [], kase: kase?.save() ?? null,
+    taxi: taxi.save(), garage: garage.saved(), traffic: traffic.save(), animals: saveAnimals(animals, city),
+    snow: snow && { depth: snow.save(), tractors: tractors!.save() },
+  };
+}
+/** Over the night just made: the street first, then those who ride in its cars, then the case that has to do with both. */
+function openNight(s: Night) {
+  if (s.stamp !== stamp) throw new Error('save: the seed makes another night now');
+  gameT = s.t;
+  skip = s.skip;
+  zoom = s.zoom;
+  Object.assign(det, s.det, { moving: false });
+  traffic.load(s.traffic);
+  garage.load(s.garage);
+  kase?.squad.load(s.units);
+  taxi.load(s.taxi);
+  loadPeople(city, s.people, (i) => kase?.squad.units[i], gameT);
+  loadDoors(doors, s.doors);
+  for (const [d, n] of s.kicks) kicks.set(d, n);
+  for (const d of s.knocked) knocked.add(d);
+  answer = s.answer && { ...s.answer, d: doors.get(s.answer.d)!, p: city.people[s.answer.p], asked: new Set(s.answer.asked) };
+  roused = s.roused && { ...s.roused, ps: s.roused.ps.map((i) => city.people[i]) };
+  if (s.kase) kase?.load(s.kase);
+  loadAnimals(animals, s.animals, city);
+  if (snow && s.snow) { snow.load(s.snow.depth); tractors!.load(s.snow.tractors); }
+  camX = det.x * T;
+  camY = det.y * T;
+  resize();
+}
+if (saved) {
+  const t1 = performance.now();
+  try { openNight(saved); console.info(`night opened in ${Math.round(performance.now() - t1)} ms`); } catch (e) {
+    // Half laid is worse than none: the page again, on the call.
+    console.error(e);
+    dropNight(file!);
+    location.reload();
+    await new Promise(() => {});
+  }
+}
+if (nightLost()) say('Сохранение от другой версии игры: ночь открыта с начала дела.', 'no');
+
+/** The game in play writes itself: every minute of play, and whenever the page is left. */
+let kept = performance.now(), noRoom = false;
+function keep() {
+  kept = performance.now();
+  if (introUp || keepNow(() => fileOf(W0, saveNight()))) { noRoom = false; return; }
+  if (!noRoom) say('В браузере нет места: игра не сохраняется.', 'no');
+  noRoom = true;
+}
+addEventListener('pagehide', keep);
+document.addEventListener('visibilitychange', () => { if (document.hidden) keep(); });
+
 // A new city opens on a few lines over the dark; the night starts as they fade.
 if (introOn) {
   introUp = true;
@@ -1961,4 +2039,4 @@ Object.defineProperty(window, 'gameT', { get: () => gameT });
 Object.defineProperty(window, 'drawnNow', { get: () => drawn });
 /** Runs n frames by hand (a hidden tab gets no animation frames). */
 Object.assign(window, { tick: (n = 1, dt = 1 / 30) => { for (let i = 0; i < n; i++) step(dt); } });
-Object.assign(window, { openCard, animals, doors, kit, kase, taxi, world, traffic, garage, snow, tractors, plows, xmas, chores });
+Object.assign(window, { openCard, animals, doors, kit, kase, taxi, world, traffic, garage, snow, tractors, plows, xmas, chores, saveNight });

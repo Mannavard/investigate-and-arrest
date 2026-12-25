@@ -63,7 +63,7 @@ export function* recordings(city: City, cams: Cam[], t0: number, t1: number, who
       if (s.t1 < t0 || s.t0 > t1) continue;
       if (s.k === 'stay') {
         const pl = s.place;
-        if (pl.k === 'out') cams.forEach((cam, c) => { if (inCone(city, cam, pl.x, pl.y)) rows[c].push({ t: Math.max(s.t0, t0), pid: p.id, text: `${camLook(p, cam)}, стоит` }); });
+        if (pl.k === 'out') cams.forEach((cam, c) => { if (inCone(city, cam, pl.x, pl.y)) rows[c].push({ t: Math.floor(Math.max(s.t0, t0)), pid: p.id, text: `${camLook(p, cam)}, стоит` }); });
         continue;
       }
       // Cameras look at the street only.
@@ -81,7 +81,7 @@ export function* recordings(city: City, cams: Cam[], t0: number, t1: number, who
           if (Math.abs(x - cam.x) > cam.range + 1 || Math.abs(y - cam.y) > cam.range + 1 || !inCone(city, cam, x, y)) continue;
           if (last[c] !== step - 1) {
             const nx = s.path[Math.min(i + 1, s.path.length - 1)];
-            rows[c].push({ t, pid: p.id, text: `${camLook(p, cam)}, ${way((nx % MW) - (here % MW), Math.floor(nx / MW) - Math.floor(here / MW))}` });
+            rows[c].push({ t: Math.floor(t), pid: p.id, text: `${camLook(p, cam)}, ${way((nx % MW) - (here % MW), Math.floor(nx / MW) - Math.floor(here / MW))}` });
           }
           last[c] = step;
         }
@@ -96,6 +96,37 @@ export function* recordings(city: City, cams: Cam[], t0: number, t1: number, who
 export function footage(city: City, cam: Cam, t0: number, t1: number, who: Person[] = city.people): CamRow[] {
   const job = recordings(city, [cam], t0, t1, who);
   for (;;) { const r = job.next(); if (r.done) return r.value[0]; }
+}
+
+// ---- saves ----
+
+/**
+ * A recording in a save: what each did there (`ways`), and the rows as [seconds since the row before, who, which way, …].
+ * How he looked is his clothes and the camera again: camLook says it.
+ */
+export interface TapeSave { cam: number; t1: number; ways: string[]; rows: number[] }
+export function packTape(city: City, cam: Cam, t1: number, rows: CamRow[]): TapeSave {
+  const ways: string[] = [], out: number[] = [];
+  let at = 0;
+  for (const r of rows) {
+    const w = r.text.slice(camLook(city.people[r.pid], cam).length + 2);
+    let i = ways.indexOf(w);
+    if (i < 0) i = ways.push(w) - 1;
+    out.push(r.t - at, r.pid, i);
+    at = r.t;
+  }
+  return { cam: city.cams.indexOf(cam), t1, ways, rows: out };
+}
+export function unpackTape(city: City, s: TapeSave): { cam: Cam; t1: number; rows: CamRow[] } {
+  const cam = city.cams[s.cam], looks = new Map<number, string>(), rows: CamRow[] = [];
+  let t = 0;
+  for (let i = 0; i < s.rows.length; i += 3) {
+    const pid = s.rows[i + 1];
+    let look = looks.get(pid);
+    if (look === undefined) looks.set(pid, (look = camLook(city.people[pid], cam)));
+    rows.push({ t: (t += s.rows[i]), pid, text: `${look}, ${s.ways[s.rows[i + 2]]}` });
+  }
+  return { cam, t1: s.t1, rows };
 }
 
 /** Someone out on the street this moment. */

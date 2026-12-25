@@ -90,6 +90,8 @@ export function newGame(): World {
   if (old) localStorage.removeItem(key(old));
   // The department's score belongs to the old city too (caseui's META_KEY).
   localStorage.removeItem('city.case.meta');
+  // … and so do the money and the car (garage.ts).
+  localStorage.removeItem('city.garage');
   const w: World = { gen: GEN, seed: newSeed(), day: 0, sim: 0, events: [], cases: [] };
   saveWorld(w);
   return w;

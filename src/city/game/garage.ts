@@ -58,6 +58,9 @@ export interface GarageHost {
 interface Beat { dur: number; run: (k: number) => void; done?: () => void }
 interface Own { model: CarModel; color: string; entry: Parked; idx: number; drive: Handling }
 
+/** In a save, beside `city.garage` (his money, which car): where it stands; the lot's stock, null — sold. */
+export interface GarageSave { own: { x: number; y: number; a: number; v: number; steer: number } | null; driving: boolean; hazards: boolean; lot: ([ModelId, string] | null)[]; day: number }
+
 export class Garage {
   cash: number;
   own: Own | null = null;
@@ -77,6 +80,7 @@ export class Garage {
     const s = JSON.parse(localStorage.getItem(SAVE) ?? '{}') as { cash?: number; model?: ModelId; color?: string };
     this.cash = cash0 ?? s.cash ?? 12000;
     const { city } = h;
+    this.lot = [...(city.dealer?.cars ?? [])];
     // What a car can't go through and the world has no body for.
     for (const l of city.lamps) this.posts.push({ x: l.x, y: l.y, r: 2 });
     for (const t of city.trees) this.posts.push({ x: t.x, y: t.y, r: 3 });
@@ -98,6 +102,44 @@ export class Garage {
   get speed() { return this.state === 'driving' ? this.own!.drive.v : 0; }
   get hidesDet() { return this.holds; }
   private save() { localStorage.setItem(SAVE, JSON.stringify({ cash: this.cash, model: this.own?.model.id, color: this.own?.color })); }
+
+  // ---- saves ----
+
+  /** The lot as it was at the start of the night. */
+  private lot: Parked[];
+  /** Getting out: where he will stand (world px). */
+  landing: Pt | null = null;
+
+  saved(): GarageSave {
+    const D = this.own?.drive, cars = this.h.city.dealer?.cars ?? [];
+    return {
+      own: D ? { x: D.x, y: D.y, a: D.a, v: D.v, steer: D.steer } : null, driving: this.state === 'driving', hazards: this.hazards,
+      lot: this.lot.map((e) => (cars.includes(e) ? [e.model ?? 'sedan', e.color] : null)), day: this.day,
+    };
+  }
+  load(s: GarageSave) {
+    this.day = s.day;
+    this.lot.forEach((e, i) => {
+      const was = s.lot[i];
+      if (was) { [e.model, e.color] = was; return; }
+      // Sold: it is his, or gone in part-exchange since.
+      const cars = this.h.city.dealer!.cars, body = this.bodyOf(e);
+      cars.splice(cars.indexOf(e), 1);
+      if (body) body.off = true;
+      e.x = e.y = -10000;
+    });
+    if (!s.own || !this.own) return;
+    const { entry, drive: D } = this.own;
+    this.h.world.move(D.body, s.own.x, s.own.y, s.own.a);
+    Object.assign(entry, { x: s.own.x, y: s.own.y, a: s.own.a, horiz: Math.abs(Math.cos(s.own.a)) > 0.5 });
+    this.hazards = s.hazards;
+    if (!s.driving) return;
+    this.state = 'driving';
+    D.body.layer = Layer.CAR;
+    D.v = s.own.v;
+    D.steer = s.own.steer;
+    entry.x = entry.y = -10000;
+  }
 
   // ---- where a car stands ----
 
@@ -306,7 +348,7 @@ export class Garage {
     D.body.layer = Layer.PARKED;
     Object.assign(o.entry, { x: D.x, y: D.y, a: D.a, horiz: Math.abs(Math.cos(D.a)) > 0.5 });
     const m = this.man;
-    const seat = L(doorX - 3, side * 2), out = L(doorX, side * (hw + 7));
+    const seat = L(doorX - 3, side * 2), out = this.landing = L(doorX, side * (hw + 7));
     Object.assign(m, { x: seat.x, y: seat.y, shown: false, moving: false });
     const face = () => { m.dx = out.x - seat.x; m.dy = out.y - seat.y; };
     face();
@@ -323,6 +365,7 @@ export class Garage {
           m.shown = false;
           this.door = 0;
           this.state = 'foot';
+          this.landing = null;
           this.save();
         },
       },

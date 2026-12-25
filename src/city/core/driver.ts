@@ -13,7 +13,10 @@ import { besideMe, boxTaken, crossingAhead, speedOf, staysPut, walkersOn } from 
 import { BRAKES_FOR, CAR, CAR_L, CAR_W, KEEP, Layer } from './bodies';
 import { planRound } from './round';
 import { SHIFT, Stops, angleOf, bands, block, boxOf, findLane, kerbFree, wayOut, laneAt, laneOfLat, lanesOf, latOf, pt, longOf, sgn, stripAt, type H, type Spot, type TLane } from './roads';
-import { laterPath, slide, straight, type Path } from './route';
+import { laterPath, route, slide, straight, type Path } from './route';
+
+/** See Driver.save. */
+export interface DriveSave { at: Spot; left: number; v: number }
 
 export interface Roads { lanes: TLane[]; light(horiz: boolean): Signal; stops: Stops }
 
@@ -357,6 +360,37 @@ export class Driver {
     this.sync();
   }
   private sync() { if (this.body) this.world.move(this.body, this.x, this.y, this.a); }
+
+  // ---- saves ----
+
+  /**
+   * The drive as a save keeps it: the lane it is on, or comes to next out of a turn (a few car's lengths at
+   * most), and how far is left from there; null — only the kerb it pulls in to is ahead.
+   */
+  save(): DriveSave | null {
+    const P = this.path;
+    if (!P || this.arrived) return null;
+    for (let i = this.k; i < P.s.length; i++) {
+      const r = P.run[i];
+      if (r) return { at: { ...r, long: longOf(r.h, P.x[i], P.y[i]), lat: latOf(r.h, P.x[i], P.y[i]) }, left: P.end - P.s[i], v: this.v };
+    }
+    return null;
+  }
+  /** On along the lane to `to`, as it was. False: no way there from here but round the block — it was as good as there. */
+  resume(d: DriveSave | null, to: Spot): boolean {
+    const P = d && route(d.at, false, to);
+    if (!P || P.end > d.left + 200) return false;
+    this.standAt(d.at);
+    this.follow(P, { v: d.v });
+    return true;
+  }
+  /** Stood here, square to the road. */
+  standAt(s: Spot) {
+    const [x, y] = pt(s.h, s.long, s.lat);
+    this.path = null;
+    Object.assign(this, { x, y, a: angleOf(s.h), v: 0 });
+    this.sync();
+  }
 
   // ---- changing the drive ----
 

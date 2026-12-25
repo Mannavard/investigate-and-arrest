@@ -12,7 +12,7 @@ import type { Signal } from '../props';
 import type { World } from '../engine/world';
 import { box } from '../engine/shapes';
 import { CAR_W, Layer } from '../core/bodies';
-import { Driver } from '../core/driver';
+import { Driver, type DriveSave } from '../core/driver';
 import { MODELS, type ModelId } from '../core/models';
 import type { Traffic } from '../core/traffic';
 import { CAR_L, OPP, angleOf, doorKerb, edgeAt, kerbAt, kerbSide, laneAt, latOf, longOf, pt, stopNear, type Spot } from '../core/roads';
@@ -31,6 +31,12 @@ export interface SquadHost {
 const LIT = 90;
 /** Stood still this long on its way (not at a light: a light is shorter), it gets past. */
 const STUCK = 150;
+
+/** A car of the case in a save; what it does on arrival is the case's to say again (caseui.ts). */
+export interface UnitSave {
+  model: ModelId; color: string; state: 'waiting' | 'driving' | 'there'; departAt: number | null; to: Spot | null; stop: Spot;
+  since: number; standing: boolean; still: number; shown: boolean; at: [number, number, number]; drive: DriveSave | null;
+}
 
 export class Unit {
   readonly car: Driver;
@@ -94,6 +100,25 @@ export class Squad {
   retire(u: Unit, at: number) {
     u.to = null;
     u.departAt = at;
+  }
+
+  save(): UnitSave[] {
+    return this.units.map((u) => ({
+      model: u.model, color: u.color, state: u.state as UnitSave['state'], departAt: u.departAt, to: u.to, stop: u.stop,
+      since: u.since, standing: u.standing, still: u.still, shown: u.shown, at: [u.x, u.y, u.a], drive: u.state === 'driving' ? u.car.save() : null,
+    }));
+  }
+  /** The cars as they were, by the same numbers. */
+  load(saved: UnitSave[]) {
+    for (const s of saved) {
+      const u = new Unit(this.h.world, s.stop, s.model, s.color);
+      Object.assign(u, { state: s.state, departAt: s.departAt, to: s.to, since: s.since, standing: s.standing, still: s.still });
+      this.units.push(u);
+      if (s.state !== 'driving') { const [x, y, a] = s.at; Object.assign(u.car, { x, y, a }); }
+      // Pulling in when it was saved: there, as soon as the street moves.
+      else if (!u.car.resume(s.drive, s.stop)) Object.assign(u, { state: 'waiting', to: s.stop, departAt: 0 });
+      if (s.shown) { u.car.show(true); this.h.traffic.makeRoom(u.car.body!); }
+    }
   }
 
   /** The kerb by building b's street door. */

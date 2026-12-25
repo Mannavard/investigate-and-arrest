@@ -45,6 +45,9 @@ function nearestRoad(c: { x: number; y: number; a: number }): { h: H; road: numb
   return null;
 }
 
+/** The street in a save: each car as [lane, along it, speed, top speed, colour, model, 1 — off the map; 2 — was in a turn]. */
+export interface TrafficSave { clock: number; cars: [number, number, number, number, string, ModelId | 0, 0 | 1 | 2][] }
+
 export class Traffic {
   readonly lanes: Lane[] = [];
   /** The stop-sign crossings' keeper, shared with the drivers. */
@@ -216,6 +219,48 @@ export class Traffic {
     return true;
   }
 
+  /** Out of sight, to come in again from its road's start when there is room. */
+  private sendOff(lane: TLane, car: Car) {
+    this.release(car);
+    car.out = true;
+    car.chose = undefined;
+    car.p = lane.dir > 0 ? -CAR_L : lane.len + CAR_L;
+    const body = this.bodies.get(car);
+    if (body) body.off = true;
+  }
+  /** One more car for the street, from the map's edge. */
+  comeIn(car: Car) { const L = this.lanes[0]; this.put(L, car); this.sendOff(L, car); }
+  /** Whatever of the street's stands where this one has been put comes round again. */
+  makeRoom(body: Body) {
+    const hit = new Set(this.world.touching(body.shape, body, Layer.CAR, body, 4).map((b) => b.owner));
+    for (const lane of this.lanes) for (const car of lane.cars) if (hit.has(car)) this.sendOff(lane, car);
+  }
+
+  // ---- saves ----
+
+  save(): TrafficSave {
+    const cars: TrafficSave['cars'] = [];
+    const r2 = (v: number) => Math.round(v * 100) / 100;
+    const add = (lane: TLane, car: Car, p: number, how: 0 | 1 | 2) => cars.push([this.lanes.indexOf(lane as Lane), r2(p), r2(car.v), car.vmax, car.color, car.model ?? 0, how]);
+    for (const lane of this.lanes) for (const car of lane.cars) add(lane, car, car.p, car.out ? 1 : 0);
+    // In a turn or round something: on the lane it comes out on.
+    for (const { car, drv } of this.paths) {
+      const at = drv.save()?.at, lane = at && findLane(this.lanes, at.h, at.road, laneOfLat(at.h, at.road, at.lat));
+      if (lane) add(lane, car, at.long, 2); else add(this.lanes[0], car, 0, 1);
+    }
+    return { clock: r2(this.clock), cars };
+  }
+  load(s: TrafficSave) {
+    for (const lane of this.lanes) for (const car of [...lane.cars]) this.take(lane, car);
+    this.clock = s.clock;
+    for (const [l, p, v, vmax, color, model, how] of s.cars) {
+      const lane = this.lanes[l], car: Car = { p, v, vmax, color, model: model || undefined };
+      this.put(lane, car);
+      const body = this.bodies.get(car)!;
+      if (how === 1 || (how === 2 && this.world.any(body.shape, body, Layer.CAR, body, 4))) this.sendOff(lane, car);
+    }
+  }
+
   /** One step of `dt` game seconds. */
   step(dt: number, light: (horiz: boolean) => Signal) {
     this.clock += dt;
@@ -285,11 +330,7 @@ export class Traffic {
         car.p += lane.dir * car.v * dt;
         // Off the end of its road: out of sight till there is room at the other end.
         if (lane.dir > 0 ? car.p > lane.len + CAR_L : car.p < -CAR_L) {
-          this.release(car);
-          car.out = true;
-          car.chose = undefined;
-          car.p = lane.dir > 0 ? -CAR_L : lane.len + CAR_L;
-          body.off = true;
+          this.sendOff(lane, car);
         }
         const q = this.xy(lane, car);
         this.world.move(body, q.x, q.y, a);
