@@ -115,11 +115,11 @@ export function bust(g: Genome, face: Card): HTMLCanvasElement {
       let c: RGB = [r, gr, b];
       let tone = -1;
       if (r === 255 && gr === 0) c = skin[b >> 4];
+      else if (gr === 255 && b === 255) c = lips[r >> 4]; // before the greens: the darkest lip tone is (0, 255, 255)
       else if (r === 0 && gr === 255) c = green[tone = b >> 4];
       else if (r === 1 && gr === 2) c = eyeball[b - 100];
       else if (gr === 0 && b === 255) c = tie[[1, 3, 4][r >> 4]];
       else if (r === 255 && gr === 255) c = brow[b >> 4];
-      else if (gr === 255 && b === 255) c = lips[r >> 4];
       const out = over ? over(x, y, tone, c) : c;
       if (out) set(x, y, out, k);
     }
@@ -131,7 +131,15 @@ export function bust(g: Genome, face: Card): HTMLCanvasElement {
   const bodyMarks = HEADS[BASES[face.body]];
   const drop = head.chin - lift - bodyMarks.chin;
   const outfit = g.uniform ?? (art[`cloth_${face.body}_${g.clothes}`] ? g.clothes : 'shirt');
-  put(`cloth_${face.body}_${outfit}`, (x, y) => [x, Math.min(N - 1, y - drop)], 3, cloth);
+  // The neck goes with the jaw: a narrow face draws both of its sides in, a wide one lets them out. Whole pixels only,
+  // so the outline stays whole; the further down, the less, and the shoulders don't move.
+  const NECK = { m: 46, f: 32, s: 28 }[face.body];
+  const slim = Math.max(-3, Math.min(3, Math.round((NECK - head.jaw * (face.body === 'm' ? 0.96 : 0.86)) / 2)));
+  const pull = (y: number) => Math.sign(slim) * Math.max(0, Math.abs(slim) - Math.max(0, Math.ceil((y - (head.chin - lift) - 3) / 3)));
+  put(`cloth_${face.body}_${outfit}`, (x, y) => {
+    const s = pull(y);
+    return [x < 64 ? Math.min(63, x - s) : Math.max(64, x + s), Math.min(N - 1, y - drop)];
+  }, 3, cloth);
 
   // 2. the head
   put(`head_${face.id}`, (x, y) => [x, y + lift], 1, hair);
@@ -156,18 +164,14 @@ export function bust(g: Genome, face: Card): HTMLCanvasElement {
     for (const [dx, dy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) if (at(x + dx, mouth - 5 + dy)) set(x + dx, mouth - 5 + dy, mix(skin[0], hex('#24120a'), 0.6), 1);
   }
 
-  // 4. beard and moustache, fitted between the mouth and the chin
-  const M = HEADS[BASES.m];
+  // 4. beard and moustache, drawn for this very head; stubble is the full beard's shape as a shade on the skin
   if (g.facial !== 'none') {
     // hair close to the skin's own tone would vanish on it: such a beard is drawn darker
     const beard = Math.abs(lum(hair[2]) - lum(skin[5])) < 28 ? hair.map((c) => mix(c, hex('#2a150e'), 0.5)) : hair;
-    const wide = g.facial === 'beard' || g.facial === 'stubble' ? head.jaw / M.jaw : Math.max(0.85, head.jaw / M.jaw);
-    const sx = scaled(M, wide);
-    const low = (M.chin - M.mouth) / (chin - mouth);
-    put(`facial_${g.facial}`, (x, y) => [sx(x), y > mouth ? near(M.mouth + (y - mouth) * low) : y - mouth + M.mouth], 1, beard, (x, y, tone, c) => {
-      if (!at(x, y) || (y < mouth + 4 && at(x, y) !== 1)) return null; // never off the face
-      if (g.facial !== 'stubble') return c;
-      if (tone < 0) return null;
+    const stubble = g.facial === 'stubble';
+    put(`facial_${stubble ? 'beard' : g.facial}_${face.id}`, (x, y) => [x, y + lift], 1, beard, (x, y, tone, c) => {
+      if (!stubble) return c;
+      if (tone < 0 || at(x, y) !== 1) return null;
       const i = (y * N + x) * 4;
       return mix([px[i], px[i + 1], px[i + 2]], mix(hs, hex('#4a5466'), 0.45), tone < 2 ? 0.42 : 0.3);
     });
@@ -194,6 +198,7 @@ export function bust(g: Genome, face: Card): HTMLCanvasElement {
     for (let x = 0; x < 44; x++) for (const X of [x, 127 - x]) if (at(X, eye - 1) === 1 && x > 63 - head.skull / 2) set(X, eye - 1, mix(gold, INK, 0.45), 1);
   } else if (g.glasses !== 'none') {
     const frame: RGB[] = [[14, 13, 20], [20, 18, 27], [30, 27, 38], [44, 40, 54], [70, 66, 84]];
+    const M = HEADS[BASES.m];
     const sx = scaled(M, head.skull / M.skull);
     put(`glasses_${g.glasses}`, (x, y) => [sx(x), y - eye + M.eye], 1, frame, (x, y, _t, c) => (at(x, y) === 1 ? c : null));
   }

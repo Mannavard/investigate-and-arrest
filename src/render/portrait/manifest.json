@@ -7,7 +7,7 @@
    "chin": 91,
    "ear": 68,
    "skull": 48,
-   "jaw": 46
+   "jaw": 44
   },
   "a_docker-1": {
    "top": 17,
@@ -16,7 +16,7 @@
    "chin": 91,
    "ear": 68,
    "skull": 52,
-   "jaw": 46
+   "jaw": 44
   },
   "a_docker-2": {
    "top": 17,
@@ -25,7 +25,7 @@
    "chin": 90,
    "ear": 68,
    "skull": 52,
-   "jaw": 48
+   "jaw": 47
   },
   "a_docker-3": {
    "top": 18,
@@ -34,7 +34,7 @@
    "chin": 91,
    "ear": 68,
    "skull": 50,
-   "jaw": 47
+   "jaw": 45
   },
   "b_widow-0": {
    "top": 19,
@@ -43,7 +43,7 @@
    "chin": 92,
    "ear": 74,
    "skull": 49,
-   "jaw": 37
+   "jaw": 38
   },
   "b_widow-1": {
    "top": 18,
@@ -59,7 +59,7 @@
    "eye": 52,
    "mouth": 74,
    "chin": 86,
-   "ear": 69,
+   "ear": 70,
    "skull": 50,
    "jaw": 38
   },
@@ -69,7 +69,7 @@
    "mouth": 76,
    "chin": 87,
    "ear": 70,
-   "skull": 52,
+   "skull": 50,
    "jaw": 37
   },
   "c_clerk-0": {
@@ -151,7 +151,7 @@
    "chin": 90,
    "ear": 69,
    "skull": 46,
-   "jaw": 34
+   "jaw": 32
   },
   "g_oldman-3": {
    "top": 21,
@@ -160,7 +160,7 @@
    "chin": 90,
    "ear": 69,
    "skull": 46,
-   "jaw": 34
+   "jaw": 32
   },
   "k_f2": {
    "top": 22,
@@ -172,13 +172,13 @@
    "jaw": 29
   },
   "k_f4": {
-   "top": 22,
-   "eye": 55,
+   "top": 21,
+   "eye": 54,
    "mouth": 73,
-   "chin": 93,
-   "ear": 67,
-   "skull": 46,
-   "jaw": 44
+   "chin": 87,
+   "ear": 66,
+   "skull": 47,
+   "jaw": 42
   },
   "k_f5": {
    "top": 22,
@@ -232,7 +232,7 @@
    "chin": 93,
    "ear": 68,
    "skull": 49,
-   "jaw": 50
+   "jaw": 47
   },
   "l_f1": {
    "top": 22,
@@ -289,13 +289,13 @@
    "jaw": 30
   },
   "l_f7": {
-   "top": 22,
-   "eye": 55,
+   "top": 21,
+   "eye": 54,
    "mouth": 73,
-   "chin": 88,
-   "ear": 67,
-   "skull": 45,
-   "jaw": 42
+   "chin": 87,
+   "ear": 66,
+   "skull": 48,
+   "jaw": 46
   },
   "l_f8": {
    "top": 22,
@@ -313,7 +313,7 @@
    "chin": 88,
    "ear": 67,
    "skull": 45,
-   "jaw": 35
+   "jaw": 34
   },
   "l_m1": {
    "top": 16,
@@ -322,7 +322,7 @@
    "chin": 86,
    "ear": 66,
    "skull": 44,
-   "jaw": 28
+   "jaw": 27
   },
   "l_m2": {
    "top": 16,
@@ -373,7 +373,7 @@
    "top": 20,
    "eye": 54,
    "mouth": 74,
-   "chin": 90,
+   "chin": 87,
    "ear": 69,
    "skull": 46,
    "jaw": 40
@@ -449,10 +449,72 @@
   "cloth_s_turtle",
   "cloth_s_waiter",
   "cloth_s_worker",
-  "facial_beard",
-  "facial_goatee",
-  "facial_moustache",
-  "facial_stubble",
+  "facial_beard_a_docker-0",
+  "facial_beard_a_docker-1",
+  "facial_beard_a_docker-2",
+  "facial_beard_a_docker-3",
+  "facial_beard_c_clerk-0",
+  "facial_beard_c_clerk-1",
+  "facial_beard_c_clerk-2",
+  "facial_beard_c_clerk-3",
+  "facial_beard_g_oldman-0",
+  "facial_beard_g_oldman-3",
+  "facial_beard_k_m1",
+  "facial_beard_k_m2",
+  "facial_beard_k_m3",
+  "facial_beard_k_m4",
+  "facial_beard_l_m0",
+  "facial_beard_l_m1",
+  "facial_beard_l_m2",
+  "facial_beard_l_m4",
+  "facial_beard_l_m5",
+  "facial_beard_l_m6",
+  "facial_beard_l_m7",
+  "facial_beard_l_m9",
+  "facial_goatee_a_docker-0",
+  "facial_goatee_a_docker-1",
+  "facial_goatee_a_docker-2",
+  "facial_goatee_a_docker-3",
+  "facial_goatee_c_clerk-0",
+  "facial_goatee_c_clerk-1",
+  "facial_goatee_c_clerk-2",
+  "facial_goatee_c_clerk-3",
+  "facial_goatee_g_oldman-0",
+  "facial_goatee_g_oldman-3",
+  "facial_goatee_k_m1",
+  "facial_goatee_k_m2",
+  "facial_goatee_k_m3",
+  "facial_goatee_k_m4",
+  "facial_goatee_l_m0",
+  "facial_goatee_l_m1",
+  "facial_goatee_l_m2",
+  "facial_goatee_l_m4",
+  "facial_goatee_l_m5",
+  "facial_goatee_l_m6",
+  "facial_goatee_l_m7",
+  "facial_goatee_l_m9",
+  "facial_moustache_a_docker-0",
+  "facial_moustache_a_docker-1",
+  "facial_moustache_a_docker-2",
+  "facial_moustache_a_docker-3",
+  "facial_moustache_c_clerk-0",
+  "facial_moustache_c_clerk-1",
+  "facial_moustache_c_clerk-2",
+  "facial_moustache_c_clerk-3",
+  "facial_moustache_g_oldman-0",
+  "facial_moustache_g_oldman-3",
+  "facial_moustache_k_m1",
+  "facial_moustache_k_m2",
+  "facial_moustache_k_m3",
+  "facial_moustache_k_m4",
+  "facial_moustache_l_m0",
+  "facial_moustache_l_m1",
+  "facial_moustache_l_m2",
+  "facial_moustache_l_m4",
+  "facial_moustache_l_m5",
+  "facial_moustache_l_m6",
+  "facial_moustache_l_m7",
+  "facial_moustache_l_m9",
   "glasses_dark",
   "glasses_square",
   "hair_bob",

@@ -19,7 +19,7 @@ MARKS = {
  'g_oldman-0': (20,54,77,90,69), 'g_oldman-3': (21,55,77,90,69),
  # other people redrawn over an approved face (src/redraw.mjs), so size, light and line stay the same
  'k_f2': (22, 55, 74, 86, 67),
- 'k_f4': (22, 55, 73, 93, 67),
+ 'k_f4': (21, 54, 73, 87, 66),
  'k_f5': (22, 55, 75, 88, 67),
  'k_f6': (22, 55, 75, 88, 67),
  'k_m1': (16, 51, 71, 85, 66),
@@ -32,7 +32,7 @@ MARKS = {
  'l_f4': (19, 55, 73, 87, 67),
  'l_f5': (22, 55, 73, 88, 67),
  'l_f6': (22, 55, 75, 87, 67),
- 'l_f7': (22, 55, 73, 88, 67),
+ 'l_f7': (21, 54, 73, 87, 66),
  'l_f8': (22, 55, 73, 88, 67),
  'l_f0': (22, 55, 75, 88, 67),
  'l_m1': (16, 51, 74, 86, 66),
@@ -41,7 +41,7 @@ MARKS = {
  'l_m5': (17, 51, 73, 87, 66),
  'l_m6': (18, 52, 72, 89, 68),
  'l_m7': (18, 52, 71, 91, 68),
- 'l_m9': (20, 54, 74, 90, 69),
+ 'l_m9': (20, 54, 74, 87, 69),
  'l_m0': (19, 54, 73, 90, 69),
 }
 WOMAN = lambda n: n[0] in 'def' or n[1:3] == '_f'
@@ -49,20 +49,36 @@ GREY = {'g_oldman-0', 'g_oldman-3', 'l_f8', 'l_f0', 'l_m9', 'l_m0'}  # drawn wit
 JAW = {'k_m3': 25, 'k_m4': 23.5, 'l_m6': 22, 'l_m7': 23}
 BASE = {'m': 'a_docker-3', 'f': 'd_barmaid-2', 's': 'c_clerk-0'}
 
-HALF = {'a': 22.5, 'b': 19, 'c': 15.5, 'd': 17, 'e': 17, 'f': 17, 'g': 16.5}  # half width of the jaw at the mouth
+def near(q, s, r=1): return any((q[0]+i, q[1]+j) in s for i in range(-r, r+1) for j in range(-r, r+1))
+def ink(p): return p[3] and lum(p) < 38
+def free_row(px, m):
+    """The last row below the ears where nothing but the head is drawn: from there on a collar or a neck may stand beside the jaw."""
+    w = lambda y: sum(1 for x in range(N) if px[x, y][3])
+    y = m[4]
+    while y < m[2]+1 and w(y+1) <= w(y): y += 1
+    return y
+
+RAYS = 91
+FAINT = {'k_f6'}  # the jaw is hardly drawn there: trust the rounded guess more
 def jaw(px, m, who):
-    half = JAW.get(who) or HALF.get(who[0]) or sum(1 for x in range(N) if px[x, m[2]-3][3])/2-.5
-    """Distance from the mouth to the dark outline of the jaw, by angle: the darkest smooth path, forced through the chin."""
-    top, eye, mouth, chin, ear = m
-    A = 61; R = range(10, 40); INF = 1e9
+    """The jaw's own outline as distances from the mouth, by angle. Of all smooth paths through the chin, the one that keeps
+    to a dark line with lit skin right inside it: the black of a collar or the neck's shade further out never qualifies."""
+    top, eye, mouth, chin, ear = m; R = range(8, 44); INF = 1e9; free = free_row(px, m)
+    edge = [0, 0]  # where the head's own silhouette is seen at the mouth's height, the path has to start there
+    for k, sgn in ((0, 1), (1, -1)):
+        if free >= mouth: edge[k] = next(d for d in range(44, 0, -1) if px[round(CX+sgn*(d-.5)), mouth][3])-.5
+    half = JAW.get(who) or (sum(edge)/2 if free >= mouth else sum(1 for x in range(N) if px[x, m[2]-3][3])/2-.5)
+    if who[0] == 'a': half = 22.5
+    L = lambda t, r: (lambda p: lum(p) if p[3] else 200)(px[min(N-1, max(0, round(CX + r*math.cos(t)))), min(N-1, round(mouth + r*math.sin(t)))])
     def cost(a, r):
-        t = math.pi*a/(A-1); x = round(CX + r*math.cos(t)); y = round(mouth + r*math.sin(t)*1.0)
-        if not (0 <= x < N and 0 <= y < N): return 300
-        if a == (A-1)//2 and abs(r-(chin-mouth)) > 1: return INF
+        t = math.pi*a/(RAYS-1)
+        if a == (RAYS-1)//2 and abs(r-(chin-mouth)) > 1: return INF
+        if a in (0, RAYS-1) and edge[a > 0] and abs(r-edge[a > 0]) > 1: return INF
         h, v = half, chin-mouth; e = 1/math.hypot(math.cos(t)/h, math.sin(t)/v)  # a rounded guess to stay near
-        p = px[x, y]; return (lum(p) if p[3] else 160) + 7*abs(r-e)*(1.6 if r > e+2 else 1) + (150 if y > chin else 0)
+        here = L(t, r); inside = (L(t, r-2)+L(t, r-3))/2
+        return here + 1.2*max(0, 70-(inside-here)) + (16 if who in FAINT else 5)*abs(r-e)*(1.5 if r > e+2 else 1)
     best = {r: cost(0, r) for r in R}; back = []
-    for a in range(1, A):
+    for a in range(1, RAYS):
         nb, bk = {}, {}
         for r in R:
             q = min((s for s in range(r-2, r+3) if s in best), key=lambda s: best[s] + 9*abs(s-r))
@@ -73,18 +89,38 @@ def jaw(px, m, who):
     return path[::-1]
 
 def head_mask(px, m, path):
-    top, eye, mouth, chin, ear = m; out = set(); side = (path[0], path[-1])
+    top, eye, mouth, chin, ear = m; out = set(); side = (path[0], path[-1]); free = free_row(px, m)
     for y in range(N):
         for x in range(N):
             if not px[x, y][3]: continue
             dx, dy = x-CX, y-mouth
-            if y <= ear: ok = True
+            if y <= free and dy <= 0: ok = True
             elif dy < 0: ok = -side[1]-.5 <= dx <= side[0]+.5 or (abs(dx) < max(side)+3 and y < ear+3)
             else:
-                t = math.atan2(dy, dx)/math.pi*60; i = min(59, int(t)); r = path[i] + (path[i+1]-path[i])*(t-i)
-                ok = math.hypot(dx, dy) <= r + .6
+                t = math.atan2(dy, dx)/math.pi*(RAYS-1); i = min(RAYS-2, int(t)); r = path[i] + (path[i+1]-path[i])*(t-i)
+                ok = math.hypot(dx, dy) <= r + .5
             if ok: out.add((x, y))
-    return out
+    # one line round the jaw, not two: peel what is dark outside and still dark inside
+    N4 = ((1, 0), (-1, 0), (0, 1), (0, -1))
+    for _ in range(6):
+        gone = set()
+        for x, y in out:
+            if y <= max(free, ear+2) or all((x+i, y+j) in out for i, j in N4): continue
+            d = math.hypot(x-CX, y-mouth) or 1; ux, uy = (x-CX)/d, (y-mouth)/d
+            q = (round(x-ux*1.2), round(y-uy*1.2))
+            if q != (x, y) and ink(px[q]) and lum(px[x, y]) < 90: gone.add((x, y))
+        if not gone: break
+        out -= gone
+    for _ in range(3):  # crumbs
+        out -= {(x, y) for x, y in out if y > eye and sum((x+i, y+j) in out for i in (-1, 0, 1) for j in (-1, 0, 1)) < 5}
+    core = {(x, y) for x, y in out if all((x+i, y+j) in out for i in (-1, 0, 1) for j in (-1, 0, 1))}
+    todo = [(63, mouth)]; body = set(todo)  # what hangs on by a thread goes too
+    while todo:
+        x, y = todo.pop()
+        for q in ((x+1, y), (x-1, y), (x, y+1), (x, y-1)):
+            if q in core and q not in body: body.add(q); todo.append(q)
+    return {q for q in out if q[1] <= ear+2 or near(q, body)}
+def rim(mask): return {(x, y) for x, y in mask if not all((x+i, y+j) in mask for i, j in ((1, 0), (-1, 0), (0, 1), (0, -1)))}
 
 def is_green(p): return p[3] and p[1] > p[0]*1.2 and p[1] > p[2]*1.2 and p[1] - max(p[0], p[2]) > 14
 def is_red(p): return p[3] and p[0] > 110 and p[0] > 3*p[1] and p[0] > 3*p[2]
@@ -123,7 +159,7 @@ EYES = {}
 # openings measured by hand where the whites mislead: first row, rows, then nearest and farthest column from the middle, left and right
 OPEN = {'a_docker-0': (51, 2, (7, 14), (7, 14)), 'a_docker-1': (51, 3, (7, 15), (7, 15)), 'b_widow-0': (62, 2, (8, 15), (9, 16)),
  'b_widow-3': (58, 2, (8, 15), (10, 17)), 'l_f8': (54, 2, (7, 13), (7, 13)), 'l_m1': (49, 3, (6, 14), (5, 13)),
- 'l_f7': (54, 2, (6, 13), (7, 14)), 'k_f5': (54, 2, (7, 14), (7, 14))}
+ 'k_f5': (54, 2, (7, 14), (7, 14))}
 def eyes(px, m, base, out, name):
     """Every eye drawn one way. The generator's lids stay; the opening is found by its whites and painted anew:
     a neutral white, an iris of 3-4 px in the genome's colour, a pupil, a glint on the left. Keys (1,2,100+n)."""
@@ -205,11 +241,12 @@ for n, m in MARKS.items():
     if n == 'c_clerk-3': mirror(70, 84, 69, 83)
     if n == 'c_clerk-2': mirror(70, 80, 32, 42); mirror(76, 82, 54, 62)
     if n == 'e_young-1': mirror(70, 80, 77, 86)
-    path = jaw(px, m, n); J[n] = path; mask = head_mask(px, m, path); base = skin_base(px, m); out = {}
+    if n == 'l_f7': mirror(71, 76, 78, 83)
+    path = jaw(px, m, n); J[n] = path; mask = head_mask(px, m, path); edge = rim(mask); base = skin_base(px, m); out = {}
     for (x, y) in mask:
         p = px[x, y]; dx = x-CX; a = abs(dx); L = lum(p)
         r = p[0]-p[1]
-        if L < 30: out[x, y] = INK; continue
+        if L < 30 or (x, y) in edge: out[x, y] = INK; continue
         if abs(y-eye) <= 3 and 4 < a < 19 and not skinish(p):
             out[x, y] = INK if L < base*.38 else (255, 0, 16*min(3, skin_tone(p, base))); continue
         if eye-13 <= y <= eye-3 and 2 < a < 18.6 and (L < base*.45 or (not skinish(p) and L > 60) or (n in GREY and p[0]-p[2] < .3*p[0] and L > 70)):
@@ -241,11 +278,25 @@ for n, m in MARKS.items():
     skull = max(sum(1 for x in range(N) if (x, y) in out) for y in range(top+12, eye-10))
     man['heads'][n] = dict(top=top, eye=eye, mouth=mouth, chin=chin, ear=ear, skull=skull, jaw=sum(1 for x in range(N) if (x, mouth+1) in out))
 
+def neck_skin(px, m):
+    """The bare neck: skin colour that runs on unbroken from under the chin. The shade in a shirt's folds is dark and warm too, but it is not joined to it."""
+    skin = lambda p: p[3] and lum(p) >= 30 and p[0]-p[1] > .18*p[0] and p[0]-p[2] > .2*p[0]
+    todo = [(x, y) for x in range(56, 72) for y in range(m[3]+1, m[3]+9) if skin(px[x, y])]; got = set(todo)
+    while todo:
+        x, y = todo.pop()
+        for q in ((x+1, y), (x-1, y), (x, y+1), (x, y-1)):
+            if q not in got and 0 <= q[0] < N and m[4] < q[1] < N and skin(px[q]): got.add(q); todo.append(q)
+    dim = lambda p, y: p[3] and 22 <= lum(p) < 60 and p[0]-p[1] > .12*p[0] and (p[0] >= p[2] or y < m[3]+7)
+    for _ in range(12):  # its darkest shade has lost the skin's hue
+        got |= {(x, y) for x in range(1, N-1) for y in range(m[4]+1, N-1) if (x, y) not in got and dim(px[x, y], y)
+                and sum((x+i, y+j) in got for i in (-1, 0, 1) for j in (-1, 0, 1)) > 2 and not any(lum(px[x+i, y+j]) > 130 and not skin(px[x+i, y+j]) for i in (-1, 0, 1) for j in (-1, 0, 1))}
+    # and slips of it that a collar's line has cut off
+    return got | {(x, y) for x in range(40, 88) for y in range(m[4]+1, m[3]+26) if skin(px[x, y]) and lum(px[x, y]) >= 48 and px[x, y][0]-px[x, y][2] > .24*px[x, y][0] and px[x, y][2] > .35*px[x, y][0]}
 NECK = {'m': (41, 86), 'f': (48, 79), 's': (50, 77)}  # outline columns of the neck under the chin
-def near(q, s, r=1): return any((q[0]+i, q[1]+j) in s for i in range(-r, r+1) for j in range(-r, r+1))
 base_im = {k: load(f'heads/{v}.png').load() for k, v in BASE.items()}
 for f in sorted(os.listdir(os.path.join(D, 'src', 'parts'))):
-    n = f[:-4]; kind, rest = n.split('_', 1); px = load('parts/'+f).load(); out = {}
+    n = f[:-4]; kind, rest = n.split('_', 1)
+    px = load('parts/'+f).load(); out = {}
     if kind == 'hat':
         # whatever the hat changed above the eyes, less the skin it shades
         b = rest[0]; ref = base_im[b]; m = MARKS[BASE[b]]
@@ -270,6 +321,7 @@ for f in sorted(os.listdir(os.path.join(D, 'src', 'parts'))):
         gt = green_tones(px, green)
         red = {(x, y) for x in range(N) for y in range(60, N) if is_red(px[x, y])} if uniform else set()
         rt = flat_tones(px, red, 0) if red else {}
+        neck = neck_skin(px, m)
         for y in range(m[4]+1, N):
             for x in range(1, N-1):
                 p = px[x, y]
@@ -277,14 +329,20 @@ for f in sorted(os.listdir(os.path.join(D, 'src', 'parts'))):
                 if y < m[3]-9 and (x, y) not in green and not near((x, y), green): continue
                 if (x, y) in gt: out[x, y] = (0, 255, 16*gt[x, y])
                 elif is_red(p): out[x, y] = (16*max(0, rt[x, y]-2) if uniform else 16*( 0 if p[0] < 170 else 1), 0, 255)
-                elif lum(p) < 34: out[x, y] = INK
+                elif uniform and p[0] > 60 and p[0] > 4*max(p[1], p[2]): out[x, y] = (0, 0, 255)
+                elif lum(p) < 34 and (x, y) not in neck: out[x, y] = INK
                 elif uniform:  # badges, stripes and stethoscopes keep their own colour anywhere; skin only in the neck opening
-                    if abs(x-CX) < (14 if w == 'police' else 24) and y < m[3]+26 and p[0]-p[2] > .24*p[0] and p[1] < .86*p[0]: out[x, y] = (255, 0, 16*skin_tone(p, base))
-                    elif lum(p) < 95 and y < m[3]+5 and abs(x-CX) < 15 and w not in ('police', 'waiter', 'doctor', 'judge', 'hivis'): out[x, y] = (255, 0, 16*skin_tone(p, base))
+                    if (x, y) in neck: out[x, y] = (255, 0, 16*skin_tone(p, base))
                     else: out[x, y] = tuple(int(c*.86) for c in p[:3])
-                elif lum(p) < 95 or (skinish(p) and lum(p) < base*1.25 and p[0]-p[2] > .3*p[0]): out[x, y] = (255, 0, 16*skin_tone(p, base))
-                elif abs(x-CX) > 23: out[x, y] = (0, 255, 0)
+                elif (x, y) in neck: out[x, y] = (255, 0, 16*skin_tone(p, base))
+                elif abs(x-CX) > 23 or (lum(p) < 95 and near((x, y), green) and not any(lum(px[x+i, y+j]) > 130 for i in (-1, 0, 1) for j in (-1, 0, 1))): out[x, y] = (0, 255, 0)
                 else: k = .84; out[x, y] = tuple(int(c*k) for c in p[:3])
+        for (x, y), c in list(out.items()):  # crumbs of the old chin line on the bare neck
+            nb = [out.get((x+i, y+j)) for i in (-1, 0, 1) for j in (-1, 0, 1) if i or j]
+            sk = sorted(q[2] for q in nb if q and q[:2] == (255, 0))
+            if c == INK and len(sk) > 5: out[x, y] = (255, 0, sk[len(sk)//2])
+        for _ in range(3):  # and off the air beside it
+            for x, y in [q for q, c in out.items() if c != INK and q[1] < m[3]+16 and 0 < q[0] < N-1 and sum((q[0]+i, q[1]+j) not in out for i in (-1, 0, 1) for j in (-1, 0, 1)) > 3 and not near(q, {p for p in hm if abs(p[0]-q[0]) < 3 and abs(p[1]-q[1]) < 3}, 2)]: del out[x, y]
         for y in range(m[4], N):  # stretch the frame's cut edge columns
             for x, s in ((0, 1), (N-1, N-2)):
                 if (s, y) in out: out[x, y] = out[s, y]
@@ -313,6 +371,32 @@ for f in sorted(os.listdir(os.path.join(D, 'src', 'parts'))):
                 p, r = px[x, y], ref[x, y]
                 if p[3] and lum(p) < 48 and near((x, y), green) and (not r[3] or abs(lum(r)-lum(p)) > 22): out[x, y] = INK
     save(n, out)
+# facial hair, drawn on every man's own head (src/beards.mjs): no fitting needed, it only has to be cut out
+for f in sorted(os.listdir(os.path.join(D, 'src', 'facial'))):
+    kind, n = f[:-4].split('_', 1); px = load('facial/'+f).load(); m = MARKS[n]
+    hm = {q for q, c in ((q, ATLAS['head_'+n].getpixel(q)) for q in ((x, y) for x in range(N) for y in range(N))) if c[3]}
+    def hairy(p): return p[3] and p[1] > 2*p[2] and p[1] > 1.25*p[0] and p[1]-max(p[0], p[2]) > 22 or (p[3] and p[1] > 1.6*p[0] and p[1] > 1.45*p[2] and p[1] > 34)
+    green = {(x, y) for x in range(N) for y in range(m[1]+3, min(N, m[3]+5)) if hairy(px[x, y]) and near((x, y), hm, 2)}
+    # it ends where the jaw ends: inside the head's outline, and over that outline from the mouth down, where hair adds a pixel
+    edge = rim(hm); low = {q for q in edge if q[1] > m[2]+3 and (q[0], q[1]+1) not in hm} if kind != 'moustache' else set()
+    green = {q for q in green if (q in hm and q not in edge) or q in low}
+    green |= {q for q in low if near(q, green)}
+    count = lambda q: sum((q[0]+i, q[1]+j) in green for i in (-1, 0, 1) for j in (-1, 0, 1))
+    green |= {(x, y) for x, y in hm-edge if y > m[2]+2 and (x, y) not in green and count((x, y)) > 5}  # pinholes
+    green = {q for q in green if count(q) > 2}
+    tones = green_tones(px, {q for q in green if is_green(px[q])})
+    for q in green-set(tones): tones[q] = 1
+    v = list(tones.values())
+    if kind == 'beard' and max(v.count(t) for t in range(5)) > .6*len(v):  # drawn flat: shade it towards the jaw and comb some strands into it
+        for x, y in green:
+            d = next(i for i in range(1, 9) if i == 8 or (x+(i if x > CX else -i)*(abs(x-CX) > 9), y+i*(y > m[2]-2)) not in green)
+            strand = (x*5 + (y+x//2)//2*3) % 7
+            tones[x, y] = max(0, min(4, (1 if d < 2 else 2 if d < 4 else 3) + (1 if strand == 0 and d > 2 else -1 if strand == 3 else 0)))
+    out = {q: (0, 255, 16*t) for q, t in tones.items()}
+    for x, y in green:  # its own dark edge where it leaves the face
+        for q in ((x+1, y), (x-1, y), (x, y+1)):
+            if q not in green and q not in hm: out[q] = INK
+    save(f'facial_{kind}_{n}', out)
 # one picture of all the layers, 12 to a row, in the order of manifest.layers
 OUT = os.path.join(D, '..', '..', 'src', 'render', 'portrait'); COLS = 12
 man['cols'] = COLS; man['layers'] = sorted(ATLAS)
