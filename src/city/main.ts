@@ -867,6 +867,7 @@ const passing = new Set<Door>();
 /** Each door's last state, to hear it open and shut. */
 const wasOpen = new Map<Door, boolean>();
 function tickDoors(dt: number) {
+  const folk = [...drawn, ...(kase?.forensics.walkers ?? [])];
   for (const d of doors.values()) {
     stepDoorSwing(d, dt);
     // A door heard: on his floor, not the shops' sliding glass; one kicked in has its own crash.
@@ -880,7 +881,7 @@ function tickDoors(dt: number) {
     if (d.broken) continue;
     if (d.auto) {
       const near = (x: number, y: number) => Math.abs(x - (d.gx + 0.5)) < 1.6 && Math.abs(y - (d.gy + 0.5)) < 1.6;
-      const someone = near(det.x, det.y) || drawn.some((p) => near(p.x, p.y));
+      const someone = near(det.x, det.y) || folk.some((p) => near(p.x, p.y));
       if (someone && !d.open && !isLocked(d)) d.open = true;
       else if (!someone && d.open && !onTile(d)) d.open = false;
       continue;
@@ -892,7 +893,7 @@ function tickDoors(dt: number) {
     const cx = d.gx + 0.5;
     const cy = d.gy + 0.5;
     // Walking up to it and through, or standing in the doorway itself — not someone just behind it.
-    const through = drawn.some((p) => {
+    const through = folk.some((p) => {
       if (!p.inside) return false;
       const [along, across] = d.horiz ? [p.x - cx, p.y - cy] : [p.y - cy, p.x - cx];
       return Math.abs(along) < 0.6 && Math.abs(across) < (p.moving ? 0.95 : 0.78);
@@ -1751,6 +1752,8 @@ function step(dt: number) {
       if (f) flashes.push({ x: f.x + vx, y: f.y + vy, rgb: f.rgb });
     }
   }
+  // The technicians' camera: its flash lights the room, for whoever is on that floor.
+  if (kase) for (const f of kase.forensics.flashes(gameT)) if (det.b === f.b ? det.f === f.f : det.b < 0 && f.f === 0 && peek === f.b) flashes.push({ x: f.x, y: f.y, rgb: '235,242,255' });
   // Muzzle flashes: a burst of light for a moment where he fires from.
   if (kase) for (const f of kase.shots) {
     const age = gameT - f.t;
@@ -1917,6 +1920,12 @@ function drawFolk(inside: boolean, extra: ((g: Ctx) => void)[] = []) {
   const figs: ((g: Ctx) => void)[] = [];
   const bodyOnly: (() => void)[] = [];
   gatherFolk(inside, figs, bodyOnly);
+  if (kase) {
+    const fo = kase.forensics, { b: sb, unit } = kase.k;
+    const seen = (b: number, f: number) => (det.b === b && det.f === f) || (det.b < 0 && peek === b && f === 0) || (xray && f === 0 && det.b !== b);
+    figs.push(...fo.figures(inside, seen, vx, vy, gameT, (g) => g === S));
+    if (inside && seen(sb.id, unit.floor)) bodyOnly.push(() => fo.drawCards(S, vx, vy, sb.id, unit.floor));
+  }
   figs.push(...extra);
   if (!figs.length && !bodyOnly.length) return;
   if (!shadowLayer || shadowLayer.width !== sw || shadowLayer.height !== sh) [shadowLayer, SL] = sized(shadowLayer && [shadowLayer, SL], sw, sh);

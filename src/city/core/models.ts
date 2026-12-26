@@ -73,6 +73,8 @@ export const MODEL_IDS = Object.keys(MODELS) as ModelId[];
 export const DREAM = (id: ModelId) => id === 'hyper' || id === 'roadster';
 /** What the lot sells. */
 export const SALE_IDS = MODEL_IDS.filter((id) => !MODELS[id].service);
+/** The technicians' van: white, a blue band down each side (paint.ts). */
+export const CRIME_VAN = '#e8ecf1';
 /** Has a light bar on the roof. */
 export const flashes = (id: ModelId) => id === 'police' || id === 'ambulance';
 

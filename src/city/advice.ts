@@ -12,7 +12,7 @@ import { he, hhmm } from './words';
 export interface Advice { id: string; steps: string[]; way?: string }
 
 export function adviceOf(ui: CaseUI): Advice {
-  const { k } = ui, people = ui.h.city.people;
+  const { k, forensics: F } = ui, people = ui.h.city.people;
   const cur = currentQ(ui), [q, about] = (cur?.id ?? '').split(':');
   const homeOf = (id: number) => { const h = people[id].home; return h === null ? null : homeAddress(ui.h.city, ui.h.city.units[h]); };
   const at = (id: number) => { const h = homeOf(id); return h ? `${people[id].name}, ${h}` : people[id].name; };
@@ -31,17 +31,18 @@ export function adviceOf(ui: CaseUI): Advice {
   /** On to a sample, a search, the lab: what will stand in court. */
   const proof = (): Advice | null => {
     const own = k.clues.filter((c) => c.kind === 'sample' || c.kind === 'coat' || c.kind === 'shoes');
-    if (own.some((c) => !c.sent)) return { id: 'proof:held', way: 'office', steps: [
-      'Проверь карманы, напарник. Я серьёзно.',
-      'Образец у тебя, а сравнивают его в лаборатории. Сам он не дойдёт, я проверял.',
-      'Отдел, приём улик. Сдай, что взял, пусть сверят со следами с места.'] };
+    if (F.waiting.length) return { id: 'proof:held', steps: [
+      'Ты ничего не забыл, напарник? Я серьёзно.',
+      'Образец взят и опечатан, а сравнивают его в лаборатории. Сам он не дойдёт, я проверял.',
+      'Возьми рацию и отправь за ним криминалистов. Пусть сверят со следами с места.'] };
+    if (own.some((c) => !c.sent)) return wait(null);
     const out = own.filter((c) => ui.labReady(c) !== null);
     if (out.length) return wait(ready(out));
     const open = [...ui.warrants].find((id) => !ui.searched.has(id));
     if (open !== undefined) return { id: `search:${open}`, way: `p${open}`, steps: [
       'Бумага подписана. Чего ждём, хорошей погоды?',
       'Вещи выбрасывают не сразу: жалко. Но выбрасывают, так что я бы не тянул.',
-      `${at(open)}. Обыщи жильё, забери одежду и обувь и вези в лабораторию.`] };
+      `${at(open)}. Обыщи жильё, опечатай одежду и обувь, а везут пусть криминалисты.`] };
     const no = [...ui.refused].find((id) => !ui.warrants.has(id) && !own.some((c) => c.pid === id));
     if (no !== undefined) return { id: `refused:${no}`, way: 'pros', steps: [
       'Тебе сказали «нет». Это тоже ответ. Но на стену его не повесишь.',
@@ -55,7 +56,7 @@ export function adviceOf(ui: CaseUI): Advice {
       return { id: `sample:${tried.length}`, way: `p${p}`, steps: [
         more ? 'Мимо? Не кисни. Минус один — тоже арифметика.' : 'Подходит — ещё не значит виновен. Мне вот каждый второй смокинг подходит, а толку.',
         more ? 'Кто ещё остался и что о нём не проверено? Со следами сравнили не всех.' : 'Разговорами тут не возьмёшь. Нужно то, что не умеет врать, и сдают это добровольно. Или не сдают.',
-        `Попроси образец ДНК у каждого, у кого был повод, и вези в лабораторию. Начать можно отсюда: ${at(p)}.`] };
+        `Попроси образец ДНК у каждого, у кого был повод, и пусть его сверят со следами. Начать можно отсюда: ${at(p)}.`] };
     }
     if (tried.length) return { id: 'nobody', steps: [
       'А может, ты копаешь не там? Я так однажды полдачи перекопал, а труба была у соседа.',
@@ -92,16 +93,12 @@ export function adviceOf(ui: CaseUI): Advice {
         `${at(c.id)}. Спроси, что было слышно, а главное, во сколько.`] };
     }
     case 'lab': {
-      const list = k.clues.filter((c) => (c.takeable || c.kind === 'nails') && c.seen);
-      if (list.some((c) => c.taken && !c.sent)) return { id: 'lab:held', way: 'office', steps: [
-        'Что у тебя в карманах, напарник?',
-        'От улики в сумке толку нет. Пусть на неё посмотрят те, у кого есть микроскоп и нет личной жизни.',
-        'Отдел, приём улик. Сдай всё, что забрал с места.'] };
-      if (list.some((c) => c.takeable && !c.taken && !c.sent)) return { id: 'lab', way: 'scene', steps: [
-        'С места всё забрали? Подумай ещё раз, я подожду.',
-        'Там осталось то, что трогал гость. Глазами с такого много не возьмёшь.',
-        `Вернись на ${k.address}, забери улики и вези в Отдел.`] };
-      return wait(ready(list));
+      if (F.sceneDue) return { id: 'lab', steps: [
+        'Там всё так и лежит? Подумай, кого не хватает на этой вечеринке. Я подожду.',
+        'Гость трогал вещи, а глазами с них много не возьмёшь. Пусть посмотрят те, у кого есть микроскоп и нет личной жизни.',
+        `Осмотри, что хотел, и вызывай по рации криминалистов на ${k.address}. Улики они увезут сами, тело тоже.`] };
+      if (F.atScene) return { id: 'lab:work', steps: ['Криминалистам не помогай, они от этого звереют. Приедут, снимут, упакуют, увезут. А ты пока поговори с живыми.'] };
+      return wait(ready(k.clues.filter((c) => c.takeable || c.kind === 'nails')));
     }
     case 'look': return { id: 'look', steps: [
       'Наш гость пришёл и ушёл. По улице, не по воздуху.',

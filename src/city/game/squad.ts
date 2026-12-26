@@ -1,5 +1,6 @@
 /**
- * Game: the case's own cars — the patrol car sent for someone, the backup, the car to the county jail.
+ * Game: the case's own cars — the patrol car sent for someone, the backup, the car to the county jail,
+ * the technicians' van.
  * Each drives as the street's traffic does (core/driver.ts): out from the kerb by the station into a gap,
  * by the roads, stopping on red, braking for what is in its way, and in to a kerb by where it is wanted.
  * There it stands, lights going a while; given somewhere else to go, it goes; done, it pulls away and is
@@ -13,7 +14,7 @@ import type { World } from '../engine/world';
 import { box } from '../engine/shapes';
 import { CAR_W, Layer } from '../core/bodies';
 import { Driver, type DriveSave } from '../core/driver';
-import { MODELS, type ModelId } from '../core/models';
+import { MODELS, flashes, type ModelId } from '../core/models';
 import type { Traffic } from '../core/traffic';
 import { CAR_L, OPP, angleOf, doorKerb, edgeAt, kerbAt, kerbSide, laneAt, latOf, longOf, pt, stopNear, type Spot } from '../core/roads';
 import { pullAway, route } from '../core/route';
@@ -63,7 +64,7 @@ export class Unit {
   get a() { return this.car.a; }
   get shown() { return !!this.car.body; }
   /** Lights going: on its way, and a while after it pulls up. */
-  lit(t: number) { return this.state === 'driving' || (this.state === 'there' && t - this.since < LIT); }
+  lit(t: number) { return flashes(this.model) && (this.state === 'driving' || (this.state === 'there' && t - this.since < LIT)); }
   /** The pavement tile by its kerb-side doors: where someone walks to, to get in. */
   walk(): { x: number; y: number } {
     const s = this.stop;
@@ -79,8 +80,8 @@ export class Squad {
   constructor(private h: SquadHost) {}
 
   /** A car leaves `from` (a kerb) at game time `at`, for `to`. */
-  send(from: Spot, to: Spot, at: number, model: ModelId = 'police'): Unit {
-    const u = new Unit(this.h.world, from, model, MODELS[model].service?.color ?? '#1e2a4a');
+  send(from: Spot, to: Spot, at: number, model: ModelId = 'police', color = MODELS[model].service?.color ?? '#1e2a4a'): Unit {
+    const u = new Unit(this.h.world, from, model, color);
     u.departAt = at;
     u.to = to;
     this.units.push(u);

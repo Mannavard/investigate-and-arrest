@@ -38,7 +38,7 @@ import { BOARD_CSS, currentQ, drawBoard, questions, stepTab, type BoardTab, type
 import { handOver, newDesk, packDesk, rehang, unpackDesk, WU, type DeskSave } from './desk';
 import { dropWall, keepInk, leaveWall, pinTo, rekey, unpin, WALL_CSS, wallKey } from './wall';
 import {
-  makeCase, motiveSays, nowOf, sawOf, tellEvening, tellWitnesses, evening, unitDoor, witnessesFor,
+  type ClueKind, makeCase, motiveSays, nowOf, sawOf, tellEvening, tellWitnesses, evening, unitDoor, witnessesFor,
   type Case, type Cat, type Clue, type Motive, type Note, type Tag,
 } from './case';
 import type { Cand } from './aim';
@@ -46,6 +46,7 @@ import { examinerSpot, type Spot as Stand } from './meeting';
 import type { Standing } from './castcard';
 import { Gus } from './gus';
 import { Mentor, type MentorSave } from './mentor';
+import { Forensics, LATE, waitsAt, type ForensicsSave } from './forensics';
 import { Radio } from './radio';
 import { Ending, type EndingSave } from './ending';
 import { CATS, NO_MOTIVE, gist, killedAt, question, yearsWord } from './prosecutor';
@@ -150,10 +151,12 @@ export interface CaseSave {
   wall: [string, { x: number; y: number }][]; threads: { a: string; b: string }[]; facts: [string, Fact][];
   /** What he drew and wrote on the wall. None: a save from when the wall was as wide as its window. */
   desk?: DeskSave;
+  /** None: a save from when the detective carried the evidence himself. */
+  forensics?: ForensicsSave;
   /** None: not the first case, or a save from before he was in it. */
   mentor?: MentorSave;
   coached: string[]; refused: number[]; warrants: number[]; searched: number[]; pinned: [string, number][];
-  /** The clues made with the case: seen 1, taken 2, sent 4. Those added since, whole. */
+  /** The clues made with the case: seen 1, taken 2, sent 4, late 8. Those added since, whole. */
   clues: number[]; added: Clue[];
   lab: { c: number; ready: number }[];
   tapes: TapeSave[]; pulling: number[];
@@ -240,6 +243,8 @@ export class CaseUI {
   readonly mentor: Mentor | null;
   /** Whom he can call himself. */
   readonly radio: Radio;
+  /** Those who take the evidence and the body away. */
+  readonly forensics = new Forensics(this);
   /** The interrogation, the prosecutor, the court. */
   readonly ending: Ending;
   /** Who refused a swab; whose home the prosecutor let us search; whose home was searched. */
@@ -385,7 +390,7 @@ export class CaseUI {
       signs: this.signs, locked: [...this.locked], colourWord: this.colourWord, sel: this.sel,
       wall: [...this.wall], threads: this.threads, facts: [...this.facts], desk: packDesk(this.desk),
       mentor: this.mentor?.save(), coached: [...this.coached], refused: [...this.refused], warrants: [...this.warrants], searched: [...this.searched], pinned: [...this.pinned],
-      clues: k.clues.slice(0, this.made).map((c) => (c.seen ? 1 : 0) | (c.taken ? 2 : 0) | (c.sent ? 4 : 0)), added: k.clues.slice(this.made),
+      clues: k.clues.slice(0, this.made).map((c) => (c.seen ? 1 : 0) | (c.taken ? 2 : 0) | (c.sent ? 4 : 0) | (c.late ? 8 : 0)), added: k.clues.slice(this.made),
       lab: this.lab.map((j) => ({ c: k.clues.indexOf(j.c), ready: j.ready })),
       tapes: this.tapes.map((t) => packTape(this.h.city, t.cam, t.t1, t.rows)), pulling: [...this.pulling].map((c) => cams.indexOf(c)),
       prints: this.fp ? { lifted: this.fp.l.flatMap((l, i) => (l.lifted ? [i] : [])), letters: [...this.letters], rolled: [...this.rolled] } : null, scanner: this.scanner,
@@ -401,7 +406,7 @@ export class CaseUI {
       route: r && { ...r, path: r.path && packRuns(r.path), inner: r.inner && packRuns(r.inner) },
       asked: [...this.asked], tab: this.tab, focusQ: this.focusQ, inSight: [...this.inSight], putAway: [...this.putAway], fresh: [...this.fresh], cam: [this.camFrom, this.camTo, this.camLook], small: this.banner.classList.contains('small'),
       calls: this.calls.flatMap((c) => { const who = roles.find((x) => this[x] === c.who); return who ? [{ ...c, who }] : []; }),
-      closed: this.closed, ending: this.ending.save(),
+      closed: this.closed, ending: this.ending.save(), forensics: this.forensics.save(),
     };
   }
 
@@ -437,7 +442,7 @@ export class CaseUI {
     this.putAway = new Set(s.putAway);
     this.quests.reset();
     [this.camFrom, this.camTo, this.camLook] = s.cam;
-    s.clues.forEach((v, i) => Object.assign(k.clues[i], { seen: !!(v & 1), taken: !!(v & 2), sent: !!(v & 4) }));
+    s.clues.forEach((v, i) => Object.assign(k.clues[i], { seen: !!(v & 1), taken: !!(v & 2), sent: !!(v & 4), ...(v & 8 ? { late: true } : {}) }));
     k.clues.push(...s.added);
     const body = k.clues.find((c) => c.kind === 'body');
     if (body && s.identified) body.name = k.victim.name;
@@ -449,6 +454,8 @@ export class CaseUI {
       this.rolled = new Set(s.prints.rolled);
       for (const i of s.prints.lifted) { l[i].lifted = true; if (l[i].pid !== null) l[i].label = this.letterOf(l[i].pid!); }
     }
+    if (s.forensics) this.forensics.load(s.forensics);
+    else this.emptyBag();
     if (s.things) this.eyeOn.load(this.things(), s.things);
     if (s.arrested !== null) {
       this.arrested = people[s.arrested];
@@ -591,17 +598,22 @@ export class CaseUI {
     this.quests.tick(!covered && !this.busy);
     this.tickArrest(now);
     this.ending.tick();
+    this.forensics.tick(now);
     for (const j of this.lab.slice()) {
       if (now < j.ready) continue;
       this.lab.splice(this.lab.indexOf(j), 1);
       if (j.c.kind === 'sample' || j.c.kind === 'coat' || j.c.kind === 'shoes') j.c.lab = this.compare(j.c);
+      if (j.c.kind === 'prints') j.c.lab = this.liftRest();
       const ids = j.c.pid !== undefined ? [j.c.pid] : [];
       this.note('lab', 'Лаборатория', j.c.lab!.text, j.c.lab!.tags, j.c.pid !== undefined ? `lab:${j.c.kind}:${j.c.pid}` : `lab:${j.c.kind}`, j.c.pid !== undefined ? [this.h.city.people[j.c.pid]] : []);
       // The lab's paper marks the strip itself: the fibres' colour, the DNA's sex.
       const K = this.k.killer;
       if (j.c.kind === 'weapon') { this.signs.colour = fibreColour(K); this.colourWord = colourWord(K); this.locked.add('colour'); }
       if (j.c.kind === 'cups' || j.c.kind === 'nails') { this.signs.sex = K.sex; this.locked.add('sex'); }
+      // The cup is read for prints in the laboratory, whether he did it himself or not.
+      if (j.c.kind === 'cups') this.liftRest('cups');
       this.calls.push({ who: this.labMan, text: `Готово. ${j.c.lab!.text}`, ids });
+      if (j.c.pid === undefined) this.compareAgain();
       this.renderBoard();
     }
     // The lab rings when he is free to listen.
@@ -630,6 +642,8 @@ export class CaseUI {
     const out: Cand<Target>[] = [];
     for (const c of this.k.clues) {
       if (c.b !== d.b || c.f !== d.f || (c.kind === 'patrol' && this.h.now() < this.k.call + 480)) continue;
+      // In a bag or gone: there is only the card where it lay.
+      if (c.taken || (c.kind === 'body' && this.forensics.wrapped)) continue;
       const dist = Math.hypot(c.x - d.x, c.y - d.y);
       if (dist >= 1.35 || !clear(c.x, c.y)) continue;
       // The lock on the flat's door: shut, or once looked at, E is the door's own again (F still has the look).
@@ -699,22 +713,19 @@ export class CaseUI {
     return p.side === 'N' ? d.y > y + p.h - 0.3 : d.y < y + 0.3;
   }
   private use(t: Target & { k: 'use' }) {
-    if (t.use === 'evidence') {
-      if (this.k.clues.some((c) => c.taken && !c.sent)) this.sendLab(); else this.h.say('Сдавать нечего.', 'no');
-      return;
-    }
+    if (t.use === 'evidence') { this.property(); return; }
     if (t.use === 'desk') this.h.sit?.(this.police.x + t.p.x + 1, this.police.y + t.p.y + (t.p.side === 'N' ? 1 : -1), 0, t.p.side === 'N' ? -1 : 1);
     this.toggleBoard(true);
   }
   /** What E does with it, in a word. */
   eText(t: Target): string {
-    if (t.k === 'use') return t.use === 'desk' ? 'Сесть за свой стол' : t.use === 'board' ? 'Доска расследования' : 'Сдать улики';
+    if (t.k === 'use') return t.use === 'desk' ? 'Сесть за свой стол' : t.use === 'board' ? 'Доска расследования' : 'Посмотреть улики';
     return t.k === 'clue' ? 'Осмотреть' : 'Поговорить';
   }
 
   /** The plate over it: what it is, as far as he can tell, and what E does. */
   signOf(t: Target): { name: string; act: string; done?: boolean } {
-    if (t.k === 'use') return t.use === 'desk' ? { name: 'Ваш стол', act: 'сесть' } : t.use === 'board' ? { name: 'Доска расследования', act: 'открыть' } : { name: 'Приём улик', act: 'сдать' };
+    if (t.k === 'use') return t.use === 'desk' ? { name: 'Ваш стол', act: 'сесть' } : t.use === 'board' ? { name: 'Доска расследования', act: 'открыть' } : { name: 'Хранилище улик', act: 'посмотреть' };
     if (t.k === 'pros' || t.k === 'gus' || t.k === 'medic') return { name: CAST[t.k].name, act: 'поговорить' };
     if (t.k === 'person') return { name: this.introduced(t.p) ? t.p.name : he(t.p, 'Незнакомец', 'Незнакомка'), act: 'поговорить' };
     const c = t.c;
@@ -724,7 +735,6 @@ export class CaseUI {
 
   /** What F has for it that E has not and the case cannot do without, at the moment it is wanted: taught once each. */
   moreOf(t: Target): { id: string; text: string } | null {
-    if (t.k === 'clue') return t.c.takeable && t.c.seen && !t.c.taken ? { id: 'take', text: 'Изъять улику' } : null;
     if (t.k !== 'person' || !this.introduced(t.p) || this.closed) return null;
     if (this.arrested === t.p) return this.sampleOf(t.p) ? null : { id: 'sample', text: 'Взять образец ДНК' };
     return !this.arrested && currentQ(this)?.id === 'who' ? { id: 'arrest', text: 'Задержать' } : null;
@@ -742,7 +752,7 @@ export class CaseUI {
 
   /** F: everything that can be done with it. */
   menu(t: Target): MenuItem[] {
-    if (t.k === 'use') return [...(t.use === 'evidence' ? [] : [{ text: this.eText(t), ok: true, run: () => this.use(t) }]), ...this.placeMenu()];
+    if (t.k === 'use') return [{ text: this.eText(t), ok: true, run: () => this.use(t) }, ...this.placeMenu()];
     if (t.k === 'person') {
       const p = t.p;
       const items: MenuItem[] = [{ text: 'Поговорить', ok: true, run: () => this.openTalk(p) }];
@@ -765,7 +775,6 @@ export class CaseUI {
     ];
     const c = t.c;
     const items: MenuItem[] = [{ text: c.kind === 'patrol' ? 'Выслушать доклад' : 'Осмотреть', ok: true, run: () => this.examine(c) }];
-    if (c.takeable) items.push({ text: 'Изъять', ok: !c.taken, note: c.taken ? 'изъято' : undefined, run: () => this.take(c) });
     if (c.kind === 'body' && c.seen) {
       const done = this.rolled.has(this.k.victim.id);
       items.push({ text: 'Откатать отпечатки пальцев', ok: !done, note: done ? 'сняты' : undefined, run: () => this.rollVictim() });
@@ -785,8 +794,6 @@ export class CaseUI {
       items.push({ text: `Обыск по ордеру: ${p.name}`, ok: !this.searched.has(id), note: this.searched.has(id) ? 'проведён' : undefined, run: () => this.search(p) });
     }
     if (d.b === this.police.id) {
-      const bag = this.k.clues.filter((c) => c.taken && !c.sent);
-      items.push({ text: 'Сдать улики в лабораторию', ok: bag.length > 0, note: bag.length ? `${bag.length}` : 'нечего сдавать', run: () => this.sendLab() });
       if (meta.archive) items.push({ text: 'Записи всех камер района', ok: true, run: () => this.fetchAll() });
       items.push({ text: 'Улучшения', ok: true, run: () => this.openShop('office') });
     }
@@ -887,7 +894,8 @@ export class CaseUI {
         // Who it is comes from the wallet or the computer; the body itself shows only so much.
         const looks = this.identified ? `${V.name}, ${V.age}` : `${he(V, 'Мужчина', 'Женщина')}, на вид около ${Math.round(V.age / 5) * 5}`;
         this.note('scene', 'Тело', `${looks}. ${k.cause}. Судмедэксперт: смерть наступила между ${hhmm(k.win[0])} и ${hhmm(k.win[1])}.`, [], 'body');
-        pages.push({ who: eye, src: 'Тело', text: `${looks}. ${k.cause}.` });
+        // The body gone before he looked at it: the examiner has it all in her notes.
+        pages.push({ who: c.taken ? this.medic : eye, src: 'Тело', text: `${looks}. ${k.cause}.` });
         pages.push({ who: this.medic, src: 'Тело', text: `Смерть наступила между ${hhmm(k.win[0])} и ${hhmm(k.win[1])}.` });
         // The victim fought: skin under the nails, a DNA trace the examiner sends to the lab herself.
         if (!k.clues.some((x) => x.kind === 'nails')) {
@@ -907,20 +915,12 @@ export class CaseUI {
         seen('Дверь', 'Замок цел, следов взлома нет. Ключ изнутри, в замке.', 'door');
         shots.push({ art: 'door', name: 'Дверь', text: pages[pages.length - 1].text });
         break;
-      case 'weapon':
-        seen(cap(c.name), `${cap(c.name)} у тела, в крови. Своя вещь: ${c.name === 'кухонный нож' ? 'в подставке на кухне одного не хватает' : 'стояла в комнате'}.`, 'weapon');
-        shots.push({ art: c.name === 'кухонный нож' ? 'knife' : 'statue', name: cap(c.name), text: `${cap(c.name)} у тела, в крови.` });
-        // Shown, not told: the block on the kitchen counter with a slot empty.
-        if (c.name === 'кухонный нож') shots.push({ art: 'knifeblock', name: 'Подставка для ножей', text: 'На кухне.' });
+      case 'weapon': case 'cups': case 'print': {
+        const e = this.evidence(c);
+        seen(e.src, e.text, c.kind);
+        shots.push(...e.shots);
         break;
-      case 'cups':
-        seen('Чашки', 'Две чашки на столе. Из обеих пили — был гость.', 'cups');
-        shots.push({ art: 'cups', name: 'Чашки', text: pages[pages.length - 1].text });
-        break;
-      case 'print':
-        seen('След ботинка', `У порога — мокрый след ботинка, носком в ${k.house ? 'дом' : 'квартиру'}. Обуви такого размера в прихожей нет. Дальше прихожей гостя не звали.`, 'print');
-        shots.push({ art: 'print', name: 'След ботинка', text: pages[pages.length - 1].text });
-        break;
+      }
       case 'spot':
         // Nothing reaches the board until it is picked up and read.
         this.eyeOn.spot(this.things(), c.spot!, hhmm(this.h.now()), (ev) => this.read(ev));
@@ -932,11 +932,97 @@ export class CaseUI {
   }
 
 
-  private take(c: Clue) {
-    if (!c.seen) this.examine(c);
-    c.taken = true;
-    this.h.say(`Изъято: ${c.name}.`, 'news');
-    this.renderBoard();
+  /** A piece of evidence: what there is to see of it, and its pictures. */
+  private evidence(c: Clue): { src: string; text: string; shots: ThingShot[] } {
+    const name = cap(c.name), knife = c.name === 'кухонный нож';
+    if (c.kind === 'weapon') return {
+      src: name, text: `${name} у тела, в крови. Своя вещь: ${knife ? 'в подставке на кухне одного не хватает' : 'стояла в комнате'}.`,
+      // Shown, not told: the block on the kitchen counter with a slot empty.
+      shots: [{ art: knife ? 'knife' : 'statue', name, text: `${name} у тела, в крови.` }, ...(knife ? [{ art: 'knifeblock' as const, name: 'Подставка для ножей', text: 'На кухне.' }] : [])],
+    };
+    if (c.kind === 'cups') { const text = 'Две чашки на столе. Из обеих пили — был гость.'; return { src: 'Чашки', text, shots: [{ art: 'cups', name: 'Чашки', text }] }; }
+    const text = `У порога — мокрый след ботинка, носком в ${this.k.house ? 'дом' : 'квартиру'}. Обуви такого размера в прихожей нет. Дальше прихожей гостя не звали.`;
+    return { src: 'След ботинка', text, shots: [{ art: 'print', name: 'След ботинка', text }] };
+  }
+
+  // ---- what the technicians do to the case (forensics.ts) ----
+
+  /** The number on the card by a piece of evidence, in the order they were found; 0 — none stands there. */
+  cardNo(c: Clue): number {
+    if (!c.takeable || !c.seen) return 0;
+    const id = (x: Clue) => this.notes.find((n) => n.key === x.kind)?.id ?? 0, mine = id(c);
+    return 1 + this.k.clues.filter((x) => x !== c && x.takeable && x.seen && id(x) < mine).length;
+  }
+  /** Someone rings: heard once he is free to listen. */
+  ring(who: Speaker, text: string) { this.calls.push({ who, text }); }
+  /** They found what he had passed by: on the board as if he had seen it. */
+  found(c: Clue) {
+    c.seen = true;
+    const e = this.evidence(c);
+    this.note('scene', e.src, `Нашли криминалисты. ${e.text}`, [], c.kind);
+  }
+  /** The scene is cleared: whatever prints he has not read himself go to the laboratory too, and are read last. */
+  cleared() {
+    if (this.k.clues.some((c) => c.kind === 'prints') || this.latents().every((l) => l.lifted)) return;
+    this.k.clues.push({ kind: 'prints', b: -1, f: 0, x: 0, y: 0, name: 'отпечатки с места', seen: true, taken: true, takeable: false, sent: false, late: true });
+  }
+  /** The body is at the station: her fingers are rolled there, if he has not done it. */
+  bodyIn() { this.roll(this.k.victim, false); }
+  toLab(list: Clue[], t: number) {
+    for (const c of list) {
+      c.sent = true;
+      this.lab.push({ c, ready: t + LAB_MIN[meta.lab] * 60 + (c.late ? LATE : 0) });
+    }
+  }
+  /** A save from when he carried it all himself: what is in his bag goes to the laboratory; with all of it taken, the body is gone too. */
+  private emptyBag() {
+    this.toLab(this.k.clues.filter((c) => c.taken && !c.sent), this.h.now());
+    if (this.k.clues.every((c) => !c.takeable || c.taken)) this.k.clues.find((c) => c.kind === 'body')!.taken = true;
+  }
+  /** The prints he has not read himself, read in the laboratory (`view`: only those on one thing). */
+  private liftRest(view?: string): { text: string; tags: Tag[] } {
+    const found: string[] = [];
+    this.latents().forEach((l, i) => {
+      if (l.lifted || (view && l.view !== view)) return;
+      l.lifted = true;
+      if (l.pid !== null) l.label = this.letterOf(l.pid);
+      const text = `${cap(l.where)}: ${l.pid === null ? 'след ткани, рука в перчатке' : `узор ${l.label}`}.`;
+      if (view) this.note('scene', 'Отпечатки', text, [], `fp:${i}`); else if (!found.includes(text)) found.push(text);
+    });
+    return { text: `Отпечатки с места. ${found.join(' ') || 'Ничего нового.'}`, tags: [] };
+  }
+  /** New traces are in: whatever had been compared before them is compared once more, on the same line of the board. */
+  private compareAgain() {
+    for (const c of this.k.clues) {
+      if (c.pid === undefined) continue;
+      const n = this.notes.find((x) => x.key === `lab:${c.kind}:${c.pid}`), r = n && this.compare(c);
+      if (!n || !r || r.text === n.text) continue;
+      c.lab = r;
+      Object.assign(n, r);
+      this.calls.push({ who: this.labMan, text: `Сверили заново, с новыми следами. ${r.text}`, ids: [c.pid] });
+    }
+  }
+  /** Left where it was taken, for the technicians; in custody it is a floor away from the laboratory already. */
+  private leave(kind: ClueKind, name: string, p: Person) {
+    const { det } = this.h, held = this.arrested === p;
+    const c: Clue = { kind, b: -1, f: 0, x: 0, y: 0, name, seen: true, taken: held, takeable: false, sent: false, pid: p.id };
+    if (!held) c.wait = { b: det.b, f: Math.max(0, det.f), x: det.x, y: det.y };
+    this.k.clues.push(c);
+    if (held) this.toLab([c], this.h.now());
+  }
+  /** The property counter: what the case has there, to be looked at once more. */
+  private property() {
+    const kept = this.k.clues.filter((c) => c.sent && (c.takeable || c.kind === 'coat' || c.kind === 'shoes'));
+    if (!kept.length) { this.h.say('По этому делу здесь пока ничего нет.', 'no'); return; }
+    this.dlg.choose(null, 'Хранилище улик. Что показать?', kept.map((c) => ({
+      text: cap(c.name), mark: { text: this.forensics.stateOf(c), cls: 'dim' as const },
+      run: () => {
+        const said = this.notes.find((n) => n.key === (c.pid === undefined ? `lab:${c.kind}` : `lab:${c.kind}:${c.pid}`))?.text ?? 'Лаборатория ещё не закончила.';
+        if (!c.takeable) { this.dlg.show([{ who: null, text: said }], () => this.property()); return; }
+        this.dlg.close();
+        this.eyeOn.look(this.evidence(c).shots.slice(0, 1).map((x) => ({ ...x, text: said })));
+      },
+    })), () => this.dlg.close(), 'Уйти');
   }
 
   // ---- the fingerprint scanner ----
@@ -970,12 +1056,12 @@ export class CaseUI {
     return L;
   }
   /** Ink and a card: his fingers rolled, his pattern's letter on the board. */
-  private roll(p: Person) {
+  private roll(p: Person, mine = true) {
     this.latents();
     const L = this.letterOf(p.id);
     if (this.rolled.has(p.id)) return L;
     this.rolled.add(p.id);
-    this.h.advance(60);
+    if (mine) this.h.advance(60);
     const V = this.k.victim;
     const name = p === V && !this.identified ? he(V, 'погибшего', 'погибшей') : p.name;
     this.note('scene', 'Дактокарта', `Отпечатки пальцев: ${name} — узор ${L}.`, [], `roll:${p.id}`, p === V ? [] : [p]);
@@ -1003,12 +1089,12 @@ export class CaseUI {
   /** Anything a person's sample can be compared with: a DNA trace, or a print. */
   private hasTraces() { return this.dnaTraces().length > 0 || this.liftedReadable().length > 0; }
   sampleOf(p: Person) { return this.k.clues.find((c) => c.kind === 'sample' && c.pid === p.id) ?? null; }
-  /** A swab taken from him: into the bag, for the lab at the office. */
+  /** A swab taken from him, sealed and left for the technicians. */
   private takeSample(p: Person) {
     if (this.sampleOf(p)) return;
-    this.k.clues.push({ kind: 'sample', b: -1, f: 0, x: 0, y: 0, name: `образец ДНК и отпечатки: ${p.name}`, seen: true, taken: true, takeable: false, sent: false, pid: p.id });
+    this.leave('sample', `образец ДНК и отпечатки: ${p.name}`, p);
     const L = this.roll(p);
-    this.h.say(`Образец ДНК и отпечатки: ${p.name}, узор ${L}. Сдать в лабораторию.`, 'news');
+    this.h.say(`Образец ДНК и отпечатки: ${p.name}, узор ${L}. ${this.arrested === p ? 'Уже в лаборатории' : 'Ждёт криминалистов'}.`, 'news');
     this.renderBoard();
   }
   /** The lab's word on a sample: it matches a trace from the scene, or it does not. Only a match is proof. */
@@ -1017,12 +1103,13 @@ export class CaseUI {
     const K = this.k.killer;
     if (c.kind === 'coat') {
       const what = `${cap(p.coatName)}, ${p.name}`;
-      if (!this.k.clues.some((x) => x.kind === 'weapon' && x.taken)) return { text: `${what}: сравнить не с чем — орудие с места не изъято.`, tags: [] };
+      if (!this.k.clues.some((x) => x.kind === 'weapon' && x.taken)) return { text: `${what}: сравнить не с чем — орудие ещё на месте.`, tags: [] };
       return p === K
         ? { text: `${what}: волокна с орудия идентичны — ${FIBRES[clothOf(p)].of}, тот же состав, тот же краситель. На рукаве — замытое пятно, кровь погибшей.`, tags: [{ cat: 'phys', about: p.id }] }
         : { text: `${what}: волокна с орудия не совпадают — ${clothOf(p) !== clothOf(K) ? 'другая ткань' : fibreColour(p) !== fibreColour(K) ? 'ткань похожа, краситель другой' : 'ткань и цвет похожи, но состав красителя другой'}.`, tags: [] };
     }
     if (c.kind === 'shoes') {
+      if (!this.k.clues.some((x) => x.kind === 'print' && x.taken)) return { text: `Ботинки, ${p.name}: сравнить не с чем — след у порога ещё не снят.`, tags: [] };
       return p === K
         ? { text: `Ботинки, ${p.name}: след у порога оставлен левым ботинком — тот же размер, протектор «ёлочкой», тот же износ пятки.`, tags: [{ cat: 'phys', about: p.id }] }
         : { text: `Ботинки, ${p.name}: со следом у порога не совпадают.`, tags: [] };
@@ -1083,30 +1170,20 @@ export class CaseUI {
       this.renderBoard();
     } })), () => this.dlg.close(), 'Назад');
   }
-  /** His home searched: what he wears from the hall and, if there was a print, his shoes — to the lab. */
+  /** His home searched: what he wears from the hall and, if there was a print, his shoes — sealed there for the technicians. */
   private search(p: Person) {
     this.searched.add(p.id);
     this.h.advance(1500);
     const coat = p.coatName;
     const taken: string[] = [];
     const seize = (kind: 'coat' | 'shoes', name: string) => {
-      this.k.clues.push({ kind, b: -1, f: 0, x: 0, y: 0, name, seen: true, taken: true, takeable: false, sent: false, pid: p.id });
+      this.leave(kind, name, p);
       taken.push(name);
     };
     seize('coat', `${coat}: ${p.name}`);
     if (this.k.clues.some((c) => c.kind === 'print')) seize('shoes', `ботинки: ${p.name}`);
-    this.note('scene', 'Обыск', `Обыск у ${p.name} по ордеру. Изъято: ${taken.join(', ')}. Сдать в лабораторию.`, [], `search:${p.id}`, [p]);
-    this.dlg.show([{ who: null, text: `Обыск. ${cap(coat)} — в прихожей, на вешалке${taken.length > 1 ? '; ботинки — под ней' : ''}. Изъято под опись: ${taken.join(', ')}.` }]);
-    this.renderBoard();
-  }
-
-  private sendLab() {
-    const now = this.h.now();
-    for (const c of this.k.clues.filter((x) => x.taken && !x.sent)) {
-      c.sent = true;
-      this.lab.push({ c, ready: now + LAB_MIN[meta.lab] * 60 });
-    }
-    this.h.say(`Лаборатория: будет к ${hhmm(now + LAB_MIN[meta.lab] * 60)}.`);
+    this.note('scene', 'Обыск', `Обыск у ${p.name} по ордеру. Изъято: ${taken.join(', ')}. ${this.arrested === p ? 'Уже в лаборатории.' : 'Опечатано, ждёт криминалистов.'}`, [], `search:${p.id}`, [p]);
+    this.dlg.show([{ who: null, text: `Обыск. ${cap(coat)} — в прихожей, на вешалке${taken.length > 1 ? '; ботинки — под ней' : ''}. Изъято под опись и опечатано: ${taken.join(', ')}.` }]);
     this.renderBoard();
   }
 
@@ -2097,7 +2174,7 @@ export class CaseUI {
     body.append(row);
   }
 
-  /** Beside the task: where to go, what is in the bag and at the lab, the earlier cases, the week's news. */
+  /** Beside the task: where to go, where the evidence is, the earlier cases, the week's news. */
   boardCase(body: HTMLElement) {
     const k = this.k;
     const all = body, two = el('div', 'two'), found = el('div');
@@ -2163,14 +2240,10 @@ export class CaseUI {
       body.append(el('h3', '', 'Сводка'));
       for (const e of news.slice(-12)) body.append(el('div', 'row', `<div><span class="dim">${WD_SHORT[weekday(e.day)]}</span> ${esc(e.text)}</div>`));
     }
-    const bag = k.clues.filter((c) => c.taken);
-    if (bag.length || this.lab.length) {
+    const list = k.clues.filter((c) => c.seen && (c.takeable || c.taken) && c.kind !== 'body' || c.wait);
+    if (list.length) {
       found.append(el('h3', '', 'Улики'));
-      for (const c of bag) {
-        const j = this.lab.find((x) => x.c === c);
-        const st = j ? `в лаборатории, к ${hhmm(j.ready)}` : c.sent ? 'готово' : 'с собой';
-        found.append(el('div', 'row', `<div>${esc(cap(c.name))}<br><span class="dim">${st}</span></div>`));
-      }
+      for (const c of list) found.append(el('div', 'row', `<div>${esc(cap(c.name))}<br><span class="dim">${this.forensics.stateOf(c)}${c.wait && !c.taken ? ` · ${esc(waitsAt(this, c))}` : ''}</span></div>`));
     }
   }
 
@@ -2281,6 +2354,7 @@ export class CaseUI {
     if (b === this.pros.b && f === this.pros.f && !this.ending.prosAway) drawPerson(this.pros.x * T - vx, this.pros.y * T - vy, 'pros');
     const medic = this.medicOn(b, f);
     if (medic) drawPerson(medic.x * T - vx, medic.y * T - vy, 'medic');
+    this.forensics.drawFloor(S, vx, vy, b, f);
     this.mentor?.draw(S, vx, vy, b, f);
     for (const c of this.k.clues) {
       if (c.b !== b || c.f !== f) continue;
@@ -2288,7 +2362,8 @@ export class CaseUI {
       const py = Math.round(c.y * T - vy);
       if (c.kind === 'patrol') { if (this.h.now() >= this.k.call + 480) drawPerson(c.x * T - vx, c.y * T - vy, 'cop'); continue; }
       if (!c.taken) drawThing(S, c, px, py, this.k.weapon);
-      if (c.seen && c.kind !== 'door' && c.kind !== 'body') { S.fillStyle = '#e8c040'; S.fillRect(px + 4, py - 6, 3, 3); S.fillStyle = '#7a5a10'; S.fillRect(px + 4, py - 4, 3, 1); }
+      // Read already: a small tick; evidence has its own card (forensics.ts).
+      if (c.seen && c.kind === 'spot') { S.fillStyle = '#e8c040'; S.fillRect(px + 4, py - 6, 3, 3); S.fillStyle = '#7a5a10'; S.fillRect(px + 4, py - 4, 3, 1); }
     }
   }
 
@@ -2356,7 +2431,7 @@ export class CaseUI {
     const { side, pose, x, y } = this.k.body;
     const b = this.k.b, fl = b.floors[this.k.unit.floor];
     const free = (dx: number, dy: number) => { const lx = x + dx, ly = y + dy; return lx >= 0 && ly >= 0 && lx < b.w && ly < b.h && fl.t[ly * b.w + lx] === FT.FLOOR && !fl.solid[ly * b.w + lx]; };
-    drawCorpse(g, px, py, side, { ...p, coat: lookAt(p, this.k.tk).coat }, pose ?? 'sprawl', { seed: this.k.n * 7919 + p.id, free });
+    drawCorpse(g, px, py, side, { ...p, coat: lookAt(p, this.k.tk).coat }, pose ?? 'sprawl', { seed: this.k.n * 7919 + p.id, free, gone: this.forensics.wrapped || this.forensics.cleared });
   }
 
 }

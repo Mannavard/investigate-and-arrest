@@ -1,8 +1,8 @@
 /**
  * The detective's own radio (R): who can be called now. It is of use only when there is somebody to call and a
  * reason to: till then the key does nothing and is not taught. Gus is on it when he is not at hand — sent off, or
- * left behind at the scene — and from the second case on, retired, by telephone. The dispatcher gives the call in
- * every case herself.
+ * left behind at the scene — and from the second case on, retired, by telephone. Through the dispatcher the
+ * technicians are called (forensics.ts); she gives the call in every case herself.
  */
 import type { CaseUI } from './caseui';
 import type { Choice, Dialogue, Speaker } from './dialogue';
@@ -24,7 +24,7 @@ export class Radio {
   constructor(private ui: CaseUI, private dlg: Dialogue, readonly gus: Gus) {}
 
   /** There is someone to call, and something to call about. */
-  get ready() { return !this.ui.closed && this.gus.away; }
+  get ready() { return !this.ui.closed && (this.gus.away || this.ui.forensics.wanted); }
   /** Out in his hand, at the list of whom to call. */
   get out() { return this.dlg.speaker === this.idle; }
 
@@ -35,13 +35,36 @@ export class Radio {
   }
 
   open() {
-    const { gus } = this, rows: Choice[] = [
-      { text: 'Гас Мэллори', mark: { text: gus.retired ? 'Позвонить на пенсию' : 'Спросить совета', cls: 'dim' }, run: () => gus.advise() },
+    const { gus } = this, F = this.ui.forensics, n = F.waiting.length, rows: Choice[] = [
+      ...(F.wanted ? [{ text: 'Криминалисты', mark: { text: F.sceneDue ? 'Вызвать на место' : `Забрать образцы: ${n}`, cls: 'dim' as const }, run: () => this.crew() }] : []),
+      ...(gus.away ? [{ text: 'Гас Мэллори', mark: { text: gus.retired ? 'Позвонить на пенсию' : 'Спросить совета', cls: 'dim' as const }, run: () => gus.advise() }] : []),
       { text: 'Диспетчер', mark: { text: 'Уточнить вызов', cls: 'dim' }, run: () => this.dispatch('Диспетчер. Слушаю вас, детектив.') },
     ];
     this.dlg.choose(this.idle, null, rows, () => this.shut(), 'Убрать рацию');
   }
   shut() { this.dlg.close(); }
+
+  /** The technicians: to the scene, or for what has been left for them. */
+  private crew() {
+    const F = this.ui.forensics, n = F.waiting.length, picks = () => { F.callPicks(); this.sent('Отправила. Заберут и отвезут в лабораторию.'); };
+    if (!F.sceneDue) { picks(); return; }
+    if (!n) { this.scene(); return; }
+    this.dlg.choose(this.ui.dispatcher, 'Криминалисты свободны. Куда их?', [
+      { text: 'На место преступления.', run: () => this.scene() },
+      { text: `Забрать образцы: ${n}.`, run: picks },
+      { text: 'И туда, и туда.', run: () => this.scene(() => F.callPicks()) },
+    ], () => this.open(), 'Назад', {});
+  }
+  private scene(also: () => void = () => {}) {
+    const { ui } = this, go = () => { ui.forensics.callScene(); also(); this.sent('Фургон выезжает. Снимут, упакуют, увезут. Ничего не двигайте, они обидчивые.'); };
+    // The body not looked at yet: she asks once more.
+    if (ui.k.clues.find((c) => c.kind === 'body')!.seen) { go(); return; }
+    this.dlg.choose(ui.dispatcher, 'Уверены? Они увезут тело, а вы, как я понимаю, его ещё не смотрели.', [
+      { text: 'Уверен. Пусть едут.', run: go },
+      { text: 'Рано. Сначала осмотрю.', run: () => this.shut() },
+    ], () => this.open(), 'Назад', {});
+  }
+  private sent(text: string) { this.ui.renderBoard(); this.dlg.show([{ who: this.ui.dispatcher, text }]); }
 
   private dispatch(line: string) {
     const { k } = this.ui, who: Speaker = this.ui.dispatcher;

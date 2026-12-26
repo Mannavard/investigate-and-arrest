@@ -24,6 +24,7 @@ k.clues.push({ ...k.clues[0], kind: 'spot', seen: false, taken: false, sent: fal
 const at = (over: Partial<UI> = {}) => ({
   k, h: { city, now: () => k.call }, notes: [], signs: { sex: null, tall: null, tone: null, colour: null, wear: null }, focusQ: null, arrested: null, closed: false,
   identified: false, known: new Set<number>(), warrants: new Set<number>(), searched: new Set<number>(), refused: new Set<number>(), charge: {}, labReady: () => null,
+  forensics: { sceneDue: true, atScene: null, cleared: false, waiting: [] },
   ending: { asked: () => null, hint: () => '', trial: null, done: null }, police: city.buildings[0], ...over,
 }) as unknown as UI;
 const see = (...kinds: string[]) => k.clues.forEach((c) => { c.seen = kinds.includes(c.kind); });

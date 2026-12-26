@@ -1,0 +1,200 @@
+/**
+ * What the technicians do, minute by minute, from when their van has pulled up: at the scene (photographs, prints,
+ * the evidence into bags, the body last, out on a stretcher), at a place where something waits to be picked up, and
+ * back at the station (the evidence to the laboratory, the body to the examination table).
+ *
+ * Worked out whole and at once from the case, the kerb and the hour: the same again when a save is opened.
+ */
+import type { Case, ClueKind } from './case';
+import { FT, SPEED, type Building, type City, type Person, type Place, type Pt, type Seg } from './gen';
+import { examinerSpot, byTheBody } from './meeting';
+import { indoorPath, iwalk, locate, walkInto, walkOut } from './move';
+
+/** `mark`: a numbered card put down; `bag`: into a bag; `pack`: the body into its own. */
+export type Act = 'photo' | 'dust' | 'mark' | 'bag' | 'pack' | 'hand';
+export interface Job { t0: number; t1: number; act: Act; /** What at, in the town's tiles. */ x: number; y: number }
+/** What changes in the case, and when. `found`: a thing the detective has not looked at. */
+export type Deed = { t: number } & ({ do: 'found' | 'bag'; kind: ClueKind } | { do: 'wrap' | 'lift' | 'pick' | 'table' | 'lab' });
+export interface Hand { /** One of three: the camera, the brush, the case of bags. */ n: number; p: Person; jobs: Job[]; t0: number; t1: number }
+export interface Show { hands: Hand[]; deeds: Deed[]; /** The stretcher, carried by the first two. */ carry: [number, number] | null; end: number }
+
+/** Someone with nothing but a way to go. */
+const nobody = (n: number) => ({ id: -10 - n, ox: 0, oy: 0, segs: [], stays: [] }) as unknown as Person;
+/** Out of the van one after another, game s apart. */
+const APART = 3;
+/** How far the second man on the stretcher is behind, tiles. */
+const LAG = 1.7;
+/** Game seconds of work: a picture taken from one side, prints lifted off one thing, one thing put in a bag … */
+const TAKES: Record<Act, number> = { photo: 48, dust: 85, mark: 20, bag: 90, pack: 200, hand: 40 };
+
+/** No way within a home is longer, game s. */
+const WALK = 45;
+
+class Walker implements Hand {
+  readonly p: Person;
+  readonly jobs: Job[] = [];
+  t1 = Infinity;
+  /** Where he is by the end of what is written, and since when. */
+  private at: { f: number; x: number; y: number } | null = null;
+  constructor(private city: City, private b: Building, readonly n: number, private from: Pt, readonly t0: number) { this.p = nobody(n); this.t = t0; }
+  t: number;
+
+  private place(s: { f: number; x: number; y: number }): Place & { k: 'in' } { return { k: 'in', b: this.b.id, f: s.f, x: s.x, y: s.y, unit: -1, what: 'работает' }; }
+  /** Stands where he is till t. */
+  wait(t: number) { this.t = Math.max(this.t, t); }
+  /** How long the way is, game s (indoors). */
+  far(s: { f: number; x: number; y: number }) { const ip = this.at && indoorPath(this.b, this.at, s); return ip ? (ip.length - 1) / SPEED : 0; }
+  go(s: { f: number; x: number; y: number }) {
+    const segs = this.p.segs!;
+    if (!this.at) { const w = walkInto(this.city, this.from, this.t, this.place(s)); segs.push(...w.segs); this.t = w.t; this.at = s; return; }
+    if (this.at.f === s.f && this.at.x === s.x && this.at.y === s.y) return;
+    const ip = indoorPath(this.b, this.at, s);
+    this.cut();
+    if (ip && ip.length > 1) { const w = iwalk(this.b, ip, this.t); segs.push(w); this.t = w.t1; }
+    segs.push({ k: 'stay', place: this.place(s), t0: this.t, t1: Infinity });
+    this.at = s;
+  }
+  private cut() { const l = this.p.segs![this.p.segs!.length - 1]; if (l && l.t1 > this.t) l.t1 = this.t; }
+  do(act: Act, x: number, y: number, dur = TAKES[act]) { this.jobs.push({ t0: this.t, t1: this.t + dur, act, x, y }); this.t += dur; }
+  /** Out to the van and in. */
+  leave() {
+    if (!this.at) { this.t1 = this.t; return; }
+    const w = walkOut(this.city, this.p, this.t, this.from);
+    this.cut();
+    this.p.segs!.push(...w.segs);
+    this.t = this.t1 = w.t;
+  }
+}
+
+/** A free tile to stand on (the building's own), about `off` from a point (the town's tiles), away from `avoid`, one can get to. */
+export function standBy(b: Building, f: number, x: number, y: number, off: number, room: (ri: number) => boolean, avoid: Pt[] = [], ok: (x: number, y: number) => boolean = () => true): { f: number; x: number; y: number } | null {
+  const fl = b.floors[f], out: { d: number; x: number; y: number }[] = [];
+  const here = fl.room[Math.floor(y - b.y) * b.w + Math.floor(x - b.x)];
+  for (let ty = 0; ty < b.h; ty++) for (let tx = 0; tx < b.w; tx++) {
+    const i = ty * b.w + tx, ri = fl.room[i];
+    if (fl.t[i] !== FT.FLOOR || fl.solid[i] || ri < 0 || !room(ri)) continue;
+    const X = b.x + tx + 0.5, Y = b.y + ty + 0.5, d = Math.hypot(X - x, Y - y);
+    if (d < 0.6) continue;
+    out.push({ d: Math.abs(d - off) + (ri === here ? 0 : 3) + (avoid.some((a) => Math.hypot(a.x - X, a.y - Y) < 0.9) ? 8 : 0), x: tx, y: ty });
+  }
+  out.sort((p, q) => p.d - q.d);
+  for (const s of out.filter((q) => ok(q.x, q.y)).slice(0, 12)) if (indoorPath(b, 'door', { f, x: s.x, y: s.y })) return { f, x: s.x, y: s.y };
+  return null;
+}
+
+/** `kinds`: what there is to take, in the order it is numbered; `missed`: those of it the detective has not looked at. */
+export interface SceneJob { kinds: ClueKind[]; missed: ClueKind[] }
+
+export function atScene(city: City, k: Case, from: Pt, t0: number, o: SceneJob): Show {
+  const { b } = k, f = k.unit.floor, fl = b.floors[f], mine = (ri: number) => fl.rooms[ri].unit === k.unit.id;
+  const clue = (kind: ClueKind) => k.clues.find((c) => c.kind === kind)!;
+  const body = clue('body'), others = [examinerSpot(k), byTheBody(k)].filter((s) => s !== null);
+  const hands = [0, 1, 2].map((n) => new Walker(city, b, n, from, t0 + n * APART));
+  const [cam, brush, pack] = hands, deeds: Deed[] = [];
+  /** Who stands where and when: two never on one tile. */
+  const held: { n: number; x: number; y: number; t0: number; t1: number }[] = [];
+  const by = (w: Walker, x: number, y: number, off: number, t1: number) => {
+    const free = (tx: number, ty: number) => !held.some((q) => q.n !== w.n && q.x === tx && q.y === ty && q.t0 < t1 && q.t1 > w.t);
+    const s = standBy(b, f, x, y, off, mine, others, free) ?? { f, x: Math.floor(x - b.x), y: Math.floor(y - b.y) };
+    held.push({ n: w.n, x: s.x, y: s.y, t0: w.t, t1 });
+    return s;
+  };
+  const work = (w: Walker, act: Act, x: number, y: number, off = 1) => { w.go(by(w, x, y, off, w.t + TAKES[act] + WALK)); w.do(act, x, y); };
+
+  // What the detective passed by: found, and a card put down by it.
+  for (const kind of o.missed) { const c = clue(kind); work(pack, 'mark', c.x, c.y); deeds.push({ t: pack.t, do: 'found', kind }); }
+
+  // Everything photographed as it lies, then once more round the room.
+  const door = clue('door'), things = o.kinds.map(clue);
+  const views = [body, ...things, door], shot = new Map<ClueKind, number>();
+  for (const c of views) { work(cam, 'photo', c.x, c.y, c === body ? 1.6 : 1.2); shot.set(c.kind, cam.t); }
+  for (const c of [door, body]) work(cam, 'photo', c.x, c.y, c === body ? 1.6 : 1.2);
+
+  // Prints: the door, and what stands nearest to the body.
+  const near = k.surfaces.filter((s) => s.kind !== 'floor').sort((p, q) => Math.hypot(p.x - body.x, p.y - body.y) - Math.hypot(q.x - body.x, q.y - body.y)).slice(0, 4);
+  for (const s of [door, ...near]) work(brush, 'dust', s.x, s.y);
+
+  // Into bags, each only once it has been photographed.
+  for (const kind of o.kinds) {
+    const c = clue(kind);
+    pack.go(by(pack, c.x, c.y, 1, Math.max(pack.t + WALK, shot.get(kind)!) + TAKES.bag));
+    pack.wait(shot.get(kind)!);
+    pack.do('bag', c.x, c.y);
+    deeds.push({ t: pack.t - 15, do: 'bag', kind });
+  }
+
+  // The body last, all together.
+  for (const w of [cam, brush]) w.go(by(w, body.x, body.y, 1.2, Infinity));
+  const t = Math.max(cam.t, brush.t, pack.t);
+  for (const w of [cam, brush]) { w.wait(t); w.do('pack', body.x, body.y); }
+  deeds.push({ t: t + TAKES.pack * 0.55, do: 'wrap' });
+  const carry = stretcher(cam, brush);
+  deeds.push({ t: carry[0], do: 'lift' });
+  pack.wait(carry[0] + 6);
+  pack.leave();
+  return done(hands, deeds, carry);
+}
+
+/** The second goes to where the first stands and after him, a step behind. Returns from when till when they carry. */
+function stretcher(a: Walker, b: Walker): [number, number] {
+  const at = locateSpot(a), lag = LAG / SPEED, go = Math.max(a.t, b.t + b.far(at) - lag);
+  a.wait(go);
+  b.wait(go + lag - b.far(at));
+  b.go(at);
+  a.leave(); b.leave();
+  return [go, a.t];
+}
+const locateSpot = (w: Walker) => { const s = w.p.segs![w.p.segs!.length - 1], pl = (s as Seg & { k: 'stay' }).place as Place & { k: 'in' }; return { f: pl.f, x: pl.x, y: pl.y }; };
+
+const done = (hands: Walker[], deeds: Deed[], carry: [number, number] | null): Show => ({ hands, deeds: deeds.sort((a, b) => a.t - b.t), carry, end: Math.max(...hands.map((h) => h.t1)) });
+
+/** Something waits at a place (a swab to be taken, clothes in bags): one man goes in for it. `b` −1: out in the street. */
+export function atPlace(city: City, at: { b: number; f: number; x: number; y: number }, from: Pt, t0: number): Show {
+  const B = at.b >= 0 ? city.buildings[at.b] : null;
+  if (!B) return { hands: [], deeds: [{ t: t0 + 60, do: 'pick' }], carry: null, end: t0 + 70 };
+  const w = new Walker(city, B, 2, from, t0);
+  w.go(standBy(B, at.f, at.x, at.y, 0.8, () => true) ?? { f: at.f, x: Math.floor(at.x - B.x), y: Math.floor(at.y - B.y) });
+  w.do('hand', at.x, at.y);
+  const t = w.t;
+  w.leave();
+  return done([w], [{ t, do: 'pick' }], null);
+}
+
+/** The table bodies are laid on, on the laboratory's floor: its middle, the town's tiles. */
+export function table(b: Building): { f: number; x: number; y: number } | null {
+  for (let f = 0; f < b.floors.length; f++) { const p = b.floors[f].furn.find((q) => q.kind === 'examtable'); if (p) return { f, x: b.x + p.x + p.w / 2, y: b.y + p.y + p.h / 2 }; }
+  return null;
+}
+
+/** Back at the station: up to the laboratory with the bags, and the body to the table. */
+export function atStation(city: City, b: Building, from: Pt, t0: number, body: boolean): Show {
+  const deeds: Deed[] = [], T = table(b), bench = T && b.floors[T.f].furn.find((q) => q.kind === 'labbench');
+  if (!T) return { hands: [], deeds: [...(body ? [{ t: t0 + 60, do: 'table' as const }] : []), { t: t0 + 60, do: 'lab' }], carry: null, end: t0 + 70 };
+  const lab = (ri: number) => b.floors[T.f].rooms[ri].type === 'crimelab';
+  const [bx, by] = bench ? [b.x + bench.x + bench.w / 2, b.y + bench.y + bench.h / 2] : [T.x, T.y];
+  const hands: Walker[] = [], pack = new Walker(city, b, 2, from, t0 + 2 * APART + 6);
+  let carry: [number, number] | null = null;
+  if (body) {
+    const one = new Walker(city, b, 0, from, t0), two = new Walker(city, b, 1, from, t0 + LAG / SPEED);
+    const s = standBy(b, T.f, T.x, T.y, 1.5, lab)!, s2 = standBy(b, T.f, T.x, T.y, 1.5, lab, [{ x: b.x + s.x + 0.5, y: b.y + s.y + 0.5 }])!;
+    one.go(s); two.go(s2);
+    const t = Math.max(one.t, two.t);
+    carry = [t0, t];
+    for (const w of [one, two]) { w.wait(t); w.do('hand', T.x, T.y); }
+    deeds.push({ t, do: 'table' });
+    hands.push(one, two);
+  }
+  pack.go(standBy(b, T.f, bx, by, 1, lab, hands.map((h) => { const s = locateSpot(h); return { x: b.x + s.x + 0.5, y: b.y + s.y + 0.5 }; }))!);
+  pack.do('hand', bx, by);
+  deeds.push({ t: pack.t, do: 'lab' });
+  hands.push(pack);
+  for (const w of hands) w.leave();
+  return done(hands, deeds, carry);
+}
+
+/** Where a hand is at t, and what at; null — in the van. */
+export function handAt(city: City, h: Hand, t: number) {
+  if (t < h.t0 || t >= h.t1) return null;
+  const w = locate(city, h.p, t), job = h.jobs.find((j) => t >= j.t0 && t < j.t1) ?? null;
+  return { n: h.n, x: w.x, y: w.y, b: w.b, f: w.f, dx: job ? job.x - w.x : w.dx, dy: job ? job.y - w.y : w.dy, moving: w.moving, job };
+}

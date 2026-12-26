@@ -112,12 +112,11 @@ export function questions(ui: CaseUI): Question[] {
   out.push({ id: 'heard', q: 'Что слышали соседи?', a: heard ? `${heard.src}: ${shortT(after(heard.text), 110)}` : null });
   const takeable = k.clues.filter((c) => (c.takeable || c.kind === 'nails') && c.seen);
   if (takeable.length) {
-    const done = takeable.every((c) => ui.notes.some((n) => n.key === `lab:${c.kind}`));
-    const sent = takeable.filter((c) => c.sent).length;
+    const F = ui.forensics, done = F.cleared && takeable.every((c) => ui.notes.some((n) => n.key === `lab:${c.kind}`));
     out.push({
       id: 'lab', q: 'Что скажет лаборатория?',
       a: done ? takeable.map((c) => shortT(ui.notes.find((n) => n.key === `lab:${c.kind}`)!.text, 90)).join(' ') : null,
-      hint: done ? undefined : sent ? 'улики в лаборатории' : takeable.some((c) => c.taken) ? 'улики с собой — сдать в Отделе' : 'улики на месте',
+      hint: done ? undefined : F.sceneDue ? 'место ждёт криминалистов' : F.atScene === 'drive' ? 'криминалисты едут' : F.atScene ? 'криминалисты работают' : 'улики в лаборатории',
     });
   }
   const marked = SIGN_IDS.filter((s) => ui.signs[s] !== null);
@@ -137,7 +136,7 @@ export function questions(ui: CaseUI): Question[] {
     out.push({
       id: 'proof', q: 'Чем это доказать?', a: match ? shortT(match.text, 110) : null,
       hint: samples.some((c) => c.sent && !ui.notes.some((n) => n.key === `lab:${c.kind}:${c.pid}`)) ? 'в лаборатории'
-        : samples.some((c) => !c.sent) ? 'изъятое с собой — сдать в Отделе'
+        : samples.some((c) => !c.sent) ? 'образцы ждут криминалистов'
         : ui.warrants.size && [...ui.warrants].some((id) => !ui.searched.has(id)) ? 'ордер есть — обыск у него дома'
         : 'образец ДНК или обыск по ордеру',
     });
@@ -592,7 +591,8 @@ function labCell(ui: CaseUI, p: Person): Cell {
   const hit = done.find((n) => n.tags.some((t) => t.cat === 'phys'));
   if (hit) return { st: 'совпало', cls: 'ok', sub: KIN[hit.key.split(':')[1]]!, note: hit };
   const out = own.find((c) => ui.labReady(c));
-  if (own.some((c) => !c.sent)) return { st: 'с собой', cls: 'warn', sub: 'сдать в Отделе' };
+  const held = own.find((c) => !c.sent);
+  if (held) return { st: 'изъято', cls: 'warn', sub: ui.forensics.stateOf(held) };
   if (out) return { st: 'в лаборатории', cls: 'warn', sub: `к ${hhmm(ui.labReady(out)!)}` };
   if (done.length) return { st: 'не совпало', cls: 'bad', sub: KIN[done[0].key.split(':')[1]]!, note: done[0] };
   if (ui.refused.has(p.id)) return { st: 'отказ', cls: 'warn', sub: he(p, 'не дал образец', 'не дала образец') };

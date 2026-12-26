@@ -29,9 +29,10 @@ export interface Tag { cat: Cat; about: number }
 export interface Note { id: number; t: number; src: string; text: string; tags: Tag[]; kind: 'scene' | 'paper' | 'talk' | 'lab' | 'cam'; key: string; /** The people it names (never read from the text: many share a name). */ who?: number[]; /** The paper itself, when it is one. */ doc?: Doc }
 /**
  * nails: what the examiner takes from under her nails; sample: a person's DNA swab; coat, shoes: seized at
- * his home under a warrant — each compared with the traces from the scene.
+ * his home under a warrant — each compared with the traces from the scene; prints: those the technicians lifted
+ * themselves.
  */
-export type ClueKind = 'patrol' | 'body' | 'door' | 'weapon' | 'phone' | 'papers' | 'cups' | 'print' | 'nails' | 'sample' | 'coat' | 'shoes' | 'spot';
+export type ClueKind = 'patrol' | 'body' | 'door' | 'weapon' | 'phone' | 'papers' | 'cups' | 'print' | 'nails' | 'sample' | 'coat' | 'shoes' | 'prints' | 'spot';
 /** A piece of the victim's furniture things can lie on, looked at close (devices.ts says what lies there). */
 export type Surface = 'desk' | 'coffee' | 'night' | 'kitchen' | 'shelf' | 'sideboard' | 'floor'
   | 'stove' | 'sink' | 'fridge' | 'bin' | 'bathtub' | 'shower' | 'basin' | 'toilet' | 'washer' | 'hamper'
@@ -41,7 +42,12 @@ export interface Clue {
   kind: ClueKind; b: number; f: number;
   /** Global tile coords of its middle. */
   x: number; y: number;
+  /** `taken`: by the technicians; `sent`: in the laboratory. */
   name: string; seen: boolean; taken: boolean; takeable: boolean; sent: boolean;
+  /** Found by the technicians, not by the detective: the answer comes later. */
+  late?: boolean;
+  /** Not from the scene: where it waits for them (the town's tiles; `b` −1: in the street). */
+  wait?: { b: number; f: number; x: number; y: number };
   lab?: { text: string; tags: Tag[] };
   /** A sample: whose. */
   pid?: number;

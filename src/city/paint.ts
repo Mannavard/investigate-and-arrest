@@ -8,7 +8,7 @@ import { paintFurniture } from '../render/furniture';
 import { toneFor } from './things';
 import { paintVenue } from './venue';
 import { FT, GD, MH, MW, O, T, aveX, aveY, inHRoad, inVRoad, litAt, roadWX, roadWY, roadX, roadY, NX, NY, type Building, type City, type RoomType } from './gen';
-import { MODELS, type ModelId } from './core/models';
+import { CRIME_VAN, MODELS, type ModelId } from './core/models';
 import { JAMB, doorGeom } from './doors';
 import { SNOW, SNOW_HI, SNOW_LO, SNOW_SH, WINTER, snowRect } from './season';
 
@@ -1363,13 +1363,13 @@ export function fitCorpse(free: (dx: number, dy: number) => boolean, pick: <T>(x
 /** A body on the floor of tile (px, py) in one of the poses above; a dark pool spreading from the head. */
 export function drawCorpse(g: Ctx, px: number, py: number, side: Dir, p: { coat: string; skin: string; hair: string; bald?: boolean }, pose: CorpsePose = 'sprawl',
   /** `seed` shapes the blood (each body its own); `free` (as fitCorpse's) keeps it to open floor. */
-  opt: { seed?: number; free?: (dx: number, dy: number) => boolean } = {}) {
+  opt: { seed?: number; free?: (dx: number, dy: number) => boolean; /** The body gone: only what it left on the floor. */ gone?: boolean } = {}) {
   const X = Math.round(px);
   const Y = Math.round(py);
   // (ux, uy) toward the head, (wx, wy) across the body.
   const [ux, uy] = DIRS[side];
   const [wx, wy] = [-uy, ux];
-  const dot = (a: number, b: number, c: string) => { g.fillStyle = c; g.fillRect(X + ux * a + wx * b, Y + uy * a + wy * b, 1, 1); };
+  const dot = (a: number, b: number, c: string) => { if (opt.gone) return; g.fillStyle = c; g.fillRect(X + ux * a + wx * b, Y + uy * a + wy * b, 1, 1); };
   const area = (a0: number, a1: number, b0: number, b1: number, c: string) => { for (let a = a0; a <= a1; a++) for (let b = b0; b <= b1; b++) dot(a, b, c); };
   let st = ((opt.seed ?? 1) * 2654435761) >>> 0;
   const rnd = () => { st = (Math.imul(st ^ (st >>> 15), 0x2c1b3c6d) + 0x9e3779b9) >>> 0; return st / 4294967296; };
@@ -1414,6 +1414,7 @@ export function drawCorpse(g: Ctx, px: number, py: number, side: Dir, p: { coat:
     g.restore();
   };
   const shadow = (a0: number, a1: number, b0: number, b1: number) => {
+    if (opt.gone) return;
     const xs = [X + ux * a0 + wx * b0, X + ux * a1 + wx * b1], ys = [Y + uy * a0 + wy * b0, Y + uy * a1 + wy * b1];
     g.fillStyle = 'rgba(0,0,0,0.35)';
     g.fillRect(Math.min(...xs), Math.min(...ys), Math.abs(xs[1] - xs[0]) + 1, Math.abs(ys[1] - ys[0]) + 1);
@@ -1547,6 +1548,8 @@ function carSprite(model: ModelId, color: string): HTMLCanvasElement {
       r(shade(C, 0.1), -hl + 1, -hw + 1, 36, 2 * hw - 2);
       for (let x = -18; x < 12; x += 6) r(shade(C, -0.1), x, -hw + 2, 1, 2 * hw - 4);
       r(shade(C, -0.3), -hl, -1, 1, 2);
+      // The technicians' own: a blue band down each side of the roof.
+      if (C === CRIME_VAN) for (const y of [-hw + 2, hw - 4]) r('#2a4a8a', -hl + 2, y, 34, 2);
       glass(14, 18); r('#3a4a60', 15, -7, 1, 5);
       r(GLASS, 8, -hw + 1, 6, 1); r(GLASS, 8, hw - 2, 6, 1);
       mirrors(16);

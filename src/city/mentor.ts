@@ -196,12 +196,11 @@ export class Mentor {
     if (!told.has('lock') && this.ui.k.clues.some((c) => c.kind === 'door' && c.seen)) { told.add('lock'); this.queue.push('lock'); }
     this.queue.push(key);
   }
-  /** The question he is on; the lab's changes as the evidence goes from the scene to his bag and to the lab. */
+  /** The question he is on; the lab's changes as the technicians are called, work, and are gone. */
   private key(): string | null {
-    const id = currentQ(this.ui)?.id.split(':')[0] ?? null, { clues } = this.ui.k;
+    const id = currentQ(this.ui)?.id.split(':')[0] ?? null, F = this.ui.forensics;
     if (id !== 'lab') return id;
-    if (clues.some((c) => c.takeable && c.seen && !c.taken && !c.sent)) return 'lab';
-    return clues.some((c) => c.taken && !c.sent) ? 'lab:held' : clues.some((c) => c.sent) ? 'lab:sent' : 'lab';
+    return F.sceneDue ? 'lab' : F.atScene ? 'lab:work' : 'lab:sent';
   }
 
   /** `then`: what he does once it is said. */
@@ -236,9 +235,9 @@ export class Mentor {
         ? ['Теперь соседи. Лучший сыщик в любом городе — тот, кому не спится за стенкой.',
           `${c.name} нам и ${he(c, 'звонил', 'звонила')}. Спроси, что было слышно, а главное, во сколько. Про погоду и молодёжь услышишь бесплатно.`]
         : ['Кто-то же нас вызвал, и вряд ли сам покойник. Спроси патрульного, кто у нас тут такой неравнодушный.'];
-      case 'lab': return ['Стой, а всё, что гость тут трогал, ты кому оставляешь? Уборщице? Собирай и вези в Отдел.'];
-      case 'lab:held': return ['Улика в кармане — это мусор в кармане. Сдай её на приём. Я однажды протаскал гильзу до самой химчистки. Химчистка раскрыла дело раньше меня.'];
-      case 'lab:sent': return ['Только не сиди под дверью лаборатории. Я так просидел полмолодости, быстрее они не стали. Кого мы ещё не спросили?'];
+      case 'lab': return ['Стой, а всё, что гость тут трогал, ты кому оставляешь? Уборщице? Осмотри, что хотел, и вызывай криминалистов. Таскать улики в карманах мы бросили ещё при моей второй жене.'];
+      case 'lab:work': return ['Едут наши в белом. Под ноги им не лезь: я однажды чихнул рядом с отпечатком, мне это до сих пор припоминают.'];
+      case 'lab:sent': return ['Только не жди звонка из лаборатории. Я так просидел полмолодости, быстрее они не стали. Кого мы ещё не спросили?'];
       case 'look': return ['Наш гость сюда не по воздуху прилетел. Шёл по улице, а на улице вечно кто-нибудь торчит: сосед, прохожий, камера.',
         'Рост, одежда, что на голове. Но бери только то, в чём уверен. Мне один свидетель как-то в подробностях описал меня самого.'];
       case 'where': return ['Повод есть, поздравляю. У меня на Харриса их штук сорок, а он живёт и здравствует.', 'Спроси, кто где был. Покивай, посочувствуй. А потом проверь каждое слово.'];
