@@ -4,7 +4,7 @@ import { expect, test } from 'vitest';
 (globalThis as { location?: unknown }).location ??= { search: '' };
 const { FT, GD, MW, generateCity } = await import('../../src/city/gen');
 const { makeCase } = await import('../../src/city/case');
-const { byTheBody, examinerSpot, meeting } = await import('../../src/city/meeting');
+const { byTheBody, meeting } = await import('../../src/city/meeting');
 
 /** Street and yard one can stand on. */
 const FOOT: number[] = [GD.WALK, GD.YARD, GD.GRASS, GD.LAWN, GD.DRIVE, GD.PARK, GD.LOT];
@@ -20,10 +20,8 @@ test('in any town the partner has a place at the door, the detective one to come
     expect(on(m.det), `seed ${seed}: the start`).toBe(true);
     expect(Math.hypot(m.gus.x - m.det.x, m.gus.y - m.det.y), `seed ${seed}: some steps apart`).toBeGreaterThan(1.7);
 
-    const s = byTheBody(k), e = examinerSpot(k), b = k.b;
+    const s = byTheBody(k), b = k.b;
     expect(s, `seed ${seed}: by the body`).not.toBeNull();
-    expect(e, `seed ${seed}: the examiner`).not.toBeNull();
-    expect(Math.hypot(s!.x - e!.x, s!.y - e!.y), `seed ${seed}: not on top of her`).toBeGreaterThanOrEqual(1);
     const fl = b.floors[s!.f], i = Math.floor(s!.y - b.y) * b.w + Math.floor(s!.x - b.x);
     expect([fl.t[i], !!fl.solid[i], fl.rooms[fl.room[i]].unit], `seed ${seed}: free floor`).toEqual([FT.FLOOR, false, k.unit.id]);
   }

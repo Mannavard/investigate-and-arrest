@@ -21,6 +21,9 @@ export function inCone(city: City, cam: Cam, x: number, y: number): boolean {
   return true;
 }
 
+/** The camera nearest to a house's street door. */
+export const camBy = (city: City, b: { door: { x: number; y: number } }): Cam | null => city.cams.reduce<Cam | null>((m, c) => (!m || Math.hypot(c.x - b.door.x, c.y - b.door.y) < Math.hypot(m.x - b.door.x, m.y - b.door.y) ? c : m), null);
+
 /** How a figure reads on a grainy night camera; `p` as he is dressed, `head` what is on it. */
 const figure = (p: Person, cam: Cam, head: string) => {
   const est = Math.round((p.height + (((p.id * 31 + cam.id * 17) % 9) - 4)) / 5) * 5;

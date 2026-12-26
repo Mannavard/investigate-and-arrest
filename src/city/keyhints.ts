@@ -338,8 +338,8 @@ export class KeyHints {
     if (!L.has('e') && s.e) return 'e';
     if (s.more && L.has('e') && !L.has(`more:${s.more.id}`)) return `more:${s.more.id}`;
     if (!L.has('f') && s.f && L.has('e')) return 'f';
-    if (!L.has('b') && s.board) return 'b';
     if (!L.has('r') && s.radio) return 'r';
+    if (!L.has('b') && s.board) return 'b';
     if (!L.has('f1') && this.played > 12 && L.has('run')) return 'f1';
     if (!L.has('t') && s.dark) return 't';
     if (!L.has('tab') && s.outside && this.played > 45 && L.has('run')) return 'tab';
@@ -431,7 +431,7 @@ export class KeyHints {
     line([['Q']], 'Сканер отпечатков');
     sub('РАССЛЕДОВАНИЕ');
     line([['B']], 'Доска расследования');
-    line([['R']], 'Рация: спросить совета');
+    line([['R']], 'Рация: криминалисты, группа, совет');
     line([['F1']], 'Памятка детектива');
     line([['TAB', 2]], 'Карта');
     line([['M']], 'Звук');

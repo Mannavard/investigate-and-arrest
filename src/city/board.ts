@@ -22,6 +22,7 @@ import '../styles/fonts.css';
 import type { Person } from './gen';
 import { type Note } from './case';
 import { COLOUR_WORDS, WEAR, WEARS, colourWord, fibreColour, type Wear } from './wear';
+import { camBy } from './cams';
 import type { CaseUI } from './caseui';
 import { FACT_NAME, type Fact } from './facts';
 import { paperEl } from './closeup';
@@ -95,9 +96,17 @@ const shortT = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + '�
 /** The hour of death as far as it is known. */
 const deathAt = (ui: CaseUI) => `Смерть ${ui.autopsy.told === null ? 'примерно ' : ''}между ${hhmm(ui.win[0])} и ${hhmm(ui.win[1])}`;
 
-/** The case as questions, in the order a detective takes them. Answered ones keep their answer. */
+/** What is done at the scene before anyone else is sent for, in the order of a real inspection. */
+const SCENE = ['patrol', 'what', 'name', 'weapon', 'guest', 'door', 'prints', 'motive', 'crew'];
+/** What a neighbour awake at the time has told of it. */
+export const neighbourSaid = (ui: CaseUI) => ui.notes.find((n) => n.kind === 'talk' && ui.k.heard.has(talkOf(n).pid) && talkOf(n).key === 'saw');
+
+/**
+ * The case as questions, in the order a detective takes them. Answered ones keep their answer. What cannot be done
+ * yet is not among them: the scene comes first, then those who saw and heard; the experts once they have an answer.
+ */
 export function questions(ui: CaseUI): Question[] {
-  const k = ui.k;
+  const k = ui.k, F = ui.forensics;
   const P = ui.h.city.people;
   const seen = (kind: string) => !!k.clues.find((c) => c.kind === kind)?.seen;
   const out: Question[] = [];
@@ -106,37 +115,41 @@ export function questions(ui: CaseUI): Question[] {
     out.push({ id: 'gus', q: 'Что скажет Мэллори?', a: ui.mentor.waits ? null : ui.mentor.stage === 'gone' ? 'Дело я веду сам.' : 'Мэллори ведёт дело со мной.' });
     if (ui.mentor.waits && !seen('body') && !seen('door') && !seen('patrol')) return out;
   }
+  const patrol = ui.notes.some((n) => n.key === 'patrol');
+  out.push({ id: 'patrol', q: 'Что видел патрульный?', a: patrol ? `${k.caller.name}: звонок в ${hhmm(k.call)}.` : null });
+  if (!patrol && !seen('body') && F.sceneDue && !ui.arrested && !ui.closed) return out;
   out.push({ id: 'what', q: 'Что случилось?', a: seen('body') ? `${k.cause}. ${deathAt(ui)}.` : null });
+  out.push({ id: 'name', q: 'Кто погибший?', a: ui.identified ? `${k.victim.name}, ${k.victim.age}.` : null });
+  // What he left undone the technicians do once they are called.
+  const theirs = F.sceneDue ? null : 'Этим занялись криминалисты.';
+  out.push({ id: 'weapon', q: 'Чем убили?', a: seen('weapon') ? `${k.weapon[0].toUpperCase()}${k.weapon.slice(1)}.` : theirs });
+  out.push({ id: 'guest', q: 'Что оставил гость?', a: seen('cups') ? 'Две чашки: гостя угощали.' : seen('print') ? 'След ботинка у порога.' : theirs });
   out.push({ id: 'door', q: 'Как убийца попал внутрь?', a: seen('door') ? 'Без взлома: дверь открыли сами.' : null });
+  out.push({ id: 'prints', q: 'Чьи здесь отпечатки?', a: ui.notes.some((n) => n.key.startsWith('fp:')) ? 'Отпечатки с места сняты.' : theirs });
   // Who had a reason: whoever a note names with one.
   const motiveIds = [...new Set(ui.notes.flatMap((n) => n.tags.filter((t) => t.cat === 'motive').map((t) => t.about)))].filter((id) => id !== k.victim.id);
-  const papersDone = k.clues.filter((c) => c.kind === 'spot').every((c) => c.seen);
-  out.push({ id: 'motive', q: 'У кого был повод?', a: motiveIds.length ? motiveIds.map((id) => P[id].name).join(', ') + '.' : papersDone ? 'Ни в бумагах, ни в телефоне — никого.' : null });
-  const heard = ui.notes.find((n) => n.kind === 'talk' && k.heard.has(talkOf(n).pid) && talkOf(n).key === 'saw');
-  out.push({ id: 'heard', q: 'Что слышали соседи?', a: heard ? `${heard.src}: ${shortT(after(heard.text), 110)}` : null });
-  const takeable = k.clues.filter((c) => c.takeable && c.seen);
-  if (takeable.length || seen('body')) {
-    const F = ui.forensics, done = F.cleared && takeable.every((c) => ui.notes.some((n) => n.key === `lab:${c.kind}`));
-    out.push({
-      id: 'lab', q: 'Что скажет лаборатория?',
-      a: done ? takeable.map((c) => shortT(ui.notes.find((n) => n.key === `lab:${c.kind}`)!.text, 90)).join(' ') : null,
-      hint: done ? undefined : F.sceneDue ? 'место ждёт криминалистов' : F.atScene === 'drive' ? 'криминалисты едут' : F.atScene ? 'криминалисты работают' : 'улики в лаборатории',
-    });
-  }
-  // The body is on the examiner's table: what she finds she tells only in person.
+  // Led by Gus, he reads all there is before the technicians are called: one name found is not the end of it.
+  const more = ui.mentor?.stage === 'with' && F.sceneDue && ui.unread;
+  out.push({ id: 'motive', q: 'У кого был повод?', a: motiveIds.length && !more ? motiveIds.map((id) => P[id].name).join(', ') + '.' : null, hint: motiveIds.length ? 'прочитано ещё не всё' : undefined });
+  if (!F.sceneDue || out.every((q) => q.a !== null)) out.push({ id: 'crew', q: 'Кто заберёт улики?', a: theirs && 'Криминалисты вызваны.' });
+  /** From here on: once the scene is in good hands, or if it is answered already. */
+  const later = (q: Question) => { if (!F.sceneDue || q.a !== null) out.push(q); };
+  const heard = neighbourSaid(ui);
+  later({ id: 'heard', q: 'Что слышали соседи?', a: heard ? `${heard.src}: ${shortT(after(heard.text), 110)}` : null });
+  if (camBy(ui.h.city, k.b)) later({ id: 'cams', q: 'Что видели камеры?', a: ui.tapes.length ? `Есть запись: ${ui.tapes.map((t) => t.cam.name).join(', ')}.` : null });
+  // The experts at the station tell what they have found in person. Till they are done there is nothing to do about it.
+  const told = k.clues.flatMap((c) => (c.takeable && !c.late ? ui.notes.filter((n) => n.key === `lab:${c.kind}`) : []));
+  if (ui.expert.waits || told.length) out.push({ id: 'lab', q: 'Что скажет лаборатория?', a: ui.expert.waits ? null : told.map((n) => shortT(n.text, 90)).join(' '), hint: 'Картер ждёт в Отделе' });
   const A = ui.autopsy;
-  if (A.ready !== null && A.told !== 0) out.push({
-    id: 'autopsy', q: 'Что покажет вскрытие?', a: A.told !== null ? `${deathAt(ui)}.` : null,
-    hint: A.waits ? 'доктор Крейн ждёт в Отделе' : `доктор Крейн закончит к ${hhmm(A.ready)}`,
-  });
+  if (A.waits || A.told) out.push({ id: 'autopsy', q: 'Что покажет вскрытие?', a: A.told ? `${deathAt(ui)}.` : null, hint: 'доктор Крейн ждёт в Отделе' });
   const marked = SIGN_IDS.filter((s) => ui.signs[s] !== null);
-  out.push({ id: 'look', q: 'Как выглядит убийца?', a: marked.length >= 2 ? lookOf(ui) + '.' : null, hint: marked.length === 1 ? 'одна примета' : undefined });
+  later({ id: 'look', q: 'Как выглядит убийца?', a: marked.length >= 2 ? lookOf(ui) + '.' : null, hint: marked.length === 1 ? 'одна примета' : undefined });
   for (const id of motiveIds) {
     const p = P[id];
     const { note: n, stale } = A.alibi(p);
-    out.push({ id: `where:${id}`, q: `Где ${he(p, 'был', 'была')} ${p.name}?`, a: n && !stale ? shortT(after(n.text), 110) : ui.freed.has(id) ? 'Больше не хочет говорить.' : null, hint: stale ? 'спросить о точном времени' : undefined });
+    later({ id: `where:${id}`, q: `Где ${he(p, 'был', 'была')} ${p.name}?`, a: n && !stale ? shortT(after(n.text), 110) : ui.freed.has(id) ? 'Больше не хочет говорить.' : null, hint: stale ? 'спросить о точном времени' : undefined });
   }
-  out.push({
+  if (!F.sceneDue || ui.arrested || ui.closed || ui.takedown.due || ui.takedown.ripe.length) out.push({
     id: 'who', q: 'Кто это сделал?', a: ui.arrested ? `Задержан${he(ui.arrested, '', 'а')}: ${ui.arrested.name}.` : null,
     hint: ui.takedown.state || (ui.takedown.ripe.length ? 'основания для задержания есть' : undefined),
   });
@@ -162,20 +175,21 @@ export function questions(ui: CaseUI): Question[] {
   return out;
 }
 /**
- * What the detective is after now: the first open question past the last one answered (a step skipped
- * does not pull him back), else the first open one.
+ * What the detective is after now. The experts who wait come first; then the scene, step by step, a skipped step
+ * too; after it the first open question past the last one answered (a step skipped there does not pull him back).
  */
 export function currentQ(ui: CaseUI): Question | null {
   const qs = questions(ui);
-  const chosen = qs.find((q) => q.id === ui.focusQ && q.a === null);
+  const open = qs.filter((q) => q.a === null);
+  const chosen = open.find((q) => q.id === ui.focusQ);
   if (chosen) return chosen;
-  // The examiner waits: that comes before the rest. While she works, everything else does.
-  const her = qs.find((q) => q.id === 'autopsy' && q.a === null);
-  if (her && ui.autopsy.waits) return her;
-  if (her) qs.splice(qs.indexOf(her), 1);
+  const expert = open.find((q) => q.id === 'lab' || q.id === 'autopsy');
+  if (expert) return expert;
+  const step = !ui.arrested && !ui.closed && !ui.takedown.due && open.find((q) => q.id === 'gus' || SCENE.includes(q.id));
+  if (step) return step;
   let last = -1;
-  qs.forEach((q, i) => { if (q.a !== null && q.id !== 'autopsy') last = i; });
-  return qs.slice(last + 1).find((q) => q.a === null) ?? qs.find((q) => q.id === 'who' && q.a === null) ?? qs.find((q) => q.a === null) ?? her ?? null;
+  qs.forEach((q, i) => { if (q.a !== null && q.id !== 'autopsy' && q.id !== 'lab') last = i; });
+  return qs.slice(last + 1).find((q) => q.a === null) ?? open.find((q) => q.id === 'who') ?? open[0] ?? null;
 }
 
 // ---- the board ----------------------------------------------------------------------------------------

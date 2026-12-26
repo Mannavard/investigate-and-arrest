@@ -446,7 +446,7 @@ const groundTop = WINTER ? paintGround(city, 'top') : null;
 let flatRoofs: ReturnType<typeof paintRoofs> | null = null, flatOver: ReturnType<typeof paintOverlay> | null = null;
 const COP_LOOK: Look = { coat: '#1e2a4a', hair: '#2a1c14', skin: '#d8a888', hat: 'cap', hatColor: '#141c34', umbrella: null };
 /** Those who stand at their work and are not of the townspeople. */
-const STAFF_LOOK: Record<'cop' | 'pros' | 'medic' | 'judge', Look> = { judge: { coat: '#1a1822', hair: '#c8c4bc', skin: '#d8a888', hat: null, hatColor: '#000', umbrella: null }, cop: COP_LOOK, pros: castLook('pros'), medic: castLook('medic') };
+const STAFF_LOOK: Record<'cop' | 'pros' | 'medic' | 'lab' | 'judge', Look> = { judge: { coat: '#1a1822', hair: '#c8c4bc', skin: '#d8a888', hat: null, hatColor: '#000', umbrella: null }, cop: COP_LOOK, pros: castLook('pros'), medic: castLook('medic'), lab: castLook('lab') };
 if (kase) {
   const k = kase.k;
   // He is called at once: twenty minutes after the call he gets out at the victim's street door,
@@ -1278,21 +1278,35 @@ let vx = 0;
 let vy = 0;
 const inView = (x: number, y: number, w: number, h: number) => x + w > vx && y + h > vy && x < vx + sw && y < vy + sh;
 
-function torchPoly(): { x: number; y: number }[] {
-  const pts = [{ x: det.x, y: det.y }];
-  const a0 = Math.atan2(mouse.y - det.y * T, mouse.x - det.x * T);
+const torchPoly = () => beam(det.x, det.y, Math.atan2(mouse.y - det.y * T, mouse.x - det.x * T), 0.42, 9);
+/** A cone of light on the floor he is on, stopped by the walls: from (x, y) along a0, `half` to each side, `far` tiles. */
+function beam(x: number, y: number, a0: number, half: number, far: number): { x: number; y: number }[] {
+  const pts = [{ x, y }];
   for (let i = 0; i <= 24; i++) {
-    const a = a0 - 0.42 + (0.84 * i) / 24;
+    const a = a0 - half + (2 * half * i) / 24;
     let d = 0;
-    while (d < 9) {
-      const tx = Math.floor(det.x + Math.cos(a) * (d + 0.15));
-      const ty = Math.floor(det.y + Math.sin(a) * (d + 0.15));
+    while (d < far) {
+      const tx = Math.floor(x + Math.cos(a) * (d + 0.15));
+      const ty = Math.floor(y + Math.sin(a) * (d + 0.15));
       if (!walkTile(tx, ty) && !isFurn(tx, ty)) break;
       d += 0.15;
     }
-    pts.push({ x: det.x + Math.cos(a) * d, y: det.y + Math.sin(a) * d });
+    pts.push({ x: x + Math.cos(a) * d, y: y + Math.sin(a) * d });
   }
   return pts;
+}
+/** The technicians' camera flashes on his floor now, each a short bright beam. */
+const camFlashes = () => (kase?.forensics.flashes(gameT) ?? []).filter((f) => f.b >= 0 && det.b === f.b && det.f === f.f).map((f) => ({ ...f, poly: beam(f.x, f.y, f.a, 0.62, 6) }));
+function fillBeam(g: CanvasRenderingContext2D, x: number, y: number, far: number, poly: { x: number; y: number }[], rgb: string, a: number) {
+  const gr = g.createRadialGradient(x * T, y * T, 0, x * T, y * T, far * T);
+  gr.addColorStop(0, `rgba(${rgb},${a})`);
+  gr.addColorStop(0.35, `rgba(${rgb},${a * 0.7})`);
+  gr.addColorStop(1, `rgba(${rgb},0)`);
+  g.fillStyle = gr;
+  g.beginPath();
+  poly.forEach((p, i) => (i ? g.lineTo(p.x * T, p.y * T) : g.moveTo(p.x * T, p.y * T)));
+  g.closePath();
+  g.fill();
 }
 const isFurn = (tx: number, ty: number) => {
   if (det.b < 0) { const v = city.ground[ty * MW + tx]; return v !== GD.BLD && v !== GD.OUTER && v !== GD.WALL; }
@@ -1384,6 +1398,8 @@ function lighting(interiors: { b: Building; f: number }[]) {
     L.closePath();
     L.fill();
   }
+  const shots = camFlashes();
+  for (const f of shots) fillBeam(L, f.x, f.y, 6, f.poly, '236,242,255', f.k);
   // Lamps, signs and headlights light the street and the walls, never the roofs over them: put the
   // plain night back over every roof still in sight (a nearer wall cuts a farther roof).
   RM.setTransform(1, 0, 0, 1, 0, 0);
@@ -1411,6 +1427,14 @@ function lighting(interiors: { b: Building; f: number }[]) {
   S.imageSmoothingEnabled = true;
   S.drawImage(light, 0, 0, light.width, light.height, 0, 0, light.width / LS, light.height / LS);
   S.imageSmoothingEnabled = false;
+  // A flash is more than lit: what is near it is washed out for a moment.
+  if (shots.length) {
+    S.globalCompositeOperation = 'lighter';
+    S.save();
+    S.translate(-vx, -vy);
+    for (const f of shots) fillBeam(S, f.x, f.y, 4, f.poly, '225,235,255', f.k * 0.4);
+    S.restore();
+  }
   S.globalCompositeOperation = 'source-over';
 }
 
@@ -1600,19 +1624,23 @@ function hud() {
   const fl = b.floors[det.f];
   const ri = fl.room[(Math.floor(det.y) - b.y) * b.w + (Math.floor(det.x) - b.x)];
   const unit = ri >= 0 && fl.rooms[ri].unit >= 0 ? city.units[fl.rooms[ri].unit] : null;
-  const level = det.half ? `лестница, ${det.f}–${det.f + 1} эт.` : `${det.f + 1} эт. из ${b.floors.length}`;
+  const level = det.half ? `лестница, ${det.f}–${det.f + 1} этаж` : b.floors.length > 1 ? `${det.f + 1} этаж` : '';
   // In the station, the room by its name.
   const room = b.kind === 'police' && ri >= 0 ? STATION_ROOMS[fl.rooms[ri].type] : undefined;
   // On a landing: which flats are on it.
   const here = !unit && !det.half ? b.units.map((u) => city.units[u]).filter((u) => u.floor === det.f && (u.kind === 'flat' || u.kind === 'office') && u.label) : [];
-  const flats = here.length ? `, ${here[0].kind === 'flat' ? 'кв.' : 'офис'} ${spanOf(here.map((u) => u.label))}` : '';
-  setText(whereEl, `${b.name}${room ? `, ${room}` : b.kind !== 'police' && unit?.label ? `, ${unit.label}` : ''} · ${level}${flats}`);
+  const flats = here.length ? `${here[0].kind === 'flat' ? 'кв.' : 'офис'} ${spanOf(here.map((u) => u.label))}` : '';
+  // The address on a line of its own; under it where in the house he is: whose place it is, the floor, the flat.
+  const own = unit?.label || flats || (b.name === b.address ? '' : b.name);
+  setText(whereEl, [b.address, [room, level, room ? '' : own].filter(Boolean).join(' · ')].filter(Boolean).join('\n'));
 }
 
 // ---- sound ----------------------------------------------------------------------------------------
 
 const sound = new CitySound();
 notebook.sfx = (n) => sound.fx(n);
+// No frames come while the page is hidden: the next one gives the sound back.
+document.addEventListener('visibilitychange', () => { if (document.hidden) sound.hush(true); });
 const heardShots = new WeakSet<object>();
 const heardBarks = new WeakSet<object>();
 function listen(dt: number) {
@@ -1621,7 +1649,8 @@ function listen(dt: number) {
   for (const { car, x, y } of traffic.each()) {
     cars.push({ id: car, x: x / T, y: y / T, siren: !!car.siren, police: car.model === 'police', ...kind(car.model) });
   }
-  if (kase) for (const u of kase.squad.units) if (u.shown) cars.push({ id: u, x: u.x / T, y: u.y / T, siren: u.lit(gameT), police: u.model === 'police', ...kind(u.model) });
+  // Parked, a car keeps its lights on for a while, but not its siren.
+  if (kase) for (const u of kase.squad.units) if (u.shown) cars.push({ id: u, x: u.x / T, y: u.y / T, siren: u.state === 'driving' && u.lit(gameT), police: u.model === 'police', ...kind(u.model) });
   const barks: { x: number; y: number }[] = [];
   for (const a of animals) for (const p of a.pops) if (p.s === 'гав' && !heardBarks.has(p)) { heardBarks.add(p); barks.push({ x: a.x, y: a.y }); }
   const shots: { x: number; y: number }[] = [];
@@ -1672,7 +1701,9 @@ function frame(now: number) {
   // The whole map open: the town stands still behind it.
   if (cityMap.open) cityMap.drawBig(now / 1000);
   // The case's board open, a menu, the notebook: the same, the town waits, and so do the hints about it.
-  if (cityMap.open || kase?.boardOpen || pause.open || hints.helpOpen || notebook.open || introUp) hints.wait();
+  const still = cityMap.open || kase?.boardOpen || pause.open || hints.helpOpen || notebook.open || introUp;
+  sound.hush(!!still);
+  if (still) hints.wait();
   else step(dt);
   chores.run();
   if (now - kept > 60_000) keep();
@@ -1754,8 +1785,6 @@ function step(dt: number) {
       if (f) flashes.push({ x: f.x + vx, y: f.y + vy, rgb: f.rgb });
     }
   }
-  // The technicians' camera: its flash lights the room, for whoever is on that floor.
-  if (kase) for (const f of kase.forensics.flashes(gameT)) if (det.b === f.b ? det.f === f.f : det.b < 0 && f.f === 0 && peek === f.b) flashes.push({ x: f.x, y: f.y, rgb: '235,242,255' });
   // Muzzle flashes: a burst of light for a moment where he fires from.
   if (kase) for (const f of kase.shots) {
     const age = gameT - f.t;
@@ -1878,7 +1907,7 @@ function step(dt: number) {
     hints.tick(dt, {
       blocked: (!!kase?.busy && !scanQ) || cityMap.open || menu.open || card.open || (taxi.holds && !taxi.canLeave) || garage.holds,
       moving: det.moving, running: who().running, e: eWhat, f: !!eWhat, more: it?.k === 'case' ? kase!.moreOf(it.t) : d?.kind === 'front' && kase?.wantsFootage(city.buildings[d.b]) ? { id: 'cams', text: 'Записи камер' } : null,
-      board: !!kase && kase.notes.length > 0, radio: !!kase?.radio.ready, scanner: scanQ,
+      board: !!kase?.boardDue, radio: !!kase?.radioDue, scanner: scanQ,
       dark: darkFor > 3 && !det.torch, outside: det.b < 0,
     });
     tip = a ? { x: a.x * T - vx, y: a.y * T - vy - 8 } : m ? { x: m.x * T - vx, y: m.y * T - vy - m.up }

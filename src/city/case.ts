@@ -78,6 +78,8 @@ export interface Case {
   heard: Map<number, string>;
   /** Passers-by who met the killer on his way: what they saw. */
   saw: Map<number, Fact>;
+  /** Neighbours who looked out as he left: clearly, or no more than that somebody did. */
+  glimpse: Map<number, { text: string; tags: Tag[] }>;
   gossip: Map<number, Fact[]>;
   /** The evening the killer tells. */
   claim: Stay[];
@@ -655,11 +657,31 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
   const win: [number, number] = [Math.floor((tk - spanA) / 300) * 300, Math.min(Math.ceil((tk - spanA + 3600) / 300) * 300, Math.floor(call / 300) * 300)];
   const rough: [number, number] = [Math.min(win[0], Math.max(T0, Math.floor((win[0] - (75 + (V.id % 4) * 15) * 60) / 1800) * 1800)), Math.ceil(call / 900) * 900];
   const claimStays = saved.k;
+  const glimpse = glimpses(city, n, K, [...heard.keys()].map((id) => P[id]).filter((q) => homeAt(city, q, leave + 60)), u, leave);
   return {
     n, victim: V, killer: K, suspects, unit: u, b, address: homeAddress(city, u), house: isHouse, stranger,
-    tk, dep, arr, leave, back, rough, win, surfaces, call, caller, heard, saw, gossip, claim: claimStays, clues,
+    tk, dep, arr, leave, back, rough, win, surfaces, call, caller, heard, saw, glimpse, gossip, claim: claimStays, clues,
     weapon: weapon.name, cause: weapon.cause, body: { x: bodyT.x, y: bodyT.y, side, pose }, papers, phone,
   };
+}
+
+/**
+ * Which of the neighbours awake at the time went to look when the door slammed. Most do not; some see a figure, and
+ * some see him well. By a chance of its own, so the rest of the case is what it was.
+ */
+function glimpses(city: City, n: number, K: Person, awake: Person[], u: Unit, leave: number): Case['glimpse'] {
+  const out: Case['glimpse'] = new Map(), f = K.sex === 'f';
+  for (const q of awake) {
+    const r = new Rng(city.seed * 31 + n * 977 + q.id * 13).next();
+    if (r > 0.55) continue;
+    const home = city.units[q.home!], landing = u.kind !== 'house' && home.floor === u.floor;
+    const look = landing ? he(q, 'Я глянул в глазок', 'Я глянула в глазок') : he(q, 'Я выглянул в окно', 'Я выглянула в окно');
+    const from = landing ? 'из той двери' : u.kind === 'house' ? 'из того дома' : 'из подъезда';
+    out.set(q.id, r < 0.3
+      ? { text: `${look}, было около ${r5(leave)}: ${from} ${f ? 'вышла женщина' : 'вышел мужчина'} — ${tallWord(K.height, f)}, ${landing ? inWear(K) : wearAfar(K)}, ${headWear(K)}. ${f ? 'Ушла' : 'Ушёл'} быстро.`, tags: [{ cat: 'opp', about: K.id }] }
+      : { text: `${look}, было около ${r5(leave)}: кто-то вышел ${from} и быстро ушёл. Мужчина или женщина, не ${he(q, 'разобрал', 'разобрала')}.`, tags: [] });
+  }
+  return out;
 }
 
 export const motiveSays = (m: Motive, s: Person, v: Person) => MOTIVES[m].says(s, v);

@@ -17,6 +17,8 @@
  *    gets in or out;
  *  - the dogs that bark beside him, a far dog at night, crows on a winter day, a shot where one is fired.
  *
+ *  - while the town stands still (the board, the menu, the map) it is silent: see `hush`.
+ *
  * Nothing plays until the first key or click (the browser wants a gesture). M — sound on/off (kept).
  */
 import { WEATHER, WINTER } from './season';
@@ -127,6 +129,9 @@ export class CitySound {
   private on = localStorage.getItem(KEY) !== '0';
   private bufs = new Map<string, Buf>();
   private master!: GainNode;
+  /** All that sounds in the town by itself (the street, the room, his car): silent while the town stands still. */
+  private town!: GainNode;
+  private hushed = false;
   /** The street: everything outdoors goes through it, muffled through walls or a car's glass. */
   private street!: GainNode;
   private wall!: BiquadFilterNode;
@@ -176,18 +181,21 @@ export class CitySound {
     const lim = ac.createDynamicsCompressor();
     lim.threshold.value = -6; lim.knee.value = 6; lim.ratio.value = 8; lim.attack.value = 0.003; lim.release.value = 0.25;
     this.master.connect(lim).connect(ac.destination);
+    this.town = ac.createGain();
+    this.town.gain.value = this.hushed ? 0 : 1;
+    this.town.connect(this.master);
     this.wall = ac.createBiquadFilter();
     this.wall.type = 'lowpass';
     this.wall.frequency.value = 18000;
     this.wall.Q.value = 0.5;
     this.street = ac.createGain();
-    this.street.connect(this.wall).connect(this.master);
+    this.street.connect(this.wall).connect(this.town);
     this.room = ac.createGain();
     this.room.gain.value = 0;
-    this.room.connect(this.master);
+    this.room.connect(this.town);
     this.cabin = ac.createGain();
     this.cabin.gain.value = 0;
-    this.cabin.connect(this.master);
+    this.cabin.connect(this.town);
     const names = Object.keys(URLS).map((k) => k.slice(6).replace(/\.\w+$/, ''));
     await Promise.all(names.map(async (n) => {
       try {
@@ -207,6 +215,16 @@ export class CitySound {
       const src = this.play(this.bufs.get(n), s, 0, 1, true);
       if (src) this.inCar.set(n, { gain: s.gain, src });
     }
+  }
+
+  /**
+   * The town stands still behind a window (the board, the menu, the map) or the page is hidden: its loops would go on
+   * at whatever they were at, a siren and tyres that never pass. What his hands do in the window is still heard.
+   */
+  hush(on: boolean) {
+    if (this.hushed === on) return;
+    this.hushed = on;
+    if (this.ac && this.town) this.town.gain.setTargetAtTime(on ? 0 : 1, this.ac.currentTime, on ? 0.08 : 0.25);
   }
 
   /**

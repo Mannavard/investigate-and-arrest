@@ -1,14 +1,13 @@
 /**
  * What the technicians do, minute by minute, from when their van has pulled up: at the scene (photographs, prints,
  * the evidence into bags, the body last, out on a stretcher), at a place where something waits to be picked up, and
- * back at the station (the evidence to the laboratory, the body to the examination table). The examiner goes with
- * the body, there and here.
+ * back at the station (the evidence to the laboratory, the body to the examination table).
  *
  * Worked out whole and at once from the case, the kerb and the hour: the same again when a save is opened.
  */
 import type { Case, ClueKind } from './case';
 import { FT, SPEED, type Building, type City, type Person, type Place, type Pt, type Seg } from './gen';
-import { examinerSpot, byTheBody } from './meeting';
+import { byTheBody } from './meeting';
 import { indoorPath, iwalk, locate, walkInto, walkOut } from './move';
 
 /** `mark`: a numbered card put down; `bag`: into a bag; `pack`: the body into its own. */
@@ -16,9 +15,7 @@ export type Act = 'photo' | 'dust' | 'mark' | 'bag' | 'pack' | 'hand';
 export interface Job { t0: number; t1: number; act: Act; /** What at, in the town's tiles. */ x: number; y: number }
 /** What changes in the case, and when. `found`: a thing the detective has not looked at. */
 export type Deed = { t: number } & ({ do: 'found' | 'bag'; kind: ClueKind } | { do: 'wrap' | 'lift' | 'pick' | 'table' | 'doctor' | 'lab' });
-/** The examiner among the hands. */
-export const DOCTOR = 3;
-export interface Hand { /** One of three: the camera, the brush, the case of bags; or the examiner. */ n: number; p: Person; jobs: Job[]; t0: number; t1: number }
+export interface Hand { /** One of three: the camera, the brush, the case of bags. */ n: number; p: Person; jobs: Job[]; t0: number; t1: number }
 export interface Show { hands: Hand[]; deeds: Deed[]; /** The stretcher, carried by the first two. */ carry: [number, number] | null; end: number }
 
 /** Someone with nothing but a way to go. */
@@ -95,7 +92,7 @@ export interface SceneJob { kinds: ClueKind[]; missed: ClueKind[] }
 export function atScene(city: City, k: Case, from: Pt, t0: number, o: SceneJob): Show {
   const { b } = k, f = k.unit.floor, fl = b.floors[f], mine = (ri: number) => fl.rooms[ri].unit === k.unit.id;
   const clue = (kind: ClueKind) => k.clues.find((c) => c.kind === kind)!;
-  const body = clue('body'), others = [examinerSpot(k), byTheBody(k)].filter((s) => s !== null);
+  const body = clue('body'), others = [byTheBody(k)].filter((s) => s !== null);
   const hands = [0, 1, 2].map((n) => new Walker(city, b, n, from, t0 + n * APART));
   const [cam, brush, pack] = hands, deeds: Deed[] = [];
   /** Who stands where and when: two never on one tile. */
@@ -139,14 +136,6 @@ export function atScene(city: City, k: Case, from: Pt, t0: number, o: SceneJob):
   deeds.push({ t: carry[0], do: 'lift' });
   pack.wait(carry[0] + 6);
   pack.leave();
-  // The examiner after her body, out of the way of the stretcher.
-  const her = examinerSpot(k);
-  if (her) {
-    const doc = new Walker(city, b, DOCTOR, from, carry[0], { f, x: Math.floor(her.x - b.x), y: Math.floor(her.y - b.y) });
-    doc.wait(carry[0] + 12);
-    doc.leave();
-    hands.push(doc);
-  }
   return done(hands, deeds, carry);
 }
 
@@ -181,13 +170,23 @@ export function table(b: Building): { f: number; x: number; y: number } | null {
   return null;
 }
 
-/** Where the examiner works at the station: by the table, where nobody on duty in the laboratory has his place. */
+/** A place at the laboratory's floor by a point, where nobody on duty there has his. */
+function freeOf(city: City, b: Building, f: number, x: number, y: number, off: number, not: { x: number; y: number }[] = []) {
+  const posts = city.people.filter((p) => p.crew).flatMap((p) => p.stays.map((s) => s.place)).filter((pl): pl is Place & { k: 'in' } => pl.k === 'in' && pl.b === b.id && pl.f === f);
+  const taken = (tx: number, ty: number) => [...posts, ...not].some((p) => p.x === tx && p.y === ty);
+  return standBy(b, f, x, y, off, (ri) => b.floors[f].rooms[ri].type === 'crimelab', [], (tx, ty) => !taken(tx, ty));
+}
+/** Where the examiner works at the station: by the table. */
 export function doctorSpot(city: City, b: Building): { f: number; x: number; y: number } | null {
   const T = table(b);
-  if (!T) return null;
-  const posts = city.people.filter((p) => p.crew).flatMap((p) => p.stays.map((s) => s.place)).filter((pl): pl is Place & { k: 'in' } => pl.k === 'in' && pl.b === b.id && pl.f === T.f);
-  const taken = (x: number, y: number) => posts.some((p) => p.x === x && p.y === y);
-  return standBy(b, T.f, T.x, T.y, 1.5, (ri) => b.floors[T.f].rooms[ri].type === 'crimelab', [], (x, y) => !taken(x, y));
+  return T && freeOf(city, b, T.f, T.x, T.y, 1.5);
+}
+/** And the laboratory's man: by the bench, clear of her. */
+export function labSpot(city: City, b: Building): { f: number; x: number; y: number } | null {
+  const T = table(b), her = doctorSpot(city, b), bench = T && b.floors[T.f].furn.find((q) => q.kind === 'labbench');
+  if (!T || !bench) return null;
+  const near = her ? [-1, 0, 1].flatMap((dx) => [-1, 0, 1].map((dy) => ({ x: her.x + dx, y: her.y + dy }))) : [];
+  return freeOf(city, b, T.f, b.x + bench.x + bench.w / 2, b.y + bench.y + bench.h / 2, 1, near);
 }
 
 /** Back at the station: up to the laboratory with the bags, and the body to the table. */
@@ -197,27 +196,26 @@ export function atStation(city: City, b: Building, from: Pt, t0: number, body: b
   const lab = (ri: number) => b.floors[T.f].rooms[ri].type === 'crimelab';
   const [bx, by] = bench ? [b.x + bench.x + bench.w / 2, b.y + bench.y + bench.h / 2] : [T.x, T.y];
   const hands: Walker[] = [], pack = new Walker(city, b, 2, from, t0 + 2 * APART + 6);
-  let carry: [number, number] | null = null, doc: Walker | null = null;
+  // The two who work there stand where they are.
+  const mid = (q: { x: number; y: number }) => ({ x: b.x + q.x + 0.5, y: b.y + q.y + 0.5 }), theirs = [doctorSpot(city, b), labSpot(city, b)].flatMap((s) => (s ? [mid(s)] : []));
+  let carry: [number, number] | null = null;
   if (body) {
     const one = new Walker(city, b, 0, from, t0), two = new Walker(city, b, 1, from, t0 + LAG / SPEED);
-    const mid = (q: { x: number; y: number }) => ({ x: b.x + q.x + 0.5, y: b.y + q.y + 0.5 }), her = doctorSpot(city, b), hers = her ? [mid(her)] : [];
-    const s = standBy(b, T.f, T.x, T.y, 1.5, lab, hers)!, s2 = standBy(b, T.f, T.x, T.y, 1.5, lab, [...hers, mid(s)])!;
+    const s = standBy(b, T.f, T.x, T.y, 1.5, lab, theirs)!, s2 = standBy(b, T.f, T.x, T.y, 1.5, lab, [...theirs, mid(s)])!;
     one.go(s); two.go(s2);
     const t = Math.max(one.t, two.t);
     carry = [t0, t];
     for (const w of [one, two]) { w.wait(t); w.do('hand', T.x, T.y); }
     deeds.push({ t, do: 'table' });
     hands.push(one, two);
-    // She stays by the table: from there on she is the case's (autopsy.ts), not one of the hands.
-    if (her) { doc = new Walker(city, b, DOCTOR, from, t0 + 3 * LAG / SPEED); doc.go(her); doc.wait(t); doc.t1 = doc.t; }
-    deeds.push({ t: doc?.t ?? t, do: 'doctor' });
+    deeds.push({ t, do: 'doctor' });
   }
-  pack.go(standBy(b, T.f, bx, by, 1, lab, hands.map((h) => { const s = locateSpot(h); return { x: b.x + s.x + 0.5, y: b.y + s.y + 0.5 }; }))!);
+  pack.go(standBy(b, T.f, bx, by, 1, lab, [...theirs, ...hands.map((h) => { const s = locateSpot(h); return { x: b.x + s.x + 0.5, y: b.y + s.y + 0.5 }; })])!);
   pack.do('hand', bx, by);
   deeds.push({ t: pack.t, do: 'lab' });
   hands.push(pack);
   for (const w of hands) w.leave();
-  return done(doc ? [...hands, doc] : hands, deeds, carry);
+  return done(hands, deeds, carry);
 }
 
 /** Where a hand is at t, and what at; null — in the van. */

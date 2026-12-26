@@ -22,7 +22,7 @@ const city = generateCity(11), k = makeCase(city, 1)!;
 k.clues.push({ ...k.clues[0], kind: 'spot', seen: false, taken: false, sent: false, takeable: false });
 /** The case as the advice sees it: only what the detective has. */
 const at = (over: Partial<UI> = {}) => ({
-  k, h: { city, now: () => k.call }, notes: [], signs: { sex: null, tall: null, tone: null, colour: null, wear: null }, focusQ: null, arrested: null, closed: false,
+  k, h: { city, now: () => k.call }, notes: [], tapes: [], expert: { waits: false }, signs: { sex: null, tall: null, tone: null, colour: null, wear: null }, focusQ: null, arrested: null, closed: false,
   identified: false, known: new Set<number>(), warrants: new Set<number>(), searched: new Set<number>(), refused: new Set<number>(), charge: {}, labReady: () => null,
   forensics: { sceneDue: true, atScene: null, cleared: false, waiting: [] },
   win: k.rough, autopsy: { ready: null, told: null, waits: false, alibi: () => ({ note: null, stale: false, covers: false }) },
@@ -31,24 +31,47 @@ const at = (over: Partial<UI> = {}) => ({
 const see = (...kinds: string[]) => k.clues.forEach((c) => { c.seen = kinds.includes(c.kind); });
 const patrol = { key: 'patrol', kind: 'talk', tags: [], text: '', src: '', id: 1 } as unknown as UI['notes'][number];
 
-test('the advice goes by what has been done: the patrolman, the body, the door, the name, the papers', () => {
+/** Called, on their way. */
+const gone = { sceneDue: false, atScene: 'drive', cleared: false, waiting: [] } as unknown as UI['forensics'];
+const print = { ...patrol, key: 'fp:0', id: 2 } as UI['notes'][number];
+const motive = { ...patrol, key: 'paper', kind: 'paper', id: 3, tags: [{ cat: 'motive', about: k.suspects[0].p.id }] } as unknown as UI['notes'][number];
+
+test('the scene is gone over step by step, and only then the technicians are called and the neighbours asked', () => {
+  const steps: string[] = [], on = (over: Partial<UI>) => { const ui = at(over), id = currentQ(ui)!.id; steps.push(id); if (id !== 'who') expect(adviceOf(ui).id, 'the advice is of the same').toBe(id === 'what' ? 'body' : id); };
   see();
-  expect(adviceOf(at()).id).toBe('patrol');
-  expect(adviceOf(at({ notes: [patrol] })).id).toBe('body');
-  see('body');
-  expect(adviceOf(at({ notes: [patrol] })).id).toBe('door');
-  see('body', 'door');
-  expect(adviceOf(at({ notes: [patrol] })).id).toBe('name');
-  expect(adviceOf(at({ notes: [patrol], identified: true })).id).toBe('motive');
+  on({});
+  expect(questions(at()).map((q) => q.id)).toEqual(['patrol']);
+  on({ notes: [patrol] });
+  see('body'); on({ notes: [patrol] });
+  on({ notes: [patrol], identified: true });
+  see('body', 'weapon'); on({ notes: [patrol], identified: true });
+  see('body', 'weapon', 'cups', 'print'); on({ notes: [patrol], identified: true });
+  see('body', 'weapon', 'cups', 'print', 'door'); on({ notes: [patrol], identified: true });
+  on({ notes: [patrol, print], identified: true });
+  const done = { notes: [patrol, print, motive], identified: true };
+  on(done);
+  expect(questions(at(done)).map((q) => q.id)).not.toContain('heard');
+  on({ ...done, forensics: gone });
+  const heard = { ...patrol, kind: 'talk', key: `talk:${k.caller.id}:saw:9`, text: '«…» — крик', src: k.caller.name, id: 4 } as UI['notes'][number];
+  on({ ...done, forensics: gone, notes: [...done.notes, heard] });
+  on({ ...done, forensics: gone, notes: [...done.notes, heard], tapes: [{ cam: city.cams[0], t1: 0, rows: [] }] });
+  expect(steps).toEqual(['patrol', 'what', 'name', 'weapon', 'guest', 'door', 'prints', 'motive', 'crew', 'heard', 'cams', 'look']);
 });
 
-test('the autopsy: while she works it is no task of the hour, once she waits it comes first', () => {
+test('a step skipped is come back to; what the technicians are called for is theirs', () => {
   see('body', 'door');
-  const her = (over: object) => at({ notes: [patrol], autopsy: { ready: k.call + 7200, told: null, waits: false, alibi: () => ({ note: null, stale: false }), ...over } } as unknown as Partial<UI>);
-  expect(questions(her({})).map((q) => q.id)).toContain('autopsy');
-  expect(currentQ(her({}))!.id).not.toBe('autopsy');
+  expect(currentQ(at({ notes: [patrol] }))!.id).toBe('name');
+  expect(currentQ(at({ notes: [patrol, motive], identified: true, forensics: gone }))!.id).toBe('heard');
+});
+
+test('the experts: nothing to wait for on the list, and once one of them has done he comes first', () => {
+  see('body', 'door');
+  const her = (over: object, rest: Partial<UI> = {}) => at({ notes: [patrol, motive], identified: true, forensics: gone, autopsy: { ready: k.call + 7200, told: null, waits: false, alibi: () => ({ note: null, stale: false }), ...over }, ...rest } as unknown as Partial<UI>);
+  expect(questions(her({})).map((q) => q.id)).not.toContain('autopsy');
+  expect(questions(her({})).map((q) => q.id)).not.toContain('lab');
   expect(currentQ(her({ waits: true }))!.id).toBe('autopsy');
   expect(adviceOf(her({ waits: true })).way).toBe('medic');
+  expect(adviceOf(her({}, { expert: { waits: true } } as Partial<UI>)).way).toBe('lab');
   // Heard: on with what was open before it.
   expect(currentQ(her({ told: k.call + 7300 }))!.id).toBe(currentQ(her({}))!.id);
   see();
@@ -57,15 +80,15 @@ test('the autopsy: while she works it is no task of the hour, once she waits it 
 
 test('who called is not named before the patrolman has said it', () => {
   see('body', 'door');
-  const heard = (notes: UI['notes']) => adviceOf(at({ notes, focusQ: 'heard' }));
+  const heard = (notes: UI['notes']) => adviceOf(at({ notes, forensics: gone, focusQ: 'heard' }));
   expect(heard([]).steps.join(' ')).not.toContain(k.caller.name);
   expect(heard([patrol]).steps[2]).toContain(k.caller.name);
 });
 
 test('on every question there is a word, and he never names the killer unasked', () => {
   see('body', 'door');
-  for (const q of questions(at({ notes: [patrol] }))) {
-    const a = adviceOf(at({ notes: [patrol], focusQ: q.id }));
+  for (const forensics of [at().forensics, gone]) for (const q of questions(at({ notes: [patrol], forensics }))) {
+    const a = adviceOf(at({ notes: [patrol], forensics, focusQ: q.id }));
     expect(a.steps.length, q.id).toBeGreaterThan(0);
     if (k.killer !== k.caller) expect(a.steps.join(' '), q.id).not.toContain(k.killer.name);
   }
@@ -75,7 +98,7 @@ test('in the first case the partner comes first, and only then the rest', () => 
   see();
   const ids = (mentor: object) => questions(at({ mentor } as Partial<UI>)).map((q) => q.id);
   expect(ids({ waits: true, stage: 'door' })).toEqual(['gus']);
-  expect(ids({ waits: false, stage: 'with' }).slice(0, 2)).toEqual(['gus', 'what']);
+  expect(ids({ waits: false, stage: 'with' }).slice(0, 2)).toEqual(['gus', 'patrol']);
   // Begun without him: the work is in sight all the same.
   see('body');
   expect(ids({ waits: true, stage: 'door' })).toContain('door');

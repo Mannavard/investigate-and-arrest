@@ -1,6 +1,6 @@
 /**
- * The examiner and the hour of death. By the body she gives it roughly; she goes with the body to the station, works
- * there for an hour of the town's, and what she has found — the hour as near as it can be told, the cause, what was
+ * The examiner and the hour of death. She works at the station and never comes to the scene: there the detective
+ * judges the hour himself, roughly. The body on her table, she works for an hour of the town's, and what she has found — the hour as near as it can be told, the cause, what was
  * under the nails — she says only to his face, by her table. Till he has come the case goes by the rough hours
  * (CaseUI.win); an alibi given for those may no longer do.
  */
@@ -8,12 +8,13 @@ import type { CaseUI, Host } from './caseui';
 import { evening, type Clue, type Note } from './case';
 import { doctorSpot } from './crew';
 import type { Dialogue, Page } from './dialogue';
+import { waitHere } from './expert';
 import type { Person } from './gen';
-import { examinerSpot, type Spot } from './meeting';
+import type { Spot } from './meeting';
 import { he, hhmm } from './words';
 
-/** On the scene so long after the call; at work on the body so long, game s. */
-const COMES = 900, WORK = 3600;
+/** At work on the body so long, game s. */
+const WORK = 3600;
 
 /** `ready`: when she is done, null — not begun; `told`: when he heard it from her, null — not yet; `rung`: the dispatcher has passed on that she waits. */
 export interface AutopsySave { ready: number | null; told: number | null; rung: boolean }
@@ -22,28 +23,20 @@ export class Autopsy {
   ready: number | null = null;
   told: number | null = null;
   private rung = false;
-  private readonly scene: Spot | null;
   private table: Spot | null | undefined;
 
-  constructor(private ui: CaseUI, private dlg: Dialogue, private h: Host) { this.scene = examinerSpot(ui.k); }
+  constructor(private ui: CaseUI, private dlg: Dialogue, private h: Host) {}
 
   // ---- where she is ----
 
-  /** Her place at the station. */
-  private get desk(): Spot | null {
+  /** Where she stands: by her table at the station. */
+  get at(): Spot | null {
     if (this.table === undefined) {
       const b = this.ui.police, s = doctorSpot(this.h.city, b);
       this.table = s && { b: b.id, f: s.f, x: b.x + s.x + 0.5, y: b.y + s.y + 0.5 };
     }
     return this.table;
   }
-  /** Where she stands; null — not come yet, or on her way with the body (then she is among the technicians: forensics.ts). */
-  get at(): Spot | null {
-    if (this.ready !== null) return this.desk;
-    return !this.ui.forensics.cleared && this.h.now() >= this.ui.k.call + COMES ? this.scene : null;
-  }
-  /** Where to go for her: once the body is on its way, that is the station. */
-  get way(): Spot | null { return this.ui.forensics.cleared ? this.desk : this.scene; }
   /** She has something for him, and he has not been. */
   get waits() { return this.told === null && this.ready !== null && this.h.now() >= this.ready; }
 
@@ -54,7 +47,7 @@ export class Autopsy {
   tick() {
     if (this.rung || !this.waits) return;
     this.rung = true;
-    const { det } = this.h, d = this.desk;
+    const { det } = this.h, d = this.at;
     if (d && det.b === d.b && det.f === d.f && Math.hypot(det.x - d.x, det.y - d.y) < 8) this.ui.ring(this.ui.medic, 'Детектив, я закончила. Подойдите, кричать через стол не буду.');
     else this.ui.ring(this.ui.dispatcher, 'Диспетчер. Доктор Крейн закончила и ждёт вас в Отделе, лаборатория на третьем этаже. По рации не расскажет. Говорит, покойники любят, когда о них лично.');
     this.ui.renderBoard();
@@ -69,10 +62,15 @@ export class Autopsy {
   talk() {
     const { ui } = this, { k } = ui, body = k.clues.find((c) => c.kind === 'body')!, who = ui.medic;
     if (this.waits) { this.tell(); return; }
-    if (!body.seen) { ui.examine(body); return; }
-    const text = this.told !== null ? `Повторю: ${this.exact}. ${k.cause}. Остальное сделает лаборатория.`
-      : this.ready !== null ? `Ещё рано. Приходите к ${hhmm(this.ready)}, и я назову время точнее. А пока ${this.rough}, и ни минутой уже.`
-      : `Повторю: ${this.rough}. Точнее скажу после вскрытия. Пусть ${he(k.victim, 'его', 'её')} сначала довезут до моего стола.`;
+    if (this.told !== null) { this.dlg.show([{ who, src: 'Судмедэксперт', text: `Повторю: ${this.exact}. ${k.cause}. Остальное сделает лаборатория.` }]); return; }
+    if (this.ready !== null) {
+      // Taken away before he looked at it: what is to be seen at a glance she shows him.
+      if (!body.seen) { ui.examine(body); return; }
+      this.dlg.choose(who, `Ещё рано. Закончу к ${hhmm(this.ready)} и назову время точно. Гадать я не люблю.`, waitHere(this.dlg, this.h, this.ready), () => this.dlg.close());
+      return;
+    }
+    const text = ui.forensics.cleared ? `${he(k.victim, 'Его', 'Её')} ещё везут. Как только ${he(k.victim, 'он окажется', 'она окажется')} на столе, я начну.`
+      : `Мой пациент пока у вас, а не у меня. Пусть ${he(k.victim, 'его', 'её')} привезут криминалисты, тогда и поговорим.`;
     this.dlg.show([{ who, src: 'Судмедэксперт', text }]);
   }
 
@@ -118,7 +116,7 @@ export class Autopsy {
   // ---- saves ----
 
   save(): AutopsySave { return { ready: this.ready, told: this.told, rung: this.rung }; }
-  /** None: a save from when she gave the exact hour by the body. What he has heard he keeps. */
+  /** None: a save from when she stood by the body and gave the exact hour there. What he has heard he keeps. */
   load(s: AutopsySave | undefined) {
     if (s) { Object.assign(this, s); return; }
     const { forensics, k } = this.ui;

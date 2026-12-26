@@ -6,7 +6,7 @@ canvas#screen { display: block; image-rendering: pixelated; cursor: crosshair; }
 #hud { position: fixed; isolation: isolate; right: calc(var(--u) * 5); bottom: calc(var(--u) * 5); width: calc(var(--u) * 52); box-sizing: border-box; padding: calc(var(--u) * 2) calc(var(--u) * 5) calc(var(--u) * 50); pointer-events: none; }
 #clock { font: calc(var(--u) * 4.5)/calc(var(--u) * 10) 'Head', monospace; color: #f4e6c8; letter-spacing: 1px; white-space: nowrap; }
 #clock i { float: right; font-style: normal; font-size: calc(var(--u) * 2.9); color: #b9b3bd; }
-#where { font: calc(var(--u) * 2.75)/calc(var(--u) * 6.5) 'Head', monospace; color: #f7cb7c; text-wrap: pretty; }
+#where { font: calc(var(--u) * 2.75)/calc(var(--u) * 6.5) 'Head', monospace; color: #f7cb7c; text-wrap: pretty; white-space: pre-line; }
 #seed { position: fixed; left: 12px; top: 6px; color: #5a5674; font-size: 10px; letter-spacing: 1px; pointer-events: none; }
 #log { position: fixed; right: 0; top: 0; bottom: 0; width: 250px; background: rgba(10,9,22,0.82); border-left: 1px solid #2a2740; padding: 10px 12px; box-sizing: border-box; overflow: hidden; display: flex; flex-direction: column; }
 #log[hidden] { display: none; }

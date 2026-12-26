@@ -5,12 +5,11 @@
  */
 import type { CaseUI } from './caseui';
 import type { Clue, ClueKind } from './case';
-import { atPlace, atScene, atStation, DOCTOR, handAt, table, type Deed, type SceneJob, type Show } from './crew';
+import { atPlace, atScene, atStation, handAt, table, type Deed, type SceneJob, type Show } from './crew';
 import { CRIME_VAN } from './core/models';
 import type { Spot as Kerb } from './core/roads';
 import type { Unit } from './game/squad';
 import { homeAddress, T, type Pt } from './gen';
-import { castLook } from './cast';
 import { drawPerson, type Look } from './paint';
 import { cap, hhmm } from './words';
 
@@ -21,13 +20,12 @@ interface Run { unit: Unit; phase: 'drive' | 'work' | 'home' | 'unload'; stops: 
 export interface ForensicsSave { run: (Omit<Run, 'unit'> & { unit: number }) | null; later: Stop[]; wrapped: boolean; table: boolean }
 
 /** From the call to the van's leaving, game s. */
-const PACK_UP = 60;
+const PACK_UP = 20;
 /** What the detective passed by is worked on after the rest: so much later, game s. */
 export const LATE = 90 * 60;
 const LOOK: Look = { coat: '#e4e8ec', hair: '#e4e8ec', skin: '#c89878', hat: 'hood', hatColor: '#d4dae0', umbrella: null };
-const HER_LOOK = castLook('medic');
 /** A picture is taken every so many game seconds, the flash lasting so long. */
-const SHOT = 7, FLASH = 0.35;
+const SHOT = 7, FLASH = 0.5;
 
 export class Forensics {
   private run: Run | null = null;
@@ -63,7 +61,7 @@ export class Forensics {
   /** How it stands with a piece of evidence, in a few words. */
   stateOf(c: Clue): string {
     const at = this.ui.labReady(c);
-    if (at) return `в лаборатории, к ${hhmm(at)}`;
+    if (at) return this.ui.h.now() >= at ? 'готово, Картер ждёт' : `в лаборатории, к ${hhmm(at)}`;
     if (c.sent) return 'исследовано';
     if (c.taken) return 'везут в лабораторию';
     if (c.wait ? this.coming(c) : this.atScene) return c.wait || this.atScene === 'drive' ? 'криминалисты едут' : 'криминалисты работают';
@@ -166,7 +164,7 @@ export class Forensics {
   }
   private left() {
     const { ui } = this, late = ui.k.clues.filter((c) => c.late).map((c) => c.name.toLowerCase());
-    ui.ring(ui.dispatcher, `Диспетчер. Криминалисты закончили: улики и тело везут в Отдел, доктор Крейн едет с ними.${late.length ? ` Кстати, нашли то, о чём вы не говорили: ${late.join(', ')}. Ответ по этому будет позже.` : ''}`);
+    ui.ring(ui.dispatcher, `Диспетчер. Криминалисты закончили: улики и тело везут в Отдел, доктор Крейн уже моет руки.${late.length ? ` Кстати, нашли то, о чём вы не говорили: ${late.join(', ')}. Ответ по этому будет позже.` : ''}`);
   }
 
   private pick(s: Stop) { if (s.k === 'pick') for (const c of this.ui.k.clues) if (c.wait && !c.taken && same(s, c.wait)) c.taken = true; }
@@ -205,7 +203,7 @@ export class Forensics {
     const figs = this.seenNow.filter((p) => (p.b >= 0) === inside && (!inside || seen(p.b, p.f)));
     const out = figs.map((p) => (g: Ctx) => {
       const x = p.x * T - vx, y = p.y * T - vy;
-      drawPerson(g, x, y, p.n === DOCTOR ? HER_LOOK : LOOK, p.dx, p.dy, now * 6 + p.n, p.moving && !p.job);
+      drawPerson(g, x, y, LOOK, p.dx, p.dy, now * 6 + p.n, p.moving && !p.job);
       if (top(g)) this.tool(g, x, y, p, now);
     });
     const c = this.show?.carry;
@@ -217,9 +215,12 @@ export class Forensics {
   }
   /** Where they are, for the doors they go through. */
   get walkers() { return this.seenNow.map((p) => ({ x: p.x, y: p.y, inside: p.b >= 0, moving: p.moving })); }
-  /** The camera's flashes now, the town's px. */
-  flashes(now: number): { x: number; y: number; b: number; f: number }[] {
-    return this.seenNow.filter((p) => p.job?.act === 'photo' && lit(now - p.job.t0)).map((p) => ({ x: p.x * T, y: p.y * T, b: p.b, f: p.f }));
+  /** The camera's flashes now: from where, which way (radians), and how strong (1 — just gone off). */
+  flashes(now: number): { x: number; y: number; b: number; f: number; a: number; k: number }[] {
+    return this.seenNow.flatMap((p) => {
+      const k = p.job?.act === 'photo' ? lit(now - p.job.t0) : 0, d = Math.hypot(p.dx, p.dy) || 1;
+      return k ? [{ x: p.x + (p.dx / d) * 0.4, y: p.y + (p.dy / d) * 0.4, b: p.b, f: p.f, a: Math.atan2(p.dy, p.dx), k }] : [];
+    });
   }
 
   private tool(g: Ctx, px: number, py: number, p: (typeof this.seenNow)[number], now: number) {
@@ -229,11 +230,8 @@ export class Forensics {
     switch (p.job?.act) {
       case 'photo':
         r('#16161c', 5, 0, 4, 4); r('#5a6a7a', 6, 0, 2, 2);
-        if (lit(t)) {
-          const x = px + ux * 9, y = py + uy * 9, l = g.createRadialGradient(x, y, 0, x, y, 24);
-          l.addColorStop(0, 'rgba(255,255,255,.9)'); l.addColorStop(1, 'rgba(220,232,255,0)');
-          g.fillStyle = l; g.fillRect(x - 24, y - 24, 48, 48);
-        }
+        // The bulb; the light it throws falls as light does (main.ts).
+        if (lit(t) > 0.5) r('#ffffff', 7, 0, 2, 3);
         break;
       case 'dust': {
         // The brush to and fro, the powder it leaves.
@@ -270,7 +268,8 @@ export class Forensics {
 }
 
 const same = (a: { b: number; f: number; x: number; y: number }, c: { b: number; f: number; x: number; y: number }) => a.b === c.b && a.f === c.f && Math.hypot(a.x - c.x, a.y - c.y) < 4;
-const lit = (t: number) => t > SHOT / 2 && t % SHOT < FLASH;
+/** How strong the flash is so long into the work: at once whole, then dying away; 0 — none. */
+const lit = (t: number) => (t > SHOT / 2 && t % SHOT < FLASH ? (1 - (t % SHOT) / FLASH) ** 0.7 : 0);
 
 /** A numbered card stood by a piece of evidence. */
 const DIGIT = [['010', '110', '010', '010', '111'], ['110', '001', '010', '100', '111'], ['110', '001', '010', '001', '110'], ['101', '101', '111', '001', '001']];

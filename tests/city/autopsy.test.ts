@@ -15,8 +15,8 @@ const cases = [1, 3, 7, 11].flatMap((seed) => (['known', 'stranger'] as const).f
 function world({ city, k }: (typeof cases)[number]) {
   k.clues = k.clues.filter((c) => c.kind !== 'nails');
   for (const c of k.clues) c.seen = false;
-  const o = { t: k.call + 1200, pages: [] as Page[], rung: [] as string[], lab: [] as Clue[], notes: [] as Note[] };
-  const body = k.clues.find((c) => c.kind === 'body')!, h = { city, now: () => o.t, det: { b: -1, f: 0, x: 0, y: 0 } };
+  const o = { t: k.call + 1200, pages: [] as Page[], choice: [] as { run: () => void }[], rung: [] as string[], lab: [] as Clue[], notes: [] as Note[] };
+  const body = k.clues.find((c) => c.kind === 'body')!, h = { city, now: () => o.t, advance: (s: number) => { o.t += s; }, det: { b: -1, f: 0, x: 0, y: 0 } };
   const pages = (_: Clue, hour = true) => { body.seen = true; return [{ who: null, text: hour ? 'rough' : 'body' }]; };
   const ui = {
     k, h, police: city.buildings.find((b) => b.kind === 'police')!, medic: { name: 'medic' }, dispatcher: { name: 'disp' }, notes: o.notes,
@@ -24,7 +24,7 @@ function world({ city, k }: (typeof cases)[number]) {
     examine: (c: Clue) => { o.pages = pages(c) as Page[]; }, toLab: (l: Clue[]) => { for (const c of l) c.sent = true; o.lab.push(...l); },
     note: (kind: string, src: string, text: string, tags: unknown[], key: string) => o.notes.push({ kind, src, text, tags, key, t: o.t, id: o.notes.length + 1 } as unknown as Note),
   };
-  const dlg = { show: (p: Page[]) => { o.pages = p; } } as unknown as Dialogue;
+  const dlg = { show: (p: Page[]) => { o.pages = p; }, choose: (who: unknown, text: string, list: { run: () => void }[]) => { o.pages = [{ who, text }] as Page[]; o.choice = list; }, close() {} } as unknown as Dialogue;
   const make = () => new Autopsy(ui as unknown as CaseUI, dlg, h as unknown as Host);
   return { o, ui, body, make, A: make() };
 }
@@ -40,20 +40,21 @@ it('the rough hours hold the exact ones, both hold the death, and the rough are 
   }
 });
 
-it('roughly by the body, nothing while she works, all of it once he comes to her', () => {
+it('never at the scene, nothing while she works, all of it once he comes to her', () => {
   for (const c of cases) {
     const { o, ui, body, A } = world(c);
-    expect(A.at!.b, c.name).toBe(c.k.b.id);
+    expect(A.at!.b, c.name).toBe(ui.police.id);
     A.talk();
-    expect([said(o), A.told]).toEqual(['rough', null]);
+    expect([o.pages.length, A.told, body.seen], 'nobody on her table yet').toEqual([1, null, false]);
+    body.seen = true;
     ui.forensics.cleared = true;
-    expect(A.at, 'on her way').toBe(null);
     o.t += 1200;
     A.begin(o.t);
     expect(A.at!.b).toBe(ui.police.id);
     A.tick(); A.talk();
     expect([A.told, o.rung.length, o.lab.length, o.notes.length]).toEqual([null, 0, 0, 0]);
-    o.t += 3600;
+    o.choice[0].run();
+    expect(o.t, 'waited by her table').toBeGreaterThanOrEqual(A.ready!);
     A.tick(); A.tick();
     expect(o.rung.length).toBe(1);
     expect(A.told, 'not over the radio').toBe(null);
@@ -110,7 +111,6 @@ it('saves: hers go on; from before her work at the station what he has heard he 
   const early = make();
   early.load(undefined);
   expect([early.told, early.ready]).toEqual([0, null]);
-  expect(early.at!.b).toBe(ui.k.b.id);
   Object.assign(ui.forensics, { cleared: true, out: true });
   const riding = make();
   riding.load(undefined);
