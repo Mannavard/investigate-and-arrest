@@ -4,7 +4,7 @@ import { expect, test } from 'vitest';
 (globalThis as { location?: unknown }).location ??= { search: '' };
 const { FT, GD, MW, generateCity } = await import('../../src/city/gen');
 const { makeCase } = await import('../../src/city/case');
-const { byTheBody, meeting } = await import('../../src/city/meeting');
+const { byTheBody, meeting, wayIn } = await import('../../src/city/meeting');
 
 /** Street and yard one can stand on. */
 const FOOT: number[] = [GD.WALK, GD.YARD, GD.GRASS, GD.LAWN, GD.DRIVE, GD.PARK, GD.LOT];
@@ -24,5 +24,13 @@ test('in any town the partner has a place at the door, the detective one to come
     expect(s, `seed ${seed}: by the body`).not.toBeNull();
     const fl = b.floors[s!.f], i = Math.floor(s!.y - b.y) * b.w + Math.floor(s!.x - b.x);
     expect([fl.t[i], !!fl.solid[i], fl.rooms[fl.room[i]].unit], `seed ${seed}: free floor`).toEqual([FT.FLOOR, false, k.unit.id]);
+
+    // He walks there from the door step by step, and not over the dead.
+    const way = wayIn(k, s!)!, end = way[way.length - 1];
+    expect([way[0].x, way[0].y, way[0].f], `seed ${seed}: from the door`).toEqual([b.door.x + 0.5, b.door.y + 0.5, 0]);
+    expect([end.x, end.y, end.f], `seed ${seed}: to his place`).toEqual([s!.x, s!.y, s!.f]);
+    way.slice(1).forEach((q, n) => expect(Math.hypot(q.x - way[n].x, q.y - way[n].y), `seed ${seed}: no leaps`).toBe(1));
+    const body = k.clues.find((c) => c.kind === 'body')!;
+    expect(way.some((q) => q.f === body.f && Math.hypot(q.x - body.x, q.y - body.y) < 0.5), `seed ${seed}: round the body`).toBe(false);
   }
 });

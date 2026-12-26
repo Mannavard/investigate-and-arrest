@@ -162,7 +162,7 @@ let iclimb = new Uint8Array(0);
  * Breadth-first over (floor, half, tile). A solid tile (a chair, a bed) can be stepped onto — that is
  * where he sits — but not walked through. Stops at `goal` if given; fills `into` (parents) either way.
  */
-function indoorBfs(b: Building, start: number, goal: number, into: Int32Array): void {
+function indoorBfs(b: Building, start: number, goal: number, into: Int32Array, shut?: Set<number>): void {
   const n = b.floors.length * 2 * b.w * b.h;
   if (iqueue.length < n) { iqueue = new Int32Array(n); iclimb = new Uint8Array(n); }
   into.fill(-2, 0, n);
@@ -195,7 +195,7 @@ function indoorBfs(b: Building, start: number, goal: number, into: Int32Array): 
       const k = ny * b.w + nx;
       if (!walkTile(b.floors[lvl >> 1].t[k])) continue;
       const j = (lvl * b.h + ny) * b.w + nx;
-      if (into[j] !== -2) continue;
+      if (into[j] !== -2 || shut?.has(j)) continue;
       into[j] = i;
       iclimb[j] = solid && b.floors[lvl >> 1].solid[k] ? 1 : 0;
       iqueue[qt++] = j;
@@ -251,6 +251,21 @@ function reach(b: Building, par: Int32Array, end: number): number[] | null {
   while (x !== e.x) { x += Math.sign(e.x - x); extra.push(nodeOf(b, e.lvl, x, y)); }
   while (y !== e.y) { y += Math.sign(e.y - y); extra.push(nodeOf(b, e.lvl, x, y)); }
   return [...extra.reverse(), ...way];
+}
+
+/** In from the street door to a spot, not stepping on these tiles (the building's own, on the spot's floor); null if there is no such way. */
+export function wayRound(b: Building, to: Spot, over: { x: number; y: number }[]): Int32Array | null {
+  const into = new Int32Array(b.floors.length * 2 * b.w * b.h), e = spotNode(b, to);
+  indoorBfs(b, nodeOf(b, 0, b.door.x - b.x, b.door.y - b.y), e, into, new Set(over.map((q) => nodeOf(b, to.f * 2, q.x, q.y))));
+  const way = trace(into, e);
+  return way && Int32Array.from(way.reverse());
+}
+
+/** Which tiles of a floor one can get to from the street door without stepping on `over`. */
+export function openTo(b: Building, f: number, over: { x: number; y: number }[]): (x: number, y: number) => boolean {
+  const into = new Int32Array(b.floors.length * 2 * b.w * b.h);
+  indoorBfs(b, nodeOf(b, 0, b.door.x - b.x, b.door.y - b.y), -1, into, new Set(over.map((q) => nodeOf(b, f * 2, q.x, q.y))));
+  return (x, y) => into[nodeOf(b, f * 2, x, y)] !== -2;
 }
 
 /** The way inside b from one spot to another; null if there is none (then he is just there). */

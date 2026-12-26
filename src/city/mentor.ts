@@ -11,7 +11,7 @@ import type { CaseUI, Host } from './caseui';
 import type { Dialogue, Page, Speaker } from './dialogue';
 import type { Ctx } from './engine/draw';
 import { T } from './gen';
-import { byTheBody, meeting, pavement, type Spot } from './meeting';
+import { byTheBody, meeting, pavement, wayIn, type Spot } from './meeting';
 import { indoorPath, unpack } from './move';
 import { drawBusy, drawPerson } from './paint';
 import { he } from './words';
@@ -35,8 +35,8 @@ export class Mentor {
   private dx = 0;
   private dy = 1;
   private phase = 0;
-  /** The points he is walking to, and what comes when he is there. */
-  private walk: { x: number; y: number; f?: number }[] = [];
+  /** The points he is walking to (`b`: the house he steps into there), and what comes when he is there. */
+  private walk: { x: number; y: number; f?: number; b?: number }[] = [];
   private arrived: (() => void) | null = null;
   /** He has said hello; he has called after him into the house. */
   private met = false;
@@ -86,6 +86,9 @@ export class Mentor {
 
   // ---- in the town ----
 
+  /** For the doors he goes through. */
+  get walkers() { const a = this.at; return a && this.walk.length ? [{ x: a.x, y: a.y, inside: a.b >= 0, moving: true }] : []; }
+
   private far() { const d = this.h.det, a = this.at; return !a || a.b !== d.b || a.f !== d.f ? Infinity : Math.hypot(a.x - d.x, a.y - d.y); }
   /** Near enough to speak to. */
   get inReach(): { x: number; y: number; d: number } | null {
@@ -103,9 +106,26 @@ export class Mentor {
     if (this.stage === 'door' && !this.called && det.b === b.id) {
       // Walked past into the house: Gus comes to the doorway after him.
       this.called = true;
-      this.at = { x: b.door.x + 0.5, y: b.door.y + 0.5, b: b.id, f: det.f };
-      this.talk();
-    } else if (!this.walk.length && this.queue.length) this.say(this.queue.shift()!);
+      this.arrived = () => this.talk();
+      this.walk = this.toDoor();
+    } else if ((!this.walk.length || this.going) && this.queue.length) this.say(this.queue.shift()!);
+  }
+
+  /** On his way through the victim's house: he talks as he goes. */
+  private get going() { return this.stage === 'with' && !this.chair && this.at?.b === this.ui.k.b.id; }
+  /** From the pavement up the path and over the doorstep. */
+  private toDoor() {
+    const { b } = this.ui.k, x = b.door.x + 0.5;
+    return [{ x, y: this.at!.y }, { x, y: b.door.y + 0.5, b: b.id, f: 0 }];
+  }
+  /** On foot from where he is to the room with the body: in at the door, down the hall, up the stairs. */
+  private goIn() {
+    const { b } = this.ui.k, to = byTheBody(this.ui.k), a = this.at;
+    const there = () => { this.at = to; this.dx = 0; this.dy = 1; };
+    const way = to && a && wayIn(this.ui.k, to);
+    if (!way || (a.b >= 0 && a.b !== b.id)) { there(); return; }
+    this.arrived = there;
+    this.walk = [...(a.b < 0 ? this.toDoor() : []), ...way];
   }
 
   private move(dt: number) {
@@ -120,7 +140,7 @@ export class Mentor {
     }
     const dx = to.x - a.x, dy = to.y - a.y, d = Math.hypot(dx, dy), v = PACE * dt;
     if (d <= v) {
-      a.x = to.x; a.y = to.y; a.f = to.f ?? a.f;
+      a.x = to.x; a.y = to.y; a.f = to.f ?? a.f; a.b = to.b ?? a.b;
       this.walk.shift();
       if (!this.walk.length) { const f = this.arrived; this.arrived = null; f?.(); }
       return;
@@ -189,13 +209,7 @@ export class Mentor {
   private join() {
     if (this.stage !== 'door') return;
     this.stage = 'with';
-    const { b } = this.ui.k, inside = () => { this.at = byTheBody(this.ui.k); this.dx = 0; this.dy = 1; };
-    const go = () => {
-      if (this.at && this.at.b < 0 && this.h.det.b < 0) {
-        this.arrived = inside;
-        this.walk = [{ x: b.door.x + 0.5, y: this.at.y }, { x: b.door.x + 0.5, y: b.door.y + 0.5 }];
-      } else inside();
-    };
+    const go = () => this.goIn();
     // The way was laid to him; now it leads on to the body.
     if (this.ui.route?.label !== 'scene') this.ui.toggleWay('scene');
     // Where to begin he says here, to his face, and only then goes in.
@@ -209,10 +223,11 @@ export class Mentor {
     if (this.stage !== 'door') return;
     this.stage = 'gone';
     if (this.ui.route?.label === 'scene' || this.ui.route?.label === 'gus') this.ui.route = null;
-    const { dir, row, gus } = meeting(this.h.city, this.ui.k), from = this.at?.b === -1 ? this.at : (this.at = { ...gus });
+    const { dir, row, gus } = meeting(this.h.city, this.ui.k), out = this.at?.b !== -1, from = out ? gus : this.at!;
     let n = 0;
     while (n < 24 && pavement(this.h.city, from.x + dir * (n + 1), row)) n++;
-    this.walk = [{ x: from.x, y: row }, { x: from.x + dir * n, y: row }];
+    // From the doorway he steps out first.
+    this.walk = [...(out ? [{ x: this.ui.k.b.door.x + 0.5, y: gus.y, b: -1, f: 0 }] : []), { x: from.x, y: row }, { x: from.x + dir * n, y: row }];
     this.ui.renderBoard();
   }
 

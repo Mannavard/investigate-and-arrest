@@ -867,7 +867,7 @@ const passing = new Set<Door>();
 /** Each door's last state, to hear it open and shut. */
 const wasOpen = new Map<Door, boolean>();
 function tickDoors(dt: number) {
-  const folk = [...drawn, ...(kase?.forensics.walkers ?? []), ...(kase?.takedown.walkers ?? [])];
+  const folk = [...drawn, ...(kase?.forensics.walkers ?? []), ...(kase?.takedown.walkers ?? []), ...(kase?.mentor?.walkers ?? [])];
   for (const d of doors.values()) {
     stepDoorSwing(d, dt);
     // A door heard: on his floor, not the shops' sliding glass; one kicked in has its own crash.
