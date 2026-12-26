@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <title>Лаборатория: рация</title>
+  <style>
+    #mock { position: fixed; z-index: 60; left: 0; right: 0; top: 0; display: flex; flex-wrap: wrap; gap: 4px 22px; align-items: center; justify-content: center; padding: 6px 14px; background: #0c0a14; color: #aaa5b4; font: 14px 'Segoe UI', sans-serif; }
+    #mock div { display: flex; gap: 4px; align-items: center; }
+    #mock button { font: inherit; color: #d9d0c4; background: #201c33; border: 1px solid #4a4768; padding: 3px 9px; cursor: pointer; }
+    #mock button[aria-pressed=true] { background: #e0a050; border-color: #e0a050; color: #15121f; }
+    #mock button:focus-visible { outline: 2px solid #fff; }
+    /* The game behind is only a picture here: its own talk and hints stay out of the way. */
+    #dlg, #hint { display: none !important; }
+  </style>
+</head>
+<body>
+  <canvas id="screen"></canvas>
+  <canvas id="mini"></canvas>
+  <div id="hud"><div id="clock"></div><div id="where"></div></div>
+  <div id="seed" hidden></div>
+  <div id="log" hidden><b>КАМЕРЫ</b><div id="entries"></div></div>
+  <div id="card" hidden></div>
+  <div id="menu" hidden></div>
+  <div id="toast" hidden></div>
+  <div id="map" hidden></div>
+  <div id="mock"></div>
+  <script type="module" src="./radio/main.ts"></script>
+</body>
+</html>

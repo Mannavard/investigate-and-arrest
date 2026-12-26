@@ -4,7 +4,7 @@
  */
 import { addCss } from './ui/dom';
 import { hintCap } from './keyhints';
-import { behind, nameTab, onSize, plate, unit } from './frame';
+import { behind, facePx, faceToScreen, nameTab, onSize, plate, unit } from './frame';
 
 const CSS = `
 #card { position: fixed; isolation: isolate; box-sizing: border-box; left: calc(var(--u) * 5); bottom: calc(var(--u) * 5); width: min(calc(var(--u) * 256), calc(100vw - var(--u) * 10)); max-height: min(calc(var(--u) * 170), calc(100vh - var(--u) * 10)); display: grid; grid-template: minmax(0, 1fr) calc(var(--keys) + var(--u)) / calc(var(--u) * 80) minmax(0, 1fr); font: calc(var(--u) * 3.6)/calc(var(--u) * 8) 'Head', monospace; letter-spacing: .5px; color: #f4e6c8; }
@@ -42,6 +42,15 @@ export const row = (label: string, html: string) => `<div class="row"><span>${la
 
 export class Card {
   private tab: HTMLElement | null = null;
+  private photo: HTMLCanvasElement | null = null;
+  private pic: HTMLCanvasElement | null = null;
+  /** A face at the screen's own size; a thing's picture is smaller, and pixel art as it is. */
+  private picture() {
+    const c = this.photo!;
+    if (c.width >= 128) return faceToScreen(c);
+    c.style.cssText = `width:calc(var(--u) * ${c.width});height:calc(var(--u) * ${c.height})`;
+    return c;
+  }
   constructor(private el: HTMLElement) {
     addCss(CSS);
     // Its own scroll: the town's zoom is not meant.
@@ -56,8 +65,8 @@ export class Card {
   show(c: CardOf): HTMLElement {
     const div = (cls: string) => { const d = document.createElement('div'); d.className = cls; return d; };
     const left = div('left'), photo = div('photo'), tab = div(`tab${c.known ? '' : ' no'}`), info = div('info'), ft = div('ft'), esc = div('');
-    const pic = whole(c.photo);
-    photo.append(pic);
+    this.photo = c.photo;
+    photo.append(this.pic = this.picture());
     tab.textContent = c.name;
     left.append(photo, tab);
     if (c.sub) { const s = div('sub'); s.textContent = c.sub; left.append(s); }
@@ -75,25 +84,11 @@ export class Card {
   /** Whole art px, or the outline comes out uneven. */
   private draw() {
     if (this.el.hidden) return;
+    if (this.photo && this.photo.width >= 128 && this.pic!.width !== facePx()) { const p = this.picture(); this.pic!.replaceWith(p); this.pic = p; }
     const u = unit(), up = (n: number) => `${Math.ceil(n / u) * u}px`;
     this.el.style.height = '';
     this.el.style.height = up(this.el.offsetHeight);
     behind(this.el, 1, (p, w, h) => plate(p, w, h));
     if (this.tab) { this.tab.style.width = ''; this.tab.style.width = up(this.tab.getBoundingClientRect().width); nameTab(this.tab); }
   }
-}
-
-/** A face is 64 art px wide; its own 128 px are halved first where they would not fall on whole screen px. */
-function whole(c: HTMLCanvasElement): HTMLCanvasElement {
-  let out = c;
-  if (c.width === 128 && unit() % 2) {
-    out = document.createElement('canvas');
-    out.width = out.height = 64;
-    const g = out.getContext('2d')!;
-    g.imageSmoothingEnabled = true;
-    g.drawImage(c, 0, 0, 64, 64);
-  }
-  const w = Math.min(64, c.width);
-  out.style.cssText = `width:calc(var(--u) * ${w});height:calc(var(--u) * ${(w * c.height) / c.width})`;
-  return out;
 }

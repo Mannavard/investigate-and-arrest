@@ -21,8 +21,8 @@ export interface MentorSave { stage: Stage; met: boolean; queue: string[]; word:
 
 /** Tiles a second. */
 const PACE = 2.4;
-/** This near he is spoken with face to face. */
-const NEAR = 5;
+/** This near he is spoken with face to face: from the doorstep to the room with the body, across a hall. */
+const NEAR = 9;
 const LOOK = castLook('gus');
 
 export class Mentor {
@@ -112,8 +112,13 @@ export class Mentor {
 
   // ---- what he says ----
 
-  private who(): Speaker {
-    const near = this.far() < NEAR;
+  /** Close enough to be spoken with face to face: a doorway between the street and the ground floor is no hindrance. */
+  get near() {
+    const { det } = this.h, a = this.at;
+    return !!a && (a.b === det.b || a.b < 0 || det.b < 0) && a.f === det.f && Math.hypot(a.x - det.x, a.y - det.y) < NEAR;
+  }
+  who(): Speaker {
+    const { near } = this;
     return {
       name: CAST.gus.name, sub: 'напарник', face: (this.face ??= faceCanvas(CAST.gus.genome, '#2a2440', true)),
       radio: !near, at: () => (near && this.at ? this.h.onScreen?.(this.at) ?? null : null),
@@ -124,7 +129,15 @@ export class Mentor {
   /** Spoken to. */
   talk() {
     if (this.stage === 'gone') { this.dlg.show(this.pages(['Иди, иди. Меня тут уже нет, тебе показалось.'])); return; }
-    if (this.stage === 'with') { this.dlg.show(this.pages(this.word.length ? this.word : ['Не смотри на меня, я тут мебель. Старая, дорогая, с характером.'])); return; }
+    if (this.stage === 'with') {
+      const lines = this.word.length ? this.word : ['Не смотри на меня, я тут мебель. Старая, дорогая, с характером.'], last = lines[lines.length - 1];
+      const ask = () => this.dlg.choose(this.who(), last, [
+        { text: 'Гас, я в тупике.', run: () => this.ui.radio.gus.advise() },
+        { text: 'Понял.', run: () => this.dlg.close() },
+      ], () => this.dlg.close(), 'Закончить разговор', {});
+      if (lines.length > 1) this.dlg.show(this.pages(lines.slice(0, -1)), ask); else ask();
+      return;
+    }
     if (this.met) { this.ask(); return; }
     this.met = true;
     this.dlg.show(this.pages([
@@ -143,23 +156,30 @@ export class Mentor {
     ], () => this.dlg.close(), 'Минуту');
   }
 
-  /** He goes in first and waits by the body. */
+  /** He says where to begin, goes in first and waits by the body. */
   private join() {
     if (this.stage !== 'door') return;
     this.stage = 'with';
     const { b } = this.ui.k, inside = () => { this.at = byTheBody(this.ui.k); this.dx = 0; this.dy = 1; };
-    if (this.at && this.at.b < 0 && this.h.det.b < 0) {
-      this.arrived = inside;
-      this.walk = [{ x: b.door.x + 0.5, y: this.at.y }, { x: b.door.x + 0.5, y: b.door.y + 0.5 }];
-    } else inside();
+    const go = () => {
+      if (this.at && this.at.b < 0 && this.h.det.b < 0) {
+        this.arrived = inside;
+        this.walk = [{ x: b.door.x + 0.5, y: this.at.y }, { x: b.door.x + 0.5, y: b.door.y + 0.5 }];
+      } else inside();
+    };
+    // The way was laid to him; now it leads on to the body.
+    if (this.ui.route?.label !== 'scene') this.ui.toggleWay('scene');
+    // Where to begin he says here, to his face, and only then goes in.
     this.ui.renderBoard();
+    const first = this.queue.shift();
+    if (first) this.say(first, go); else go();
   }
 
   /** He goes off along the pavement; the way laid to the body goes with him. */
   private leave() {
     if (this.stage !== 'door') return;
     this.stage = 'gone';
-    if (this.ui.route?.label === 'scene') this.ui.route = null;
+    if (this.ui.route?.label === 'scene' || this.ui.route?.label === 'gus') this.ui.route = null;
     const { dir, row, gus } = meeting(this.h.city, this.ui.k), from = this.at?.b === -1 ? this.at : (this.at = { ...gus });
     let n = 0;
     while (n < 24 && pavement(this.h.city, from.x + dir * (n + 1), row)) n++;
@@ -184,12 +204,14 @@ export class Mentor {
     return clues.some((c) => c.taken && !c.sent) ? 'lab:held' : clues.some((c) => c.sent) ? 'lab:sent' : 'lab';
   }
 
-  private say(key: string) {
+  /** `then`: what he does once it is said. */
+  private say(key: string, then: () => void = () => {}) {
     if (key === 'lock') { this.lock(); return; }
     // The question has been answered while he waited to speak.
-    if (key !== this.key()) return;
-    const lines = this.advice(key);
-    if (lines) { this.word = lines; this.dlg.show(this.pages(lines)); }
+    const lines = key === this.key() ? this.advice(key) : null;
+    if (!lines) { then(); return; }
+    this.word = lines;
+    this.dlg.show(this.pages(lines), then, then);
   }
 
   /** After the lock: he asks, and never says whether the answer was right. */

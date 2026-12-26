@@ -86,6 +86,28 @@ export function mainPlate(el: HTMLElement) {
     p(1, 0, w - 2, 1, P.glow); p(0, HEAD - 2, w, 1, P.copper); p(0, HEAD - 1, w, 1, P.ink);
   });
 }
+/** How many of the screen's own px a face `w` art px wide takes: Windows' scaling (125%, 150%) counts too. */
+export const facePx = (w = 64) => Math.round(w * unit() * (window.devicePixelRatio || 1));
+/**
+ * A face at the very size the screen shows it, every one of its own px kept: whole ones stay hard, the rest are
+ * softened evenly (three times over with hard edges, then down with soft ones). Never halved first: the features go.
+ */
+export function faceToScreen(face: HTMLCanvasElement, w = 64): HTMLCanvasElement {
+  const W = face.width, H = face.height, n = facePx(w), m = Math.round((n * H) / W);
+  const out = document.createElement('canvas'), g = out.getContext('2d')!;
+  out.width = n; out.height = m;
+  out.style.cssText = `width:calc(var(--u) * ${w});height:calc(var(--u) * ${(w * H) / W})`;
+  if (n % W === 0) { g.imageSmoothingEnabled = false; g.drawImage(face, 0, 0, n, m); return out; }
+  const big = document.createElement('canvas'), k = Math.max(3, Math.ceil(n / W));
+  big.width = W * k; big.height = H * k;
+  const b = big.getContext('2d')!;
+  b.imageSmoothingEnabled = false;
+  b.drawImage(face, 0, 0, big.width, big.height);
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(big, 0, 0, n, m);
+  return out;
+}
+
 /** Rows of a drawing: each letter a colour, a dot nothing. */
 export function sprite(p: Px, x: number, y: number, rows: string[], c: Record<string, string>) {
   rows.forEach((r, j) => { for (let i = 0; i < r.length; i++) if (r[i] !== '.') p(x + i, y + j, 1, 1, c[r[i]]); });
@@ -125,14 +147,15 @@ export function onPlate(el: HTMLElement) {
 /**
  * The radio: a worn set with an amber screen. The face on it goes into the lamp's six tones, so any portrait
  * belongs to the picture. Its red light is on while the voice is.
+ * No face: nobody is on the line yet, the screen is empty and the light is out.
  */
-export function radioSet(face: HTMLCanvasElement): HTMLCanvasElement {
+export function radioSet(face: HTMLCanvasElement | null): HTMLCanvasElement {
   const N = 64, W = 78, H = 122, ramp = [P.night, P.rust, P.brown, P.copper, P.amber, P.glow];
   const small = document.createElement('canvas');
   small.width = small.height = N;
   const sg = small.getContext('2d')!;
-  sg.imageSmoothingEnabled = face.width > N; // the 128 px bust, halved
-  sg.drawImage(face, 0, 0, N, N);
+  sg.imageSmoothingEnabled = !!face && face.width > N; // the 128 px bust, halved
+  if (face) sg.drawImage(face, 0, 0, N, N);
   const src = sg.getImageData(0, 0, N, N).data;
   // The portrait's flat ground is not part of him.
   const isBg = (i: number) => !src[i + 3] || (src[i] === src[0] && src[i + 1] === src[1] && src[i + 2] === src[2]);
@@ -148,7 +171,7 @@ export function radioSet(face: HTMLCanvasElement): HTMLCanvasElement {
   const c = pixels(W, H, (p) => {
     p(9, 0, 8, 26, P.ink); p(10, 1, 6, 25, P.dusk); p(11, 1, 1, 25, P.slate); p(10, 7, 6, 1, P.ink); p(10, 14, 6, 1, P.ink);
     p(43, 16, 18, 10, P.ink); for (let x = 44; x < 60; x += 2) p(x, 17, 1, 8, P.slate);
-    p(65, 20, 7, 6, P.ink); p(66, 21, 5, 4, P.alarm); p(67, 21, 2, 1, P.glow);
+    p(65, 20, 7, 6, P.ink); p(66, 21, 5, 4, face ? P.alarm : P.rust); if (face) p(67, 21, 2, 1, P.glow);
     p(2, 25, W - 4, H, P.ink); p(0, 28, W, H, P.ink); p(3, 26, W - 6, H, P.dusk); p(1, 29, W - 2, H, P.dusk);
     p(4, 26, W - 8, 1, P.steel); p(1, 30, 1, 60, P.slate); p(W - 3, 30, 2, H, P.night);
     for (const [x, y, n] of [[4, 28, 5], [68, 101, 4], [3, 107, 3], [60, 27, 7]]) p(x, y, n, 1, P.steel);

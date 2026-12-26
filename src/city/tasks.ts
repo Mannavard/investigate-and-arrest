@@ -28,6 +28,7 @@ export function taskOf(ui: CaseUI, q: Question): Task {
     return p.home === null ? undefined : { text: homeAddress(ui.h.city, ui.h.city.units[p.home]), route: `p${pid}` };
   };
   switch (id) {
+    case 'gus': return { title: 'Поговори с Мэллори', why: 'Он ждёт тебя у входа.', where: { text: k.address, route: 'gus' } };
     case 'what': return { title: 'Осмотри тело', why: 'Патрульный на месте. Узнай, как и когда это случилось.', where: scene };
     case 'door': return { title: 'Осмотри входную дверь', why: 'Узнай, как убийца попал внутрь.', where: scene };
     case 'motive': return { title: 'Найди, у кого был повод', why: 'Посмотри бумаги и телефон на месте преступления.', where: scene };

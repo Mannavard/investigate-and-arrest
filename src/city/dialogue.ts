@@ -3,7 +3,8 @@
  * his photo in a thin frame, his name under it once he has given it, and what he does once that is
  * known. On the right what he says, and under a line what can be asked, never more than four rows, however much
  * there is to ask. The keys, the way out among them, have a strip of their own at the foot. In a talk the window
- * never moves and never changes its size. A voice over the radio: the set and its words. The detective's own
+ * never moves and never changes its size. A voice over the radio: the set, and a window like it beside, of one
+ * size too; while he chooses whom to call, the set's screen is empty. The detective's own
  * thoughts: a strip without a face. The line is typed out; E, Space or Enter goes on (the first press finishes the
  * line; a click does only that, so a line is never lost to a stray one). What to ask: the arrows (W, S) and E, a
  * click, or a digit. Esc leaves. Nothing about the case lives here: callers give it pages and choices.
@@ -13,7 +14,7 @@ import { addCss, div, esc, setText } from './ui/dom';
 import { onWall } from '../render/portrait/backdrop';
 import { hintCap } from './keyhints';
 import { litHtml, type Fact, type Span } from './facts';
-import { behind, nameTab, onSize, pixels, plate, radioSet, unit } from './frame';
+import { behind, facePx, faceToScreen, nameTab, onSize, pixels, plate, radioSet, unit } from './frame';
 
 /** `radio`: he is not here, his voice comes over the set. `at`: where he stands on the screen now: a mark hangs over him. */
 export interface Speaker { name: string; /** He has not given his name: `name` only says so. */ nameless?: boolean; sub?: string; face?: HTMLCanvasElement | null; radio?: boolean; at?: () => { x: number; y: number } | null; /** In place of `sub`: what is left of him in an interrogation. */ meters?: Meter[] }
@@ -24,7 +25,7 @@ export interface Page { who: Speaker | null; text: string; asked?: string; /** W
 /** What can be taken from a line to the board: the caller finds the facts, keeps them, and says which it has. */
 export interface Facts { of(p: Page): Span[]; has(f: Fact): boolean; take(f: Fact): void }
 /** `mark`: a word at the right end of the row; `more`: the whole of it, shown over the rows while the light is on it. */
-export interface Choice { text: string; done?: boolean; mark?: { text: string; cls: 'ok' | 'warn' | 'bad' }; more?: string; run: () => void }
+export interface Choice { text: string; done?: boolean; mark?: { text: string; cls: 'ok' | 'warn' | 'bad' | 'dim' }; more?: string; run: () => void }
 
 const CPS = 70;
 /** Under a talk, art px. */
@@ -41,7 +42,12 @@ const CSS = `
 #dlg .bub { pointer-events: auto; position: absolute; isolation: isolate; box-sizing: border-box; bottom: calc(var(--u) * 15); padding: calc(var(--u) * 7) calc(var(--u) * 23) calc(var(--u) * 8) calc(var(--u) * 11); }
 /* The set and its words are one group, 336 wide, in the middle. */
 #dlg { --rw: min(calc(var(--u) * 250), calc(100vw - var(--u) * 98)); --rx: calc((100vw - var(--rw) - var(--u) * 86) / 2); }
-#dlg .bub.radio { left: calc(var(--rx) + var(--u) * 86); width: var(--rw); }
+#dlg .bub.radio { left: calc(var(--rx) + var(--u) * 86); width: var(--rw); bottom: calc(var(--u) * 7); height: calc(var(--u) * 88 + var(--keys)); padding: 0; display: grid; grid-template: minmax(0, 1fr) calc(var(--keys) + var(--u)) / minmax(0, 1fr) 0; }
+#dlg .radio .talk { display: flex; flex-direction: column; min-height: 0; margin: 0; padding: calc(var(--u) * 6) calc(var(--u) * 7) 0; border: 0; }
+#dlg .radio .from { flex: none; padding: 0 calc(var(--u) * 4); }
+#dlg .radio .say { flex: 0 1 auto; height: auto; min-height: 0; }
+#dlg .radio .bars { flex: none; margin-top: calc(var(--u) * 3); padding-top: calc(var(--u) * 3); }
+#dlg .radio .from + .bars { border: 0; padding-top: 0; }
 #dlg .bub.eye { left: 0; right: 0; margin: 0 auto; width: min(calc(var(--u) * 220), calc(100vw - var(--u) * 128)); }
 /* Whoever stands here: he on the left, the talk on the right, the keys at the foot. */
 #dlg .bub.side { left: 0; right: 0; margin: 0 auto; bottom: calc(var(--u) * 7); width: min(calc(var(--u) * 320), calc(100vw - var(--u) * 12)); padding: 0; line-height: calc(var(--u) * 10); display: grid; grid-template: minmax(calc(var(--u) * 86), 1fr) calc(var(--keys) + var(--u)) / calc(var(--u) * 86) minmax(0, 1fr); }
@@ -61,7 +67,7 @@ const CSS = `
 #dlg .ci { box-sizing: border-box; height: calc(var(--u) * 11); line-height: calc(var(--u) * 11); padding: 0 calc(var(--u) * 4); white-space: nowrap; color: #d9d0c4; cursor: pointer; }
 #dlg .ci { display: flex; gap: calc(var(--u) * 6); }
 #dlg .ci > :first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-#dlg .ci .ok { color: #b3cf83; } #dlg .ci .warn { color: #f7cb7c; } #dlg .ci .bad { color: #e8776a; }
+#dlg .ci .ok { color: #b3cf83; } #dlg .ci .warn { color: #f7cb7c; } #dlg .ci .bad { color: #e8776a; } #dlg .ci .dim { color: #aaa5b4; }
 #dlg .ci.done { color: #8f899f; }
 #dlg .extra { margin-top: calc(var(--u) * 2); color: #b9b3bd; font-size: calc(var(--u) * 3.4); line-height: calc(var(--u) * 7.5); text-wrap: pretty; }
 #dlg .meter { display: flex; align-items: center; justify-content: space-between; width: calc(var(--u) * 74); margin-top: calc(var(--u) * 2); color: #aaa5b4; font-size: calc(var(--u) * 2.75); line-height: calc(var(--u) * 6); }
@@ -116,7 +122,7 @@ export class Dialogue {
   private raf = 0;
   private last = 0;
   /** The set with each caller's face on it, made once. */
-  private sets = new Map<HTMLCanvasElement, HTMLCanvasElement>();
+  private sets = new Map<HTMLCanvasElement | null, HTMLCanvasElement>();
 
   constructor() {
     addCss(CSS);
@@ -133,6 +139,8 @@ export class Dialogue {
   }
 
   get open() { return !this.el.hidden; }
+  /** Who has the word. */
+  get speaker() { return this.open ? this.page?.who ?? null : null; }
   /** Screen px the plate of a talk takes at the bottom: the view moves up from under it. */
   get low() {
     const b = this.open ? this.el.querySelector<HTMLElement>('.side') : null;
@@ -189,6 +197,12 @@ export class Dialogue {
     }
     if (code === 'KeyE' || code === 'Space' || code === 'Enter') this.next();
     return true;
+  }
+
+  private setOf(face: HTMLCanvasElement | null) {
+    let s = this.sets.get(face);
+    if (!s) this.sets.set(face, (s = radioSet(face)));
+    return s;
   }
 
   /** Puts the light on a bar, round from the last to the first. */
@@ -248,7 +262,7 @@ export class Dialogue {
     b.classList.remove('tight');
     if (say && say.scrollHeight > say.clientHeight + 1) b.classList.add('tight');
     const por = b.querySelector<HTMLCanvasElement>('.por');
-    if (por && por.width !== 64 * unit()) por.replaceWith(this.portrait(this.page!.who!.face!));
+    if (por && por.width !== facePx()) por.replaceWith(this.portrait(this.page!.who!.face!));
     behind(b, 10, (p, w, h) => plate(p, w, h));
     if (tab) nameTab(tab);
     if (this.list) this.point(this.at);
@@ -317,19 +331,8 @@ export class Dialogue {
     }
     cg.putImageData(im, 0, 0);
     onWall(cut);
-    // Drawn at the very size it is shown: three times over with hard edges, then down with soft ones.
-    const n = 64 * unit(), c = document.createElement('canvas');
-    c.width = c.height = n;
+    const c = faceToScreen(cut);
     c.className = 'por';
-    const g = c.getContext('2d')!;
-    if (n % W === 0) { g.imageSmoothingEnabled = false; g.drawImage(cut, 0, 0, n, n); return c; }
-    const big = document.createElement('canvas');
-    big.width = W * 3; big.height = H * 3;
-    const bg = big.getContext('2d')!;
-    bg.imageSmoothingEnabled = false;
-    bg.drawImage(cut, 0, 0, W * 3, H * 3);
-    g.imageSmoothingQuality = 'high';
-    g.drawImage(big, 0, 0, n, n);
     return c;
   }
   /** A key under the window, and what it does. */
@@ -344,13 +347,10 @@ export class Dialogue {
     const p = this.page!;
     this.el.innerHTML = '';
     const face = p.who?.face;
-    if (face && p.who!.radio) {
-      let set = this.sets.get(face);
-      if (!set) this.sets.set(face, (set = radioSet(face)));
-      this.el.append(set);
-    }
-    const side = !!face && !p.who!.radio;
-    const col = div(`bub ${side ? 'side' : p.who?.radio ? 'radio' : 'eye'}`);
+    const radio = !!p.who?.radio;
+    if (radio) this.el.append(this.setOf(face ?? null));
+    const side = !!face && !radio;
+    const col = div(`bub ${side ? 'side' : radio ? 'radio' : 'eye'}`);
     this.mark = null;
     let say = col, right = col;
     if (side) {
@@ -372,7 +372,16 @@ export class Dialogue {
       const c = this.mark.firstChild as HTMLCanvasElement;
       c.style.width = `${c.width * unit()}px`;
       this.el.append(this.mark);
-    } else if (p.who) col.append(div('', `<span class="nm">${esc(p.who.name)}</span>${p.who.sub ? ` <span class="sub">· ${esc(p.who.sub)}</span>` : ''}`));
+    } else if (p.who) {
+      const nm = div('from', `<span class="nm">${esc(p.who.name)}</span>${p.who.sub ? ` <span class="sub">· ${esc(p.who.sub)}</span>` : ''}`);
+      if (radio) {
+        right = div('talk');
+        say = div('say');
+        right.append(nm);
+        if (p.text) right.append(say);
+        col.append(right);
+      } else col.append(nm);
+    }
     this.spans = this.facts?.of(p) ?? [];
     this.list = null;
     this.txt = div('txt');
@@ -384,7 +393,7 @@ export class Dialogue {
       right.append(this.list);
       this.fill();
     }
-    if (side) {
+    if (side || radio) {
       const ft = div('ft');
       if (this.choices) ft.append(this.cap('E', 'Выбрать', () => this.shownBars[this.at]?.run()), this.cap('ESC', this.escText, () => this.key('Escape')));
       else ft.append(this.cap('E', 'Дальше'));

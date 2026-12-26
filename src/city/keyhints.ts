@@ -33,6 +33,7 @@ const GL: Record<string, string[]> = {
   '8': ['.##.', '#..#', '.##.', '#..#', '.##.'],
   L: ['#...', '#...', '#...', '#...', '####'],
   O: ['.##.', '#..#', '#..#', '#..#', '.##.'],
+  X: ['#..#', '#..#', '.##.', '#..#', '#..#'],
   ' ': ['..', '..', '..', '..', '..'],
 };
 
@@ -132,7 +133,7 @@ export function mouseCanvas(pressed = false, scale = 3, part: 'left' | 'wheel' |
   return c;
 }
 
-/** The key in the strip under a window: the very one Harris's window shows, two screen px to one of the art. */
+/** The key in the strip under a window: the tutorial's own, two screen px to one of the art. */
 export const hintCap = (label: string) => crisp(capCanvas(label, 1, false, 2));
 export const hintMouse = () => crisp(mouseCanvas(false, 2));
 const crisp = (c: HTMLCanvasElement) => { c.style.cssText = 'display:block;flex:none;image-rendering:pixelated'; return c; };
@@ -218,6 +219,8 @@ export interface HintState {
   more: { id: string; text: string } | null;
   /** Anything is on the board yet. */
   board: boolean;
+  /** There is someone to call over the radio, and a reason to. */
+  radio: boolean;
   /** A close-up with prints to scan is up, the scanner put away. */
   scanner: boolean;
   /** Really dark round him for a while, the torch off. */
@@ -225,7 +228,7 @@ export interface HintState {
   outside: boolean;
 }
 
-type Id = `more:${string}` | 'move' | 'run' | 'e' | 'f' | 'b' | 'q' | 't' | 'tab' | 'f1' | 'esc';
+type Id = `more:${string}` | 'move' | 'run' | 'e' | 'f' | 'b' | 'r' | 'q' | 't' | 'tab' | 'f1' | 'esc';
 const STORE = 'city.learned';
 
 export class KeyHints {
@@ -287,12 +290,12 @@ export class KeyHints {
   released(code: string) { const cap = this.capFor(code); if (cap) press(cap, false); }
   private capFor(code: string) {
     const m: Record<string, string> = { KeyW: 'W', ArrowUp: 'W', KeyA: 'A', ArrowLeft: 'A', KeyS: 'S', ArrowDown: 'S', KeyD: 'D', ArrowRight: 'D',
-      ShiftLeft: 'SHIFT', ShiftRight: 'SHIFT', KeyE: 'E', KeyF: 'F', KeyB: 'B', KeyQ: 'Q', KeyT: 'T', Tab: 'TAB', F1: 'F1', Escape: 'ESC' };
+      ShiftLeft: 'SHIFT', ShiftRight: 'SHIFT', KeyE: 'E', KeyF: 'F', KeyB: 'B', KeyR: 'R', KeyQ: 'Q', KeyT: 'T', Tab: 'TAB', F1: 'F1', Escape: 'ESC' };
     return m[code] ? this.caps.get(m[code]) : undefined;
   }
 
   /** A key used for what it is for: E acted, F's menu opened, the board, the scanner, the torch, the map, the notebook. */
-  used(id: 'e' | 'f' | 'b' | 'q' | 't' | 'tab' | 'f1') {
+  used(id: 'e' | 'f' | 'b' | 'r' | 'q' | 't' | 'tab' | 'f1') {
     if (id === 'e') { if (++this.eUses >= 2) this.learn('e'); return; }
     // F's menu opened over it: he has seen what it has.
     if (id === 'f' && this.more) this.learn(`more:${this.more.id}`);
@@ -336,6 +339,7 @@ export class KeyHints {
     if (s.more && L.has('e') && !L.has(`more:${s.more.id}`)) return `more:${s.more.id}`;
     if (!L.has('f') && s.f && L.has('e')) return 'f';
     if (!L.has('b') && s.board) return 'b';
+    if (!L.has('r') && s.radio) return 'r';
     if (!L.has('f1') && this.played > 12 && L.has('run')) return 'f1';
     if (!L.has('t') && s.dark) return 't';
     if (!L.has('tab') && s.outside && this.played > 45 && L.has('run')) return 'tab';
@@ -378,6 +382,7 @@ export class KeyHints {
       default: row(['F']); text = s?.more?.text ?? ''; break;
       case 'f': row(['F']); text = 'Все действия'; break;
       case 'b': row(['B']); text = 'Доска расследования'; break;
+      case 'r': row(['R']); text = 'Рация'; break;
       case 'q': row(['Q']); text = 'Сканер отпечатков'; break;
       case 't': row(['T']); text = 'Фонарь'; break;
       case 'tab': row(['TAB', 2]); text = 'Карта'; break;
@@ -426,6 +431,7 @@ export class KeyHints {
     line([['Q']], 'Сканер отпечатков');
     sub('РАССЛЕДОВАНИЕ');
     line([['B']], 'Доска расследования');
+    line([['R']], 'Рация: спросить совета');
     line([['F1']], 'Памятка детектива');
     line([['TAB', 2]], 'Карта');
     line([['M']], 'Звук');
@@ -439,7 +445,7 @@ export class KeyHints {
     line([{ mouse: 'wheel' }], 'Масштаб');
     sub('ЛАБОРАТОРИЯ');
     line([['C']], 'Конусы камер');
-    line([['R']], 'Планы домов');
+    line([['X']], 'Планы домов');
     line([['V']], 'Плоско / объём');
     line([['G']], 'Цвет города');
     line([['1'], '–', ['4']], 'Скорость времени');

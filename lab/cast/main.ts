@@ -4,6 +4,7 @@ import { onWall } from '../../src/render/portrait/backdrop';
 import { bust, loadLayers } from '../../src/render/portrait/bust';
 import { CAST as LASTING } from '../../src/city/cast';
 import { FACES, wear } from '../../src/render/portrait/faces';
+import { DISPATCHER } from './dispatcher';
 
 await loadLayers();
 
@@ -11,6 +12,7 @@ type Take = [face: string, words: string, genes: Partial<Genome>];
 interface Part { id: string; name: string; who: string; all: Partial<Genome>; takes: Take[] }
 
 const CAST: Part[] = [
+  DISPATCHER,
   { id: 'gus', name: 'Гас Мэллори', who: 'Наставник, 61 год. Последнее дело перед отставкой, усталый и насмешливый.', all: { sex: 'm', age: 2, skin: 0, hairColor: 6, iris: 2, clothes: 'coat', cloth: 6 }, takes: [
     ['g_oldman-0', 'залысины, усы, плащ', { hair: 'receding', facial: 'moustache' }],
     ['g_oldman-0', 'зачёс, усы, круглые очки', { hair: 'slick', facial: 'moustache', glasses: 'round' }],

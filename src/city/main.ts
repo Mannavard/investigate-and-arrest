@@ -20,6 +20,7 @@ import {
 } from './gen';
 import type { Side } from '../core/types';
 import { fromDoor, locate, realize, stairStep, stairZone, stayAt, toDoor, type Spot as Tile } from './move';
+import { castCard, type Standing } from './castcard';
 import { Squad } from './game/squad';
 import { chores, type Job } from './engine/chores';
 import { glow, headlights, hexRgb, mix, sized, type Ctx } from './engine/draw';
@@ -225,12 +226,12 @@ addEventListener('keydown', (e) => {
     if (e.code.startsWith('Digit') && n >= 1) { menu.pick(n - 1); return; }
     if (e.code === 'KeyF' || e.code === 'Escape') { closeMenu(); return; }
   }
-  if (kase?.key(e.code, e.repeat)) { e.preventDefault(); if (e.code === 'KeyB' && kase.busy) hints.used('b'); if (e.code === 'KeyQ' && scanQ) hints.used('q'); return; }
+  if (kase?.key(e.code, e.repeat)) { e.preventDefault(); if (e.code === 'KeyB' && kase.busy) hints.used('b'); if (e.code === 'KeyQ' && scanQ) hints.used('q'); if (e.code === 'KeyR' && kase.radio.out) { closeMenu(); hints.used('r'); } return; }
   if (taxi.key(e.code, e.repeat)) { e.preventDefault(); return; }
   if (garage.key(e.code, e.repeat)) { e.preventDefault(); return; }
   if (e.code === 'KeyT') { det.torch = !det.torch; hints.used('t'); }
   if (e.code === 'KeyC') showCams = !showCams;
-  if (e.code === 'KeyR') xray = !xray;
+  if (e.code === 'KeyX') xray = !xray;
   if (e.code === 'KeyV') relief = !relief;
   if (e.code === 'Digit1') speed = 2;
   if (e.code === 'Digit2') speed = 30;
@@ -458,12 +459,12 @@ if (kase) {
     det.x = b.door.x + 0.5; det.y = b.door.y + out * 2 + 0.5;
     // Two tiles out on the pavement; nearer if something stands there.
     for (const step of [2, 1, 3]) if (walkTile(b.door.x, b.door.y + out * step)) { det.y = b.door.y + out * step + 0.5; break; }
-    // The first case: he starts some way down the pavement, his partner waits at the door. The way to the body
-    // is laid for him: he does not know yet that there is one to ask for.
+    // The first case: he starts some way down the pavement, his partner waits at the door. The way to him
+    // is laid: he does not know yet that there is one to ask for.
     if (k.n === 1) {
       const m = meeting(city, k);
       Object.assign(det, m.det, { dx: -m.dir, dy: 0 });
-      kase.toggleWay('scene');
+      kase.toggleWay('gus');
     }
   }
   // The patrol left the street door and the flat's door open — over a shop that has shut for the night too.
@@ -1239,7 +1240,15 @@ screen.addEventListener('click', (e) => {
     const dist = Math.hypot(d.x * T - wx, d.y * T - wy);
     if (dist < bd) { bd = dist; best = d; }
   }
-  if (best?.p) openCard(best.p);
+  let own: Standing | null = null;
+  // Those of the case, on the street or on a floor in sight.
+  for (const s of kase?.standing() ?? []) {
+    if (s.b >= 0 && !(det.b === s.b && det.f === s.f) && !(det.b < 0 && peek === s.b && s.f === 0)) continue;
+    const dist = Math.hypot(s.x * T - wx, s.y * T - wy);
+    if (dist < bd) { bd = dist; own = s.who; }
+  }
+  if (own) card.show(castCard(own, city.seed));
+  else if (best?.p) openCard(best.p);
   else card.close();
 });
 
@@ -1770,7 +1779,7 @@ function step(dt: number) {
       S.drawImage(floorImg(b, f), b.x * T - vx, b.y * T - vy);
     }
     drawDoors(interiors);
-    kase?.drawFloor(S, vx, vy, (x, y, who) => drawPerson(S, x, y, STAFF_LOOK[who], 0, 1, 0, false));
+    for (const { b, f } of interiors) kase?.drawFloor(S, vx, vy, b.id, f, (x, y, who) => drawPerson(S, x, y, STAFF_LOOK[who], 0, 1, 0, false));
   };
   // The detective goes into the same passes as the people round him (his shadow and theirs one layer).
   const detFig = (): ((g: Ctx) => void)[] => taxi.hidesDet || garage.hidesDet ? [] : det.seat ? [(g) => drawBusy(g, det.x * T - vx, det.y * T - vy, DET_LOOK, det.dx, det.dy, 'pc', 'sit', realT, 0, undefined, [Math.sign(det.dx), Math.sign(det.dy)])] : [(g) => drawPerson(g, det.x * T - vx, det.y * T - vy, DET_LOOK, det.dx, det.dy, det.phase, det.moving)];
@@ -1864,7 +1873,7 @@ function step(dt: number) {
     hints.tick(dt, {
       blocked: (!!kase?.busy && !scanQ) || cityMap.open || menu.open || card.open || (taxi.holds && !taxi.canLeave) || garage.holds,
       moving: det.moving, running: who().running, e: eWhat, f: !!eWhat, more: it?.k === 'case' ? kase!.moreOf(it.t) : d?.kind === 'front' && kase?.wantsFootage(city.buildings[d.b]) ? { id: 'cams', text: 'Записи камер' } : null,
-      board: !!kase && kase.notes.length > 0, scanner: scanQ,
+      board: !!kase && kase.notes.length > 0, radio: !!kase?.radio.ready, scanner: scanQ,
       dark: darkFor > 3 && !det.torch, outside: det.b < 0,
     });
     tip = a ? { x: a.x * T - vx, y: a.y * T - vy - 8 } : m ? { x: m.x * T - vx, y: m.y * T - vy - m.up }

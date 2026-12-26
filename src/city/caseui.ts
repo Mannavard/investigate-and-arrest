@@ -43,7 +43,10 @@ import {
 } from './case';
 import type { Cand } from './aim';
 import { examinerSpot, type Spot as Stand } from './meeting';
+import type { Standing } from './castcard';
+import { Gus } from './gus';
 import { Mentor, type MentorSave } from './mentor';
+import { Radio } from './radio';
 import { Ending, type EndingSave } from './ending';
 import { CATS, NO_MOTIVE, gist, killedAt, question, yearsWord } from './prosecutor';
 import { SolvedWindow } from './solved';
@@ -135,7 +138,8 @@ const CSS = `
 interface Convoy { unit: Unit; dest: Place & { k: 'in' }; phase: 'coming' | 'riding' | 'done'; toB: number }
 
 
-type Role = 'harris' | 'cop' | 'labMan';
+/** `harris`: only in saves from when he gave the call. */
+type Role = 'harris' | 'dispatcher' | 'cop' | 'labMan';
 /**
  * The case in a save: the player's work on it, and what is under way. People by id, clues, prints and cars
  * by their numbers; times with no end are null. The case itself (who, where, what lies in the flat) is made again.
@@ -228,13 +232,14 @@ export class CaseUI {
   desk = newDesk();
   /** Facts taken from what was said and read, by the wall's key: each a card there. */
   facts = new Map<string, Fact>();
-  /** The questions Harris has already spoken to (the first case only). */
-  /** What has been said of the first case: the call, his partner's word on each question. */
+  /** What has been said of the case: the call, his partner's word on each question, his advice step by step. */
   private coached = new Set<string>();
   /** Where the examiner stands. */
   private readonly medicAt: Stand | null;
   /** His partner, who leads the first case. */
   readonly mentor: Mentor | null;
+  /** Whom he can call himself. */
+  readonly radio: Radio;
   /** The interrogation, the prosecutor, the court. */
   readonly ending: Ending;
   /** Who refused a swab; whose home the prosecutor let us search; whose home was searched. */
@@ -305,6 +310,7 @@ export class CaseUI {
   /** Calls waiting for the box to be free (the lab ringing back). */
   private calls: Page[] = [];
   private get harris() { return Object.assign(this.lasting('harris', ''), { radio: true }); }
+  get dispatcher() { return Object.assign(this.lasting('disp', 'диспетчер'), { radio: true }); }
   private faces = new Map<number, Speaker>();
   private solved = new SolvedWindow(() => false);
   private shopEl = el('div');
@@ -326,6 +332,7 @@ export class CaseUI {
     this.pros = prosSpot(this.courthouse);
     this.medicAt = examinerSpot(kase);
     this.mentor = kase.n === 1 ? new Mentor(this, this.dlg, host) : null;
+    this.radio = new Radio(this, this.dlg, new Gus(this, this.dlg, () => this.coached));
     this.ending = new Ending(this, this.dlg, host);
     addCss(CSS + BOARD_CSS + WALL_CSS + FACT_CSS);
     this.banner.id = 'banner';
@@ -370,7 +377,7 @@ export class CaseUI {
   save(): CaseSave {
     const { k } = this, { people, cams } = this.h.city;
     const carId = (c: unknown) => this.squad.units.indexOf(c as Unit);
-    const roles: Role[] = ['harris', 'cop', 'labMan'];
+    const roles: Role[] = ['dispatcher', 'cop', 'labMan'];
     const r = this.route, a = this.arrested;
     keepInk(this);
     return {
@@ -415,7 +422,8 @@ export class CaseUI {
     this.desk = s.desk ? unpackDesk(s.desk) : newDesk();
     this.wall = new Map(s.desk ? s.wall : rehang(s.wall, WU / unit()));
     this.facts = new Map(s.facts);
-    this.coached = new Set(s.coached);
+    // A case under way has had its call, whoever gave it.
+    this.coached = new Set([...s.coached, 'call']);
     // A case under way from before him: the talk about the lock is long past.
     if (this.mentor && !s.mentor) this.coached.add('lock');
     this.mentor?.load(s.mentor);
@@ -1138,7 +1146,7 @@ export class CaseUI {
     this.spans('', '');
     yield;
     const k = this.k;
-    for (const who of ['harris', 'cop', 'medic', 'labMan', 'prosecutor'] as const) { void this[who]; yield; }
+    for (const who of ['dispatcher', 'cop', 'medic', 'labMan', 'prosecutor'] as const) { void this[who]; yield; }
     for (const p of new Set([null, k.caller, k.victim, ...k.suspects.map((s) => s.p)])) {
       if (p) { this.speakerOf(p); yield; }
       for (const size of ['small', 'head', 'bust'] as const) { this.boardFace(p, size, true); yield; }
@@ -1555,7 +1563,8 @@ export class CaseUI {
   /** She is spoken with only where she stands, by the body. */
   private get medic() { return Object.assign(this.lasting('medic', 'судмедэксперт'), { at: () => (this.medicAt ? this.h.onScreen?.(this.medicAt) ?? null : null) }); }
   /** On the scene, a quarter of an hour after the call. */
-  private get medicHere() { const d = this.h.det, m = this.medicAt; return m && m.b === d.b && m.f === d.f && this.h.now() >= this.k.call + 900 ? m : null; }
+  private get medicHere() { return this.medicOn(this.h.det.b, this.h.det.f); }
+  private medicOn(b: number, f: number) { const m = this.medicAt; return m && m.b === b && m.f === f && this.h.now() >= this.k.call + 900 ? m : null; }
   /** Spoken to: she begins with the body; after that, what she has said already. */
   private askMedic() {
     const { k } = this, body = k.clues.find((c) => c.kind === 'body')!;
@@ -1779,6 +1788,7 @@ export class CaseUI {
     }
     if (this.eyeOn.key(code)) return true;
     if (code === 'KeyB' && !this.dlg.open) { this.toggleBoard(); return true; }
+    if (code === 'KeyR' && !repeat && (this.radio.out || (!this.busy && this.radio.ready))) { if (this.radio.out) this.radio.shut(); else this.radio.open(); return true; }
     // The board open: Esc closes it, Q and E go through its tabs, nothing walks.
     if (!this.board.hidden) { if (code === 'Escape' || code === 'KeyB') this.toggleBoard(false); else if (!repeat && (code === 'KeyQ' || code === 'KeyE')) stepTab(this, code === 'KeyE' ? 1 : -1); return true; }
     return this.dlg.key(code);
@@ -2031,7 +2041,7 @@ export class CaseUI {
     return img;
   }
 
-  /** Everything that shows how the case stands: the board if it is open, the banner, Harris's next line. */
+  /** Everything that shows how the case stands: the board if it is open, the banner, the partner's next line. */
   renderBoard() {
     // The banner first: it settles which quests are in sight, and the board's eyes show it.
     this.renderBanner();
@@ -2048,16 +2058,16 @@ export class CaseUI {
   }
 
   /**
-   * The first case: Harris gives the call and no more, the partner has the word on each question as it comes up
+   * The dispatcher gives the call. In the first case the partner has the word on each question as it comes up
    * (mentor.ts), unless he was told no. From the second case on the board's questions alone lead.
    */
   private coach() {
-    if (!this.mentor || this.closed) return;
-    if (this.mentor.waits && !this.coached.has('call')) {
+    if (this.closed) return;
+    if (!this.coached.has('call')) {
       this.coached.add('call');
-      this.calls.push({ who: this.harris, text: `Харрис. Убийство: ${this.k.address}, вызов в ${hhmm(this.k.call)}. Мэллори уже там, ждёт у входа.` });
+      this.calls.push({ who: this.dispatcher, text: this.radio.opening() });
     }
-    this.mentor.follow(this.coached);
+    this.mentor?.follow(this.coached);
   }
 
   /** When the lab will have done with it; null — it is not there. */
@@ -2067,6 +2077,7 @@ export class CaseUI {
   toggleWay(label: string) {
     const p = /^p\d+$/.test(label) ? this.h.city.people[Number(label.slice(1))] : null;
     if (this.route?.label === label) this.route = null;
+    else if (label === 'gus') { const g = this.mentor?.at; if (g && g.b < 0) this.routeTo(Math.floor(g.x), Math.floor(g.y), 'gus'); else this.routeToScene(); }
     else if (label === 'scene') this.routeToScene();
     else if (label === 'pros') this.routeToPros();
     else if (label === 'ask') this.ending.wayUp();
@@ -2253,16 +2264,26 @@ export class CaseUI {
 
   // ---- drawing ----
 
-  /** On the floor of the flat: what lies there, the patrolman at the door. */
-  drawFloor(S: Ctx, vx: number, vy: number, drawPerson: (x: number, y: number, who: 'cop' | 'pros' | 'medic' | 'judge') => void) {
-    const d = this.h.det;
-    for (const q of this.ending.figures(d.b, d.f)) drawPerson(q.x * T - vx, q.y * T - vy, q.who);
-    if (d.b === this.pros.b && d.f === this.pros.f && !this.ending.prosAway) drawPerson(this.pros.x * T - vx, this.pros.y * T - vy, 'pros');
-    const medic = this.medicHere;
+  /** Those of the case who stand in the town now and are not of its people. */
+  standing(): { who: Standing; b: number; f: number; x: number; y: number }[] {
+    const m = this.medicAt, g = this.mentor?.at, cop = this.k.clues.find((c) => c.kind === 'patrol'), now = this.h.now();
+    return [
+      ...(g && !this.closed ? [{ who: 'gus' as const, b: g.b, f: g.f, x: g.x, y: g.y }] : []),
+      ...(m && this.medicOn(m.b, m.f) ? [{ who: 'medic' as const, b: m.b, f: m.f, x: m.x, y: m.y }] : []),
+      ...(this.ending.prosAway ? [] : [{ who: 'pros' as const, ...this.pros }]),
+      ...(cop && now >= this.k.call + 480 ? [{ who: 'cop' as const, b: cop.b, f: cop.f, x: cop.x, y: cop.y }] : []),
+    ];
+  }
+
+  /** On a floor in sight, the one he is on or one seen in through an open door: what lies there, who stands there for the case. */
+  drawFloor(S: Ctx, vx: number, vy: number, b: number, f: number, drawPerson: (x: number, y: number, who: 'cop' | 'pros' | 'medic' | 'judge') => void) {
+    for (const q of this.ending.figures(b, f)) drawPerson(q.x * T - vx, q.y * T - vy, q.who);
+    if (b === this.pros.b && f === this.pros.f && !this.ending.prosAway) drawPerson(this.pros.x * T - vx, this.pros.y * T - vy, 'pros');
+    const medic = this.medicOn(b, f);
     if (medic) drawPerson(medic.x * T - vx, medic.y * T - vy, 'medic');
-    if (d.b >= 0) this.mentor?.draw(S, vx, vy, d.b, d.f);
+    this.mentor?.draw(S, vx, vy, b, f);
     for (const c of this.k.clues) {
-      if (c.b !== d.b || c.f !== d.f) continue;
+      if (c.b !== b || c.f !== f) continue;
       const px = Math.round(c.x * T - vx);
       const py = Math.round(c.y * T - vy);
       if (c.kind === 'patrol') { if (this.h.now() >= this.k.call + 480) drawPerson(c.x * T - vx, c.y * T - vy, 'cop'); continue; }

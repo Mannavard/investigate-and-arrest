@@ -97,6 +97,11 @@ export function questions(ui: CaseUI): Question[] {
   const P = ui.h.city.people;
   const seen = (kind: string) => !!k.clues.find((c) => c.kind === kind)?.seen;
   const out: Question[] = [];
+  // The first case: his partner first; till he is spoken with there is nothing else to do, unless the detective has begun without him.
+  if (ui.mentor) {
+    out.push({ id: 'gus', q: 'Что скажет Мэллори?', a: ui.mentor.waits ? null : ui.mentor.stage === 'gone' ? 'Дело я веду сам.' : 'Мэллори ведёт дело со мной.' });
+    if (ui.mentor.waits && !seen('body') && !seen('door') && !seen('patrol')) return out;
+  }
   out.push({ id: 'what', q: 'Что случилось?', a: seen('body') ? `${k.cause}. Смерть между ${hhmm(k.win[0])} и ${hhmm(k.win[1])}.` : null });
   out.push({ id: 'door', q: 'Как убийца попал внутрь?', a: seen('door') ? 'Без взлома: дверь открыли сами.' : null });
   // Who had a reason: whoever a note names with one.
