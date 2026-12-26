@@ -42,6 +42,7 @@ import {
   type Case, type Cat, type Clue, type Motive, type Note, type Tag,
 } from './case';
 import type { Cand } from './aim';
+import { examinerSpot, type Spot as Stand } from './meeting';
 import { Mentor, type MentorSave } from './mentor';
 
 type Ctx = CanvasRenderingContext2D;
@@ -71,6 +72,8 @@ export interface Host {
 export type Target = { k: 'clue'; c: Clue; d: number } | { k: 'person'; p: Person; d: number; x: number; y: number }
   /** The prosecutor on duty, at his desk in the court. */
   | { k: 'pros'; d: number; x: number; y: number }
+  /** The examiner, by the body. */
+  | { k: 'medic'; d: number; x: number; y: number }
   /** His partner, in the first case. */
   | { k: 'gus'; d: number; x: number; y: number }
   /** What he uses in the station: his own desk, the case board, the property counter. */
@@ -229,6 +232,8 @@ export class CaseUI {
   /** The questions Harris has already spoken to (the first case only). */
   /** What has been said of the first case: the call, his partner's word on each question. */
   private coached = new Set<string>();
+  /** Where the examiner stands. */
+  private readonly medicAt: Stand | null;
   /** His partner, who leads the first case. */
   readonly mentor: Mentor | null;
   /** Who refused a swab; whose home the prosecutor let us search; whose home was searched. */
@@ -320,6 +325,7 @@ export class CaseUI {
     this.police = host.city.buildings.find((b) => b.kind === 'police')!;
     this.courthouse = host.city.buildings.find((b) => b.kind === 'court') ?? this.police;
     this.pros = prosSpot(this.courthouse);
+    this.medicAt = examinerSpot(kase);
     this.mentor = kase.n === 1 ? new Mentor(this, this.dlg, host) : null;
     addCss(CSS + BOARD_CSS + WALL_CSS + FACT_CSS);
     this.banner.id = 'banner';
@@ -630,6 +636,11 @@ export class CaseUI {
       const dist = Math.hypot(x - d.x, y - d.y);
       if (dist < 1.5 && clear(x, y)) out.push({ v: { k: 'pros', d: dist, x, y }, x, y, hw: 0.3, hh: 0.3 });
     }
+    const medic = this.medicHere;
+    if (medic && !d.half) {
+      const { x, y } = medic, dist = Math.hypot(x - d.x, y - d.y);
+      if (dist < 1.5 && clear(x, y)) out.push({ v: { k: 'medic', d: dist, x, y }, x, y, hw: 0.3, hh: 0.3, bias: 0.15 });
+    }
     const gus = this.mentor?.inReach;
     if (gus && clear(gus.x, gus.y)) out.push({ v: { k: 'gus', ...gus }, x: gus.x, y: gus.y, hw: 0.3, hh: 0.3, bias: this.mentor!.waits ? -0.6 : 0.2 });
     if (d.b === this.police.id && !d.half) {
@@ -692,7 +703,7 @@ export class CaseUI {
   /** The plate over it: what it is, as far as he can tell, and what E does. */
   signOf(t: Target): { name: string; act: string; done?: boolean } {
     if (t.k === 'use') return t.use === 'desk' ? { name: 'Ваш стол', act: 'сесть' } : t.use === 'board' ? { name: 'Доска расследования', act: 'открыть' } : { name: 'Приём улик', act: 'сдать' };
-    if (t.k === 'pros' || t.k === 'gus') return { name: CAST[t.k].name, act: 'поговорить' };
+    if (t.k === 'pros' || t.k === 'gus' || t.k === 'medic') return { name: CAST[t.k].name, act: 'поговорить' };
     if (t.k === 'person') return { name: this.introduced(t.p) ? t.p.name : he(t.p, 'Незнакомец', 'Незнакомка'), act: 'поговорить' };
     const c = t.c;
     if (c.kind === 'patrol') return { name: 'Патрульный', act: 'выслушать доклад' };
@@ -713,6 +724,7 @@ export class CaseUI {
     if (t.k === 'person') this.openTalk(t.p);
     else if (t.k === 'pros') this.prosDesk();
     else if (t.k === 'gus') this.mentor?.talk();
+    else if (t.k === 'medic') this.askMedic();
     else this.examine(t.c);
   }
 
@@ -733,6 +745,7 @@ export class CaseUI {
       }
       return items;
     }
+    if (t.k === 'medic') return [{ text: 'Поговорить', ok: true, run: () => this.askMedic() }];
     if (t.k === 'gus') return [{ text: 'Поговорить', ok: true, run: () => this.mentor?.talk() }];
     if (t.k === 'pros') return [
       { text: 'Передать дело', ok: !!this.arrested && !this.closed, note: this.closed ? 'дело в суде' : !this.arrested ? 'нет задержанного' : undefined, run: () => this.toPros() },
@@ -862,8 +875,8 @@ export class CaseUI {
         const looks = this.identified ? `${V.name}, ${V.age}` : `${he(V, 'Мужчина', 'Женщина')}, на вид около ${Math.round(V.age / 5) * 5}`;
         this.note('scene', 'Тело', `${looks}. ${k.cause}. Судмедэксперт: смерть наступила между ${hhmm(k.win[0])} и ${hhmm(k.win[1])}.`, [], 'body');
         pages.push({ who: eye, src: 'Тело', text: `${looks}. ${k.cause}.` });
-        pages.push({ who: this.medic, src: 'Тело', text: `Крейн, судмедэксперт. Температуру тела мне передали. Смерть наступила между ${hhmm(k.win[0])} и ${hhmm(k.win[1])}.` });
-        // The victim fought: he sees the skin under the nails, the examiner has the scrape sent to the lab.
+        pages.push({ who: this.medic, src: 'Тело', text: `Смерть наступила между ${hhmm(k.win[0])} и ${hhmm(k.win[1])}.` });
+        // The victim fought: skin under the nails, a DNA trace the examiner sends to the lab herself.
         if (!k.clues.some((x) => x.kind === 'nails')) {
           const K = k.killer;
           const nails: Clue = { kind: 'nails', b: -1, f: 0, x: 0, y: 0, name: 'соскоб из-под ногтей', seen: true, taken: true, takeable: false, sent: true,
@@ -871,8 +884,7 @@ export class CaseUI {
           k.clues.push(nails);
           this.lab.push({ c: nails, ready: this.h.now() + LAB_MIN[meta.lab] * 60 });
           this.note('scene', 'Судмедэксперт', `Под ногтями — чужая кожа: ${he(V, 'он', 'она')} сопротивлял${he(V, 'ся', 'ась')}. Соскоб отправлен в лабораторию на ДНК.`, [], 'nails');
-          pages.splice(-1, 0, { who: eye, src: 'Тело', text: `Под ногтями — чужая кожа: ${he(V, 'он', 'она')} сопротивлял${he(V, 'ся', 'ась')}.` });
-          pages.push({ who: this.medic, text: 'Соскоб из-под ногтей отдам в лабораторию на ДНК. Придёт ответ — найдите, с кем сравнить.' });
+          pages.push({ who: this.medic, text: `Под ногтями — чужая кожа: ${he(V, 'он', 'она')} сопротивлял${he(V, 'ся', 'ась')}. Соскоб отправлю в лабораторию сама. Будет ДНК — найдите, с кем сравнить.` });
         }
         // Her prints are taken with the body: a pattern already lifted becomes hers.
         c.seen = true;
@@ -1530,8 +1542,16 @@ export class CaseUI {
     return s;
   }
   private get cop() { return this.staff('cop', 'Патрульный', '', 'm', 1, { uniform: 'police', cap: true }); }
-  /** She is never at the scene: what they tell her from there she answers over the radio. */
-  private get medic() { return Object.assign(this.lasting('medic', 'судмедэксперт'), { radio: true }); }
+  /** She is spoken with only where she stands, by the body. */
+  private get medic() { return Object.assign(this.lasting('medic', 'судмедэксперт'), { at: () => (this.medicAt ? this.h.onScreen?.(this.medicAt) ?? null : null) }); }
+  /** On the scene, a quarter of an hour after the call. */
+  private get medicHere() { const d = this.h.det, m = this.medicAt; return m && m.b === d.b && m.f === d.f && this.h.now() >= this.k.call + 900 ? m : null; }
+  /** Spoken to: she begins with the body; after that, what she has said already. */
+  private askMedic() {
+    const { k } = this, body = k.clues.find((c) => c.kind === 'body')!;
+    if (!body.seen) { this.examine(body); return; }
+    this.dlg.show([{ who: this.medic, src: 'Тело', text: `Повторю: между ${hhmm(k.win[0])} и ${hhmm(k.win[1])}. Соскоб из-под ногтей я отправила в лабораторию.` }]);
+  }
   private get labMan() { return this.lasting('lab', 'лаборатория, по телефону'); }
   private get prosecutor() { return Object.assign(this.lasting('pros', 'дежурный'), { at: () => this.h.onScreen?.(this.pros) ?? null }); }
 
@@ -2257,9 +2277,11 @@ export class CaseUI {
   // ---- drawing ----
 
   /** On the floor of the flat: what lies there, the patrolman at the door. */
-  drawFloor(S: Ctx, vx: number, vy: number, drawPerson: (x: number, y: number, who: 'cop' | 'pros') => void) {
+  drawFloor(S: Ctx, vx: number, vy: number, drawPerson: (x: number, y: number, who: 'cop' | 'pros' | 'medic') => void) {
     const d = this.h.det;
     if (d.b === this.pros.b && d.f === this.pros.f) drawPerson(this.pros.x * T - vx, this.pros.y * T - vy, 'pros');
+    const medic = this.medicHere;
+    if (medic) drawPerson(medic.x * T - vx, medic.y * T - vy, 'medic');
     if (d.b >= 0) this.mentor?.draw(S, vx, vy, d.b, d.f);
     for (const c of this.k.clues) {
       if (c.b !== d.b || c.f !== d.f) continue;

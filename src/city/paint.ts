@@ -801,8 +801,8 @@ function paintStairTile(g: Ctx, b: Building, x: number, y: number) {
 
 /**
  * Top floor: no flight up, so where it would be there is the open stairwell — a dark drop with the
- * flight from the floor below faint at the bottom, fenced by a balustrade on its open sides (the
- * landing, the other flight, the corridor). Solid for walking, like a wall.
+ * flight from the floor below faint at the bottom, fenced by a balustrade toward the other flight and
+ * the corridor. Open toward the landing: that is the way down, one walks from there onto the flight.
  */
 function paintStairWell(g: Ctx, b: Building, x: number, y: number) {
   const s = b.stair!;
@@ -823,13 +823,10 @@ function paintStairWell(g: Ctx, b: Building, x: number, y: number) {
   const bx = s.b > s.a ? px + T - 2 : px;
   rect(g, '#2a2636', bx + (s.b > s.a ? -1 : 2), py, 1, T);
   rect(g, RAIL, bx, py, 2, T);
-  // Toward the landing (on the row next to it) and toward the corridor (on the last row).
-  const nearLand = Math.abs(s.land - y) === 1;
-  const nearHall = y === s.rows[s.rows.length - 1];
-  for (const [on, side] of [[nearLand, toLand], [nearHall, -toLand]] as const) {
-    if (!on) continue;
-    const ry = side < 0 ? py : py + T - 2;
-    rect(g, '#2a2636', px, side < 0 ? ry + 2 : ry - 1, T, 1);
+  // Toward the corridor (on the last row).
+  if (y === s.rows[s.rows.length - 1]) {
+    const ry = toLand > 0 ? py : py + T - 2;
+    rect(g, '#2a2636', px, toLand > 0 ? ry + 2 : ry - 1, T, 1);
     rect(g, RAIL, px, ry, T, 2);
     rect(g, POST, px, ry, 2, 2);
     rect(g, POST, px + T - 2, ry, 2, 2);

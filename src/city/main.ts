@@ -444,7 +444,8 @@ const groundTop = WINTER ? paintGround(city, 'top') : null;
 /** Seen only with the town drawn flat (V): painted when it first is. */
 let flatRoofs: ReturnType<typeof paintRoofs> | null = null, flatOver: ReturnType<typeof paintOverlay> | null = null;
 const COP_LOOK: Look = { coat: '#1e2a4a', hair: '#2a1c14', skin: '#d8a888', hat: 'cap', hatColor: '#141c34', umbrella: null };
-const PROS_LOOK: Look = castLook('pros');
+/** Those who stand at their work and are not of the townspeople. */
+const STAFF_LOOK: Record<'cop' | 'pros' | 'medic', Look> = { cop: COP_LOOK, pros: castLook('pros'), medic: castLook('medic') };
 if (kase) {
   const k = kase.k;
   // He is called at once: twenty minutes after the call he gets out at the victim's street door,
@@ -1769,7 +1770,7 @@ function step(dt: number) {
       S.drawImage(floorImg(b, f), b.x * T - vx, b.y * T - vy);
     }
     drawDoors(interiors);
-    kase?.drawFloor(S, vx, vy, (x, y, who) => drawPerson(S, x, y, who === 'pros' ? PROS_LOOK : COP_LOOK, 0, 1, 0, false));
+    kase?.drawFloor(S, vx, vy, (x, y, who) => drawPerson(S, x, y, STAFF_LOOK[who], 0, 1, 0, false));
   };
   // The detective goes into the same passes as the people round him (his shadow and theirs one layer).
   const detFig = (): ((g: Ctx) => void)[] => taxi.hidesDet || garage.hidesDet ? [] : det.seat ? [(g) => drawBusy(g, det.x * T - vx, det.y * T - vy, DET_LOOK, det.dx, det.dy, 'pc', 'sit', realT, 0, undefined, [Math.sign(det.dx), Math.sign(det.dy)])] : [(g) => drawPerson(g, det.x * T - vx, det.y * T - vy, DET_LOOK, det.dx, det.dy, det.phase, det.moving)];
