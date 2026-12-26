@@ -61,6 +61,8 @@ export interface World {
   dossier?: Record<number, import('./dossier').Dos>;
   /** The officers killed at the detective's arrests. */
   fallen?: Fallen[];
+  /** Gus has said goodbye and put his notebook into the detective's hands. */
+  book?: true;
 }
 export interface Fallen { name: string; day: number; /** The case. */ n: number }
 

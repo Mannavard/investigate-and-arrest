@@ -26,7 +26,7 @@ import { FT, MW, T, T0, weekday, faceAt, homeAddress, lookAt, onShift, sceneCars
 import { Rng } from '../core/rng';
 import { cutAt, findPath, hold, indoorPath, iwalk, letGo, locate, runTo, stayAt, walkInto, walkOut, type Spot } from './move';
 import type { Squad, Unit } from './game/squad';
-import { cotOf, gapAfter, newGame, saveWorld, world } from './world';
+import { cotOf, gapAfter, newGame, saveWorld, world, type CaseRec } from './world';
 import { nameIn, placeIn } from './speech';
 import { dossier, hasDos, learnField, learnLink, learnTold, metSelf } from './dossier';
 import { drawCorpse } from './paint';
@@ -46,6 +46,9 @@ import { Autopsy, type AutopsySave } from './autopsy';
 import type { Standing } from './castcard';
 import { Gus } from './gus';
 import { Mentor, type MentorSave } from './mentor';
+import { Farewell } from './farewell';
+import { GusBook, drawShut, type Entry } from './gusbook';
+import { Newspaper } from './newspaper';
 import { Forensics, LATE, waitsAt, type ForensicsSave } from './forensics';
 import { Radio } from './radio';
 import { DIES, FINE, enough, knownSigns, lackOf, reaction, signField, signsOf, wordOf, armed, type Force, type Grounds, type SignKind } from './danger';
@@ -91,6 +94,10 @@ export type Target = { k: 'clue'; c: Clue; d: number } | { k: 'person'; p: Perso
   | { k: 'gus'; d: number; x: number; y: number }
   /** Something of a gun lying about in someone's home. */
   | { k: 'arm'; p: Person; d: number; x: number; y: number }
+  /** Gus by his desk, his things packed. */
+  | { k: 'bye'; d: number; x: number; y: number }
+  /** His notebook, on a table at home. */
+  | { k: 'book'; d: number; x: number; y: number }
   /** The photographs by the station's entrance. */
   | { k: 'fallen'; d: number; x: number; y: number }
   /** What he uses in the station: his own desk, the case board, the property counter. */
@@ -169,6 +176,8 @@ export interface CaseSave {
   freed?: number[];
   /** None: not the first case, or a save from before he was in it. */
   mentor?: MentorSave;
+  /** The morning paper has not been seen yet. */
+  paper?: boolean;
   coached: string[]; refused: number[]; warrants: number[]; searched: number[]; pinned: [string, number][];
   /** The clues made with the case: seen 1, taken 2, sent 4, late 8. Those added since, whole. */
   clues: number[]; added: Clue[];
@@ -253,6 +262,13 @@ export class CaseUI {
   private coached = new Set<string>();
   /** His partner, who leads the first case. */
   readonly mentor: Mentor | null;
+  /** His goodbye, once the first case is closed. */
+  farewell: Farewell | null = null;
+  private rustle = () => this.h.sfx?.('paper');
+  private book = new GusBook(this.rustle);
+  private paper = new Newspaper(this.rustle);
+  /** The case before this one ended in a sentence: the morning paper has it, before the call. */
+  private paperDue: boolean;
   /** Whom he can call himself. */
   readonly radio: Radio;
   /** Those who take the evidence and the body away. */
@@ -356,6 +372,7 @@ export class CaseUI {
     this.autopsy = new Autopsy(this, this.dlg, host);
     this.takedown = new Takedown(this, this.dlg, host);
     this.mentor = kase.n === 1 ? new Mentor(this, this.dlg, host) : null;
+    this.paperDue = world().cases.some((e) => e.n === kase.n - 1 && e.verdict === 'guilty');
     this.radio = new Radio(this, this.dlg, new Gus(this, this.dlg, () => this.coached));
     this.ending = new Ending(this, this.dlg, host);
     addCss(CSS + BOARD_CSS + WALL_CSS + FACT_CSS);
@@ -408,7 +425,7 @@ export class CaseUI {
       notes: this.notes, nid: this.nid, known: [...this.known], marks: [...this.marks], proofs: [...this.proofs],
       signs: this.signs, locked: [...this.locked], colourWord: this.colourWord, sel: this.sel,
       wall: [...this.wall], threads: this.threads, facts: [...this.facts], desk: packDesk(this.desk),
-      mentor: this.mentor?.save(), coached: [...this.coached], refused: [...this.refused], warrants: [...this.warrants], searched: [...this.searched], pinned: [...this.pinned],
+      paper: this.paperDue, mentor: this.mentor?.save(), coached: [...this.coached], refused: [...this.refused], warrants: [...this.warrants], searched: [...this.searched], pinned: [...this.pinned],
       clues: k.clues.slice(0, this.made).map((c) => (c.seen ? 1 : 0) | (c.taken ? 2 : 0) | (c.sent ? 4 : 0) | (c.late ? 8 : 0)), added: k.clues.slice(this.made),
       lab: this.lab.map((j) => ({ c: k.clues.indexOf(j.c), ready: j.ready })),
       tapes: this.tapes.map((t) => packTape(this.h.city, t.cam, t.t1, t.rows)), pulling: [...this.pulling].map((c) => cams.indexOf(c)),
@@ -451,6 +468,7 @@ export class CaseUI {
     // A case under way from before him: the talk about the lock is long past.
     if (this.mentor && !s.mentor) this.coached.add('lock');
     this.mentor?.load(s.mentor);
+    this.paperDue = !!s.paper;
     this.refused = new Set(s.refused);
     this.warrants = new Set(s.warrants);
     this.searched = new Set(s.searched);
@@ -640,6 +658,7 @@ export class CaseUI {
       if (j.c.pid === undefined) this.compareAgain();
       this.renderBoard();
     }
+    if (!covered) this.after();
     // The lab rings when he is free to listen.
     if (this.calls.length && !this.busy) this.dlg.show(this.calls.splice(0));
     const d = this.h.det;
@@ -653,6 +672,63 @@ export class CaseUI {
     } else if (r && !r.spot && d.b >= 0 && this.h.city.bidx[Math.floor(r.y) * MW + Math.floor(r.x)] === d.b) this.route = null;
     // A mark on the street: standing on it.
     else if (r && !r.spot && d.b < 0 && Math.hypot(d.x - r.x - 0.5, d.y - r.y - 0.5) < 1.6) { this.route = null; this.renderBoard(); }
+  }
+
+  // ---- what the cases leave ----
+
+  /** Those he has put away: the last one only once the court has had its say. */
+  convicts(): CaseRec[] { return world().cases.filter((e) => e.verdict === 'guilty' && !(e.n === this.k.n && this.ending.trial)); }
+
+  /** The paper before a case; after the first one, Gus by his desk with his things packed. */
+  private after() {
+    if (this.paperDue && !this.busy) { this.paperDue = false; this.morning(); return; }
+    if (this.k.n !== 1 || !this.closed || this.ending.trial || (world().book && !this.farewell)) return;
+    const f = (this.farewell ??= this.parting());
+    // He calls once, when the detective has nothing else before his eyes.
+    if (!f.waits || this.coached.has('bye') || this.busy || this.calls.length || this.h.rushing?.()) return;
+    this.coached.add('bye');
+    const here = this.h.det.b === this.police.id && this.h.det.f === f.at.f, way = () => { if (this.route?.label !== 'bye') this.toggleWay('bye'); };
+    if (here) { way(); return; }
+    this.dlg.show([{ who: { ...this.mentor!.who(), radio: true, at: undefined }, text: 'Напарник, я в Отделе, вещи собираю. Загляни, пока я не ушёл. Второй раз я на пенсию не выйду, меня и на первый еле хватило.' }], way, way);
+  }
+  private parting(): Farewell {
+    const m = this.mentor!, how = () => (m.stage === 'with' ? 'with' : [...this.coached].some((x) => x.startsWith('adv:')) ? 'called' : 'alone');
+    const f: Farewell = new Farewell(this.police, this.dlg, this.h.det, how, () => ({ ...m.who(), radio: false, at: () => this.h.onScreen?.(f.at) ?? null }), this.rustle,
+      () => { world().book = true; saveWorld(world()); }, () => { this.h.say('Блокнот Гаса ждёт вас дома, на столе.', 'news'); if (this.route?.label !== 'home') this.toggleWay('home'); });
+    return f;
+  }
+
+  private spot: { x: number; y: number; b: number; f: number } | null | undefined;
+  /** Where the notebook lies at home, the town's tiles; null — he has none yet. From the second case on it is there anyway. */
+  private get bookAt() {
+    if (!this.home || (!world().book && this.k.n === 1)) return null;
+    return (this.spot ??= tableAt(this.home.b, this.h.city.units[this.home.unit]));
+  }
+  private portrait(p: Person) { return onWall(faceCanvas(faceAt(p, 12 * 3600, true), undefined, true)); }
+  private openBook() {
+    const { people } = this.h.city;
+    const entries = this.convicts().map((e): Entry => {
+      const K = people[e.killer];
+      return { n: e.n, face: this.portrait(K), victim: people[e.victim].name, killer: K.name, sentence: `${he(K, 'Осуждён', 'Осуждена')}${e.years ? `: ${e.years} ${yearsWord(e.years)}` : ''}. Окружная тюрьма.`, first: e.n === 1 };
+    });
+    this.book.show(entries, !world().book);
+  }
+
+  private morning() {
+    const { city } = this.h, e = world().cases.find((x) => x.n === this.k.n - 1)!, K = city.people[e.killer], V = city.people[e.victim], jail = city.buildings.find((b) => b.kind === 'prison');
+    const news = world().events.filter((v): v is Extract<typeof v, { k: 'news' }> => v.k === 'news' && v.day > e.day && v.day < city.day).slice(-1).map((v) => v.text);
+    const quote = [
+      '«Все ответы были у меня на столе ещё до заседания», — сказал прокурор Торн. Он не улыбнулся.',
+      '«Защита спорила недолго», — сказал прокурор Торн и посмотрел на часы.',
+      '«Вопросов у суда не осталось. У меня тоже», — сказал прокурор Торн.',
+    ][e.n % 3 === 1 ? 0 : e.n % 3 === 2 ? 1 : 2];
+    const ads = ['Куплю удочку. Научите, какой стороной держать. Спросить Гаса.', 'Продаю удочку, почти новую. Рыба не прилагается. Спросить Гаса.', 'Меняю удочку на шахматы. Спросить Гаса.', 'Ищу партнёра по шахматам. Проигрываю с достоинством. Спросить Гаса.'];
+    this.paper.show({
+      day: ['Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота', 'Воскресенье'][weekday(city.day)], face: faceCanvas(faceAt(K, 12 * 3600, true), undefined, true), under: `${K.name}, ${K.age}. Отбывает срок в окружной тюрьме.`,
+      head: `${e.years ? `${e.years} ${yearsWord(e.years)}` : 'Приговор'} за убийство ${nameIn(V, 'gen')}`,
+      lead: [`${K.name} ${he(K, 'признан виновным', 'признана виновной')}. Приговор вынесен окружным судом.`, quote, 'Дело вёл отдел убийств. Полковник Харрис от разговора отказался: занят.'],
+      brief: news.length ? news : ['Ночь прошла спокойно.'], ad: ads[(e.n - 1) % ads.length],
+    }, jail && e.tier ? () => { this.routeTo(jail.door.x, jail.door.y, `past${e.n}`, { b: jail.id, ...e.tier! }); this.renderBoard(); } : null);
   }
 
   // ---- what is in reach ----
@@ -687,6 +763,13 @@ export class CaseUI {
     }
     const gus = this.mentor?.inReach;
     if (gus && clear(gus.x, gus.y)) out.push({ v: { k: 'gus', ...gus }, x: gus.x, y: gus.y, hw: 0.3, hh: 0.3, bias: this.mentor!.waits ? -0.6 : 0.2 });
+    const bye = this.farewell?.reach;
+    if (bye && !d.half) out.push({ v: { k: 'bye', ...bye }, x: bye.x, y: bye.y, hw: 0.3, hh: 0.3, bias: -0.6 });
+    const book = this.bookAt;
+    if (book && book.b === d.b && book.f === d.f && !d.half) {
+      const { x, y } = book, dist = Math.hypot(x - d.x, y - d.y);
+      if (dist < 1.5 && clear(x, y)) out.push({ v: { k: 'book', d: dist, x, y }, x, y, hw: 0.3, hh: 0.3 });
+    }
     for (const a of this.armsIn(d.b, d.f)) {
       const dist = Math.hypot(a.x - d.x, a.y - d.y);
       if (!d.half && dist < 1.5 && this.known.has(a.p.id) && !this.closed && clear(a.x, a.y)) out.push({ v: { k: 'arm', p: a.p, d: dist, x: a.x, y: a.y }, x: a.x, y: a.y, hw: 0.3, hh: 0.3, bias: this.knows(a.p, 'home') ? 0.4 : 0 });
@@ -731,6 +814,11 @@ export class CaseUI {
       // Whoever came to his knock is whom he wants, not the door the man stands in.
       out.push({ v: { k: 'person', p: q.p, d: dist, x: q.x, y: q.y }, x: q.x, y: q.y, hw: 0.3, hh: 0.3, bias: answers ? -1.2 : barred ? -1 : 0 });
     }
+    // One he has put away, from before his bars: wherever in the cell he is, on his cot too, and before whoever walks by.
+    if (B?.kind === 'prison' && !d.half) for (const e of this.convicts()) {
+      const p = this.h.city.people[e.killer], w = atBars(d, B, e.tier) ? locate(this.h.city, p, this.h.now()) : null;
+      if (w?.b === B.id && w.f === d.f && inCell(w.x, w.y) && Math.abs(w.x - d.x) < 2.5) out.push({ v: { k: 'person', p, d: 1.2, x: w.x, y: w.y }, x: d.x, y: d.y + Math.sign(w.y - d.y) * 1.2, hw: 0.3, hh: 0.3, bias: -1.2 });
+    }
     return out;
   }
   /** The look at the lock, for the menu of the door it is on. */
@@ -753,6 +841,8 @@ export class CaseUI {
   /** What E does with it, in a word. */
   eText(t: Target): string {
     if (t.k === 'use') return t.use === 'desk' ? 'Сесть за свой стол' : t.use === 'board' ? 'Доска расследования' : 'Посмотреть улики';
+    if (t.k === 'bye') return 'Попрощаться';
+    if (t.k === 'book') return 'Открыть блокнот';
     return t.k === 'clue' || t.k === 'arm' ? 'Осмотреть' : t.k === 'fallen' ? 'Посмотреть' : 'Поговорить';
   }
 
@@ -762,7 +852,12 @@ export class CaseUI {
     if (t.k === 'arm') { const done = this.knows(t.p, 'home'); return { name: this.armOf(t.p).includes('кобура') ? 'Кобура' : 'Коробка', act: done ? 'осмотрено' : 'осмотреть', done }; }
     if (t.k === 'fallen') return { name: 'Фотографии на стене', act: 'посмотреть' };
     if (t.k === 'pros' || t.k === 'gus' || t.k === 'medic') return { name: CAST[t.k].name, act: 'поговорить' };
-    if (t.k === 'person') return { name: this.introduced(t.p) ? t.p.name : he(t.p, 'Незнакомец', 'Незнакомка'), act: 'поговорить' };
+    if (t.k === 'bye') return { name: CAST.gus.name, act: 'попрощаться' };
+    if (t.k === 'book') return { name: 'Блокнот Гаса', act: 'открыть' };
+    if (t.k === 'person') {
+      const term = this.convicts().find((e) => e.killer === t.p.id)?.years;
+      return { name: this.introduced(t.p) ? `${t.p.name}${term ? `, ${term} ${yearsWord(term)}` : ''}` : he(t.p, 'Незнакомец', 'Незнакомка'), act: 'поговорить' };
+    }
     const c = t.c;
     if (c.kind === 'patrol') return { name: 'Патрульный', act: 'выслушать доклад' };
     return { name: c.kind === 'body' ? 'Тело' : cap(c.name), act: c.seen ? 'осмотрено' : 'осмотреть', done: c.seen };
@@ -781,6 +876,8 @@ export class CaseUI {
     if (t.k === 'person') this.openTalk(t.p);
     else if (t.k === 'pros') this.prosDesk();
     else if (t.k === 'gus') this.mentor?.talk();
+    else if (t.k === 'bye') this.farewell?.talk();
+    else if (t.k === 'book') this.openBook();
     else if (t.k === 'medic') this.autopsy.talk();
     else if (t.k === 'arm') this.lookArm(t.p);
     else if (t.k === 'fallen') this.dlg.show(fallenPages(world().fallen ?? []));
@@ -804,7 +901,7 @@ export class CaseUI {
       }
       return items;
     }
-    if (t.k === 'arm' || t.k === 'fallen') return [{ text: this.eText(t), ok: true, run: () => this.act(t) }];
+    if (t.k === 'arm' || t.k === 'fallen' || t.k === 'bye' || t.k === 'book') return [{ text: this.eText(t), ok: true, run: () => this.act(t) }];
     if (t.k === 'medic') return [{ text: 'Поговорить', ok: true, run: () => this.autopsy.talk() }];
     if (t.k === 'gus') return [{ text: 'Поговорить', ok: true, run: () => this.mentor?.talk() }];
     if (t.k === 'pros') return [
@@ -2023,6 +2120,8 @@ export class CaseUI {
   key(code: string, repeat = false): boolean {
     // A held key turns no pages: what is said is read at his own pace.
     if (this.solved.open) { if (!repeat) this.solved.key(code); return true; }
+    const sheet = this.paper.open ? this.paper : this.book.open ? this.book : null;
+    if (sheet) { if (!repeat) sheet.key(code); return true; }
     if (repeat && (this.dlg.open || this.eyeOn.open) && /^(KeyE|Space|Enter|Digit\d)$/.test(code)) return true;
     if (this.solved.open || !this.shopEl.hidden) {
       if (code === 'Escape') this.shopEl.hidden = true;
@@ -2037,7 +2136,7 @@ export class CaseUI {
   }
   /** The player's wall has keys of its own (Tab, F, Ctrl+Z), before the town's. */
   wallKey(e: KeyboardEvent) { return this.boardOpen && this.tab === 'wall' && !this.eyeOn.open && !this.solved.open && this.shopEl.hidden && wallKey(this, e); }
-  get busy() { return this.dlg.open || this.eyeOn.open || this.solved.open || !this.shopEl.hidden || !this.board.hidden; }
+  get busy() { return this.paper.open || this.book.open || this.dlg.open || this.eyeOn.open || this.solved.open || !this.shopEl.hidden || !this.board.hidden; }
   /** Screen px the board takes on the right: it is a whole screen now, opened and closed. */
   get panel() { return 0; }
   /** Screen px a talk takes at the bottom. */
@@ -2321,6 +2420,7 @@ export class CaseUI {
     if (this.route?.label === label) this.route = null;
     else if (label === 'gus') { const g = this.mentor?.at; if (g && g.b < 0) this.routeTo(Math.floor(g.x), Math.floor(g.y), 'gus'); else this.routeToScene(); }
     else if (label === 'scene') this.routeToScene();
+    else if (label === 'bye' && this.farewell) { const b = this.police, a = this.farewell.at; this.routeTo(b.door.x, b.door.y, 'bye', { b: b.id, f: a.f, x: Math.floor(a.x) - b.x, y: Math.floor(a.y) - b.y }); }
     else if (label === 'medic') { const m = this.autopsy.way; if (m && m.b !== this.k.b.id) { const b = this.h.city.buildings[m.b]; this.routeTo(b.door.x, b.door.y, 'medic', { b: b.id, f: m.f, x: Math.floor(m.x) - b.x, y: Math.floor(m.y) - b.y }); } else this.routeToScene(); }
     else if (label === 'pros') this.routeToPros();
     else if (label === 'ask') this.ending.wayUp();
@@ -2350,6 +2450,7 @@ export class CaseUI {
     body.append(el('h3', '', 'Места'));
     this.placeRow(body, 'Место преступления', k.b, 'scene', k.address);
     this.placeRow(body, 'Отдел', this.police, 'office');
+    if (this.farewell?.waits) this.placeRow(body, 'Гас', this.police, 'bye', 'Собирает вещи в Отделе');
     if (this.autopsy.ready !== null) this.placeRow(body, 'Судмедэксперт', this.police, 'medic', 'Доктор Крейн, лаборатория в Отделе');
     this.placeRow(body, 'Прокурор', this.courthouse, 'pros', this.courthouse.name);
     if (this.home) this.placeRow(body, 'Дом', this.home.b, 'home', homeAddress(this.h.city, this.h.city.units[this.home.unit]));
@@ -2510,9 +2611,10 @@ export class CaseUI {
 
   /** Those of the case who stand in the town now and are not of its people. */
   standing(): { who: Standing; b: number; f: number; x: number; y: number }[] {
-    const m = this.autopsy.at, g = this.mentor?.at, cop = this.k.clues.find((c) => c.kind === 'patrol'), now = this.h.now();
+    const m = this.autopsy.at, g = this.mentor?.at, bye = this.farewell && !this.farewell.gone ? this.farewell.at : null, cop = this.k.clues.find((c) => c.kind === 'patrol'), now = this.h.now();
     return [
       ...(g && !this.closed ? [{ who: 'gus' as const, b: g.b, f: g.f, x: g.x, y: g.y }] : []),
+      ...(bye ? [{ who: 'gus' as const, b: this.police.id, f: bye.f, x: bye.x, y: bye.y }] : []),
       ...(m ? [{ who: 'medic' as const, b: m.b, f: m.f, x: m.x, y: m.y }] : []),
       ...(this.ending.prosAway ? [] : [{ who: 'pros' as const, ...this.pros }]),
       ...(cop && now >= this.k.call + 480 ? [{ who: 'cop' as const, b: cop.b, f: cop.f, x: cop.x, y: cop.y }] : []),
@@ -2534,6 +2636,9 @@ export class CaseUI {
     const lost = b === this.police.id && f === 0 ? this.fallenAt : null;
     if (lost) drawFallen(S, (lost.x - 0.5) * T - vx, (lost.y - 0.9) * T - vy, world().fallen!.length);
     this.mentor?.draw(S, vx, vy, b, f);
+    const book = this.bookAt;
+    if (book && b === book.b && f === book.f) drawShut(S, book.x * T - vx, book.y * T - vy);
+    this.farewell?.draw(S, vx, vy, b, f);
     for (const c of this.k.clues) {
       if (c.b !== b || c.f !== f) continue;
       const px = Math.round(c.x * T - vx);
@@ -2612,6 +2717,24 @@ export class CaseUI {
     drawCorpse(g, px, py, side, { ...p, coat: lookAt(p, this.k.tk).coat }, pose ?? 'sprawl', { seed: this.k.n * 7919 + p.id, free, gone: this.forensics.wrapped || this.forensics.cleared });
   }
 
+}
+
+/** Standing on the tier before this cell, where the route to it ends. */
+export const atBars = (d: { x: number; y: number; f: number }, b: Building, tier: CaseRec['tier']) => !!tier && d.f === tier.f && Math.hypot(d.x - b.x - tier.x - 0.5, d.y - b.y - tier.y - 0.5) <= 1.3;
+
+/** A table in a flat one can walk up to, best a desk: the spot on it nearest to where he would stand. */
+export function tableAt(b: Building, u: City['units'][number]): { x: number; y: number; b: number; f: number } | null {
+  const fl = b.floors[u.floor], RANK_T = ['desk', 'table', 'table2', 'coffee', 'dresser', 'nightstand', 'counter', 'bookshelf'];
+  const own = (x: number, y: number) => { const r = fl.room[y * b.w + x]; return r >= 0 && fl.rooms[r].unit === u.id; };
+  const free = (x: number, y: number) => x >= 0 && y >= 0 && x < b.w && y < b.h && own(x, y) && fl.t[y * b.w + x] === FT.FLOOR && !fl.solid[y * b.w + x];
+  const rank = (k: string) => { const i = RANK_T.indexOf(k); return i < 0 ? 99 : i; };
+  for (const p of fl.furn.filter((q) => own(q.x, q.y) && RANK_T.includes(q.kind)).sort((x, y) => rank(x.kind) - rank(y.kind)))
+    for (let y = p.y - 1; y <= p.y + p.h; y++) for (let x = p.x - 1; x <= p.x + p.w; x++) {
+      // Beside it, not at its corner.
+      if (!free(x, y) || (x < p.x || x >= p.x + p.w) === (y < p.y || y >= p.y + p.h) || !indoorPath(b, 'door', { f: u.floor, x, y })) continue;
+      return { b: b.id, f: u.floor, x: b.x + Math.max(p.x, Math.min(p.x + p.w - 1, x)) + 0.5, y: b.y + Math.max(p.y, Math.min(p.y + p.h - 1, y)) + 0.5 };
+    }
+  return null;
 }
 
 /**

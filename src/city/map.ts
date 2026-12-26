@@ -213,6 +213,7 @@ interface Mark { rows: string[]; at: [number, number]; c: Record<string, string>
 const MARKS = {
   crime: { rows: ['..#####..', '.#######.', '####o####', '####o####', '####o####', '#########', '.###o###.', '..#####..', '...###...', '....#....'], at: [4, 9], c: { '#': P.alarm, o: P.bone } },
   home: { rows: ['....#....', '...###...', '..#####..', '.#######.', '#########', '.##o#oo#.', '.##o#oo#.', '.##o####.'], at: [4, 4], c: { '#': P.bone, o: P.brown } },
+  jail: { rows: ['#########', '#o#o#o#o#', '#o#o#o#o#', '#o#o#o#o#', '#########', '#o#o#o#o#', '#o#o#o#o#', '#########'], at: [4, 4], c: { '#': '#e08a3c', o: P.ink } },
   flag: { rows: ['o###.....', 'o#####...', 'o########', 'o#####...', 'o###.....', 'o........', 'o........', 'o........'], at: [0, 7], c: { '#': P.glow, o: P.bone } },
   police: { rows: ['###.###', '#######', '###o###', '#ooooo#', '##ooo##', '.#o#o#.', '..###..', '...#...'], at: [3, 4], c: { '#': '#5f92e6', o: P.bone } },
 } satisfies Record<string, Mark>;
@@ -318,13 +319,15 @@ export class CityMap {
     return findPath(this.h.city, B ? B.door : { x: Math.floor(d.x), y: Math.floor(d.y) }, { x: r.x, y: r.y });
   }
 
-  /** Places worth a mark of their own: where the body lies, his home. */
+  /** Places worth a mark of their own: where the body lies, his home, the jail while someone he put away sits there. */
   private pins(): { x: number; y: number; color: string; label: string; mark: Mark }[] {
     const k = this.h.kase();
     if (!k) return [];
     const out = [];
     if (!k.closed) out.push({ x: k.k.b.x + k.k.b.w / 2, y: k.k.b.y + k.k.b.h / 2, color: RED, label: 'Убийство', mark: MARKS.crime });
     if (k.home) out.push({ x: k.home.b.x + k.home.b.w / 2, y: k.home.b.y + k.home.b.h / 2, color: CREAM, label: 'Дом', mark: MARKS.home });
+    const { city } = this.h, his = k.convicts(), jail = his.length ? city.buildings.find((b) => b.kind === 'prison') : null;
+    if (jail) out.push({ x: jail.x + jail.w / 2, y: jail.y + jail.h / 2, color: '#f0a860', label: his.length > 1 ? `Осуждённых: ${his.length}` : city.people[his[0].killer].name, mark: MARKS.jail });
     return out;
   }
 

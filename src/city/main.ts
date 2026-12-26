@@ -1733,6 +1733,7 @@ function step(dt: number) {
   drawn = gather();
   if (kase) kase.tick(cityMap.open || menu.open); else camLog.scan(gameT, drawn.filter((d) => !d.inside), det.b < 0 ? { p: null, x: det.x, y: det.y, dx: det.dx, dy: det.dy, moving: det.moving } : null);
   kase?.mentor?.tick(dt, cityMap.open || menu.open);
+  kase?.farewell?.tick(dt);
   takeAim();
   listen(dt);
   S.globalCompositeOperation = 'source-over';
