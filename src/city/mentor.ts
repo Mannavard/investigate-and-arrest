@@ -55,6 +55,9 @@ export class Mentor {
     this.at = this.stage === 'door' ? meeting(this.h.city, this.ui.k).gus : this.stage === 'with' ? byTheBody(this.ui.k) : null;
   }
 
+  /** A word of his on what has just happened, if the case is his too. */
+  aside(text: string) { return this.stage === 'with' ? this.pages([text]) : []; }
+
   // ---- in the town ----
 
   private far() { const d = this.h.det, a = this.at; return !a || a.b !== d.b || a.f !== d.f ? Infinity : Math.hypot(a.x - d.x, a.y - d.y); }
@@ -220,6 +223,7 @@ export class Mentor {
       case 'who': return ['Теперь фокус. Перечитай свои записи так, будто их вёл какой-то болван и ты ему не веришь. Кто останется, если вычеркнуть всех, кто не мог?'];
       case 'proof': return ['Чутьё — штука хорошая, но судья с ним не знаком. Попроси образец ДНК. Честный поворчит и даст.',
         'Заартачится — топай к Торну за обыском. Только принеси ему две причины, а не одну и честные глаза.'];
+      case 'ask': { const p = this.ui.arrested; return [`Говоришь ты, а я страшно молчу, это я умею. Дай ${p ? he(p, 'ему', 'ей') : 'им'} наврать до конца, не перебивай. А карты на стол — потом.`]; }
       case 'court': return ['Торн спросит три вещи: зачем, мог ли и чем докажешь. Прокуроров, по-моему, делают на одном заводе.', 'Ответь сначала себе. Если сам себе не веришь, он и подавно не поверит.'];
       default: return null;
     }

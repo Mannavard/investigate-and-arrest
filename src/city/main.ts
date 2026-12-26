@@ -434,7 +434,7 @@ function onScreen(who: Person | { x: number; y: number }): { x: number; y: numbe
   return d ? { x: (d.x * T - vx) * zoom, y: (d.y * T - vy) * zoom } : null;
 }
 await stage('Открываем дело', 0.65, 300);
-const kase: CaseUI | null = caseOn ? startCase({ city, now: () => gameT + skip, advance: (s) => { skip += s; }, det, say, onScreen, sfx: (n) => sound.fx(n), doorAsk, inDoorway: (p) => answer?.p === p, sit: (x, y, dx, dy) => { if (!det.seat) det.seat = { x: det.x, y: det.y }; det.x = x + 0.5; det.y = y + 0.5; det.dx = dx; det.dy = dy; }, doorOnly: (p) => answer?.p === p && !answer.intro, doorHello }, caseN, saved ? saved.kind : q.get('kind')) : null;
+const kase: CaseUI | null = caseOn ? startCase({ city, now: () => gameT + skip, advance: (s) => { skip += s; }, rushing: () => skip > 0, det, say, onScreen, sfx: (n) => sound.fx(n), doorAsk, inDoorway: (p) => answer?.p === p, sit: (x, y, dx, dy) => { if (!det.seat) det.seat = { x: det.x, y: det.y }; det.x = x + 0.5; det.y = y + 0.5; det.dx = dx; det.dy = dy; }, doorOnly: (p) => answer?.p === p && !answer.intro, doorHello }, caseN, saved ? saved.kind : q.get('kind')) : null;
 const cityMap = new CityMap({ city, det, kase: () => kase });
 await stage('Зажигаем фонари', 0.8, 500);
 // Painted once the case is there: a murder at a house brings the patrol car and the ambulance to its kerb.
@@ -445,7 +445,7 @@ const groundTop = WINTER ? paintGround(city, 'top') : null;
 let flatRoofs: ReturnType<typeof paintRoofs> | null = null, flatOver: ReturnType<typeof paintOverlay> | null = null;
 const COP_LOOK: Look = { coat: '#1e2a4a', hair: '#2a1c14', skin: '#d8a888', hat: 'cap', hatColor: '#141c34', umbrella: null };
 /** Those who stand at their work and are not of the townspeople. */
-const STAFF_LOOK: Record<'cop' | 'pros' | 'medic', Look> = { cop: COP_LOOK, pros: castLook('pros'), medic: castLook('medic') };
+const STAFF_LOOK: Record<'cop' | 'pros' | 'medic' | 'judge', Look> = { judge: { coat: '#1a1822', hair: '#c8c4bc', skin: '#d8a888', hat: null, hatColor: '#000', umbrella: null }, cop: COP_LOOK, pros: castLook('pros'), medic: castLook('medic') };
 if (kase) {
   const k = kase.k;
   // He is called at once: twenty minutes after the call he gets out at the victim's street door,

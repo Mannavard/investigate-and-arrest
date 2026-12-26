@@ -44,6 +44,9 @@ import {
 import type { Cand } from './aim';
 import { examinerSpot, type Spot as Stand } from './meeting';
 import { Mentor, type MentorSave } from './mentor';
+import { Ending, type EndingSave } from './ending';
+import { CATS, NO_MOTIVE, gist, killedAt, question, yearsWord } from './prosecutor';
+import { SolvedWindow } from './solved';
 
 type Ctx = CanvasRenderingContext2D;
 export interface Host {
@@ -68,6 +71,8 @@ export interface Host {
   inDoorway?(p: Person): boolean;
   /** The detective sits down on the chair at this tile, facing (dx, dy); he gets up by walking off. */
   sit?(x: number, y: number, dx: number, dy: number): void;
+  /** Hours are being played through quickly. */
+  rushing?(): boolean;
 }
 export type Target = { k: 'clue'; c: Clue; d: number } | { k: 'person'; p: Person; d: number; x: number; y: number }
   /** The prosecutor on duty, at his desk in the court. */
@@ -110,21 +115,17 @@ const CSS = `
 #banner .way:focus { outline: none; }
 #banner .way::after { content: attr(aria-label); position: absolute; right: 0; top: calc(100% + var(--u) * 6); padding: 0 calc(var(--u) * 4); background: #201c33; box-shadow: 0 0 0 var(--u) #15121f; color: #f7cb7c; font: calc(var(--u) * 2.9)/calc(var(--u) * 9) 'Head', monospace; white-space: nowrap; visibility: hidden; }
 #banner .way:hover::after, #banner .way:focus-visible::after { visibility: visible; }
-#verdict .dim, #shop .dim { color: #8a86a0; }
+#shop .dim { color: #8a86a0; }
 .btn { color: #8fb8ff; cursor: pointer; border: 1px solid #2f3a5a; padding: 0 6px; background: rgba(20,24,44,0.8); font: inherit; }
 .btn:hover { background: #2a2f52; }
 .btn.on { color: #ffe2a8; border-color: #6a5a30; }
 .btn.off { color: #5a5874; border-color: #24223a; cursor: default; }
-#verdict, #shop { position: fixed; inset: 0; z-index: 40; background: rgba(6,5,14,0.82); display: flex; align-items: center; justify-content: center; }
-#verdict[hidden], #shop[hidden] { display: none; }
-#verdict .paper, #shop .paper { width: 520px; background: #14122a; border: 1px solid #4a4260; padding: 18px 22px; position: relative; }
-#verdict h2, #shop h2 { font-weight: normal; color: #ffe2a8; letter-spacing: 2px; margin: 0 0 10px; font-size: 16px; }
-#verdict .stamp { position: absolute; right: 22px; top: 14px; border: 2px solid #c25a3a; color: #ff7a5a; padding: 2px 10px; letter-spacing: 3px; transform: rotate(-6deg); }
-#verdict .stamp.ok { border-color: #4a8a4a; color: #9ee69e; }
-#verdict .ok { color: #9ee69e; }
-#verdict .no { color: #ff8a8a; }
-#verdict .row, #shop .row { padding: 4px 0; border-bottom: 1px solid #24223a; }
-#verdict .acts, #shop .acts { margin-top: 14px; display: flex; gap: 8px; justify-content: flex-end; }
+#shop { position: fixed; inset: 0; z-index: 40; background: rgba(6,5,14,0.82); display: flex; align-items: center; justify-content: center; }
+#shop[hidden] { display: none; }
+#shop .paper { width: 520px; background: #14122a; border: 1px solid #4a4260; padding: 18px 22px; position: relative; }
+#shop h2 { font-weight: normal; color: #ffe2a8; letter-spacing: 2px; margin: 0 0 10px; font-size: 16px; }
+#shop .row { padding: 4px 0; border-bottom: 1px solid #24223a; }
+#shop .acts { margin-top: 14px; display: flex; gap: 8px; justify-content: flex-end; }
 `;
 
 
@@ -133,8 +134,6 @@ const CSS = `
 /** `toB`: the building the car is driving to now; `dest` may have changed on the way. */
 interface Convoy { unit: Unit; dest: Place & { k: 'in' }; phase: 'coming' | 'riding' | 'done'; toB: number }
 
-/** The court's decision, as its paper shows it; `up`: the paper is still on the screen. */
-interface Verdict { p: number; rows: { name: string; ok: boolean; text: string | null }[]; guilty: boolean; years: number; pts: number; jail: string | null; up: boolean }
 
 type Role = 'harris' | 'cop' | 'labMan';
 /**
@@ -166,7 +165,7 @@ export interface CaseSave {
   route: { x: number; y: number; label: string; path: number[] | null; inner: number[] | null; at: number; spot: (Spot & { b: number }) | null; unit?: number } | null;
   asked: string[]; tab: BoardTab; focusQ: string | null; inSight: string[]; putAway: string[]; fresh: string[]; cam: [string, string, string]; small: boolean;
   calls: (Omit<Page, 'who'> & { who: Role })[];
-  closed: boolean; verdict: Verdict | null;
+  closed: boolean; /** None: a save from before the interrogations. */ ending?: EndingSave;
 }
 
 /** `kind`: ?kind= of the lab, or as the save has it. */
@@ -236,6 +235,8 @@ export class CaseUI {
   private readonly medicAt: Stand | null;
   /** His partner, who leads the first case. */
   readonly mentor: Mentor | null;
+  /** The interrogation, the prosecutor, the court. */
+  readonly ending: Ending;
   /** Who refused a swab; whose home the prosecutor let us search; whose home was searched. */
   refused = new Set<number>();
   warrants = new Set<number>();
@@ -284,8 +285,6 @@ export class CaseUI {
   /** Where the case goes: the court, and the duty prosecutor's place in it (global tile centre). */
   readonly courthouse: Building;
   readonly pros: { b: number; f: number; x: number; y: number };
-  /** Standing at the prosecutor's desk: the case can be handed over. */
-  private withPros = false;
 
   private banner = el('div');
   private bannerPlate: () => void = () => {};
@@ -307,7 +306,7 @@ export class CaseUI {
   private calls: Page[] = [];
   private get harris() { return Object.assign(this.lasting('harris', ''), { radio: true }); }
   private faces = new Map<number, Speaker>();
-  private verdictEl = el('div');
+  private solved = new SolvedWindow(() => false);
   private shopEl = el('div');
 
   constructor(host: Host, kase: Case) {
@@ -327,12 +326,11 @@ export class CaseUI {
     this.pros = prosSpot(this.courthouse);
     this.medicAt = examinerSpot(kase);
     this.mentor = kase.n === 1 ? new Mentor(this, this.dlg, host) : null;
+    this.ending = new Ending(this, this.dlg, host);
     addCss(CSS + BOARD_CSS + WALL_CSS + FACT_CSS);
     this.banner.id = 'banner';
     this.board.id = 'board';
     this.board.hidden = true;
-    this.verdictEl.id = 'verdict';
-    this.verdictEl.hidden = true;
     this.shopEl.id = 'shop';
     this.shopEl.hidden = true;
     const wrap = el('div');
@@ -353,7 +351,7 @@ export class CaseUI {
       this.takeFact(this.noteSpans(n)[Number(fx.dataset.i)].fact);
       host.sfx?.('ui-click');
     });
-    document.body.append(wrap, this.board, this.verdictEl, this.shopEl);
+    document.body.append(wrap, this.board, this.solved.el, this.shopEl);
     const keys = document.getElementById('keys');
     if (keys) keys.style.right = '14px';
     // The places to search are there from the start: the furniture things lie on.
@@ -396,7 +394,7 @@ export class CaseUI {
       route: r && { ...r, path: r.path && packRuns(r.path), inner: r.inner && packRuns(r.inner) },
       asked: [...this.asked], tab: this.tab, focusQ: this.focusQ, inSight: [...this.inSight], putAway: [...this.putAway], fresh: [...this.fresh], cam: [this.camFrom, this.camTo, this.camLook], small: this.banner.classList.contains('small'),
       calls: this.calls.flatMap((c) => { const who = roles.find((x) => this[x] === c.who); return who ? [{ ...c, who }] : []; }),
-      closed: this.closed, verdict: this.verdict,
+      closed: this.closed, ending: this.ending.save(),
     };
   }
 
@@ -406,8 +404,9 @@ export class CaseUI {
     const units = this.squad.units;
     Object.assign(this, {
       notes: s.notes, nid: s.nid, signs: s.signs, colourWord: s.colourWord, sel: s.sel, threads: s.threads, identified: s.identified,
-      scanner: s.scanner, charge: s.charge, tab: s.tab, focusQ: s.focusQ, closed: s.closed, verdict: s.verdict,
+      scanner: s.scanner, charge: s.charge, tab: s.tab, focusQ: s.focusQ, closed: s.closed,
     });
+    this.ending.load(s.ending);
     this.known = new Set(s.known);
     this.marks = new Map(s.marks);
     this.proofs = new Map(s.proofs);
@@ -461,7 +460,7 @@ export class CaseUI {
     this.calls = s.calls.map((c) => ({ ...c, who: this[c.who] }));
     this.banner.classList.toggle('small', s.small);
     this.renderBoard();
-    if (s.verdict?.up) this.showVerdict();
+    if (this.ending.done?.up) this.showSolved(true);
     // A recording that was being pulled up: from the start.
     if (s.pulling.length) this.pull(s.pulling.map((i) => cams[i]), () => {});
   }
@@ -472,7 +471,7 @@ export class CaseUI {
    * A line on the board. `who`: the people it names (many share a name, so never read from the text);
    * a motive names its owner too. Proofs of presence and lab traces name no one.
    */
-  private note(kind: Note['kind'], src: string, text: string, tags: Tag[], key: string, who: Person[] = []): Note | null {
+  note(kind: Note['kind'], src: string, text: string, tags: Tag[], key: string, who: Person[] = []): Note | null {
     if (this.notes.some((x) => x.key === key)) return null;
     const P = this.h.city.people;
     const named = [...who, ...tags.filter((t) => t.cat === 'motive').map((t) => P[t.about])].filter((p) => p !== this.k.victim);
@@ -583,6 +582,7 @@ export class CaseUI {
     const now = this.h.now();
     this.quests.tick(!covered && !this.busy);
     this.tickArrest(now);
+    this.ending.tick();
     for (const j of this.lab.slice()) {
       if (now < j.ready) continue;
       this.lab.splice(this.lab.indexOf(j), 1);
@@ -599,8 +599,6 @@ export class CaseUI {
     // The lab rings when he is free to listen.
     if (this.calls.length && !this.busy) this.dlg.show(this.calls.splice(0));
     const d = this.h.det;
-    const near = d.b === this.pros.b && d.f === this.pros.f && Math.hypot(d.x - this.pros.x, d.y - this.pros.y) < 2.5;
-    if (near !== this.withPros) { this.withPros = near; if (this.tab === 'charge') this.renderBoard(); }
     const atScene = d.b === this.k.b.id && d.f === this.k.unit.floor;
     if (atScene && !this.banner.classList.contains('small')) { this.banner.classList.add('small'); this.renderBanner(); }
     // There: the dots go.
@@ -631,7 +629,7 @@ export class CaseUI {
       const r = c.kind === 'door' ? 0.5 : 0.3;
       out.push({ v: { k: 'clue', c, d: dist }, x: c.x, y: c.y, hw: r, hh: r, bias: c.seen ? 0.15 : 0 });
     }
-    if (d.b === this.pros.b && d.f === this.pros.f) {
+    if (d.b === this.pros.b && d.f === this.pros.f && !this.ending.prosAway) {
       const { x, y } = this.pros;
       const dist = Math.hypot(x - d.x, y - d.y);
       if (dist < 1.5 && clear(x, y)) out.push({ v: { k: 'pros', d: dist, x, y }, x, y, hw: 0.3, hh: 0.3 });
@@ -657,20 +655,26 @@ export class CaseUI {
     // Through the bars of a cell he can be spoken to from the tier, a step further off.
     const B = d.b >= 0 ? this.h.city.buildings[d.b] : null;
     const inCell = (x: number, y: number) => {
-      if (!B || B.kind !== 'prison') return false;
+      if (B?.kind !== 'prison') return false;
       const fl = B.floors[d.f];
       const ri = fl.room[(Math.floor(y) - B.y) * B.w + Math.floor(x) - B.x];
       return ri >= 0 && fl.rooms[ri].type === 'cell';
+    };
+    // The station's custody is all of one kind of room, its corridor too: only from there, and only his own man.
+    const custody = (p: Person) => {
+      if (p !== this.arrested || B !== this.police || d.half) return false;
+      const fl = B.floors[d.f], ri = fl.room[(Math.floor(d.y) - B.y) * B.w + Math.floor(d.x) - B.x];
+      return ri >= 0 && fl.rooms[ri].type === 'cells';
     };
     for (const q of drawn) {
       if (!q.p || q.p === this.k.victim || q.p === this.standoff?.p) continue;
       const dist = Math.hypot(q.x - d.x, q.y - d.y);
       // Across a threshold, or through the bars of a cell, a step further off.
       const answers = !!this.h.inDoorway?.(q.p);
-      const far = answers || inCell(q.x, q.y);
-      if (dist >= (far ? 2.6 : 1.5) || (!far && !clear(q.x, q.y))) continue;
+      const barred = custody(q.p), far = answers || barred || inCell(q.x, q.y);
+      if (dist >= (barred ? 3.4 : far ? 2.6 : 1.5) || (!far && !clear(q.x, q.y))) continue;
       // Whoever came to his knock is whom he wants, not the door the man stands in.
-      out.push({ v: { k: 'person', p: q.p, d: dist, x: q.x, y: q.y }, x: q.x, y: q.y, hw: 0.3, hh: 0.3, bias: answers ? -1.2 : 0 });
+      out.push({ v: { k: 'person', p: q.p, d: dist, x: q.x, y: q.y }, x: q.x, y: q.y, hw: 0.3, hh: 0.3, bias: answers ? -1.2 : barred ? -1 : 0 });
     }
     return out;
   }
@@ -739,7 +743,7 @@ export class CaseUI {
         if (this.arrested === p) {
           // In custody a swab needs no consent.
           items.push({ text: 'Взять образец ДНК и отпечатки', ok: !this.sampleOf(p) && !this.chase && !this.standoff && !this.struggle, note: this.sampleOf(p) ? 'взят' : undefined, run: () => this.takeSample(p) });
-          items.push({ text: 'Отпустить', ok: true, run: () => this.release() });
+          items.push({ text: 'Отпустить', ok: !this.closed, run: () => this.release() });
         }
         else items.push({ text: 'Задержать', ok: !this.arrested && !this.closed, note: this.arrested ? 'уже есть задержанный' : undefined, run: () => this.arrest(p) });
       }
@@ -748,7 +752,7 @@ export class CaseUI {
     if (t.k === 'medic') return [{ text: 'Поговорить', ok: true, run: () => this.askMedic() }];
     if (t.k === 'gus') return [{ text: 'Поговорить', ok: true, run: () => this.mentor?.talk() }];
     if (t.k === 'pros') return [
-      { text: 'Передать дело', ok: !!this.arrested && !this.closed, note: this.closed ? 'дело в суде' : !this.arrested ? 'нет задержанного' : undefined, run: () => this.toPros() },
+      { text: 'Передать дело', ok: !!this.arrested && !this.closed, note: this.closed ? 'дело в суде' : !this.arrested ? 'нет задержанного' : undefined, run: () => this.ending.hand() },
       { text: 'Ходатайство об обыске', ok: !this.closed, run: () => this.petition() },
     ];
     const c = t.c;
@@ -778,6 +782,7 @@ export class CaseUI {
       if (meta.archive) items.push({ text: 'Записи всех камер района', ok: true, run: () => this.fetchAll() });
       items.push({ text: 'Улучшения', ok: true, run: () => this.openShop('office') });
     }
+    if ((this.home && d.b === this.home.b.id) || d.b === this.courthouse.id) items.push(...this.ending.waitItems());
     if (this.home && d.b === this.home.b.id) {
       items.push({ text: 'Отдохнуть час', ok: true, run: () => { this.h.advance(3600); this.h.say('Час прошёл.'); } });
       items.push({ text: 'Улучшения', ok: true, run: () => this.openShop('home') });
@@ -1038,8 +1043,9 @@ export class CaseUI {
 
   /** At the prosecutor's desk: hand over the case, or ask to search someone's home. */
   private prosDesk() {
+    if (this.closed) { this.ending.hand(); return; }
     const ch: Choice[] = [{ text: 'Ходатайство об обыске', run: () => this.petition() }];
-    if (this.arrested && !this.closed) ch.unshift({ text: 'Передать дело', run: () => this.toPros() });
+    if (this.arrested) ch.unshift({ text: 'Передать дело', run: () => this.ending.hand() });
     this.dlg.choose(this.prosecutor, 'Слушаю.', ch, () => this.dlg.close());
   }
   /** What a petition rests on, as the prosecutor counts it: a reason, a chance to, a refused swab. */
@@ -1222,6 +1228,8 @@ export class CaseUI {
 
   /** The accused's state, for the board: on the run, in the car, in the cell. */
   whereHeld(p: Person): string {
+    const at = this.ending.whereIs(p);
+    if (at) return at;
     if (this.chase?.p === p) return 'бежит';
     if (this.pickup?.p === p) return 'в розыске';
     if (this.standoff?.p === p) return 'отстреливается';
@@ -1230,6 +1238,7 @@ export class CaseUI {
     const w = locate(this.h.city, p, now);
     if (w.car) return 'в патрульной машине';
     if (w.place?.what === 'задержан') return 'ждёт патруль';
+    if (this.ending.trial?.p === p.id) return 'ждёт суда';
     if (this.jailed?.p === p) return this.jailed.b.name;
     if (w.b === this.police.id) return 'в участке';
     return 'под конвоем';
@@ -1437,7 +1446,7 @@ export class CaseUI {
     this.h.say(`${p.name}: отпущен${he(p, '', 'а')}.`);
     this.renderBoard();
   }
-  private cellPlace(): Place {
+  cellPlace(): Place {
     const b = this.police;
     const fl = b.floors[0];
     for (let y = 0; y < b.h; y++)
@@ -1480,10 +1489,10 @@ export class CaseUI {
     return { p, b, place, tier: { f: c.f, x: r.x + 1, y: tierAbove ? r.y - 1 : r.y + r.h } };
   }
   /** The verdict into the city's log: the case closed or put by; a convict's cot in the county jail from tomorrow. */
-  private closeRec(verdict: 'guilty' | 'lost', jail: { tier: { f: number; x: number; y: number }; cot: { f: number; x: number; y: number } } | null) {
+  private closeRec(verdict: 'guilty' | 'lost', jail: { tier: { f: number; x: number; y: number }; cot: { f: number; x: number; y: number } } | null, years?: number) {
     const w = world();
     const rec = w.cases.find((e) => e.n === this.k.n);
-    if (rec) { rec.verdict = verdict; if (jail) rec.tier = jail.tier; }
+    if (rec) { rec.verdict = verdict; rec.years = years; if (jail) rec.tier = jail.tier; }
     if (jail) w.events.push({ day: this.h.city.day, k: 'jail', p: this.k.killer.id, cell: jail.cot });
     // The city goes on: a few nights pass, and then the next call (whenever the game is opened next).
     w.day = Math.max(w.day, this.h.city.day + gapAfter(w, this.k.n));
@@ -1497,7 +1506,8 @@ export class CaseUI {
 
   // ---- talking ----
 
-  private openTalk(p: Person) {
+  private openTalk(p: Person) { if (!this.ending.takes(p, () => this.talkTo(p))) this.talkTo(p); }
+  private talkTo(p: Person) {
     this.talking = p;
     // He stops for the talk; the rest of his evening waits.
     hold(p, this.h.now());
@@ -1514,7 +1524,7 @@ export class CaseUI {
     return this.arrested === p || metSelf(world(), p.id);
   }
   /** How a person shows in the box: face, and as far as they are known, name and what they do. */
-  private speakerOf(p: Person): Speaker {
+  speakerOf(p: Person): Speaker {
     // in uniform while on shift: the same person met off duty has his own clothes on (a second face, cached apart)
     const now = this.h.now();
     // … and at home in the winter he has no parka on (a third)
@@ -1528,7 +1538,7 @@ export class CaseUI {
     return s;
   }
   /** People of the job, not of the city: a face made from a name. */
-  private staff(key: string, name: string, sub: string, sex: 'm' | 'f', age: 0 | 1 | 2, dress: Partial<Genome>): Speaker {
+  staff(key: string, name: string, sub: string, sex: 'm' | 'f', age: 0 | 1 | 2, dress: Partial<Genome>): Speaker {
     const id = -1 - [...key].reduce((h, c) => h * 31 + c.charCodeAt(0), 7) % 100000;
     let s = this.faces.get(id);
     if (!s) { s = { name, sub, face: faceCanvas({ ...makeGenome(`${key}${this.h.city.seed}`, { sex, age }), ...dress }, '#2a2440', true) }; this.faces.set(id, s); }
@@ -1553,7 +1563,7 @@ export class CaseUI {
     this.dlg.show([{ who: this.medic, src: 'Тело', text: `Повторю: между ${hhmm(k.win[0])} и ${hhmm(k.win[1])}. Соскоб из-под ногтей я отправила в лабораторию.` }]);
   }
   private get labMan() { return this.lasting('lab', 'лаборатория, по телефону'); }
-  private get prosecutor() { return Object.assign(this.lasting('pros', 'дежурный'), { at: () => this.h.onScreen?.(this.pros) ?? null }); }
+  get prosecutor() { return Object.assign(this.lasting('pros', 'дежурный'), { at: () => this.h.onScreen?.(this.pros) ?? null }); }
 
   /** His last words: they stay up while the questions are gone through. */
   private lastSaid: { p: Person; line: string; said: Partial<Page> | null } | null = null;
@@ -1761,9 +1771,10 @@ export class CaseUI {
   /** Keys: the dialogue box first (E/Space go on, digits pick, Esc leaves). True if the key was used. */
   key(code: string, repeat = false): boolean {
     // A held key turns no pages: what is said is read at his own pace.
+    if (this.solved.open) { if (!repeat) this.solved.key(code); return true; }
     if (repeat && (this.dlg.open || this.eyeOn.open) && /^(KeyE|Space|Enter|Digit\d)$/.test(code)) return true;
-    if (!this.verdictEl.hidden || !this.shopEl.hidden) {
-      if (code === 'Escape') { this.verdictEl.hidden = true; this.shopEl.hidden = true; }
+    if (this.solved.open || !this.shopEl.hidden) {
+      if (code === 'Escape') this.shopEl.hidden = true;
       return true;
     }
     if (this.eyeOn.key(code)) return true;
@@ -1773,8 +1784,8 @@ export class CaseUI {
     return this.dlg.key(code);
   }
   /** The player's wall has keys of its own (Tab, F, Ctrl+Z), before the town's. */
-  wallKey(e: KeyboardEvent) { return this.boardOpen && this.tab === 'wall' && !this.eyeOn.open && this.verdictEl.hidden && this.shopEl.hidden && wallKey(this, e); }
-  get busy() { return this.dlg.open || this.eyeOn.open || !this.verdictEl.hidden || !this.shopEl.hidden || !this.board.hidden; }
+  wallKey(e: KeyboardEvent) { return this.boardOpen && this.tab === 'wall' && !this.eyeOn.open && !this.solved.open && this.shopEl.hidden && wallKey(this, e); }
+  get busy() { return this.dlg.open || this.eyeOn.open || this.solved.open || !this.shopEl.hidden || !this.board.hidden; }
   /** Screen px the board takes on the right: it is a whole screen now, opened and closed. */
   get panel() { return 0; }
   /** Screen px a talk takes at the bottom. */
@@ -1793,16 +1804,6 @@ export class CaseUI {
   private routeToPros() {
     const b = this.courthouse;
     this.routeTo(b.door.x, b.door.y, 'pros', { b: b.id, f: this.pros.f, x: Math.floor(this.pros.x) - b.x, y: Math.floor(this.pros.y) - b.y });
-  }
-  /** At the prosecutor's desk: what he has to say, and the charge laid out to hand over. */
-  private toPros() {
-    const say = (text: string, then: (() => void) | null = null) => this.dlg.show([{ who: this.prosecutor, text }], then);
-    if (this.closed) { say('Дело уже в суде.'); return; }
-    if (!this.arrested) { say('Кого обвиняем? Задержанного нет.'); return; }
-    say('Показывайте, что у вас.', () => {
-      this.tab = 'charge';
-      this.toggleBoard(true);
-    });
   }
   private routeToScene() {
     const k = this.k;
@@ -1838,70 +1839,49 @@ export class CaseUI {
     return who.length > 2 ? `${who.slice(0, 2).join(', ')} и ещё ${who.length - 2}` : who.join(', ');
   }
 
-  // ---- court ----
+  // ---- court (the talk of it: ending.ts) ----
 
-  private court() {
-    const k = this.k;
-    const acc = this.arrested!;
-    const cats: [Cat, string][] = [['motive', 'Мотив'], ['opp', 'Возможность'], ['phys', 'Экспертиза']];
-    const res = cats.map(([cat, name]) => {
-      const n = this.notes.find((x) => x.id === this.charge[cat]);
-      const ok = !!n && n.tags.some((t) => t.cat === cat && t.about === acc.id);
-      return { cat, name, n, ok };
-    });
-    const proven = res.filter((r) => r.ok).length;
-    const guilty = acc === k.killer && proven >= 2;
-    const years = proven === 3 ? 22 : 14;
-    const pts = guilty ? proven + 1 : 0;
-    if (guilty) { meta.points += pts; meta.solved++; } else meta.lost++;
+  /** The prosecutor has taken it: the case is closed, the department has its points now. Returns what it had before. */
+  accepted(pts: number, years: number): number {
+    const had = meta.points, acc = this.arrested!;
+    meta.points += pts;
+    meta.solved++;
     saveMeta();
     this.closed = true;
-    // Guilty: from the station cell to the county jail. Acquitted: home.
-    if (guilty) {
-      this.jailed = this.jailCell(acc);
-      const now = this.h.now();
-      const j = this.jailed;
-      const cot = j ? cotOf(this.h.city, j.place) : null;
-      this.closeRec('guilty', j && cot ? { tier: { f: j.tier.f ?? 0, x: j.tier.x, y: j.tier.y }, cot } : null);
-      if (this.jailed) {
-        // The prison van — a patrol car here — takes him from the station's cells to the county jail.
-        this.transport(acc, now, this.jailed.place);
-      }
-    } else { this.free(acc); this.closeRec('lost', null); }
-    this.verdict = { p: acc.id, rows: res.map((r) => ({ name: r.name, ok: r.ok, text: r.n ? short(r.n.text, 110) : null })), guilty, years, pts, jail: this.jailed?.b.name ?? null, up: true };
-    this.showVerdict();
-    this.renderBoard();
+    const j = (this.jailed = this.jailCell(acc)), cot = j ? cotOf(this.h.city, j.place) : null;
+    this.closeRec('guilty', j && cot ? { tier: { f: j.tier.f ?? 0, x: j.tier.x, y: j.tier.y }, cot } : null, years);
+    return had;
   }
-  private verdict: Verdict | null = null;
-  private showVerdict() {
-    const k = this.k, { p, rows, guilty, years, pts, jail } = this.verdict!;
-    const acc = this.h.city.people[p];
-    const paper = el('div', 'paper');
-    paper.append(el('h2', '', 'Приговор'));
-    paper.append(el('div', guilty ? 'stamp ok' : 'stamp', guilty ? 'ЗАКРЫТО' : 'ОТЛОЖЕНО'));
-    paper.append(el('div', 'row', `Обвиняем${he(acc, 'ый', 'ая')}: <b>${esc(acc.name)}</b>`));
-    for (const r of rows) paper.append(el('div', 'row', `<span class="${r.ok ? 'ok' : 'no'}">${r.ok ? '✓' : '✗'}</span> ${r.name}: <span class="dim">${r.text === null ? 'не указано' : esc(r.text)}</span>`));
-    paper.append(el('div', 'row', guilty
-      ? `${he(acc, 'Виновен', 'Виновна')}. ${years} ${years % 10 >= 2 && years % 10 <= 4 && (years % 100 < 12 || years % 100 > 14) ? 'года' : 'лет'}${jail ? `, ${jail}` : ''}. <span class="dim">Отделу: +${pts}</span>`
-      : acc === k.killer ? `Суд отпустил за недостатком доказательств. Дело отложено.` : `Суд оправдал. Дело отложено.`));
-    const acts = el('div', 'acts');
-    const next = el('span', 'btn', 'Следующее дело');
-    next.addEventListener('click', () => this.nextCase());
-    const fresh = el('span', 'btn', 'Новая игра');
-    fresh.addEventListener('click', () => {
-      dropNow();
-      newGame();
-      const q = new URLSearchParams(location.search);
-      for (const x of ['seed', 'case', 'day']) q.delete(x);
-      location.search = q.toString();
-    });
-    const stay = el('span', 'btn', 'Остаться в городе');
-    stay.addEventListener('click', () => { this.verdictEl.hidden = true; this.verdict!.up = false; });
-    acts.append(stay, next, fresh);
-    paper.append(acts);
-    this.verdictEl.innerHTML = '';
-    this.verdictEl.append(paper);
-    this.verdictEl.hidden = false;
+  /** After the hearing: a patrol car takes him to his cell in the county jail. */
+  sentToJail(p: Person) { if (this.jailed) this.transport(p, this.h.now(), this.jailed.place); }
+  /** He is brought somewhere without a car: one on its way for him turns back. */
+  dropCar(p: Person) {
+    const cv = this.convoys.get(p);
+    if (!cv || cv.phase === 'done') return;
+    cv.unit.onThere = null;
+    this.squad.retire(cv.unit, this.h.now());
+    cv.phase = 'done';
+  }
+  /** What an interrogation goes by: his evening as he tells it, and whether his prints are in the flat from another day. */
+  askCtx(p: Person) {
+    const { k } = this, { city } = this.h, now = this.h.now(), [a, b] = this.window(), stays = p === k.killer ? k.claim : undefined;
+    return {
+      k, p, evening: tellEvening(city, p, a, b, now, { stays, narrow: a !== T0 }), home: evening(city, p, a, Math.min(b, now), stays).every((e) => e.key === 'home'),
+      visited: this.latents().some((l) => l.pid === p.id), span: a === T0 ? 'в тот вечер' : `в тот вечер с ${hhmm(a)} до ${hhmm(b)}`,
+    };
+  }
+  showSolved(whole = false) {
+    const d = this.ending.done!, p = this.h.city.people[d.p], V = this.k.victim, next = UPGRADES.filter((u) => !u.has()).sort((a, b) => a.cost - b.cost)[0] ?? null;
+    const h = Math.floor(d.took / 3600), m = Math.floor((d.took % 3600) / 60), off = () => { d.up = false; };
+    this.solved.show({
+      face: this.boardFace(p, 'bust', true), name: p.name, sub: he(p, 'передан в суд', 'передана в суд'),
+      title: `Дело ${this.identified ? nameIn(V, 'gen') : `№ ${this.k.n}`}`,
+      facts: [['От вызова до суда', `${h ? `${h} ч ` : ''}${m} мин`], ['Опрошено людей', String(d.talked)], ['Поймано на лжи', String(d.lies)], ['Признание', d.owned ? 'есть' : 'нет']],
+      rows: d.rows, from: d.from, next,
+      harris: d.owned ? 'Признание, и всё сходится. Чисто сработано, детектив.' : d.rows.length > 1 ? 'Крепкое дело. Торн даже не ворчал, а он ворчит всегда.' : 'Взяли, и ладно. В следующий раз не оставляй защите щелей.',
+      when: `Заседание в ${hhmm(d.at)}, второй этаж суда. Приходить не обязательно: приговор сообщат.`,
+      stay: () => { off(); this.renderBoard(); }, go: () => { off(); this.nextCase(); },
+    }, whole);
   }
   /** This night is over: the page again, on the next call. */
   nextCase() {
@@ -1962,7 +1942,9 @@ export class CaseUI {
 
   /** The list under the plate: three quests come up by themselves, and the one he is on; the rest is his to say. */
   private showQuests() {
-    const qs = this.closed ? [] : questions(this), open = qs.filter((q) => q.a === null), cur = currentQ(this);
+    // Handed over: only the hearing is still to come.
+    const qs = questions(this).filter((q) => !this.closed || q.id === 'trial'), open = qs.filter((q) => q.a === null);
+    const cur = this.closed ? open[0] ?? null : currentQ(this);
     for (const id of [...this.inSight]) if (!open.some((q) => q.id === id)) this.inSight.delete(id);
     if (cur && !this.putAway.has(cur.id)) this.inSight.add(cur.id);
     // One he has put away keeps its place empty: nothing else comes up for it.
@@ -2087,6 +2069,9 @@ export class CaseUI {
     if (this.route?.label === label) this.route = null;
     else if (label === 'scene') this.routeToScene();
     else if (label === 'pros') this.routeToPros();
+    else if (label === 'ask') this.ending.wayUp();
+    else if (label === 'cell') { const c = this.cellPlace() as Place & { k: 'in' }; this.routeTo(this.police.door.x, this.police.door.y, 'cell', { b: this.police.id, f: c.f, x: c.x, y: c.y }); }
+    else if (label === 'hall') this.ending.toHall();
     else if (label === 'jail' && this.jailed) { const j = this.jailed; this.routeTo(j.b.door.x, j.b.door.y, 'jail', { b: j.b.id, ...j.tier }); }
     else if (label === 'home' && this.home) this.routeToB(this.home.b, label, this.home.unit);
     else if (label === 'office') this.routeToB(this.police, label);
@@ -2113,7 +2098,7 @@ export class CaseUI {
     this.placeRow(body, 'Отдел', this.police, 'office');
     this.placeRow(body, 'Прокурор', this.courthouse, 'pros', this.courthouse.name);
     if (this.home) this.placeRow(body, 'Дом', this.home.b, 'home', homeAddress(this.h.city, this.h.city.units[this.home.unit]));
-    if (this.jailed) this.placeRow(body, 'Осуждённый', this.jailed.b, 'jail', `${this.jailed.p.name}, ${this.jailed.b.name}`);
+    if (this.jailed && !this.ending.trial) this.placeRow(body, 'Осуждённый', this.jailed.b, 'jail', `${this.jailed.p.name}, ${this.jailed.b.name}`);
     // Her name known (or her bank card found): the department asks her bank for the account (it takes a while).
     if (this.identified || this.notes.some((n) => n.key === 'card:bank')) {
       const bk = this.things().bank;
@@ -2146,7 +2131,7 @@ export class CaseUI {
         const K0 = city.people[e.killer];
         if (!V0) continue;
         if (e.verdict === 'guilty' && K0 && jail && e.tier) {
-          const row = el('div', 'row', `<div>${esc(V0.name)}<br><span class="dim">закрыто: ${esc(K0.name)}, ${esc(jail.name)}</span></div>`);
+          const row = el('div', 'row', `<div>${esc(V0.name)}<br><span class="dim">закрыто: ${esc(K0.name)}, ${esc(jail.name)}${e.years ? `, ${e.years} ${yearsWord(e.years)}` : ''}</span></div>`);
           const label = `past${e.n}`;
           const r = el('span', `btn${this.route?.label === label ? ' on' : ''}`, 'маршрут');
           const tier = e.tier;
@@ -2244,31 +2229,23 @@ export class CaseUI {
     longList(body, lines.length, (i) => lines[i](), this.camShown);
   }
 
+  /** «Суд»: what the prosecutor will ask, and what he has been answered; the talk itself is at his desk. */
   boardCharge(body: HTMLElement) {
-    const acc = this.arrested;
-    if (this.closed) { body.append(el('div', 'dim', 'Дело закрыто.')); return; }
+    const acc = this.arrested, { trial, done } = this.ending;
+    if (this.closed) {
+      body.append(el('div', 'row', trial ? `Заседание ${this.ending.day(trial.at)} в ${hhmm(trial.at)}, второй этаж суда.` : done ? `Приговор: ${done.years} ${yearsWord(done.years)}.` : 'Дело закрыто.'));
+      if (trial) this.placeRow(body, 'Прийти на заседание', this.courthouse, 'hall', this.courthouse.name);
+    }
     if (!acc) { body.append(el('div', 'dim', 'Задержанных нет.')); return; }
-    const cats: [Cat, string][] = [['motive', 'Мотив'], ['opp', 'Возможность'], ['phys', 'Экспертиза']];
-    for (const [cat, name] of cats) {
-      body.append(el('h3', '', name));
-      const sel = el('select');
-      sel.append(new Option('—', '0'));
-      for (const n of this.notes) sel.append(new Option(`${hhmm(n.t)} ${n.src}: ${short(n.text, 70)}`, String(n.id)));
-      sel.value = String(this.charge[cat]);
-      sel.addEventListener('change', () => { this.charge[cat] = Number(sel.value); this.renderBoard(); });
-      body.append(sel);
-      const chosen = this.notes.find((x) => x.id === this.charge[cat]);
-      if (chosen) body.append(el('div', 'row dim', esc(chosen.text)));
+    for (const cat of CATS) {
+      const n = this.notes.find((x) => x.id === this.charge[cat]), g = this.ending.gradeOf(cat);
+      body.append(el('h3', '', esc(question(cat, this.k, acc, killedAt(this.k)))));
+      body.append(el('div', 'row dim', n ? esc(gist(n)) : this.charge[cat] === NO_MOTIVE ? 'Причины не было.' : 'Ещё не отвечали.'));
+      if (n || this.charge[cat] === NO_MOTIVE) body.append(el('div', ['bad', 'warn', 'ok'][g], ['Прокурор не принял', 'Слабый ответ', 'Крепкий ответ'][g]));
     }
-    // The case is handed over in person, at the prosecutor's desk.
-    if (!this.withPros) this.placeRow(body, 'Прокурор', this.courthouse, 'pros', this.courthouse.name);
-    const acts = el('div', 'acts');
-    if (this.withPros) {
-      const go = el('span', 'btn', 'Передать дело в суд');
-      go.addEventListener('click', () => this.court());
-      acts.append(go);
-    }
-    const rel = el('span', 'btn', 'Отпустить');
+    if (this.closed) return;
+    this.placeRow(body, 'Прокурор', this.courthouse, 'pros', this.courthouse.name);
+    const acts = el('div', 'acts'), rel = el('span', 'btn', 'Отпустить');
     rel.addEventListener('click', () => this.release());
     acts.append(rel);
     body.append(acts);
@@ -2277,9 +2254,10 @@ export class CaseUI {
   // ---- drawing ----
 
   /** On the floor of the flat: what lies there, the patrolman at the door. */
-  drawFloor(S: Ctx, vx: number, vy: number, drawPerson: (x: number, y: number, who: 'cop' | 'pros' | 'medic') => void) {
+  drawFloor(S: Ctx, vx: number, vy: number, drawPerson: (x: number, y: number, who: 'cop' | 'pros' | 'medic' | 'judge') => void) {
     const d = this.h.det;
-    if (d.b === this.pros.b && d.f === this.pros.f) drawPerson(this.pros.x * T - vx, this.pros.y * T - vy, 'pros');
+    for (const q of this.ending.figures(d.b, d.f)) drawPerson(q.x * T - vx, q.y * T - vy, q.who);
+    if (d.b === this.pros.b && d.f === this.pros.f && !this.ending.prosAway) drawPerson(this.pros.x * T - vx, this.pros.y * T - vy, 'pros');
     const medic = this.medicHere;
     if (medic) drawPerson(medic.x * T - vx, medic.y * T - vy, 'medic');
     if (d.b >= 0) this.mentor?.draw(S, vx, vy, d.b, d.f);

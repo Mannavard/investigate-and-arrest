@@ -5,7 +5,7 @@
  * A task says no more than the notes do: who called is named only once the patrolman has said it.
  */
 import type { Clue } from './case';
-import { he } from './words';
+import { he, hhmm } from './words';
 import { homeAddress } from './gen';
 import type { CaseUI } from './caseui';
 import type { BoardTab, Question } from './board';
@@ -43,7 +43,9 @@ export function taskOf(ui: CaseUI, q: Question): Task {
       return { title: `Проверь, где в это время ${he(p, 'был', 'была')} ${p.name}`, why: 'Спроси и сверь с камерами. На слово не верь.', where: homeOf(p.id) };
     }
     case 'proof': return proof(ui, office, homeOf);
-    case 'court': return { title: 'Передай дело прокурору', why: `Нужны мотив, возможность и экспертиза. Готово ${Object.values(ui.charge).filter(Boolean).length} из 3.`, where: { text: ui.courthouse.name, route: 'pros' } };
+    case 'trial': { const t = ui.ending.trial; return { title: t ? `Суд ${ui.ending.day(t.at)} в ${hhmm(t.at)}` : 'Приговор', why: 'Приходить не обязательно: приговор сообщат.', where: { text: ui.courthouse.address, route: 'hall' } }; }
+    case 'ask': return { title: `Допроси ${he(ui.arrested!, 'задержанного', 'задержанную')}`, why: 'Отведи из камеры в допросную. Сначала дай высказаться, потом показывай улики.', where: { text: ui.police.address, route: ui.ending.whereIs(ui.arrested!) === 'в допросной' ? 'ask' : 'cell' } };
+    case 'court': return { title: 'Передай дело прокурору', why: 'Торн задаст три вопроса: зачем, был ли там и чем докажешь. Он сразу скажет, устоит ли дело.', where: { text: ui.courthouse.name, route: 'pros' } };
     default: return { title: 'Реши, кто это сделал', why: 'Сравни подозреваемых и задержи того, на ком всё сходится.', tab: { text: 'подозреваемые', to: 'people' } };
   }
 }

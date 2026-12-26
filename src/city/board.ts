@@ -15,6 +15,7 @@
  * The signs are the player's: he marks what a witness said. Only the lab's paper marks itself.
  */
 import { el, esc } from './ui/dom';
+import { yearsWord } from './prosecutor';
 import { he, hhmm } from './words';
 import '../styles/fonts.css';
 import type { Person } from './gen';
@@ -87,7 +88,7 @@ const people = (ui: CaseUI) => [...ui.known].map((id) => ui.h.city.people[id]).f
 
 export interface Question { id: string; q: string; a: string | null; hint?: string }
 const talkOf = (n: Note) => { const [, pid, key] = n.key.split(':'); return { pid: Number(pid), key }; };
-const after = (t: string) => t.slice(t.indexOf(' — ') + 3);
+const after = (t: string) => { const i = t.indexOf(' — '); return i < 0 ? t : t.slice(i + 3); };
 const shortT = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
 
 /** The case as questions, in the order a detective takes them. Answered ones keep their answer. */
@@ -136,9 +137,12 @@ export function questions(ui: CaseUI): Question[] {
         : 'образец ДНК или обыск по ордеру',
     });
   }
+  if (ui.arrested) out.push({ id: 'ask', q: `Что скажет ${he(ui.arrested, 'задержанный', 'задержанная')}?`, a: ui.closed ? 'Допрос окончен.' : ui.ending.asked(ui.arrested), hint: ui.ending.hint(ui.arrested) });
   if (ui.arrested || ui.closed) {
     const picked = Object.values(ui.charge).filter(Boolean).length;
-    out.push({ id: 'court', q: 'Что передать прокурору?', a: ui.closed ? 'Дело в суде.' : null, hint: `мотив, возможность, экспертиза: ${picked} из 3` });
+    out.push({ id: 'court', q: 'Что передать прокурору?', a: ui.closed ? 'Дело в суде.' : null, hint: `прокурору отвечено: ${picked} из 3` });
+    const { trial, done } = ui.ending;
+    if (trial || done) out.push({ id: 'trial', q: 'Каким будет приговор?', a: trial ? null : `${done!.years} ${yearsWord(done!.years)}.`, hint: trial ? `заседание ${ui.ending.day(trial.at)} в ${hhmm(trial.at)}` : '' });
   }
   return out;
 }
@@ -390,7 +394,7 @@ const TIP: Record<Exclude<BoardTab, 'wall'>, string> = {
   people: 'Щёлкни по клетке, чтобы подложить под неё запись',
   notes: 'Щёлкни по цветному слову, чтобы отправить его на доску',
   cams: 'Щёлкни по строке, чтобы она попала в записи',
-  charge: 'К каждому пункту нужна одна запись',
+  charge: 'На эти вопросы отвечают прокурору лично',
 };
 
 /** The window on whole art px, or its outline comes out uneven. */

@@ -8,7 +8,7 @@
  * line; a click does only that, so a line is never lost to a stray one). What to ask: the arrows (W, S) and E, a
  * click, or a digit. Esc leaves. Nothing about the case lives here: callers give it pages and choices.
  */
-import { addCss, div, esc } from './ui/dom';
+import { addCss, div, esc, setText } from './ui/dom';
 
 import { onWall } from '../render/portrait/backdrop';
 import { hintCap } from './keyhints';
@@ -16,12 +16,15 @@ import { litHtml, type Fact, type Span } from './facts';
 import { behind, nameTab, onSize, pixels, plate, radioSet, unit } from './frame';
 
 /** `radio`: he is not here, his voice comes over the set. `at`: where he stands on the screen now: a mark hangs over him. */
-export interface Speaker { name: string; /** He has not given his name: `name` only says so. */ nameless?: boolean; sub?: string; face?: HTMLCanvasElement | null; radio?: boolean; at?: () => { x: number; y: number } | null }
+export interface Speaker { name: string; /** He has not given his name: `name` only says so. */ nameless?: boolean; sub?: string; face?: HTMLCanvasElement | null; radio?: boolean; at?: () => { x: number; y: number } | null; /** In place of `sub`: what is left of him in an interrogation. */ meters?: Meter[] }
+/** `hit`: how much of it has just gone. */
+export interface Meter { name: string; n: number; max: number; hit: number; c: string }
 /** One page: who speaks (null — the detective's own eye: no portrait), what, and what was asked. */
 export interface Page { who: Speaker | null; text: string; asked?: string; /** Whose words they are on the board, if not under the speaker's name. */ src?: string; /** The people the line names, where a name alone would not tell (ids). */ ids?: number[]; }
 /** What can be taken from a line to the board: the caller finds the facts, keeps them, and says which it has. */
 export interface Facts { of(p: Page): Span[]; has(f: Fact): boolean; take(f: Fact): void }
-export interface Choice { text: string; done?: boolean; run: () => void }
+/** `mark`: a word at the right end of the row; `more`: the whole of it, shown over the rows while the light is on it. */
+export interface Choice { text: string; done?: boolean; mark?: { text: string; cls: 'ok' | 'warn' | 'bad' }; more?: string; run: () => void }
 
 const CPS = 70;
 /** Under a talk, art px. */
@@ -56,7 +59,17 @@ const CSS = `
 #dlg .bars { margin-top: calc(var(--u) * 4); padding-top: calc(var(--u) * 4); border-top: var(--u) solid #37324f; }
 #dlg .bars.wait { opacity: .4; pointer-events: none; }
 #dlg .ci { box-sizing: border-box; height: calc(var(--u) * 11); line-height: calc(var(--u) * 11); padding: 0 calc(var(--u) * 4); white-space: nowrap; color: #d9d0c4; cursor: pointer; }
+#dlg .ci { display: flex; gap: calc(var(--u) * 6); }
+#dlg .ci > :first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#dlg .ci .ok { color: #b3cf83; } #dlg .ci .warn { color: #f7cb7c; } #dlg .ci .bad { color: #e8776a; }
 #dlg .ci.done { color: #8f899f; }
+#dlg .extra { margin-top: calc(var(--u) * 2); color: #b9b3bd; font-size: calc(var(--u) * 3.4); line-height: calc(var(--u) * 7.5); text-wrap: pretty; }
+#dlg .meter { display: flex; align-items: center; justify-content: space-between; width: calc(var(--u) * 74); margin-top: calc(var(--u) * 2); color: #aaa5b4; font-size: calc(var(--u) * 2.75); line-height: calc(var(--u) * 6); }
+#dlg .meter div { display: flex; gap: var(--u); }
+#dlg .meter i { width: calc(var(--u) * 4); height: calc(var(--u) * 3); background: #15121f; }
+#dlg .meter i.on { background: var(--c); }
+#dlg .meter i.hit { animation: dlg-hit .7s steps(5); }
+@keyframes dlg-hit { 0%, 40% { background: #fff8e6; } 20%, 70% { background: #d9574a; } }
 #dlg .ci.on { background: #4a4470; box-shadow: inset var(--u) 0 0 #f7cb7c; color: #fff3d6; }
 #dlg .ft { grid-column: 1 / 3; display: flex; justify-content: flex-end; gap: calc(var(--u) * 9); margin: 0 var(--u) var(--u); padding: 0 calc(var(--u) * 11); background: #17142a; color: #aaa5b4; font-size: calc(var(--u) * 3.4); line-height: var(--keys); }
 #dlg .ft > div { display: flex; align-items: center; gap: calc(var(--u) * 3); cursor: pointer; }
@@ -88,6 +101,8 @@ export class Dialogue {
   private txt: HTMLElement | null = null;
   private more: HTMLElement | null = null;
   private list: HTMLElement | null = null;
+  /** What the lit bar is, in full. */
+  private extra: HTMLElement | null = null;
   /** The bars on the screen now. */
   private shownBars: Choice[] = [];
   private mark: HTMLElement | null = null;
@@ -182,6 +197,7 @@ export class Dialogue {
     if (!n) return;
     this.at = (i + n) % n;
     this.list?.querySelectorAll<HTMLElement>('.ci').forEach((r, j) => { r.classList.toggle('on', j === this.at); });
+    if (this.extra) setText(this.extra, this.shownBars[this.at]?.more ?? '');
   }
 
   /** The bars from `from` on; when not all fit, the last one turns to the next of them, and round again. */
@@ -192,7 +208,7 @@ export class Dialogue {
     this.shownBars = all.length <= BARS ? all : [...part, { text: next ? 'Ещё…' : 'К началу списка', run: () => { this.from = next; this.at = 0; this.fill(); this.point(0); } }];
     list.innerHTML = '';
     this.shownBars.forEach((c, i) => {
-      const row = div(`ci${c.done ? ' done' : ''}`, esc(c.text));
+      const row = div(`ci${c.done ? ' done' : ''}`, `<span>${esc(c.text)}</span>${c.mark ? `<span class="${c.mark.cls}">${esc(c.mark.text)}</span>` : ''}`);
       row.addEventListener('click', (e) => { e.stopPropagation(); c.run(); });
       row.addEventListener('mousemove', () => { if (this.at !== i) this.point(i); });
       list.append(row);
@@ -341,7 +357,12 @@ export class Dialogue {
       const he = div('he'), photo = div('photo');
       photo.append(this.portrait(face!));
       he.append(photo, div(`tab${p.who!.nameless ? ' no' : ''}`, esc(p.who!.name)));
-      if (p.who!.sub) he.append(div('sub', esc(p.who!.sub)));
+      if (p.who!.meters) for (const m of p.who!.meters) {
+        const pips = Array.from({ length: m.max }, (_, i) => `<i class="${i < m.n ? 'on' : i < m.n + m.hit ? 'hit' : ''}"></i>`).join('');
+        const row = div('meter', `<span>${esc(m.name)}</span><div>${pips}</div>`);
+        row.style.setProperty('--c', m.c);
+        he.append(row);
+      } else if (p.who!.sub) he.append(div('sub', esc(p.who!.sub)));
       right = div('talk');
       say = div('say');
       right.append(say);
@@ -356,8 +377,9 @@ export class Dialogue {
     this.list = null;
     this.txt = div('txt');
     if (p.text) say.append(this.txt);
-    this.more = null;
+    this.more = this.extra = null;
     if (this.choices) {
+      if (this.choices.some((c) => c.more)) say.append((this.extra = div('extra')));
       this.list = div('bars');
       right.append(this.list);
       this.fill();
