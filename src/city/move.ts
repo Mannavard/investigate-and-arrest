@@ -145,7 +145,7 @@ export function stairStep(b: Building, f: number, half: boolean, z0: Zone, z1: Z
 
 const walkTile = (v: number) => v === FT.FLOOR || v === FT.DOOR || v === FT.STAIRS;
 const nodeOf = (b: Building, lvl: number, x: number, y: number) => (lvl * b.h + y) * b.w + x;
-const unpack = (b: Building, n: number) => {
+export const unpack = (b: Building, n: number) => {
   const x = n % b.w;
   const r = (n - x) / b.w;
   const y = r % b.h;

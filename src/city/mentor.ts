@@ -12,12 +12,15 @@ import type { Dialogue, Page, Speaker } from './dialogue';
 import type { Ctx } from './engine/draw';
 import { T } from './gen';
 import { byTheBody, meeting, pavement, type Spot } from './meeting';
-import { drawPerson } from './paint';
+import { indoorPath, unpack } from './move';
+import { drawBusy, drawPerson } from './paint';
 import { he } from './words';
 
 /** `door`: at the entrance, not answered yet; `with`: leads the case; `gone`: he was told no. */
 type Stage = 'door' | 'with' | 'gone';
-export interface MentorSave { stage: Stage; met: boolean; queue: string[]; word: string[] }
+export interface MentorSave { stage: Stage; met: boolean; queue: string[]; word: string[]; chair?: Chair | null }
+/** Where he sits in the interview room, and which way he faces. */
+export interface Chair extends Spot { dy: number }
 
 /** Tiles a second. */
 const PACE = 2.4;
@@ -33,7 +36,7 @@ export class Mentor {
   private dy = 1;
   private phase = 0;
   /** The points he is walking to, and what comes when he is there. */
-  private walk: { x: number; y: number }[] = [];
+  private walk: { x: number; y: number; f?: number }[] = [];
   private arrived: (() => void) | null = null;
   /** He has said hello; he has called after him into the house. */
   private met = false;
@@ -43,20 +46,43 @@ export class Mentor {
   /** His last advice: said again when asked. */
   private word: string[] = [];
   private face: HTMLCanvasElement | null = null;
+  /** His chair in the interview room, from the first time the man is led there. */
+  private chair: Chair | null = null;
 
   constructor(private ui: CaseUI, private dlg: Dialogue, private h: Host) { this.at = meeting(h.city, ui.k).gus; }
 
-  save(): MentorSave { return { stage: this.stage, met: this.met, queue: this.queue, word: this.word }; }
+  save(): MentorSave { return { stage: this.stage, met: this.met, queue: this.queue, word: this.word, chair: this.chair }; }
   /** None: a save from before him. That case is under way, so he is in it already, and says nothing of what was said. */
   load(s: MentorSave | undefined) {
     Object.assign(this, s ?? { stage: 'with', met: true, queue: [], word: [] });
     this.walk = [];
     this.arrived = null;
-    this.at = this.stage === 'door' ? meeting(this.h.city, this.ui.k).gus : this.stage === 'with' ? byTheBody(this.ui.k) : null;
+    this.chair = s?.chair ?? null;
+    this.at = this.chair ? { ...this.chair } : this.stage === 'door' ? meeting(this.h.city, this.ui.k).gus : this.stage === 'with' ? byTheBody(this.ui.k) : null;
   }
 
   /** A word of his on what has just happened, if the case is his too. */
   aside(text: string) { return this.stage === 'with' ? this.pages([text]) : []; }
+
+  /** The man is being led to the interview room: Gus comes in from the street and takes the second chair. */
+  come(c: Chair) {
+    if (this.stage !== 'with' || this.chair) return;
+    this.chair = c;
+    const b = this.h.city.buildings[c.b], way = indoorPath(b, 'door', { f: c.f, x: Math.floor(c.x - b.x), y: Math.floor(c.y - b.y) });
+    if (!way) { this.sit(c); return; }
+    this.at = { x: b.door.x + 0.5, y: b.door.y + 0.5, b: b.id, f: 0 };
+    this.arrived = null;
+    this.walk = [...way].map((n) => { const q = unpack(b, n); return { x: b.x + q.x + 0.5, y: b.y + q.y + 0.5, f: q.f }; });
+  }
+  /** The talk begins: he is in his chair, wherever he was. False: he is not on the case. */
+  sit(c: Chair): boolean {
+    if (this.stage !== 'with') return false;
+    this.chair = c;
+    this.at = { x: c.x, y: c.y, b: c.b, f: c.f };
+    this.walk = [];
+    this.arrived = null;
+    return true;
+  }
 
   // ---- in the town ----
 
@@ -94,7 +120,7 @@ export class Mentor {
     }
     const dx = to.x - a.x, dy = to.y - a.y, d = Math.hypot(dx, dy), v = PACE * dt;
     if (d <= v) {
-      a.x = to.x; a.y = to.y;
+      a.x = to.x; a.y = to.y; a.f = to.f ?? a.f;
       this.walk.shift();
       if (!this.walk.length) { const f = this.arrived; this.arrived = null; f?.(); }
       return;
@@ -107,7 +133,10 @@ export class Mentor {
   /** `b`: the street (−1) or the house being drawn. */
   draw(g: Ctx, vx: number, vy: number, b: number, f = 0) {
     const a = this.at;
-    if (a && !this.ui.closed && a.b === b && a.f === f) drawPerson(g, a.x * T - vx, a.y * T - vy, LOOK, this.dx, this.dy, this.phase, this.walk.length > 0);
+    if (!a || this.ui.closed || a.b !== b || a.f !== f) return;
+    const c = this.chair;
+    if (c && !this.walk.length) drawBusy(g, a.x * T - vx, a.y * T - vy, LOOK, 0, c.dy, undefined, 'sit', 0, 0, undefined, [0, c.dy]);
+    else drawPerson(g, a.x * T - vx, a.y * T - vy, LOOK, this.dx, this.dy, this.phase, this.walk.length > 0);
   }
 
   // ---- what he says ----
@@ -247,7 +276,7 @@ export class Mentor {
       case 'who': return ['Теперь фокус. Перечитай свои записи так, будто их вёл какой-то болван и ты ему не веришь. Кто останется, если вычеркнуть всех, кто не мог?'];
       case 'proof': return ['Чутьё — штука хорошая, но судья с ним не знаком. Попроси образец ДНК. Честный поворчит и даст.',
         'Заартачится — топай к Торну за обыском. Только принеси ему две причины, а не одну и честные глаза.'];
-      case 'ask': { const p = this.ui.arrested; return [`Говоришь ты, а я страшно молчу, это я умею. Дай ${p ? he(p, 'ему', 'ей') : 'им'} наврать до конца, не перебивай. А карты на стол — потом.`]; }
+      case 'ask': { const p = this.ui.arrested; return [`Сядем вдвоём, как в кино: один орёт, другой носит кофе. Дай ${p ? he(p, 'ему', 'ей') : 'им'} наврать до конца, не перебивай. А карты на стол — потом.`]; }
       case 'court': return ['Торн спросит три вещи: зачем, мог ли и чем докажешь. Прокуроров, по-моему, делают на одном заводе.', 'Ответь сначала себе. Если сам себе не веришь, он и подавно не поверит.'];
       default: return null;
     }

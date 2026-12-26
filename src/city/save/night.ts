@@ -16,7 +16,7 @@ import type { City } from '../gen';
 import type { Case } from '../case';
 import type { PersonSave } from './people';
 
-export interface DetSave { x: number; y: number; b: number; f: number; half: boolean; dx: number; dy: number; phase: number; torch: boolean; seat: { x: number; y: number } | null }
+export interface DetSave { x: number; y: number; b: number; f: number; half: boolean; dx: number; dy: number; phase: number; torch: boolean; seat: { x: number; y: number; talk?: boolean } | null }
 /** Whoever stands at his door, as main.ts has it. */
 export interface AnswerSave { d: string; p: number; unit: number; at: { f: number; x: number; y: number }; let: boolean; shut: boolean; wasLocked: boolean; intro: boolean; asked: number[] }
 

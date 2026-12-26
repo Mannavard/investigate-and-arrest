@@ -116,7 +116,7 @@ const det = {
   x: bar0.door.x + 0.5 + 2, y: bar0.front === 'S' ? bar0.door.y + 2.5 : bar0.door.y - 1.5,
   b: -1, f: 0, half: false, dx: 0, dy: 1, phase: 0, moving: false, torch: false,
   /** On a chair (his own desk at the station): where he stood before, to get up to. */
-  seat: null as { x: number; y: number } | null,
+  seat: null as { x: number; y: number; talk?: boolean } | null,
 };
 // ?start=police (any building kind): begin inside that building, just past its street door.
 // The case (?case=0 turns it off): the day begins at the detective's office.
@@ -435,7 +435,7 @@ function onScreen(who: Person | { x: number; y: number }): { x: number; y: numbe
   return d ? { x: (d.x * T - vx) * zoom, y: (d.y * T - vy) * zoom } : null;
 }
 await stage('Открываем дело', 0.65, 300);
-const kase: CaseUI | null = caseOn ? startCase({ city, now: () => gameT + skip, advance: (s) => { skip += s; }, rushing: () => skip > 0, det, say, onScreen, sfx: (n) => sound.fx(n), doorAsk, inDoorway: (p) => answer?.p === p, sit: (x, y, dx, dy) => { if (!det.seat) det.seat = { x: det.x, y: det.y }; det.x = x + 0.5; det.y = y + 0.5; det.dx = dx; det.dy = dy; }, doorOnly: (p) => answer?.p === p && !answer.intro, doorHello }, caseN, saved ? saved.kind : q.get('kind')) : null;
+const kase: CaseUI | null = caseOn ? startCase({ city, now: () => gameT + skip, advance: (s) => { skip += s; }, rushing: () => skip > 0, det, say, onScreen, sfx: (n) => sound.fx(n), doorAsk, inDoorway: (p) => answer?.p === p, sit: (x, y, dx, dy, talk) => { det.seat = { ...(det.seat ?? { x: det.x, y: det.y }), talk }; det.x = x + 0.5; det.y = y + 0.5; det.dx = dx; det.dy = dy; }, doorOnly: (p) => answer?.p === p && !answer.intro, doorHello }, caseN, saved ? saved.kind : q.get('kind')) : null;
 const cityMap = new CityMap({ city, det, kase: () => kase });
 await stage('Зажигаем фонари', 0.8, 500);
 // Painted once the case is there: a murder at a house brings the patrol car and the ambulance to its kerb.
@@ -1666,7 +1666,8 @@ function updatePeek() {
 
 function frame(now: number) {
   updatePeek();
-  const dt = Math.min(0.05, (now - last) / 1000);
+  // The first frame's own time can lie behind the clock: the town never runs backwards.
+  const dt = Math.max(0, Math.min(0.05, (now - last) / 1000));
   last = now;
   // The whole map open: the town stands still behind it.
   if (cityMap.open) cityMap.drawBig(now / 1000);
@@ -1785,7 +1786,7 @@ function step(dt: number) {
     for (const { b, f } of interiors) kase?.drawFloor(S, vx, vy, b.id, f, (x, y, who) => drawPerson(S, x, y, STAFF_LOOK[who], 0, 1, 0, false));
   };
   // The detective goes into the same passes as the people round him (his shadow and theirs one layer).
-  const detFig = (): ((g: Ctx) => void)[] => taxi.hidesDet || garage.hidesDet ? [] : det.seat ? [(g) => drawBusy(g, det.x * T - vx, det.y * T - vy, DET_LOOK, det.dx, det.dy, 'pc', 'sit', realT, 0, undefined, [Math.sign(det.dx), Math.sign(det.dy)])] : [(g) => drawPerson(g, det.x * T - vx, det.y * T - vy, DET_LOOK, det.dx, det.dy, det.phase, det.moving)];
+  const detFig = (): ((g: Ctx) => void)[] => taxi.hidesDet || garage.hidesDet ? [] : det.seat ? [(g) => drawBusy(g, det.x * T - vx, det.y * T - vy, DET_LOOK, det.dx, det.dy, det.seat?.talk ? undefined : 'pc', 'sit', realT, 0, undefined, [Math.sign(det.dx), Math.sign(det.dy)])] : [(g) => drawPerson(g, det.x * T - vx, det.y * T - vy, DET_LOOK, det.dx, det.dy, det.phase, det.moving)];
   const drawArm = () => { if (!taxi.hidesDet && !garage.hidesDet) taxi.drawArm(S, vx, vy, realT); };
   spots = [];
   shapes = [];

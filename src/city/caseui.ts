@@ -78,7 +78,7 @@ export interface Host {
   /** Whether he stands in his own doorway, answering the knock: spoken to across the threshold. */
   inDoorway?(p: Person): boolean;
   /** The detective sits down on the chair at this tile, facing (dx, dy); he gets up by walking off. */
-  sit?(x: number, y: number, dx: number, dy: number): void;
+  sit?(x: number, y: number, dx: number, dy: number, talk?: boolean): void;
   /** Hours are being played through quickly. */
   rushing?(): boolean;
 }

@@ -11,9 +11,10 @@ import type { Choice, Dialogue, Page, Speaker } from './dialogue';
 import type { Side } from '../core/types';
 import { FT, type Building, type Person, type Place } from './gen';
 import {
-  TOPICS, FULL, HELLO, LAWYER, LOOKS, WAY_NAME, against, answer, breaks, caughtLine, finish, force, kindIn, kindOf, miss, newAsk, nothing, press, show, table, wayLine, waysOf, word,
-  type AskState, type Ctx, type Kind, type Topic,
+  TOPICS, FULL, HELLO, LAWYER, LOOKS, against, answer, breaks, caughtLine, finish, kindIn, kindOf, make, manner, miss, movesOf, nameOf, newAsk, newDuo, nothing, reopen, reply, saying, show, speaker, table, word,
+  type AskState, type Ctx, type Kind, type Side as Tone, type Topic, type Who,
 } from './grill';
+import type { Chair } from './mentor';
 import { cutAt, indoorPath, iwalk, locate } from './move';
 import { CATS, NO_MOTIVE, answers, confessed, gist, grade, gradeNone, killedAt, outcome, question, remark, remarkNone, yearsWord, type Grade } from './prosecutor';
 import { nameIn } from './speech';
@@ -50,7 +51,7 @@ export class Ending {
 
   save(): EndingSave { return { asks: [...this.asks], left: [...this.left], trial: this.trial, done: this.done, visits: [...this.visits] }; }
   load(s: EndingSave | undefined) {
-    this.asks = new Map(s?.asks);
+    this.asks = new Map(s?.asks.map(([id, a]) => [id, reopen(a, kindIn(this.ui.k, this.h.city.people[id]))]));
     this.left = new Set(s?.left);
     this.visits = new Set(s?.visits);
     this.trial = s?.trial ?? null;
@@ -59,7 +60,7 @@ export class Ending {
 
   // ---- the interview room ----
 
-  private room: { suspect: Seat; mine: Seat } | null | undefined;
+  private room: { suspect: Seat; mine: Seat; gus: Seat | null } | null | undefined;
   /** The chair across the table from the detectives' two, and one of theirs. */
   private seats() {
     if (this.room !== undefined) return this.room;
@@ -73,7 +74,7 @@ export class Ending {
         const [one, two] = up.length === 1 ? [up, down] : [down, up];
         if (one.length !== 1 || !two.length) continue;
         const seat = (q: { x: number; y: number; side: Side }): Seat => ({ b: b.id, f, x: q.x, y: q.y, side: q.side });
-        return (this.room = { suspect: seat(one[0]), mine: seat(two[0]) });
+        return (this.room = { suspect: seat(one[0]), mine: seat(two[0]), gus: two[1] ? seat(two[1]) : null });
       }
     }
     return (this.room = null);
@@ -100,13 +101,19 @@ export class Ending {
     p.segs = [...cutAt(p.segs ?? [], now), ...(way ? [way] : []), { k: 'stay', place: to, t0: way?.t1 ?? now, t1: Infinity }];
   }
   private lead(p: Person) {
-    const s = this.seats();
+    const s = this.seats(), gus = this.gusChair();
     this.ui.closeTalk();
     if (!s) { this.begin(p); return; }
+    if (gus) this.ui.mentor?.come(gus);
     this.walk(p, { k: 'in', b: s.suspect.b, f: s.suspect.f, x: s.suspect.x, y: s.suspect.y, unit: -1, what: ASKING, pose: 'sit', side: s.suspect.side });
     this.wayUp();
     this.h.say(`${p.name}: ведут в допросную.`);
     this.ui.renderBoard();
+  }
+  /** The chair next to the detective's. */
+  private gusChair(): Chair | null {
+    const s = this.seats(), b = this.ui.police;
+    return s?.gus ? { b: b.id, f: s.gus.f, x: b.x + s.gus.x + 0.5, y: b.y + s.gus.y + 0.5, dy: Math.sign(s.suspect.y - s.gus.y) || 1 } : null;
   }
   /** The dots to the detective's own chair. */
   wayUp() {
@@ -133,15 +140,26 @@ export class Ending {
 
   private ctx(p: Person): Ctx { return this.ui.askCtx(p); }
   private begin(p: Person) {
-    const kind = kindIn(this.ui.k, p), had = this.asks.get(p.id), mine = this.seats()?.mine;
-    if (mine && this.whatOf(p) === ASKING && this.h.det.f === mine.f) this.h.sit?.(this.ui.police.x + mine.x, this.ui.police.y + mine.y, 0, this.seats()!.suspect.y - mine.y > 0 ? 1 : -1);
+    const kind = kindIn(this.ui.k, p), had = this.asks.get(p.id), room = this.seats(), here = !!room && this.whatOf(p) === ASKING, chair = this.gusChair();
+    if (here && this.h.det.f === room.mine.f) this.h.sit?.(this.ui.police.x + room.mine.x, this.ui.police.y + room.mine.y, 0, room.suspect.y - room.mine.y > 0 ? 1 : -1, true);
+    const gus = here && !!chair && !!this.ui.mentor?.sit(chair);
     if (had) { this.menu(p, had.end ? 'Мне больше нечего сказать.' : 'Опять вы.'); return; }
     const s = newAsk(kind);
     // He has owned up already, when he was taken: only how it was is left.
     if (this.ui.notes.some((n) => n.key === `confess:${p.id}`)) s.guard = 0;
-    this.asks.set(p.id, s);
-    const go = () => this.menu(p, s.guard ? HELLO[kind] : `Я же всё сказал${he(p, '', 'а')}. Чего вы ещё хотите?`);
-    this.dlg.show([{ who: null, text: LOOKS[kind](p) }], go, go);
+    const go = () => { this.asks.set(p.id, s); this.menu(p, s.guard ? HELLO[kind] : `Я же всё сказал${he(p, '', 'а')}. Чего вы ещё хотите?`); };
+    const then = gus && s.guard ? () => this.roles(p, s, go) : go;
+    this.dlg.show([{ who: null, text: LOOKS[kind](p) }], then, then);
+  }
+  /** Gus asks who presses today and who is the kind one. Left without an answer, it has not begun. */
+  private roles(p: Person, s: AskState, go: () => void) {
+    const gus = this.ui.mentor!.who();
+    const pick = (bad: Who, alone: boolean, text: string) => () => { s.duo = newDuo(bad, alone); this.dlg.show([{ who: gus, text }], go, go); };
+    this.dlg.choose(gus, `Присмотрись к ${he(p, 'нему', 'ней')}, пока ${he(p, 'он', 'она')} нас не слышит. Ну что, напарник, кто сегодня злой?`, [
+      { text: 'Дави ты, Гас. Я успокою.', more: 'Гас кричит сильнее, но и терпение от него кончается быстрее.', run: pick('gus', false, 'Наконец-то. Я с утра не орал, даже врач забеспокоился.') },
+      { text: 'Давить буду я. Ты успокаивай.', more: 'С Гасом отдыхают дольше: терпения вернётся больше.', run: pick('me', false, 'Добрый дедушка? Это я могу. Только не смейся, когда предложу кофе.') },
+      { text: 'Я сам. Посиди рядом.', more: 'И давить, и успокаивать придётся одному. Сразу после крика доброму слову не поверят.', run: pick('me', true, 'Сижу и страшно молчу, это я умею. Надоест — всё равно буду молчать, но уже с выражением.') },
+    ], () => this.dlg.close(), 'Подумать');
   }
 
   private face(p: Person, s: AskState, was: { guard: number; patience: number } = s): Speaker {
@@ -160,22 +178,32 @@ export class Ending {
     if (line !== null) this.line = line;
     this.ui.renderBoard();
     if (s.end) { this.close(p, s, this.line, was); return; }
-    const ch: Choice[] = [];
-    if (!s.guard) ch.push({ text: 'Расскажите, как это было.', run: () => { const text = finish(s, kind, c); this.menu(p, text, 'Расскажите, как это было.'); } });
-    if (TOPICS.some((x) => !s.said.includes(x))) ch.push({ text: 'Задать вопрос…', run: () => this.topics(p) });
+    const ch: Choice[] = [], more = manner(s, kind, p);
+    if (!s.guard) ch.push({ text: 'Расскажите, как это было.', more, run: () => { const text = finish(s, kind, c); this.menu(p, text, 'Расскажите, как это было.'); } });
+    if (TOPICS.some((x) => !s.said.includes(x))) ch.push({ text: 'Задать вопрос…', more, run: () => this.topics(p) });
     if (s.guard) {
-      if (this.papers(p, s).length) ch.push({ text: 'Положить на стол улику…', run: () => this.evidence(p) });
-      if (waysOf(kind).some((w) => !s.ways.includes(w))) ch.push({ text: 'Сменить тон…', run: () => this.tone(p) });
+      if (this.papers(p, s).length) ch.push({ text: 'Положить на стол улику…', more, run: () => this.evidence(p) });
+      for (const side of ['bad', 'good'] as const) if (this.unsaid(s, kind, side).length) ch.push({
+        text: side === 'bad' ? 'Надавить…' : 'Успокоить…', more, mark: s.duo.alone ? undefined : { text: speaker(s.duo, side) === 'gus' ? 'Гас' : 'вы', cls: 'dim' }, run: () => this.tone(p, side),
+      });
     }
-    ch.push({ text: 'Прервать допрос.', run: () => { this.left.add(p.id); this.back(p); } });
-    // He may rise from the table and come back to it: nothing is lost.
-    this.dlg.choose(who, this.line, ch, () => { this.left.add(p.id); this.dlg.close(); this.ui.renderBoard(); }, 'Выйти', line === null ? null : { asked });
+    if (!ch.length) ch.push({ text: 'Пока всё.', more, run: () => this.stop(p) });
+    this.dlg.choose(who, this.line, ch, () => this.stop(p), 'Прервать допрос', line === null ? null : { asked });
+  }
+  /** He may rise from the table and come back to it: nothing is lost. */
+  private stop(p: Person) {
+    const out = (then: () => void) => () => { this.left.add(p.id); then(); this.ui.renderBoard(); };
+    this.dlg.choose(null, 'Прервать допрос? Всё сказанное останется в деле.', [
+      { text: 'Вернуться за стол.', run: () => this.menu(p, null) },
+      { text: `Отвести ${he(p, 'его', 'её')} в камеру.`, run: out(() => this.back(p)) },
+      { text: 'Выйти ненадолго. Пусть посидит и подумает.', run: out(() => this.dlg.close()) },
+    ], () => this.menu(p, null), 'Вернуться');
   }
   private topics(p: Person) {
     const s = this.asks.get(p.id)!, c = this.ctx(p);
     this.dlg.choose(this.face(p, s), 'О чём спросить?', TOPICS.filter((x) => !s.said.includes(x)).map((t) => {
       const w = word(c, t);
-      return { text: w.ask, run: () => { answer(s, t); this.ui.note('talk', p.name, `«${w.ask}» — ${w.say}`, [], `talk:${p.id}:ask-${t}`); this.menu(p, w.say, w.ask); } };
+      return { text: w.ask, run: () => { answer(s, t); s.duo.heat = null; this.ui.note('talk', p.name, `«${w.ask}» — ${w.say}`, [], `talk:${p.id}:ask-${t}`); this.menu(p, w.say, w.ask); } };
     }), () => this.menu(p, null), 'Назад');
   }
   private papers(p: Person, s: AskState) { return table(this.ui.notes, p).filter((n) => !s.used.includes(n.id)); }
@@ -190,6 +218,8 @@ export class Ending {
     const open = s.said.filter((t) => !s.caught.includes(t) && !s.spoilt.includes(t));
     const ch: Choice[] = open.map((t) => ({ text: `«${word(c, t).claim}»`, more: gist(n), run: () => {
       const was = { ...s }, w = word(c, t);
+      s.duo.heat = null;
+      this.h.sfx?.('paper');
       if (!against(s, n, t, c)) { this.menu(p, s.end ? LAWYER[kind] : miss(kind), undefined, was); return; }
       this.ui.note('talk', p.name, `Поймано на допросе. Говорил${he(p, '', 'а')}: «${w.claim}». Против этого: ${gist(n)} Ответ: «${w.caught}»`,
         t === 'where' || t === 'flat' ? [{ cat: 'opp', about: p.id }] : t === 'tie' ? [{ cat: 'motive', about: p.id }] : [], `talk:${p.id}:lie-${t}`, [p]);
@@ -197,18 +227,22 @@ export class Ending {
     } }));
     ch.push({ text: 'Просто показать и послушать.', more: gist(n), run: () => {
       const t = show(s, n, c);
+      s.duo.heat = null;
       this.menu(p, t ? word(c, t).early : breaks(n, c).length ? word(c, breaks(n, c)[0]).early : nothing(kind), src);
     } });
     this.dlg.choose(this.face(p, s), open.length ? `Какие ${he(p, 'его', 'её')} слова это опровергает?` : `${he(p, 'Он', 'Она')} об этом ещё ничего не говорил${he(p, '', 'а')}.`, ch, () => this.evidence(p), 'Назад');
   }
-  private tone(p: Person) {
-    const s = this.asks.get(p.id)!, c = this.ctx(p), kind = kindIn(this.ui.k, p);
-    const MARK = [{ text: 'рискованно', cls: 'bad' }, { text: 'может помочь', cls: 'warn' }, { text: 'сильный ход', cls: 'ok' }] as const;
-    this.dlg.choose(this.face(p, s), 'Как говорить дальше?', waysOf(kind).filter((w) => !s.ways.includes(w)).map((w) => {
-      const l = wayLine(kind, w, c);
-      return { text: l.say, mark: MARK[force(kind, w, s.caught.length)], more: w === 'key' ? l.why : `${WAY_NAME[w]}. ${l.why}`, run: () => {
-        const was = { ...s }, ok = press(s, kind, w);
-        this.menu(p, s.end ? LAWYER[kind] : ok ? l.good : l.bad, l.say, was);
+  private unsaid(s: AskState, kind: Kind, side: Tone) { return movesOf(kind, side).filter((m) => !s.duo.done.includes(m)); }
+  /** To press him or to calm him: the detective's own words, or what Gus is to do. */
+  private tone(p: Person, side: Tone) {
+    const s = this.asks.get(p.id)!, c = this.ctx(p), kind = kindIn(this.ui.k, p), who = speaker(s.duo, side), gus = who === 'gus' ? this.ui.mentor?.who() : undefined;
+    this.dlg.choose(this.face(p, s), gus ? 'Что шепнуть Гасу?' : 'Что сказать?', this.unsaid(s, kind, side).map((m) => {
+      const text = saying(m, who, kind, c), name = `${nameOf(m, kind)}.`;
+      return { text: gus ? name : text, more: gus ? `Гас скажет: «${text}»` : name, run: () => {
+        const was = { ...s }, r = make(s, kind, m), back = s.end ? LAWYER[kind] : reply(m, r, kind, c);
+        if (!gus) { this.menu(p, back, text, was); return; }
+        const then = () => this.menu(p, back, undefined, was);
+        this.dlg.show([{ who: gus, text }], then, then);
       } };
     }), () => this.menu(p, null), 'Назад');
   }
@@ -224,8 +258,13 @@ export class Ending {
       lawyer: s.caught.length ? `Допрос окончен. Но всё, на чём ${he(p, 'он попался', 'она попалась')}, осталось в протоколе.` : 'Допрос окончен. Теперь скажут только улики.',
     };
     const end = () => this.back(p);
-    this.dlg.show([{ who: this.face(p, s, was), text }, { who: null, text: eye[s.end!] },
-      ...(ui.mentor?.aside(s.end === 'confess' ? 'Красиво. Я бы на середине уже орал и пил чужую воду.' : 'Молчит. Ну и пусть, адвокату тоже надо на что-то жить. У нас и без слов есть что показать.') ?? [])], end, end);
+    const gus: Record<string, string> = {
+      confess: s.duo.alone ? 'Красиво. Я бы на середине уже орал и пил чужую воду.' : 'Вот так это и делается, напарник. Вдвоём. Один я бы до утра провозился.',
+      false: 'Не нравится мне это. Я такое признание однажды подшил. Потом два года извинялся.',
+      firm: 'Знаешь, а я верю. Редкое чувство, даже неприятно. Ищем дальше.',
+      lawyer: 'Ну и пусть молчит, адвокату тоже надо на что-то жить. У нас и без слов есть что показать.',
+    };
+    this.dlg.show([{ who: this.face(p, s, was), text }, { who: null, text: eye[s.end!] }, ...(ui.mentor?.aside(gus[s.end!]) ?? [])], end, end);
     ui.renderBoard();
   }
 

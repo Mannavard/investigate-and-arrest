@@ -4,7 +4,10 @@
  * very words it breaks is a lie caught and takes the guard down; laid down before he has said a thing, it only gives
  * him time for a story. The guard gone — the killer tells it, the innocent does not; the patience gone — a lawyer.
  *
- * Who he is decides the rest: how much guard he has, and which way of talking gets to him at all.
+ * Two sit across from him, the detective and Gus, and what is said is either pressure or calm, each with its speaker.
+ * After pressure from one a quiet word from the other counts for more; from the same man it is not believed, so alone
+ * it is harder. Who he is decides the rest: how much guard he has, and what gets to him at all. No move is marked as
+ * the strong one: it is seen by how he behaves (`manner`).
  */
 import type { Case, Motive, Note } from './case';
 import type { Person } from './gen';
@@ -15,10 +18,15 @@ import { inWear } from './wear';
 /** soft — gives in to a raised voice; hot — flares up and lets it slip; sly — counts; cold — nothing but proof; gang — silent. */
 export type Kind = 'soft' | 'hot' | 'sly' | 'cold' | 'gang';
 export type Topic = 'where' | 'flat' | 'tie' | 'dress';
-export type Way = 'warm' | 'logic' | 'hard' | 'bluff' | 'key';
+export type Who = 'me' | 'gus';
+export type Side = 'bad' | 'good';
+/** `own`: a gangster's own people; `key`: a deal for the sly, the pride of the cold. */
+export type Move = 'shout' | 'logic' | 'bluff' | 'own' | 'kind' | 'water' | 'key';
+/** `bad`: who presses. `alone`: Gus only sits there, or is not there at all. `heat`: who has pressed just now. */
+export interface Duo { bad: Who; alone: boolean; done: Move[]; heat: Who | null; presses: number }
 /** confess — the killer's own; false — an innocent broken by shouting; firm — an innocent who stands by his word. */
 export type End = 'confess' | 'false' | 'firm' | 'lawyer';
-export interface AskState { guard: number; patience: number; said: Topic[]; caught: Topic[]; spoilt: Topic[]; used: number[]; ways: Way[]; end: End | null }
+export interface AskState { guard: number; patience: number; said: Topic[]; caught: Topic[]; spoilt: Topic[]; used: number[]; duo: Duo; end: End | null }
 
 export const TOPICS: Topic[] = ['where', 'flat', 'tie', 'dress'];
 const HOT: Motive[] = ['ex', 'jealous', 'grudge', 'work'], SLY: Motive[] = ['heir', 'partner', 'debt'];
@@ -38,9 +46,19 @@ const motiveIn = (k: Case, p: Person) => k.suspects.find((s) => s.p === p)?.moti
 export const kindIn = (k: Case, p: Person): Kind => kindOf(p, p === k.killer && k.stranger ? 'stranger' : motiveIn(k, p));
 
 export const FULL: Record<Kind, { guard: number; patience: number }> = {
-  soft: { guard: 4, patience: 5 }, hot: { guard: 5, patience: 5 }, sly: { guard: 6, patience: 5 }, cold: { guard: 8, patience: 7 }, gang: { guard: 8, patience: 4 },
+  soft: { guard: 7, patience: 5 }, hot: { guard: 7, patience: 5 }, sly: { guard: 6, patience: 5 }, cold: { guard: 8, patience: 7 }, gang: { guard: 8, patience: 4 },
 };
-export const newAsk = (kind: Kind): AskState => ({ ...FULL[kind], said: [], caught: [], spoilt: [], used: [], ways: [], end: null });
+export const newDuo = (bad: Who, alone = false): Duo => ({ bad, alone, done: [], heat: null, presses: 0 });
+/** Alone until it is settled who presses. */
+export const newAsk = (kind: Kind): AskState => ({ ...FULL[kind], said: [], caught: [], spoilt: [], used: [], duo: newDuo('me', true), end: null });
+/** From a save made when he was questioned by one, in five tones: it goes on the same way. */
+export function reopen(s: AskState & { ways?: string[] }, kind: Kind): AskState {
+  if (s.duo) return s;
+  const { ways = [], ...rest } = s, was: Record<string, Move> = { warm: 'kind', logic: 'logic', hard: 'shout', bluff: 'bluff', key: kind === 'gang' ? 'own' : 'key' };
+  const done = ways.map((w) => was[w]);
+  // A single shout was enough then to make an innocent sign.
+  return { ...rest, duo: { ...newDuo('me', true), done, presses: ways.includes('hard') ? 3 : done.filter((m) => sideOf(m) === 'bad').length } };
+}
 
 /** What the detective sees as he sits down across from him: how to go about it, for whoever looks. */
 export const LOOKS: Record<Kind, (p: Person) => string> = {
@@ -154,57 +172,115 @@ export function show(s: AskState, n: Note, c: Ctx): Topic | null {
 }
 function lose(s: AskState, n: number) { s.patience = Math.max(0, s.patience - n); if (!s.patience) s.end = 'lawyer'; }
 
-// ---- ways to go at him ---------------------------------------------------------------------------------
+// ---- what is said to him, and by whom -----------------------------------------------------------------
 
-/** 2 — it gets to him; 1 — a little; 0 — it costs patience. */
-export function force(kind: Kind, w: Way, lies: number): 0 | 1 | 2 {
-  switch (kind) {
-    case 'soft': return w === 'logic' ? 1 : 2;
-    case 'hot': return w === 'hard' ? 2 : w === 'logic' ? (lies ? 1 : 0) : 1;
-    case 'sly': return w === 'logic' ? (Math.min(2, lies) as 0 | 1 | 2) : w === 'key' && lies ? 2 : 0;
-    case 'cold': return w === 'key' && lies >= 2 ? 2 : w === 'logic' && lies >= 2 ? 1 : 0;
-    case 'gang': return w === 'key' && lies >= 2 ? 2 : w === 'logic' && lies >= 2 ? 1 : 0;
+export const speaker = (d: Duo, side: Side): Who => (d.alone ? 'me' : side === 'bad' ? d.bad : d.bad === 'me' ? 'gus' : 'me');
+
+export const movesOf = (kind: Kind, side: Side): Move[] => side === 'bad'
+  ? (kind === 'gang' ? ['shout', 'logic', 'bluff', 'own'] : ['shout', 'logic', 'bluff'])
+  : (kind === 'sly' || kind === 'cold' ? ['kind', 'water', 'key'] : ['kind', 'water']);
+export const sideOf = (m: Move): Side => (m === 'kind' || m === 'water' || m === 'key' ? 'good' : 'bad');
+
+/** What a move takes off his guard by itself. */
+export function force(kind: Kind, m: Move, lies: number): number {
+  const easy = kind === 'soft' || kind === 'hot', proven = lies >= 2;
+  switch (m) {
+    case 'shout': return easy ? 2 : 0;
+    case 'logic': return kind === 'soft' ? 1 : kind === 'hot' ? Math.min(1, lies) : kind === 'sly' ? Math.min(2, lies) : proven ? 1 : 0;
+    case 'bluff': return kind === 'soft' ? 2 : kind === 'hot' ? 1 : 0;
+    case 'own': return proven ? 2 : 0;
+    case 'kind': return easy ? 1 : 0;
+    case 'water': return 0;
+    case 'key': return kind === 'sly' ? (lies ? 2 : 0) : proven ? 2 : 0;
   }
 }
-export const waysOf = (kind: Kind): Way[] => (kind === 'soft' || kind === 'hot' ? ['warm', 'logic', 'hard', 'bluff'] : ['key', 'logic', 'warm', 'hard', 'bluff']);
-export const WAY_NAME: Record<Way, string> = { warm: 'Сочувствие', logic: 'Логика', hard: 'Давление', bluff: 'Блеф', key: 'Подход' };
-type Line = { say: string; why: string; good: string; bad: string };
-export function wayLine(kind: Kind, w: Way, c: Ctx): Line {
-  const { p, k } = c, V = k.victim, him = he(p, 'его', 'её'), He = he(p, 'Он', 'Она'), a = he(p, '', 'а');
-  const L: Record<Way, Line> = {
-    warm: { say: 'Вижу, что вам тяжело. Расскажите, как было, станет легче.', good: `Вы первый, кто спросил по-человечески…`, bad: 'Оставьте. Вы мне не друг.',
-      why: { soft: `${He} напуган${a}. Доброе слово подействует.`, hot: 'Немного остынет, но главного не скажет.', sly: 'Жалость тут примут за слабость.', cold: 'Сочувствовать некому: на лице ничего.', gang: 'Рассмеётся в лицо.' }[kind] },
-    logic: { say: 'Давайте по порядку. Одно с другим у вас не сходится.', good: `Я… путаюсь. Дайте подумать.`, bad: `Что не сходится? Я всё сказал${a}.`,
-      why: { soft: 'Запутается, но больше от страха.', hot: 'Подействует, если уже есть на чём ловить.', sly: 'Сильнее с каждой пойманной ложью.', cold: 'Нужны хотя бы две пойманные лжи.', gang: 'Нужны хотя бы две пойманные лжи.' }[kind] },
-    hard: { say: 'Хватит врать! Вы сядете, и надолго.', good: kind === 'hot' ? `Да ${he(V, 'он сам напросился', 'она сама напросилась')}! …Я не то хотел${a} сказать.` : 'Не кричите! Пожалуйста, не кричите…', bad: kind === 'cold' ? 'Вы закончили?' : kind === 'gang' ? 'На меня и не так кричали.' : 'Угрозы? Запишите это в протокол.',
-      why: { soft: `${He} на пределе. Хватит и громкого голоса.`, hot: 'Вспылит и скажет лишнее.', sly: 'Крик даст повод звать адвоката.', cold: `Крик ${him} не тронет.`, gang: `${He} к этому ${he(p, 'привык', 'привыкла')}.` }[kind] },
-    bluff: { say: `Вас видели выходящ${he(p, 'им', 'ей')} от ${nameIn(V, 'gen')}.`, good: 'Кто? Кто меня видел?..', bad: 'Никто меня не видел. Врёте и не краснеете.',
-      why: { soft: 'Поверит. Проверять не станет.', hot: 'Может выдать себя.', sly: 'Попросит показать протокол.', cold: 'Заметит ложь сразу.', gang: 'Знает, что свидетели молчат.' }[kind] },
-    key: kind === 'sly' ? { say: 'Суд запомнит, кто заговорил сам. Завтра будет поздно.', good: `И сколько это в годах, если я сам${a}?`, bad: 'Вам нечего мне предложить.', why: `Сделка. ${He} умеет считать, но сперва ${he(p, 'должен', 'должна')} увидеть, что проигрывает.` }
-      : kind === 'cold' ? { say: 'Чистая работа. Обидно, что вас подвела такая мелочь.', good: `Мелочь?.. Никакой мелочи не было. Я всё проверил${a}.`, bad: 'Лесть. Не лучший ваш ход.', why: `Гордость. ${He} считает себя умнее всех, но сперва покажите, где ${he(p, 'ошибся', 'ошиблась')}.` }
-      : { say: 'Вы здесь давно. Как думаете, что ваши про это скажут?', good: `Вы этого не сделаете. Они же решат, что я… Чёрт.`, bad: 'Мои знают, что я молчу.', why: `Свои. Страшнее тюрьмы для ${he(p, 'него', 'неё')} только прослыть болтуном. Но сперва нужны пойманные слова.` },
-  };
-  return L[w];
+/** Does he look for the kinder of the two when the other presses? */
+export const sways = (kind: Kind, lies: number) => kind === 'soft' || kind === 'hot' || (kind === 'sly' && lies > 0);
+
+/** `swing`: it told because the other had pressed just before; `doubt`: the one who shouted is now kind, and is not believed. */
+export interface Result { hit: number; swing: boolean; doubt: boolean; bad: boolean }
+export function make(s: AskState, kind: Kind, m: Move): Result {
+  const d = s.duo, side = sideOf(m), who = speaker(d, side), lies = s.caught.length, max = FULL[kind].patience;
+  const swing = side === 'good' && !!d.heat && d.heat !== who && sways(kind, lies);
+  const doubt = side === 'good' && d.heat === who && m !== 'key';
+  let hit = doubt ? 0 : force(kind, m, lies) + (swing ? 1 : 0);
+  if (m === 'shout' && hit && who === 'gus') hit++;
+  const bad = !hit && !doubt && m !== 'water';
+  d.done.push(m);
+  if (side === 'bad') d.presses++;
+  d.heat = side === 'bad' ? who : null;
+  s.guard = Math.max(0, s.guard - hit);
+  let p = bad ? -2 : 0;
+  if (!bad && m === 'shout') p = who === 'gus' ? -2 : -1;
+  if (!bad && !doubt && (m === 'kind' || m === 'water')) p = (m === 'water' ? 2 : 1) + (who === 'gus' ? 1 : 0);
+  s.patience = Math.max(0, Math.min(max, s.patience + p));
+  if (!s.patience) s.end = 'lawyer';
+  return { hit, swing, doubt, bad };
 }
-/** True: it got to him. */
-export function press(s: AskState, kind: Kind, w: Way): boolean {
-  const f = force(kind, w, s.caught.length);
-  s.ways.push(w);
-  if (!f) { lose(s, 2); return false; }
-  s.guard = Math.max(0, s.guard - f);
-  if (w === 'warm') s.patience = Math.min(FULL[kind].patience, s.patience + 1);
-  // A shout works, but he will not sit through many.
-  if (w === 'hard') lose(s, 1);
-  return true;
+
+/** His hands, his eyes: the only sign of what gets to him. */
+export function manner(s: AskState, kind: Kind, p: Person): string {
+  const He = he(p, 'Он', 'Она'), lies = s.caught.length, a = he(p, '', 'а'), d = s.duo;
+  if (!s.guard) return `${He} больше не спорит. Теперь можно спросить, как всё было.`;
+  if (s.patience <= 1) return `${He} косится на телефон. Ещё немного, и попросит адвоката.`;
+  // Nobody kinder is by, and he who has just pressed is not believed.
+  if (d.heat && d.alone && (kind === 'soft' || kind === 'hot')) return kind === 'soft' ? `${He} ${he(p, 'вжался', 'вжалась')} в стул и молчит. Доброму слову от вас сейчас не поверит.`
+    : `${He} красн${he(p, 'ый', 'ая')} от злости. Доброе слово от вас сейчас только разозлит.`;
+  if (d.heat) return {
+    soft: `${He} ${he(p, 'вжался', 'вжалась')} в стул и ищет глазами того, кто помягче.`, hot: `${He} красн${he(p, 'ый', 'ая')} от злости. Если дать остыть, скажет лишнее.`,
+    sly: lies ? `Улыбка пропала. ${He} ${d.alone ? 'прикидывает, стоит ли договариваться' : 'смотрит, с кем из вас можно договориться'}.` : `${He} поправляет рукав. На крик ${he(p, 'ему', 'ей')} всё равно.`,
+    cold: `${He} даже не моргнул${a}. Крик проходит мимо.`, gang: `${He} зевает. Кричали на ${he(p, 'него', 'неё')} и громче.`,
+  }[kind];
+  const low = s.guard <= FULL[kind].guard / 2;
+  return {
+    soft: low ? 'Глаза мокрые, пальцы вцепились в край стола.' : 'Руки дрожат. Вздрагивает от каждого громкого звука.',
+    hot: low ? 'Вскакивает, садится, опять вскакивает.' : 'Стучит пальцами по столу. Заводится с полуслова.',
+    sly: lies ? 'Считает что-то в уме. Похоже, прикидывает цену.' : 'Взвешивает каждое слово. Ждёт, что у вас есть на самом деле.',
+    cold: lies >= 2 ? 'Впервые поправляет манжету. Ошибки задевают сильнее крика.' : 'Сидит прямо, дышит ровно. Гордится собой и почти не скрывает.',
+    gang: lies >= 2 ? 'Поглядывает на дверь: кто видел, как долго тут сидят?' : 'Смотрит мимо вас. Боится точно не вас.',
+  }[kind];
+}
+
+const NAME: Record<Move, string> = { shout: 'Повысить голос', logic: 'Прижать противоречием', bluff: 'Соврать про свидетеля', own: 'Напомнить о своих', kind: 'Посочувствовать', water: 'Дать передышку', key: '' };
+export const nameOf = (m: Move, kind: Kind) => (m === 'key' ? (kind === 'sly' ? 'Предложить сделку' : 'Задеть гордость') : NAME[m]);
+export function saying(m: Move, who: Who, kind: Kind, c: Ctx): string {
+  const { p, k } = c, V = nameIn(k.victim, 'gen'), seen = he(p, 'им', 'ей');
+  const L: Record<Move, [me: string, gus: string]> = {
+    shout: ['Хватит врать! Вы сядете, и надолго.', 'Хватит! Я тридцать лет слушаю одно и то же враньё, и у других выходило лучше!'],
+    logic: ['Давайте по порядку. Одно с другим у вас не сходится.', 'Я человек старый, считаю на пальцах. И у меня пальцы не сходятся. Давай-ка ещё раз.'],
+    bluff: [`Вас видели выходящ${seen} от ${V}.`, `А за дверью свидетель сидит. Видел, как ты выходил${he(p, '', 'а')} от ${V}. Позвать?`],
+    own: ['Вы здесь давно. Как думаете, что ваши про это скажут?', 'Третий час сидишь. На улице уже спорят, что ты нам рассказал' + he(p, '', 'а') + '. Я бы на твоём месте вспотел.'],
+    kind: ['Вижу, что вам тяжело. Расскажите, как было, станет легче.', 'Слушай, я видел сотню людей на этом стуле. Половина просто не знала, с чего начать. Начни с любого места.'],
+    water: ['Давайте прервёмся. Воды?', 'Кофе будешь? Он ужасный, зато горячий. Мы никуда не торопимся.'],
+    key: kind === 'sly' ? ['Суд запомнит, кто заговорил сам. Завтра будет поздно.', 'Я таких, как ты, уважаю: считать умеешь. Вот и посчитай, сколько дают тем, кто заговорил сам.']
+      : ['Чистая работа. Обидно, что вас подвела такая мелочь.', 'Тридцать лет ловлю, а такой чистой работы не видел. И так глупо попасться… Прямо обидно за тебя.'],
+  };
+  return L[m][who === 'me' ? 0 : 1];
+}
+export function reply(m: Move, r: Result, kind: Kind, c: Ctx): string {
+  const { p, k } = c, V = k.victim, a = he(p, '', 'а'), guilty = p === k.killer;
+  if (r.doubt) return 'Минуту назад вы на меня давили. А теперь вам меня жалко?';
+  if (m === 'water') return r.swing ? 'Спасибо… Вы хотя бы не кричите. Только пусть он помолчит.' : kind === 'gang' || kind === 'cold' ? 'Можно и воды.' : 'Да. Спасибо.';
+  if (r.bad) return {
+    shout: { soft: '', hot: '', sly: 'Угрозы? Запишите это в протокол.', cold: 'Вы закончили?', gang: 'На меня и не так кричали.' }[kind],
+    logic: `Что не сходится? Я всё сказал${a}.`, bluff: 'Никто меня не видел. Врёте и не краснеете.', own: 'Мои знают, что я молчу.',
+    kind: kind === 'gang' ? 'Сейчас заплачу.' : 'Оставьте. Вы мне не друг.', key: kind === 'sly' ? 'Вам пока нечего мне предложить.' : 'Лесть. Не лучший ваш ход.',
+  }[m];
+  if (m === 'kind') return r.swing ? `Вы… вы хотя бы слушаете. ${guilty ? `Ладно. Только вам. Я не хотел${a} врать.` : 'Я правда стараюсь вспомнить. Правда.'}` : 'Вы первый, кто спросил по-человечески…';
+  return {
+    shout: kind === 'hot' ? (guilty ? `Да ${he(V, 'он сам напросился', 'она сама напросилась')}! …Я не то хотел${a} сказать.` : `Да, я ${he(V, 'его', 'её')} терпеть не мог${he(p, '', 'ла')}! И что?!`) : 'Не кричите! Пожалуйста, не кричите…',
+    logic: 'Я… путаюсь. Дайте подумать.', bluff: guilty ? 'Кто? Кто меня видел?..' : 'Этого не может быть. Меня там не было! Ведь не было же…', own: 'Вы этого не сделаете. Они же решат, что я… Чёрт.',
+    key: kind === 'sly' ? `И сколько это в годах, если я сам${a}?` : `Мелочь?.. Никакой мелочи не было. Я всё проверил${a}.`,
+  }[m];
 }
 
 // ---- how it ends ---------------------------------------------------------------------------------------
 
-/** The guard is gone, and he is asked how it was. */
+/** The guard is gone, and he is asked how it was. An innocent signs what he did not do only after being pressed three times. */
 export function finish(s: AskState, kind: Kind, c: Ctx): string {
   const { p, k } = c, V = k.victim, a = he(p, '', 'а'), Vhe = he(V, 'он', 'она'), Vacc = he(V, 'его', 'её');
   if (p !== k.killer) {
-    if ((kind === 'soft' || kind === 'hot') && s.ways.includes('hard')) { s.end = 'false'; return 'Хорошо! Это я, я! Только хватит. Чем?.. Не знаю. Не помню. Напишите сами, я подпишу.'; }
+    if ((kind === 'soft' || kind === 'hot') && s.duo.presses >= 3) { s.end = 'false'; return 'Хорошо! Это я, я! Только хватит. Чем?.. Не знаю. Не помню. Напишите сами, я подпишу.'; }
     s.end = 'firm';
     return motiveIn(k, p) ? `Да, я ${he(V, 'его ненавидел', 'её ненавидел')}${a}. Может, и смерти желал${a}. Но я ${Vacc} не трогал${a}. Ищите другого.` : `Я ${Vacc} не трогал${a}. Хоть до утра спрашивайте, другого не скажу.`;
   }
