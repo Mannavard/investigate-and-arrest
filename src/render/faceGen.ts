@@ -32,7 +32,7 @@ type Glasses = 'none' | 'round' | 'square' | 'dark';
 type Clothes = 'shirt' | 'tie' | 'tee' | 'turtle' | 'coat' | 'blouse'
   | 'hoodie' | 'zip' | 'bomber' | 'denim' | 'parka' | 'puffer' | 'flannel' | 'cardigan';
 /** Work clothes: given by the job, never rolled by the seed. */
-export type Uniform = 'police' | 'guard' | 'doctor' | 'nurse' | 'chef' | 'waiter' | 'worker' | 'hivis' | 'judge' | 'apron' | 'inmate';
+export type Uniform = 'police' | 'guard' | 'doctor' | 'lab' | 'nurse' | 'chef' | 'waiter' | 'worker' | 'hivis' | 'judge' | 'apron' | 'inmate';
 
 export interface Genome {
   seed: string;
@@ -109,6 +109,7 @@ const UNIFORMS: Record<Uniform, { body?: string; sleeve?: string; word: string; 
   police: { body: '#2c3a58', word: 'в полицейской форме', noun: 'полицейская форма' },
   guard: { body: '#28272e', word: 'в чёрной форме охранника', noun: 'чёрная форма охраны' },
   doctor: { body: '#e4e0d6', word: 'в белом халате', noun: 'белый халат' },
+  lab: { body: '#e4e0d6', word: 'в белом халате', noun: 'белый халат' }, // no stethoscope: the dead and the test tubes need none
   nurse: { body: '#3f7f7a', word: 'в медицинской форме', noun: 'медицинская форма' },
   chef: { body: '#e8e4da', word: 'в белом поварском кителе', noun: 'белый поварской китель' },
   waiter: { body: '#211f27', sleeve: SHIRT, word: 'в жилете и бабочке', noun: 'чёрный жилет, бабочка' },
@@ -854,10 +855,12 @@ function dressUniform(p: Px, g: Genome, nw: number, top: (d: number) => number, 
       for (let dx = 3; dx <= 6; dx++) { p.set(R(dx), 29, '#d6d0be'); p.set(R(dx), 30, dx % 2 ? '#9a9486' : '#d6d0be'); }
       break;
     }
+    case 'lab':
     case 'doctor': {
       // an open white coat over a pale blue shirt and a tie; a stethoscope hangs round the neck
       vee(26, nw + 1, 2, '#93aac4', clothS);
       tie(CLOTH[(g.cloth + 4) % CLOTH.length], 27);
+      if (g.uniform === 'lab') break;
       // the tube comes from behind the neck and hangs down the coat with white between it and the lapel,
       // or it reads as the lapel's own edge; the chest piece ends the longer side
       const tube = '#34343e';

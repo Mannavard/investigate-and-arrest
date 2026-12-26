@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <title>Начало с наставником</title>
+  <style>
+    #mock { position: fixed; z-index: 40; left: 50%; top: 0; transform: translateX(-50%); display: flex; gap: 14px; align-items: center; padding: 5px 14px; background: #0c0a14; color: #b9b3bd; font: 13px 'Segoe UI', sans-serif; }
+    #mock button { font: inherit; color: #f7cb7c; background: none; border: 0; padding: 2px 0; cursor: pointer; text-decoration: underline; }
+    #mock button:focus-visible { outline: 2px solid #fff; }
+  </style>
+</head>
+<body>
+  <canvas id="screen"></canvas>
+  <canvas id="mini"></canvas>
+  <div id="hud"><div id="clock"></div><div id="where"></div></div>
+  <div id="seed" hidden></div>
+  <div id="log" hidden><b>КАМЕРЫ</b><div id="entries"></div></div>
+  <div id="card" hidden></div>
+  <div id="menu" hidden></div>
+  <div id="toast" hidden></div>
+  <div id="map" hidden></div>
+  <div id="mock">Начало с Гасом <button id="again">Начать заново</button></div>
+  <script type="module" src="./mentor/main.ts"></script>
+</body>
+</html>

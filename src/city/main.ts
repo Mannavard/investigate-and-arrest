@@ -40,6 +40,8 @@ import { actionsFor, drawAnimals, inReach, loadAnimals, pet, saveAnimals, spawnA
 import { drawCorner, drawHedge, drawTree, type Glint } from './props';
 import { drawSlab, facadeSig, paintFacade, specFor, type Env, type Face, type Facade, type Lit, type Shape, type Slab, type Spot, type View } from './relief';
 import { STATION_ROOMS } from './precinct';
+import { castLook } from './cast';
+import { meeting } from './meeting';
 import { startCase, type CaseUI, type Target } from './caseui';
 import { World, type Body } from './engine/world';
 import { aabb, circle } from './engine/shapes';
@@ -442,8 +444,7 @@ const groundTop = WINTER ? paintGround(city, 'top') : null;
 /** Seen only with the town drawn flat (V): painted when it first is. */
 let flatRoofs: ReturnType<typeof paintRoofs> | null = null, flatOver: ReturnType<typeof paintOverlay> | null = null;
 const COP_LOOK: Look = { coat: '#1e2a4a', hair: '#2a1c14', skin: '#d8a888', hat: 'cap', hatColor: '#141c34', umbrella: null };
-/** The duty prosecutor: a dark plum suit, grey hair. */
-const PROS_LOOK: Look = { coat: '#3e2c44', hair: '#a8a8b0', skin: '#e0b898', hat: null, hatColor: '#000', umbrella: null };
+const PROS_LOOK: Look = castLook('pros');
 if (kase) {
   const k = kase.k;
   // He is called at once: twenty minutes after the call he gets out at the victim's street door,
@@ -456,8 +457,13 @@ if (kase) {
     det.x = b.door.x + 0.5; det.y = b.door.y + out * 2 + 0.5;
     // Two tiles out on the pavement; nearer if something stands there.
     for (const step of [2, 1, 3]) if (walkTile(b.door.x, b.door.y + out * step)) { det.y = b.door.y + out * step + 0.5; break; }
-    // The first case: the way to the body is laid for him, he does not know yet that there is one to ask for.
-    if (k.n === 1) kase.toggleWay('scene');
+    // The first case: he starts some way down the pavement, his partner waits at the door. The way to the body
+    // is laid for him: he does not know yet that there is one to ask for.
+    if (k.n === 1) {
+      const m = meeting(city, k);
+      Object.assign(det, m.det, { dx: -m.dir, dy: 0 });
+      kase.toggleWay('scene');
+    }
   }
   // The patrol left the street door and the flat's door open — over a shop that has shut for the night too.
   for (const d of doors.values())
@@ -1714,6 +1720,7 @@ function step(dt: number) {
 
   drawn = gather();
   if (kase) kase.tick(cityMap.open || menu.open); else camLog.scan(gameT, drawn.filter((d) => !d.inside), det.b < 0 ? { p: null, x: det.x, y: det.y, dx: det.dx, dy: det.dy, moving: det.moving } : null);
+  kase?.mentor?.tick(dt, cityMap.open || menu.open);
   takeAim();
   listen(dt);
   S.globalCompositeOperation = 'source-over';
@@ -1747,6 +1754,7 @@ function step(dt: number) {
     S.fillRect(x - r, y - r, r * 2, r * 2);
   }
   taxi.draw(S, vx, vy);
+  kase?.mentor?.draw(S, vx, vy, -1);
   garage.draw(S, vx, vy, sw, sh);
   const interiors: { b: Building; f: number }[] = [];
   for (const b of city.buildings) {

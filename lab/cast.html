@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Лаборатория: основные персонажи</title>
+<link rel="stylesheet" href="/src/styles/fonts.css">
+<style>
+  html, body { margin: 0; background: #14131c; color: #ddd8e6; font: 15px/1.5 'Segoe UI', system-ui, sans-serif; }
+  main { max-width: 1660px; margin: 0 auto; padding: 24px 28px 90px; }
+  h1, h2 { font-family: 'Head', monospace; font-weight: normal; color: #f7cb7c; margin: 0; }
+  h1 { font-size: 24px; } h2 { font-size: 19px; margin: 40px 0 12px; }
+  p { max-width: 75ch; color: #a8a3b6; margin: 4px 0 14px; }
+  .row { display: flex; flex-wrap: wrap; gap: 14px; }
+  .v { font: inherit; text-align: left; color: inherit; background: #1d1b28; border: 2px solid #2d2a3b; padding: 6px; width: 256px; box-sizing: content-box; }
+  .v:hover { border-color: #6b6380; } .v:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+  .v[aria-pressed=true] { border-color: #f7cb7c; }
+  .v canvas { display: block; width: 256px; height: 256px; image-rendering: pixelated; }
+  .v b { font: 17px 'Head', monospace; color: #f7cb7c; } .v span { display: block; font-size: 13px; line-height: 1.4; color: #b9b3c6; }
+  .still { cursor: default; } .still:hover { border-color: #2d2a3b; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Основные персонажи</h1>
+  <p>Собраны из тех же деталей, что и горожане.</p>
+  <div id="cast"></div>
+</main>
+<script type="module" src="/lab/cast/main.ts"></script>
+</body>
+</html>

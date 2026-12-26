@@ -14,6 +14,7 @@ import { WEATHER } from './season';
 import { FACE_PALETTES, makeGenome, uniformColour, uniformFor, uniformNoun, type Genome, type Uniform } from '../render/faceGen';
 import { WEAR, underFor, wearFor, wearName, wearOf, type Wear } from './wear';
 import { giveFace } from '../render/portrait/faces';
+import { likeCast } from './cast';
 
 export const T = 12;
 export const ROAD = 8;
@@ -3395,6 +3396,7 @@ function newPerson(rng: Rng, city: City, resident: boolean, want: { sex?: 'm' | 
   const band = age < 36 ? 0 : age < 61 ? 1 : 2;
   const id = city.people.length;
   const genome: Genome = giveFace(makeGenome(`city${city.seed}-${id}`, { sex, age: band }), district(city), want.crowd);
+  if (likeCast(genome)) genome.hair = sex === 'm' ? 'part' : 'bob'; // nobody's double among the lasting characters
   const um = rng.chance(UMBRELLA_CHANCE) ? rng.pick(UMBRELLAS) : null;
   const hatR = rng.next();
   const hat = um ? (hatR < 0.12 ? 'hat' : null) : hatR < 0.3 ? 'hood' : hatR < 0.42 ? 'hat' : hatR < 0.52 ? 'cap' : null;

@@ -18,7 +18,7 @@ import { behind, nameTab, onSize, pixels, plate, radioSet, unit } from './frame'
 /** `radio`: he is not here, his voice comes over the set. `at`: where he stands on the screen now: a mark hangs over him. */
 export interface Speaker { name: string; /** He has not given his name: `name` only says so. */ nameless?: boolean; sub?: string; face?: HTMLCanvasElement | null; radio?: boolean; at?: () => { x: number; y: number } | null }
 /** One page: who speaks (null — the detective's own eye: no portrait), what, and what was asked. */
-export interface Page { who: Speaker | null; text: string; asked?: string; /** Whose words they are on the board, if not under the speaker's name. */ src?: string; /** The people the line names, where a name alone would not tell (ids). */ ids?: number[]; /** The last line of a talk: the plate keeps the size it had with the questions. */ last?: boolean }
+export interface Page { who: Speaker | null; text: string; asked?: string; /** Whose words they are on the board, if not under the speaker's name. */ src?: string; /** The people the line names, where a name alone would not tell (ids). */ ids?: number[]; }
 /** What can be taken from a line to the board: the caller finds the facts, keeps them, and says which it has. */
 export interface Facts { of(p: Page): Span[]; has(f: Fact): boolean; take(f: Fact): void }
 export interface Choice { text: string; done?: boolean; run: () => void }
@@ -42,7 +42,8 @@ const CSS = `
 #dlg .bub.eye { left: 0; right: 0; margin: 0 auto; width: min(calc(var(--u) * 220), calc(100vw - var(--u) * 128)); }
 /* Whoever stands here: he on the left, the talk on the right, the keys at the foot. */
 #dlg .bub.side { left: 0; right: 0; margin: 0 auto; bottom: calc(var(--u) * 7); width: min(calc(var(--u) * 320), calc(100vw - var(--u) * 12)); padding: 0; line-height: calc(var(--u) * 10); display: grid; grid-template: minmax(calc(var(--u) * 86), 1fr) calc(var(--keys) + var(--u)) / calc(var(--u) * 86) minmax(0, 1fr); }
-#dlg .bub.side.full { height: calc(var(--u) * 116 + var(--keys)); }
+/* One height, with questions under the line or without. */
+#dlg .bub.side { height: calc(var(--u) * 116 + var(--keys)); }
 #dlg .he { display: flex; flex-direction: column; align-items: center; min-width: 0; margin-top: calc(var(--u) * 9); padding-bottom: calc(var(--u) * 4); }
 #dlg .photo { flex: none; background: #3a3558; box-shadow: 0 0 0 var(--u) #837f9c, 0 0 0 calc(var(--u) * 2) #15121f; }
 #dlg .por { width: calc(var(--u) * 64); height: calc(var(--u) * 64); }
@@ -333,7 +334,7 @@ export class Dialogue {
       this.el.append(set);
     }
     const side = !!face && !p.who!.radio;
-    const col = div(`bub ${side ? `side${this.choices || p.last ? ' full' : ''}` : p.who?.radio ? 'radio' : 'eye'}`);
+    const col = div(`bub ${side ? 'side' : p.who?.radio ? 'radio' : 'eye'}`);
     this.mark = null;
     let say = col, right = col;
     if (side) {

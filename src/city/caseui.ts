@@ -13,6 +13,7 @@ import type { MenuItem } from './menu';
 import { WD_SHORT, cap, he, hhmm, short } from './words';
 import type { Tone } from './toast';
 import { faceCanvas, makeGenome, type Genome } from '../render/faceGen';
+import { CAST, type CastId } from './cast';
 import { onWall, unknownFace } from '../render/portrait/backdrop';
 import { FACT_CSS, litHtml, spansOf, type Fact, type Span } from './facts';
 import { onPlate, unit, wayButton } from './frame';
@@ -41,6 +42,7 @@ import {
   type Case, type Cat, type Clue, type Motive, type Note, type Tag,
 } from './case';
 import type { Cand } from './aim';
+import { Mentor, type MentorSave } from './mentor';
 
 type Ctx = CanvasRenderingContext2D;
 export interface Host {
@@ -69,6 +71,8 @@ export interface Host {
 export type Target = { k: 'clue'; c: Clue; d: number } | { k: 'person'; p: Person; d: number; x: number; y: number }
   /** The prosecutor on duty, at his desk in the court. */
   | { k: 'pros'; d: number; x: number; y: number }
+  /** His partner, in the first case. */
+  | { k: 'gus'; d: number; x: number; y: number }
   /** What he uses in the station: his own desk, the case board, the property counter. */
   | { k: 'use'; use: StationUse; d: number; x: number; y: number; p: Furn };
 
@@ -140,6 +144,8 @@ export interface CaseSave {
   wall: [string, { x: number; y: number }][]; threads: { a: string; b: string }[]; facts: [string, Fact][];
   /** What he drew and wrote on the wall. None: a save from when the wall was as wide as its window. */
   desk?: DeskSave;
+  /** None: not the first case, or a save from before he was in it. */
+  mentor?: MentorSave;
   coached: string[]; refused: number[]; warrants: number[]; searched: number[]; pinned: [string, number][];
   /** The clues made with the case: seen 1, taken 2, sent 4. Those added since, whole. */
   clues: number[]; added: Clue[];
@@ -221,7 +227,10 @@ export class CaseUI {
   /** Facts taken from what was said and read, by the wall's key: each a card there. */
   facts = new Map<string, Fact>();
   /** The questions Harris has already spoken to (the first case only). */
+  /** What has been said of the first case: the call, his partner's word on each question. */
   private coached = new Set<string>();
+  /** His partner, who leads the first case. */
+  readonly mentor: Mentor | null;
   /** Who refused a swab; whose home the prosecutor let us search; whose home was searched. */
   refused = new Set<number>();
   warrants = new Set<number>();
@@ -291,7 +300,7 @@ export class CaseUI {
   private letters = new Map<number, string>();
   /** Calls waiting for the box to be free (the lab ringing back). */
   private calls: Page[] = [];
-  private get harris() { return Object.assign(this.staff('harris', 'Полковник Харрис', '', 'm', 2, { clothes: 'tie', cloth: 2 }), { radio: true }); }
+  private get harris() { return Object.assign(this.lasting('harris', ''), { radio: true }); }
   private faces = new Map<number, Speaker>();
   private verdictEl = el('div');
   private shopEl = el('div');
@@ -311,7 +320,8 @@ export class CaseUI {
     this.police = host.city.buildings.find((b) => b.kind === 'police')!;
     this.courthouse = host.city.buildings.find((b) => b.kind === 'court') ?? this.police;
     this.pros = prosSpot(this.courthouse);
-    addCss(CSS + BOARD_CSS + FACT_CSS);
+    this.mentor = kase.n === 1 ? new Mentor(this, this.dlg, host) : null;
+    addCss(CSS + BOARD_CSS + WALL_CSS + FACT_CSS);
     this.banner.id = 'banner';
     this.board.id = 'board';
     this.board.hidden = true;
@@ -363,7 +373,7 @@ export class CaseUI {
       notes: this.notes, nid: this.nid, known: [...this.known], marks: [...this.marks], proofs: [...this.proofs],
       signs: this.signs, locked: [...this.locked], colourWord: this.colourWord, sel: this.sel,
       wall: [...this.wall], threads: this.threads, facts: [...this.facts], desk: packDesk(this.desk),
-      coached: [...this.coached], refused: [...this.refused], warrants: [...this.warrants], searched: [...this.searched], pinned: [...this.pinned],
+      mentor: this.mentor?.save(), coached: [...this.coached], refused: [...this.refused], warrants: [...this.warrants], searched: [...this.searched], pinned: [...this.pinned],
       clues: k.clues.slice(0, this.made).map((c) => (c.seen ? 1 : 0) | (c.taken ? 2 : 0) | (c.sent ? 4 : 0)), added: k.clues.slice(this.made),
       lab: this.lab.map((j) => ({ c: k.clues.indexOf(j.c), ready: j.ready })),
       tapes: this.tapes.map((t) => packTape(this.h.city, t.cam, t.t1, t.rows)), pulling: [...this.pulling].map((c) => cams.indexOf(c)),
@@ -401,6 +411,9 @@ export class CaseUI {
     this.wall = new Map(s.desk ? s.wall : rehang(s.wall, WU / unit()));
     this.facts = new Map(s.facts);
     this.coached = new Set(s.coached);
+    // A case under way from before him: the talk about the lock is long past.
+    if (this.mentor && !s.mentor) this.coached.add('lock');
+    this.mentor?.load(s.mentor);
     this.refused = new Set(s.refused);
     this.warrants = new Set(s.warrants);
     this.searched = new Set(s.searched);
@@ -617,6 +630,8 @@ export class CaseUI {
       const dist = Math.hypot(x - d.x, y - d.y);
       if (dist < 1.5 && clear(x, y)) out.push({ v: { k: 'pros', d: dist, x, y }, x, y, hw: 0.3, hh: 0.3 });
     }
+    const gus = this.mentor?.inReach;
+    if (gus && clear(gus.x, gus.y)) out.push({ v: { k: 'gus', ...gus }, x: gus.x, y: gus.y, hw: 0.3, hh: 0.3, bias: this.mentor!.waits ? -0.6 : 0.2 });
     if (d.b === this.police.id && !d.half) {
       const b = this.police;
       for (const p of b.floors[d.f].furn) {
@@ -677,7 +692,7 @@ export class CaseUI {
   /** The plate over it: what it is, as far as he can tell, and what E does. */
   signOf(t: Target): { name: string; act: string; done?: boolean } {
     if (t.k === 'use') return t.use === 'desk' ? { name: 'Ваш стол', act: 'сесть' } : t.use === 'board' ? { name: 'Доска расследования', act: 'открыть' } : { name: 'Приём улик', act: 'сдать' };
-    if (t.k === 'pros') return { name: 'Дежурный прокурор', act: 'поговорить' };
+    if (t.k === 'pros' || t.k === 'gus') return { name: CAST[t.k].name, act: 'поговорить' };
     if (t.k === 'person') return { name: this.introduced(t.p) ? t.p.name : he(t.p, 'Незнакомец', 'Незнакомка'), act: 'поговорить' };
     const c = t.c;
     if (c.kind === 'patrol') return { name: 'Патрульный', act: 'выслушать доклад' };
@@ -697,6 +712,7 @@ export class CaseUI {
     if (t.k === 'use') { this.use(t); return; }
     if (t.k === 'person') this.openTalk(t.p);
     else if (t.k === 'pros') this.prosDesk();
+    else if (t.k === 'gus') this.mentor?.talk();
     else this.examine(t.c);
   }
 
@@ -717,6 +733,7 @@ export class CaseUI {
       }
       return items;
     }
+    if (t.k === 'gus') return [{ text: 'Поговорить', ok: true, run: () => this.mentor?.talk() }];
     if (t.k === 'pros') return [
       { text: 'Передать дело', ok: !!this.arrested && !this.closed, note: this.closed ? 'дело в суде' : !this.arrested ? 'нет задержанного' : undefined, run: () => this.toPros() },
       { text: 'Ходатайство об обыске', ok: !this.closed, run: () => this.petition() },
@@ -845,8 +862,8 @@ export class CaseUI {
         const looks = this.identified ? `${V.name}, ${V.age}` : `${he(V, 'Мужчина', 'Женщина')}, на вид около ${Math.round(V.age / 5) * 5}`;
         this.note('scene', 'Тело', `${looks}. ${k.cause}. Судмедэксперт: смерть наступила между ${hhmm(k.win[0])} и ${hhmm(k.win[1])}.`, [], 'body');
         pages.push({ who: eye, src: 'Тело', text: `${looks}. ${k.cause}.` });
-        pages.push({ who: this.medic, src: 'Тело', text: `Смерть наступила между ${hhmm(k.win[0])} и ${hhmm(k.win[1])}.` });
-        // The victim fought: skin under the nails, a DNA trace the examiner sends to the lab herself.
+        pages.push({ who: this.medic, src: 'Тело', text: `Крейн, судмедэксперт. Температуру тела мне передали. Смерть наступила между ${hhmm(k.win[0])} и ${hhmm(k.win[1])}.` });
+        // The victim fought: he sees the skin under the nails, the examiner has the scrape sent to the lab.
         if (!k.clues.some((x) => x.kind === 'nails')) {
           const K = k.killer;
           const nails: Clue = { kind: 'nails', b: -1, f: 0, x: 0, y: 0, name: 'соскоб из-под ногтей', seen: true, taken: true, takeable: false, sent: true,
@@ -854,7 +871,8 @@ export class CaseUI {
           k.clues.push(nails);
           this.lab.push({ c: nails, ready: this.h.now() + LAB_MIN[meta.lab] * 60 });
           this.note('scene', 'Судмедэксперт', `Под ногтями — чужая кожа: ${he(V, 'он', 'она')} сопротивлял${he(V, 'ся', 'ась')}. Соскоб отправлен в лабораторию на ДНК.`, [], 'nails');
-          pages.push({ who: this.medic, text: `Под ногтями — чужая кожа: ${he(V, 'он', 'она')} сопротивлял${he(V, 'ся', 'ась')}. Соскоб отправлю в лабораторию сама. Будет ДНК — найдите, с кем сравнить.` });
+          pages.splice(-1, 0, { who: eye, src: 'Тело', text: `Под ногтями — чужая кожа: ${he(V, 'он', 'она')} сопротивлял${he(V, 'ся', 'ась')}.` });
+          pages.push({ who: this.medic, text: 'Соскоб из-под ногтей отдам в лабораторию на ДНК. Придёт ответ — найдите, с кем сравнить.' });
         }
         // Her prints are taken with the body: a pattern already lifted becomes hers.
         c.seen = true;
@@ -1504,10 +1522,18 @@ export class CaseUI {
     if (!s) { s = { name, sub, face: faceCanvas({ ...makeGenome(`${key}${this.h.city.seed}`, { sex, age }), ...dress }, '#2a2440', true) }; this.faces.set(id, s); }
     return s;
   }
+  /** One of the lasting characters (cast.ts): the same in every town. */
+  private lasting(id: CastId, sub: string): Speaker {
+    const key = -200000 - Object.keys(CAST).indexOf(id);
+    let s = this.faces.get(key);
+    if (!s) { s = { name: CAST[id].name, sub, face: faceCanvas(CAST[id].genome, '#2a2440', true) }; this.faces.set(key, s); }
+    return s;
+  }
   private get cop() { return this.staff('cop', 'Патрульный', '', 'm', 1, { uniform: 'police', cap: true }); }
-  private get medic() { return this.staff('medic', 'Судмедэксперт', 'на месте', 'f', 1, { uniform: 'doctor' }); }
-  private get labMan() { return this.staff('lab', 'Лаборатория', 'по телефону', 'm', 0, { uniform: 'doctor' }); }
-  private get prosecutor() { return Object.assign(this.staff('pros', 'Прокурор', 'дежурный', 'm', 2, { clothes: 'tie', cloth: 4 }), { at: () => this.h.onScreen?.(this.pros) ?? null }); }
+  /** She is never at the scene: what they tell her from there she answers over the radio. */
+  private get medic() { return Object.assign(this.lasting('medic', 'судмедэксперт'), { radio: true }); }
+  private get labMan() { return this.lasting('lab', 'лаборатория, по телефону'); }
+  private get prosecutor() { return Object.assign(this.lasting('pros', 'дежурный'), { at: () => this.h.onScreen?.(this.pros) ?? null }); }
 
   /** His last words: they stay up while the questions are gone through. */
   private lastSaid: { p: Person; line: string; said: Partial<Page> | null } | null = null;
@@ -1555,7 +1581,7 @@ export class CaseUI {
     this.renderBoard();
     const said = { asked: text, ids: this.notes.find((n) => n.key === `talk:${once}:${ans.text.length}`)?.who };
     // The answer stays, the next questions under it; if he walks off, it is the last line.
-    if (ans.end) this.dlg.show([{ ...said, who: this.speakerOf(p), text: ans.text, last: true }], () => this.closeTalk(), () => this.closeTalk());
+    if (ans.end) this.dlg.show([{ ...said, who: this.speakerOf(p), text: ans.text }], () => this.closeTalk(), () => this.closeTalk());
     else this.talkMenu(p, ans.text, said);
   }
 
@@ -2020,32 +2046,16 @@ export class CaseUI {
   }
 
   /**
-   * The first case: Harris on the radio, one plain line for each question as it comes up — what to do
-   * next and where. He speaks of the case and never of keys: those are the keycaps' (keyhints.ts). From the second
-   * case on the board's questions alone lead.
+   * The first case: Harris gives the call and no more, the partner has the word on each question as it comes up
+   * (mentor.ts), unless he was told no. From the second case on the board's questions alone lead.
    */
   private coach() {
-    if (this.k.n !== 1 || this.closed) return;
-    const q = currentQ(this);
-    if (!q || this.coached.has(q.id.split(':')[0])) return;
-    this.coached.add(q.id.split(':')[0]);
-    const k = this.k;
-    const V = k.victim;
-    const LINES: Record<string, string> = {
-      what: `Харрис. Убийство: ${k.address}, вызов в ${hhmm(k.call)}. ${k.house ? 'Дом прямо перед тобой, заходи' : `Дом прямо перед тобой. ${k.unit.floor ? `Заходи и поднимайся на ${k.unit.floor + 1} этаж` : 'Заходи, квартира на первом этаже'}`}. Выслушай патрульного и начинай с тела.`,
-      door: `С телом ясно. Теперь ${k.house ? 'дом' : 'квартира'}: замок, бумаги, телефон, посуда. Как убийца вошёл и что после себя оставил?`,
-      motive: 'Взлома нет — открыли сами. Ищи, с кем были ссоры: бумаги и телефон.',
-      heard: `Это подозреваемые, но ещё не ответ. Поговори с ${he(k.caller, 'соседом', 'соседкой')}, ${he(k.caller, 'который', 'которая')} звонил${he(k.caller, '', 'а')}: соседи знают время.`,
-      lab: 'Орудие и всё, что мог оставить убийца, забирай с собой и вези в Отдел, на приём улик. Лаборатория скажет, какой он, но не кто он: для суда нужно совпадение с образцом.',
-      look: 'Собирай приметы: рост, одежда, что на голове. Отмечай, что знаешь наверняка, — и круг сузится сам.',
-      where: 'Спроси каждого, где был в то время. На слово не верь: у домов висят камеры, подними записи.',
-      who: 'Подходит один — задерживай. Образец ДНК можно попросить и заранее: невиновный обычно не отказывает.',
-      proof: 'Найти мало — надо доказать. Нужен образец ДНК: попроси или возьми у задержанного. Откажется — проси у прокурора ордер на обыск: одежда и обувь. Всё — в лабораторию: совпадение со следом и есть улика.',
-      court: `Теперь к прокурору, в суд. Нужны мотив, возможность и экспертиза — по записи на каждое. Тогда ${he(V, 'его', 'её')} дело закроют.`,
-    };
-    const text = LINES[q.id.split(':')[0]];
-    // Only the latest: a line about a question already answered is dropped unsaid.
-    if (text) this.calls = [...this.calls.filter((c) => c.who !== this.harris), { who: this.harris, text }];
+    if (!this.mentor || this.closed) return;
+    if (this.mentor.waits && !this.coached.has('call')) {
+      this.coached.add('call');
+      this.calls.push({ who: this.harris, text: `Харрис. Убийство: ${this.k.address}, вызов в ${hhmm(this.k.call)}. Мэллори уже там, ждёт у входа.` });
+    }
+    this.mentor.follow(this.coached);
   }
 
   /** When the lab will have done with it; null — it is not there. */
@@ -2250,6 +2260,7 @@ export class CaseUI {
   drawFloor(S: Ctx, vx: number, vy: number, drawPerson: (x: number, y: number, who: 'cop' | 'pros') => void) {
     const d = this.h.det;
     if (d.b === this.pros.b && d.f === this.pros.f) drawPerson(this.pros.x * T - vx, this.pros.y * T - vy, 'pros');
+    if (d.b >= 0) this.mentor?.draw(S, vx, vy, d.b, d.f);
     for (const c of this.k.clues) {
       if (c.b !== d.b || c.f !== d.f) continue;
       const px = Math.round(c.x * T - vx);
