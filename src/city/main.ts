@@ -75,7 +75,7 @@ await stage('Знакомимся с горожанами', 0.4, 300);
 await loadLayers(); // the portraits, before anyone can speak
 // The world: ?seed=N opens that city's own save (the lab), else the game in play, else a new city.
 // A lab's page (any of its parameters) neither opens the night in play nor writes over it.
-const lab = ['seed', 'case', 'day', 'time', 'start', 'at', 'kind', 'arrest', 'cash'].some((x) => q.has(x));
+const lab = ['seed', 'case', 'day', 'time', 'start', 'at', 'kind', 'arrest', 'armed', 'cash'].some((x) => q.has(x));
 const file: SaveFile | null = lab ? null : openFile();
 /** The night to go on with, laid over the city once it stands (openNight). */
 const saved: Night | null = file?.night ?? null;
@@ -381,7 +381,7 @@ type OnE = Aim | { k: 'taxi' };
 let aim: Aim | null = null;
 /** Everything in reach this frame: an open menu stays while its thing is among these. */
 let near: Cand<Aim>[] = [];
-const sameTarget = (a: Target, z: Target) => a.k === z.k && (a.k === 'clue' ? a.c === (z as typeof a).c : a.k === 'person' ? a.p === (z as typeof a).p : a.k === 'use' ? a.p === (z as typeof a).p : true);
+const sameTarget = (a: Target, z: Target) => a.k === z.k && (a.k === 'clue' ? a.c === (z as typeof a).c : a.k === 'person' ? a.p === (z as typeof a).p : a.k === 'use' || a.k === 'arm' ? a.p === (z as typeof a).p : true);
 const sameAim = (a: OnE, z: OnE) => a.k === z.k && (a.k === 'animal' ? a.a === (z as typeof a).a : a.k === 'case' ? sameTarget(a.t, (z as typeof a).t) : a.k === 'door' ? a.d === (z as typeof a).d : true);
 /** Walls, windows and shut doors: nobody is spoken to, nothing picked up through them. */
 function opaque(tx: number, ty: number): boolean {
@@ -867,7 +867,7 @@ const passing = new Set<Door>();
 /** Each door's last state, to hear it open and shut. */
 const wasOpen = new Map<Door, boolean>();
 function tickDoors(dt: number) {
-  const folk = [...drawn, ...(kase?.forensics.walkers ?? [])];
+  const folk = [...drawn, ...(kase?.forensics.walkers ?? []), ...(kase?.takedown.walkers ?? [])];
   for (const d of doors.values()) {
     stepDoorSwing(d, dt);
     // A door heard: on his floor, not the shops' sliding glass; one kicked in has its own crash.
@@ -1923,7 +1923,7 @@ function drawFolk(inside: boolean, extra: ((g: Ctx) => void)[] = []) {
   if (kase) {
     const fo = kase.forensics, { b: sb, unit } = kase.k;
     const seen = (b: number, f: number) => (det.b === b && det.f === f) || (det.b < 0 && peek === b && f === 0) || (xray && f === 0 && det.b !== b);
-    figs.push(...fo.figures(inside, seen, vx, vy, gameT, (g) => g === S));
+    figs.push(...fo.figures(inside, seen, vx, vy, gameT, (g) => g === S), ...kase.takedown.figures(inside, seen, vx, vy, gameT, (g) => g === S));
     if (inside && seen(sb.id, unit.floor)) bodyOnly.push(() => fo.drawCards(S, vx, vy, sb.id, unit.floor));
   }
   figs.push(...extra);

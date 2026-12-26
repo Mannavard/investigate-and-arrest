@@ -26,7 +26,7 @@ const at = (over: Partial<UI> = {}) => ({
   identified: false, known: new Set<number>(), warrants: new Set<number>(), searched: new Set<number>(), refused: new Set<number>(), charge: {}, labReady: () => null,
   forensics: { sceneDue: true, atScene: null, cleared: false, waiting: [] },
   win: k.rough, autopsy: { ready: null, told: null, waits: false, alibi: () => ({ note: null, stale: false, covers: false }) },
-  ending: { asked: () => null, hint: () => '', trial: null, done: null }, police: city.buildings[0], ...over,
+  ending: { asked: () => null, hint: () => '', trial: null, done: null }, police: city.buildings[0], freed: new Set<number>(), takedown: { state: '', ripe: [], busy: false, due: null }, ...over,
 }) as unknown as UI;
 const see = (...kinds: string[]) => k.clues.forEach((c) => { c.seen = kinds.includes(c.kind); });
 const patrol = { key: 'patrol', kind: 'talk', tags: [], text: '', src: '', id: 1 } as unknown as UI['notes'][number];
@@ -79,4 +79,13 @@ test('in the first case the partner comes first, and only then the rest', () => 
   // Begun without him: the work is in sight all the same.
   see('body');
   expect(ids({ waits: true, stage: 'door' })).toContain('door');
+});
+
+test('enough to take someone in: whom to send is what he speaks of', () => {
+  see('body', 'door');
+  const ripe = { state: '', ripe: [k.killer], busy: false, due: null } as unknown as UI['takedown'];
+  const ui = at({ notes: [patrol], identified: true, focusQ: 'who', takedown: ripe } as Partial<UI>);
+  const a = adviceOf(ui);
+  if (currentQ(ui)?.id === 'who') { expect(a.id).toBe('take'); expect(a.steps.join(' ')).not.toContain(k.killer.name); }
+  else throw new Error(`the question is ${currentQ(ui)?.id}`);
 });

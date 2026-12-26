@@ -14,6 +14,7 @@
  *
  * The signs are the player's: he marks what a witness said. Only the lab's paper marks itself.
  */
+import { enough, lackOf } from './danger';
 import { el, esc } from './ui/dom';
 import { yearsWord } from './prosecutor';
 import { he, hhmm } from './words';
@@ -133,10 +134,11 @@ export function questions(ui: CaseUI): Question[] {
   for (const id of motiveIds) {
     const p = P[id];
     const { note: n, stale } = A.alibi(p);
-    out.push({ id: `where:${id}`, q: `Где ${he(p, 'был', 'была')} ${p.name}?`, a: n && !stale ? shortT(after(n.text), 110) : null, hint: stale ? 'спросить о точном времени' : undefined });
+    out.push({ id: `where:${id}`, q: `Где ${he(p, 'был', 'была')} ${p.name}?`, a: n && !stale ? shortT(after(n.text), 110) : ui.freed.has(id) ? 'Больше не хочет говорить.' : null, hint: stale ? 'спросить о точном времени' : undefined });
   }
   out.push({
     id: 'who', q: 'Кто это сделал?', a: ui.arrested ? `Задержан${he(ui.arrested, '', 'а')}: ${ui.arrested.name}.` : null,
+    hint: ui.takedown.state || (ui.takedown.ripe.length ? 'основания для задержания есть' : undefined),
   });
   // What will stand in court: a sample that matches a trace from the scene.
   const match = ui.notes.find((n) => n.kind === 'lab' && n.tags.some((t) => t.cat === 'phys'));
@@ -721,10 +723,20 @@ function drawFile(ui: CaseUI, p: Person, box: HTMLElement) {
   const g = ui.grounds(p);
   if (ui.warrants.has(p.id)) can('Обыскать дом', ui.searched.has(p.id) ? 'обыск проведён' : 'ордер подписан', 'ok');
   else can('Просить ордер', g.length >= 2 ? `${g.join(', ')}: достаточно` : g.length ? `есть только ${g[0]}, нужно два основания` : 'оснований пока нет', g.length >= 2 ? 'ok' : 'dim');
-  if (!ui.sampleOf(p) && !ui.refused.has(p.id)) can('Взять образец ДНК', 'попроси при разговоре');
+  if (!ui.sampleOf(p) && !ui.refused.has(p.id) && !ui.freed.has(p.id)) can('Взять образец ДНК', 'попроси при разговоре');
   const lack = cs.filter(([, c]) => c.cls !== 'ok').map(([n]) => ({ Мотив: 'мотива', Возможность: 'возможности', Экспертиза: 'экспертизы' })[n]);
   if (ui.arrested === p) can(he(p, 'Задержан', 'Задержана'), ui.whereHeld(p), 'warn');
-  else can('Задержать', lack.length ? `для суда не хватает ${lack.join(', ')}` : 'для суда всё есть', lack.length ? 'dim' : 'ok');
+  else {
+    const G = ui.groundsOf(p), other = ui.takedown.state || (ui.arrested ? 'уже есть задержанный' : ''), ok = !other && enough(G), way = other || (ok ? 'основания есть, группу вызывают по рации' : lackOf(G));
+    can('Задержать', `${way}${ok && lack.length ? `. Для суда не хватает ${lack.join(', ')}` : ''}`, ok ? 'ok' : 'dim');
+  }
+
+  const arms = ui.dangers(p);
+  if (arms.length && ui.arrested !== p) {
+    box.append(el('h3', '', `${he(p, 'Опасен', 'Опасна')} ли`));
+    for (const s of arms) can(esc(s.text), s.src);
+    box.append(el('div', arms.length > 1 ? 'warn' : 'dim', arms.length > 1 ? 'Признаков больше одного: скорее всего, есть оружие.' : 'Один признак ещё ничего не значит.'));
+  }
 
   const fp = printStrip(ui, p.id);
   if (fp) box.append(el('h3', '', 'Отпечатки'), fp);

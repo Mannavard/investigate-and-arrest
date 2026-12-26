@@ -75,6 +75,8 @@ export const DREAM = (id: ModelId) => id === 'hyper' || id === 'roadster';
 export const SALE_IDS = MODEL_IDS.filter((id) => !MODELS[id].service);
 /** The technicians' van: white, a blue band down each side (paint.ts). */
 export const CRIME_VAN = '#e8ecf1';
+/** The armed squad's van: black (paint.ts). */
+export const SWAT_VAN = '#1b1e24';
 /** Has a light bar on the roof. */
 export const flashes = (id: ModelId) => id === 'police' || id === 'ambulance';
 

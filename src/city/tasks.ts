@@ -5,7 +5,7 @@
  * A task says no more than the notes do: who called is named only once the patrolman has said it.
  */
 import type { Clue } from './case';
-import { he, hhmm } from './words';
+import { cap, he, hhmm } from './words';
 import { homeAddress } from './gen';
 import type { CaseUI } from './caseui';
 import type { BoardTab, Question } from './board';
@@ -16,6 +16,15 @@ export interface Task {
   where?: { text: string; route: string };
   /** Or the tab it is done in. */
   tab?: { text: string; to: BoardTab };
+}
+
+const decide: Task = { title: 'Реши, кто это сделал', why: 'Сравни подозреваемых и задержи того, на ком всё сходится.', tab: { text: 'подозреваемые', to: 'people' } };
+/** Someone can be taken in, or those who are to do it are on their way. */
+function taking(ui: CaseUI): Task | null {
+  const K = ui.takedown, p = K.due;
+  if (p) return { title: K.state === 'группа едет' ? 'Встреть группу задержания' : 'Группа ждёт тебя', why: `Без тебя не начнут. ${cap(he(p, 'его', 'её'))} берут там, куда вызвана группа.`, where: p.home === null ? undefined : { text: p.name, route: `p${p.id}` } };
+  if (K.busy || !K.ripe.length) return null;
+  return { title: 'Реши, кого задержать', why: 'Основания есть. Узнай, нет ли у человека оружия, и вызови по рации тех, кто нужен: патруль или SWAT.', tab: { text: 'подозреваемые', to: 'people' } };
 }
 
 export function taskOf(ui: CaseUI, q: Question): Task {
@@ -52,7 +61,8 @@ export function taskOf(ui: CaseUI, q: Question): Task {
     case 'trial': { const t = ui.ending.trial; return { title: t ? `Суд ${ui.ending.day(t.at)} в ${hhmm(t.at)}` : 'Приговор', why: 'Приходить не обязательно: приговор сообщат.', where: { text: ui.courthouse.address, route: 'hall' } }; }
     case 'ask': return { title: `Допроси ${he(ui.arrested!, 'задержанного', 'задержанную')}`, why: 'Отведи из камеры в допросную. Сначала дай высказаться, потом показывай улики.', where: { text: ui.police.address, route: ui.ending.whereIs(ui.arrested!) === 'в допросной' ? 'ask' : 'cell' } };
     case 'court': return { title: 'Передай дело прокурору', why: 'Торн задаст три вопроса: зачем, был ли там и чем докажешь. Он сразу скажет, устоит ли дело.', where: { text: ui.courthouse.name, route: 'pros' } };
-    default: return { title: 'Реши, кто это сделал', why: 'Сравни подозреваемых и задержи того, на ком всё сходится.', tab: { text: 'подозреваемые', to: 'people' } };
+    case 'who': return taking(ui) ?? decide;
+    default: return decide;
   }
 }
 

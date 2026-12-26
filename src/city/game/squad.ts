@@ -14,7 +14,7 @@ import type { World } from '../engine/world';
 import { box } from '../engine/shapes';
 import { CAR_W, Layer } from '../core/bodies';
 import { Driver, type DriveSave } from '../core/driver';
-import { MODELS, flashes, type ModelId } from '../core/models';
+import { MODELS, SWAT_VAN, flashes, type ModelId } from '../core/models';
 import type { Traffic } from '../core/traffic';
 import { CAR_L, OPP, angleOf, doorKerb, edgeAt, kerbAt, kerbSide, laneAt, latOf, longOf, pt, stopNear, type Spot } from '../core/roads';
 import { pullAway, route } from '../core/route';
@@ -64,7 +64,7 @@ export class Unit {
   get a() { return this.car.a; }
   get shown() { return !!this.car.body; }
   /** Lights going: on its way, and a while after it pulls up. */
-  lit(t: number) { return flashes(this.model) && (this.state === 'driving' || (this.state === 'there' && t - this.since < LIT)); }
+  lit(t: number) { return (flashes(this.model) || this.color === SWAT_VAN) && (this.state === 'driving' || (this.state === 'there' && t - this.since < LIT)); }
   /** The pavement tile by its kerb-side doors: where someone walks to, to get in. */
   walk(): { x: number; y: number } {
     const s = this.stop;

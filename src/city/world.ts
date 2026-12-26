@@ -59,7 +59,10 @@ export interface World {
   gen: number; seed: number; day: number; sim: number; events: Ev[]; cases: CaseRec[];
   /** What the department has learned about people, by person id (dossier.ts). */
   dossier?: Record<number, import('./dossier').Dos>;
+  /** The officers killed at the detective's arrests. */
+  fallen?: Fallen[];
 }
+export interface Fallen { name: string; day: number; /** The case. */ n: number }
 
 const key = (seed: number) => `city.world.${seed}`;
 const GAME = 'city.game';

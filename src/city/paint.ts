@@ -8,7 +8,7 @@ import { paintFurniture } from '../render/furniture';
 import { toneFor } from './things';
 import { paintVenue } from './venue';
 import { FT, GD, MH, MW, O, T, aveX, aveY, inHRoad, inVRoad, litAt, roadWX, roadWY, roadX, roadY, NX, NY, type Building, type City, type RoomType } from './gen';
-import { CRIME_VAN, MODELS, type ModelId } from './core/models';
+import { CRIME_VAN, SWAT_VAN, MODELS, type ModelId } from './core/models';
 import { JAMB, doorGeom } from './doors';
 import { SNOW, SNOW_HI, SNOW_LO, SNOW_SH, WINTER, snowRect } from './season';
 
@@ -1550,6 +1550,8 @@ function carSprite(model: ModelId, color: string): HTMLCanvasElement {
       r(shade(C, -0.3), -hl, -1, 1, 2);
       // The technicians' own: a blue band down each side of the roof.
       if (C === CRIME_VAN) for (const y of [-hw + 2, hw - 4]) r('#2a4a8a', -hl + 2, y, 34, 2);
+      // The armed squad's: a white word's worth of dashes along the roof, the light bar over the glass.
+      if (C === SWAT_VAN) { for (let i = 0; i < 4; i++) r('#c8ced8', -14 + i * 5, -2, 3, 4); r('#5a1a1a', 11, -6, 2, 6); r('#1a2a5a', 11, 0, 2, 6); }
       glass(14, 18); r('#3a4a60', 15, -7, 1, 5);
       r(GLASS, 8, -hw + 1, 6, 1); r(GLASS, 8, hw - 2, 6, 1);
       mirrors(16);
