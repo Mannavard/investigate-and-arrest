@@ -204,6 +204,7 @@ addEventListener('keydown', (e) => {
   if (notebook.open) { if (notebook.key(e.code)) e.preventDefault(); return; }
   // Typing in the board's fields is not walking.
   if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+  if (kase?.wallKey(e)) { e.preventDefault(); keys.clear(); return; }
   // The controls (Esc with nothing else open): the game waits while they are up.
   if (!e.repeat) hints.pressed(e.code);
   // The pause menu (Esc with nothing else open): the game waits while it is up.

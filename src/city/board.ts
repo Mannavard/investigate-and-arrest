@@ -4,9 +4,9 @@
  * ДЕЛО: the task he works on now with the way to it (tasks.ts; the banner shows the same one), the ones after
  * it, and beside them all that is known. ПОДОЗРЕВАЕМЫЕ: everyone met, a line each — motive, chance, signs, the
  * lab; a cell opened on the right takes the player's word and the note it stands on. ЗАПИСИ: every note, by
- * whom it came from. ВЕРСИЯ alone is a cork board: the player's own wall — the victim pinned at the top, and
- * only what he chooses to pin up, with red thread between; what is not up yet lies in the drawer under the
- * cork, and papers are pinned as they are. Paper, photos, pins and cork are Pixellab art (paper.ts).
+ * whom it came from. ДОСКА alone is a cork board: the player's own wall (wall.ts) — the victim pinned near the
+ * top, and only what he chooses to pin up, papers as they are, with what he draws and writes on it himself.
+ * Paper, photos, pins and cork are Pixellab art (paper.ts).
  * КАМЕРЫ and СУД come up once there is something in them.
  *
  * Of people it says only what the department has been told (dossier.ts): one whose name stood in a letter has no
@@ -19,21 +19,21 @@ import { he, hhmm } from './words';
 import '../styles/fonts.css';
 import type { Person } from './gen';
 import { type Note } from './case';
-import { COLOUR_WORDS, WEAR, WEARS, colourWord, fibreColour, light, type Wear } from './wear';
+import { COLOUR_WORDS, WEAR, WEARS, colourWord, fibreColour, type Wear } from './wear';
 import type { CaseUI } from './caseui';
 import { FACT_NAME, type Fact } from './facts';
 import { paperEl } from './closeup';
-import { behind, onSize, pixels, plate, unit } from './frame';
+import { behind, onSize, plate, unit } from './frame';
 import { hintCap, hintMouse } from './keyhints';
 import { artUrl, dress, PHOTO, POL, POLAROID, type Paper } from './paper';
+import { crossOff, leaveWall, pinTo, showWall, unpin, wallBusy, type Around } from './wall';
 import { doneTitle, taskOf } from './tasks';
 import { tieSaid, workSaid } from './dossier';
 import { world } from './world';
 import { WEATHER } from './season';
 import { eyeCanvas } from './quests';
 
-/** The polaroid's size in screen px: it grows with the window as the notes do. */
-const polW = () => POLAROID.w * POL * unit(), polH = () => POLAROID.h * POL * unit();
+export { crossOff };
 
 const PRINT_URL = import.meta.glob('./prints/*.png', { eager: true, import: 'default' }) as Record<string, string>;
 /**
@@ -63,21 +63,6 @@ export type BoardTab = 'case' | 'people' | 'notes' | 'cams' | 'wall' | 'charge';
 const SIGN_IDS: SignId[] = ['sex', 'tall', 'tone', 'colour', 'wear'];
 const SIGN_HEAD: Record<SignId, string> = { sex: 'Пол', tall: 'Рост', tone: 'Одежда', colour: 'Цвет одежды', wear: 'Что надето' };
 const tallKey = (h: number) => (h >= 183 ? 'high' : h <= 168 ? 'low' : 'mid');
-
-/** What he is by this sign: the value the strip's chips are keyed by. */
-export function signOf(p: Person, s: SignId): string {
-  if (s === 'sex') return p.sex;
-  if (s === 'tall') return tallKey(p.height);
-  if (s === 'tone') return light(p) ? 'light' : 'dark';
-  if (s === 'wear') return p.genome.clothes;
-  return fibreColour(p);
-}
-/** null: the sign is not marked, or he has not been seen yet; else whether he fits it. */
-export function fits(ui: CaseUI, p: Person, s: SignId): boolean | null {
-  const v = ui.signs[s];
-  return v === null || !ui.introduced(p) ? null : signOf(p, s) === v;
-}
-const struck = (ui: CaseUI, p: Person) => SIGN_IDS.some((s) => fits(ui, p, s) === false);
 
 /** The chips of a sign: all there can be, so the list itself tells nothing of anyone. */
 function chips(ui: CaseUI, s: SignId): [string, string][] {
@@ -136,10 +121,8 @@ export function questions(ui: CaseUI): Question[] {
     const n = ui.notes.find((x) => x.kind === 'talk' && talkOf(x).pid === id && talkOf(x).key === 'where');
     out.push({ id: `where:${id}`, q: `Где ${he(p, 'был', 'была')} ${p.name}?`, a: n ? shortT(after(n.text), 110) : null });
   }
-  const fit = people(ui).filter((p) => !struck(ui, p));
   out.push({
     id: 'who', q: 'Кто это сделал?', a: ui.arrested ? `Задержан${he(ui.arrested, '', 'а')}: ${ui.arrested.name}.` : null,
-    hint: marked.length ? `под приметы подходит: ${fit.length} из ${people(ui).length}` : undefined,
   });
   // What will stand in court: a sample that matches a trace from the scene.
   const match = ui.notes.find((n) => n.kind === 'lab' && n.tags.some((t) => t.cat === 'phys'));
@@ -268,7 +251,6 @@ body.board-open #hud, body.board-open #bannerWrap, body.board-open #keys, body.b
 #board .cell:hover { background: #3b3659; }
 #board .cell.on { background: #4a4470; box-shadow: inset 0 0 0 var(--u) #f7cb7c; }
 #board .cell > .dim { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-#board .tr.out > * { opacity: .45; }
 #board .man { display: flex; gap: ${U(4)}; padding: ${U(2)}; min-width: 0; }
 #board .man > :last-child { min-width: 0; padding-top: ${U(2)}; }
 #board .tag { padding: 0 ${U(2)}; background: #a8383a; color: #f4e6c8; font-size: ${U(3)}; }
@@ -325,7 +307,6 @@ body.board-open #hud, body.board-open #bannerWrap, body.board-open #keys, body.b
 #board .wallc { flex: 1; margin: ${U(4)}; padding: 0; position: relative; scrollbar-width: thin; scrollbar-color: #5b4026 #2e1f12; }
 #board .wall { position: relative; min-width: 100%; min-height: 100%; }
 #board .wall > [data-key] { position: absolute; cursor: grab; user-select: none; box-shadow: 3px 4px 0 rgba(0,0,0,.55); }
-#board .wall > .pol.struck { --f: brightness(.5); }
 #board .wall > .lift { cursor: grabbing; box-shadow: 8px 12px 10px rgba(0,0,0,.55); }
 #board .wall > .pin { cursor: crosshair; background: none; margin: 0; z-index: 3; box-shadow: none; }
 #board .wall .pin:hover { filter: brightness(1.35); }
@@ -381,23 +362,6 @@ body.board-open #hud, body.board-open #bannerWrap, body.board-open #keys, body.b
 #board .ghost { position: fixed !important; z-index: 50; pointer-events: none; transform: rotate(-2deg); }
 `;
 
-/** A slight tilt per card, the same every time it is drawn. */
-const tilt = (e: HTMLElement, seed: number) => e.style.setProperty('--tilt', `${(((seed * 7919) % 9) - 4) * 0.35}deg`);
-/** A cross in red marker, two strokes a little past each other; brighter under the cursor. */
-const crossArt = (red: string) => pixels(14, 14, (p) => {
-  for (const [d, c] of [[1, '#15121f'], [0, red]] as [number, string][]) for (const [x0, y0, x1, y1] of [[0, 1, 9, 9], [9, 0, 1, 10]]) for (let i = 0; i <= 20; i++) {
-    const t = i / 20, x = Math.round(x0 + (x1 - x0) * t + Math.sin(t * Math.PI)) + d, y = Math.round(y0 + (y1 - y0) * t) + d;
-    p(x + 1, y, 1, 3, c); p(x, y + 1, 3, 1, c);
-  }
-});
-/** What takes a thing off the wall: the cross on its corner, seen while the cursor is over the thing. */
-export function crossOff(title: string): HTMLElement {
-  const un = el('span', 'un'), lit = crossArt('#f0344a');
-  lit.className = 'lit';
-  un.title = title;
-  un.append(crossArt('#c4182c'), lit);
-  return un;
-}
 const framed = (img: HTMLElement) => { const f = el('div', 'photo'); f.append(img); return f; };
 /** What he is to the victim, else what he does. */
 const tie = (ui: CaseUI, p: Person) => tieSaid(world(), ui.k.victim, p) ?? workSaid(world(), p.id) ?? (ui.introduced(p) ? he(p, 'о себе не рассказывал', 'о себе не рассказывала') : nameFrom(p));
@@ -409,24 +373,23 @@ const nameFrom = (p: Person) => { const s = world().dossier?.[p.id]?.f.name?.src
 function tabsOf(ui: CaseUI): [BoardTab, string][] {
   const t: [BoardTab, string][] = [['case', 'Дело'], ['people', 'Подозреваемые'], ['notes', 'Записи']];
   if (ui.tapes.length || ui.tab === 'cams') t.push(['cams', 'Камеры']);
-  t.push(['wall', 'Версия']);
+  t.push(['wall', 'Доска']);
   if (ui.arrested || ui.closed || ui.tab === 'charge') t.push(['charge', 'Суд']);
   return t;
 }
 /** The next tab over, or the one before. */
 export function stepTab(ui: CaseUI, d: 1 | -1) {
-  if (drag) return;
+  if (wallBusy(ui)) return;
   const t = tabsOf(ui), i = t.findIndex(([id]) => id === ui.tab);
   ui.tab = t[(i + d + t.length) % t.length][0];
   ui.renderBoard();
 }
 /** What the mouse does in a tab. */
-const TIP: Record<BoardTab, string> = {
+const TIP: Record<Exclude<BoardTab, 'wall'>, string> = {
   case: 'Сделать активным',
   people: 'Щёлкни по клетке, чтобы подложить под неё запись',
-  notes: 'Щёлкни по цветному слову, чтобы отправить его на версию',
+  notes: 'Щёлкни по цветному слову, чтобы отправить его на доску',
   cams: 'Щёлкни по строке, чтобы она попала в записи',
-  wall: 'Тяни бумаги на доску. От булавки к булавке — нить. Обратно в ящик — снять',
   charge: 'К каждому пункту нужна одна запись',
 };
 
@@ -444,8 +407,9 @@ type Col = (keep: string, cls?: string) => HTMLElement;
 
 /** The board, drawn whole into `root` from the case's state. */
 export function drawBoard(ui: CaseUI, root: HTMLElement) {
-  // Mid-drag the board waits: it is drawn again when the mouse lets go.
-  if (drag) { pending = true; return; }
+  // With something in the hand the board waits: it is drawn again when the mouse lets go.
+  if (wallBusy(ui)) return;
+  if (ui.tab !== 'wall') leaveWall(ui);
   shown = ui;
   // Each column keeps its scroll while what it shows is the same.
   const was = new Map([...root.querySelectorAll<HTMLElement>('[data-keep]')].map((e) => [e.dataset.keep!, [e.scrollLeft, e.scrollTop]]));
@@ -467,14 +431,16 @@ export function drawBoard(ui: CaseUI, root: HTMLElement) {
     k.addEventListener('click', run);
     return k;
   };
-  const tip = el('div', 'tip');
-  if (ui.tab !== 'charge') tip.append(hintMouse());
-  tip.append(TIP[ui.tab]);
-  ft.append(tip, key(['Q', 'E'], 'Вкладки', () => stepTab(ui, 1)), key(['ESC'], 'Закрыть', () => ui.toggleBoard(false)));
+  if (ui.tab !== 'wall') {
+    const tip = el('div', 'tip');
+    if (ui.tab !== 'charge') tip.append(hintMouse());
+    tip.append(TIP[ui.tab]);
+    ft.append(tip, key(['Q', 'E'], 'Вкладки', () => stepTab(ui, 1)), key(['ESC'], 'Закрыть', () => ui.toggleBoard(false)));
+  }
   win.append(bh);
   root.append(win);
   place(win);
-  if (ui.tab === 'wall') drawWall(ui, win);
+  if (ui.tab === 'wall') { ui.settleNames(); showWall(ui, root, win, ft, AROUND); }
   else {
     const cols = el('div', `cols ${ui.tab}`);
     win.append(cols);
@@ -534,7 +500,7 @@ function drawCase(ui: CaseUI, col: Col) {
       else {
         const b = el('span', 'btn big', t.tab!.text);
         b.addEventListener('click', () => { ui.tab = t.tab!.to; if (now.id === 'look') cell = 'look'; ui.renderBoard(); });
-        w.append(el('span', 'dim', 'На доске'), b);
+        w.append(el('span', 'dim', 'Вкладка'), b);
       }
       card.append(w);
     }
@@ -624,10 +590,7 @@ function labCell(ui: CaseUI, p: Person): Cell {
   return { st: 'образца нет', cls: 'dim', sub: '' };
 }
 
-const signCls = (ui: CaseUI, p: Person, s: SignId) => { const f = fits(ui, p, s); return f === null ? 'dim' : f ? 'ok' : 'bad'; };
 const tallWord = (p: Person) => ({ high: he(p, 'высокий', 'высокая'), low: he(p, 'невысокий', 'невысокая'), mid: 'среднего роста' })[tallKey(p.height)];
-/** His clothes against every sign marked of them: one that does not fit is enough. */
-const wearCls = (ui: CaseUI, p: Person) => { const f = (['tone', 'colour', 'wear'] as const).map((s) => fits(ui, p, s)).filter((x) => x !== null); return !f.length ? 'dim' : f.every(Boolean) ? 'ok' : 'bad'; };
 /** The marked signs in words. */
 function lookOf(ui: CaseUI): string {
   const out: string[] = [];
@@ -653,7 +616,7 @@ function drawPeople(ui: CaseUI, col: Col) {
   tb.append(el('div', 'tr hdr', '<span></span><span>Мотив</span><span>Возможность</span><span>Приметы</span><span>Экспертиза</span>'));
   for (const p of list) {
     const opp = chanceCell(ui, p);
-    const r = el('div', `tr${p === sel ? ' sel' : ''}${opp.st === 'алиби' ? ' out' : ''}`);
+    const r = el('div', `tr${p === sel ? ' sel' : ''}`);
     const who = el('div', 'man');
     const held = ui.arrested === p ? he(p, 'задержан', 'задержана') : ui.warrants.has(p.id) ? 'ордер' : '';
     who.append(framed(ui.boardFace(p, 'small')), el('div', '', `${esc(p.name)}<div class="dim">${esc(tie(ui, p))}</div>${held ? `<span class="tag">${held}</span>` : ''}`));
@@ -662,7 +625,7 @@ function drawPeople(ui: CaseUI, col: Col) {
       d.addEventListener('click', (e) => { e.stopPropagation(); ui.sel = p.id; cell = id; ui.renderBoard(); });
       return d;
     };
-    const lk = el('div', `cell${p === sel && cell === 'look' ? ' on' : ''}`, !ui.introduced(p) ? '<span class="dim">нет данных</span>' : `<div class="${signCls(ui, p, 'sex')}">${p.sex === 'f' ? 'женщина' : 'мужчина'}</div>${ui.signs.tall !== null ? `<div class="${signCls(ui, p, 'tall')}">${tallWord(p)}</div>` : ''}<div class="${wearCls(ui, p)}">${esc(p.coatName)}</div>`);
+    const lk = el('div', `cell${p === sel && cell === 'look' ? ' on' : ''}`, !ui.introduced(p) ? '<span class="dim">нет данных</span>' : `<div>${p.sex === 'f' ? 'женщина' : 'мужчина'}</div><div>${tallWord(p)}</div><div>${esc(p.coatName)}</div>`);
     lk.addEventListener('click', (e) => { e.stopPropagation(); ui.sel = p.id; cell = 'look'; ui.renderBoard(); });
     r.append(who, put(motiveCell(ui, p), 'm'), put(opp, 'a'), lk, put(labCell(ui, p), null));
     r.addEventListener('click', () => { ui.sel = p.id; cell = null; ui.renderBoard(); });
@@ -696,7 +659,7 @@ function drawFile(ui: CaseUI, p: Person, box: HTMLElement) {
   const acts = el('div', 'acts');
   if (p.home !== null) acts.append(wayBtn(ui, `p${p.id}`));
   const wk = `p${p.id}`, up = ui.wall.has(wk);
-  const w = el('span', `btn${up ? ' on' : ''}`, up ? 'на версии' : 'на версию');
+  const w = el('span', `btn${up ? ' on' : ''}`, up ? 'на доске ✓' : 'на доску');
   w.addEventListener('click', () => { if (up) unpin(ui, wk); else pinTo(ui, wk); ui.renderBoard(); });
   acts.append(w);
   id.append(acts);
@@ -755,7 +718,7 @@ const PAPER: Record<Note['kind'], Paper> = { scene: 'card', paper: 'legal', talk
 
 /** A person as a polaroid: the face, the name and what he is to her on the strip; stamps over it. */
 function personPin(ui: CaseUI, p: Person, victim: boolean): HTMLElement {
-  const c = el('div', `pol${!victim && struck(ui, p) ? ' struck' : ''}${victim ? ' victim' : ''}`);
+  const c = el('div', `pol${victim ? ' victim' : ''}`);
   // Not looked at yet, the victim is nobody: no face, not even whether a man or a woman.
   const blank = victim && !ui.identified && !ui.k.clues.find((x) => x.kind === 'body')?.seen;
   const f = ui.photo(blank ? null : p);
@@ -856,7 +819,7 @@ function drawRecords(ui: CaseUI, col: Col) {
         const r = el('div', 'nt', `<span class="tm">${hhmm(n.t)}</span><div class="tx">${words(ui, n)}</div>`);
         r.dataset.note = String(n.id);
         const key = `n${n.id}`, on = ui.wall.has(key);
-        const b = el('span', `btn${on ? ' on' : ''}`, on ? 'на версии' : 'на версию');
+        const b = el('span', `btn${on ? ' on' : ''}`, on ? 'на доске ✓' : 'на доску');
         b.addEventListener('click', () => { if (on) unpin(ui, key); else pinTo(ui, key); ui.renderBoard(); });
         r.append(b);
         body.append(r);
@@ -867,293 +830,19 @@ function drawRecords(ui: CaseUI, col: Col) {
   }
 }
 
-// ---- ВЕРСИЯ: the player's wall --------------------------------------------------------------------------
+// ---- ДОСКА: the player's wall (wall.ts) -----------------------------------------------------------------
 
-const SVGNS = 'http://www.w3.org/2000/svg';
-/** A card being dragged, a thread being pulled from a pin, or something taken from the tray; the board is not redrawn meanwhile. */
-let drag:
-  | { kind: 'card'; key: string; sx: number; sy: number; ox: number; oy: number }
-  | { kind: 'thread'; from: string; x: number; y: number }
-  | { kind: 'new'; key: string; sx: number; sy: number; ghost: HTMLElement; gx: number }
-  | null = null;
-let pending = false;
-/** The wall now on screen (one at a time): what the window's mouse handlers work on. */
-let live: { ui: CaseUI; wall: HTMLElement; nodes: Map<string, HTMLElement>; threads: () => void; grow: () => void } | null = null;
-let installed = false;
-/** The wall's width in this window (the board's edges and the frame off it), on screen or not: things are pinned from the talk and the other tabs too. */
-const wallWidth = () => { const u = unit(); return Math.max(600, (Math.floor(innerWidth / u) - 2 * EDGE - 8) * u - 24); };
-const hash = (s: string) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
-/** −1…1, the same for a key every time. */
-const jit = (key: string, salt: number) => ((hash(key + salt) % 1000) / 500) - 1;
-const sizeOf = (key: string) => (key[0] === 'n' ? { w: 264, h: 170 } : key[0] === 'f' ? { w: 198, h: 150 } : { w: polW(), h: polH() });
-
-/** A free place under the victim, near the middle, for something pinned without being placed. */
-function autoSpot(ui: CaseUI, key: string): { x: number; y: number } {
-  const s = sizeOf(key);
-  const boxes = [...ui.wall].map(([k, q]) => {
-    const n = live?.nodes.get(k);
-    // (A wall not on screen now has no sizes to give.)
-    const z = n?.offsetWidth ? { w: n.offsetWidth, h: n.offsetHeight } : sizeOf(k);
-    return { x: q.x, y: q.y, r: q.x + z.w, b: q.y + z.h };
-  });
-  const W = wallWidth();
-  for (let y = 56 + polH(); y < 6000; y += 30) {
-    for (let i = 0; i < 60; i++) {
-      const x = Math.round(W / 2 - s.w / 2 + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * 40 + jit(key, 1) * 6);
-      if (x < 12 || x + s.w > W - 12) continue;
-      if (boxes.every((b) => x + s.w + 18 < b.x || x > b.r + 18 || y + s.h + 22 < b.y || y > b.b + 22)) return { x, y };
-    }
-  }
-  return { x: 20, y: 20 };
-}
-export function pinTo(ui: CaseUI, key: string, at?: { x: number; y: number }) {
-  ui.wall.set(key, at ?? autoSpot(ui, key));
-}
-export function unpin(ui: CaseUI, key: string) {
-  ui.wall.delete(key);
-  ui.threads = ui.threads.filter((t) => t.a !== key && t.b !== key);
-}
-
-/** How far under its top edge a thing out of the drawer is held. */
-const GRIP = 16;
-const drawerEl = () => document.querySelector<HTMLElement>('#board .drawer');
-const overDrawer = (e: MouseEvent) => { const r = drawerEl()?.getBoundingClientRect(); return !!r && e.clientY > r.top; };
-/** The kind of thing the drawer shows (null — all), and how far it is leafed through. */
-let sort: string | null = null, leaf = 0;
-
-function install() {
-  if (installed) return;
-  installed = true;
-  addEventListener('mousemove', (e) => {
-    if (!drag) return;
-    if (drag.kind === 'new') {
-      drag.ghost.style.left = `${e.clientX - drag.gx}px`;
-      drag.ghost.style.top = `${e.clientY - GRIP}px`;
-      return;
-    }
-    if (!live) return;
-    const r = live.wall.getBoundingClientRect();
-    if (drag.kind === 'card') {
-      const pos = live.ui.wall.get(drag.key)!;
-      pos.x = Math.max(0, drag.ox + e.clientX - drag.sx);
-      pos.y = Math.max(0, drag.oy + e.clientY - drag.sy);
-      const n = live.nodes.get(drag.key)!;
-      n.style.left = `${pos.x}px`;
-      n.style.top = `${pos.y}px`;
-      live.grow();
-      drawerEl()?.classList.toggle('off', drag.key !== 'v' && overDrawer(e));
-    } else { drag.x = e.clientX - r.left; drag.y = e.clientY - r.top; }
-    live.threads();
-  });
-  addEventListener('mouseup', (e) => {
-    if (!drag || !live) return;
-    const d = drag;
-    drag = null;
-    if (d.kind === 'new') {
-      d.ghost.remove();
-      // Dropped on the cork: there. Only clicked: a free place under the victim. Dropped elsewhere: nothing.
-      const cork = live.wall.parentElement!.getBoundingClientRect();
-      const r = live.wall.getBoundingClientRect();
-      const inside = e.clientX > cork.left && e.clientX < cork.right && e.clientY > cork.top && e.clientY < cork.bottom;
-      if (inside) pinTo(live.ui, d.key, { x: Math.max(0, e.clientX - r.left - d.gx), y: Math.max(0, e.clientY - r.top - GRIP) });
-      else if (Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 5) pinTo(live.ui, d.key);
-      pending = false;
-      live.ui.renderBoard();
-      return;
-    }
-    if (d.kind === 'card') {
-      live.nodes.get(d.key)?.classList.remove('lift');
-      // Let go over the drawer: back into it (the victim stays where he was). Not moved at all: a paper is taken up and read.
-      if (overDrawer(e)) {
-        const q = live.ui.wall.get(d.key)!;
-        if (d.key === 'v') { q.x = d.ox; q.y = d.oy; } else unpin(live.ui, d.key);
-        pending = true;
-      } else if (d.key[0] === 'n' && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 4) {
-        const n = live.ui.notes.find((x) => `n${x.id}` === d.key);
-        if (n) live.ui.readAgain(n);
-      }
-    } else {
-      const to = cardUnder(e.clientX, e.clientY, false);
-      const T = live.ui.threads;
-      if (to && to !== d.from && !T.some((t) => (t.a === d.from && t.b === to) || (t.a === to && t.b === d.from))) T.push({ a: d.from, b: to });
-    }
-    // (What was taken off has no place any more: the wall is drawn anew, not its threads.)
-    if (pending) { pending = false; live.ui.renderBoard(); } else live.threads();
-  });
-}
-
-/** The card under a point, looking through the threads; with onPin, only if the point is on its pin. */
-function cardUnder(x: number, y: number, onPin: boolean): string | undefined {
-  for (const e of document.elementsFromPoint(x, y)) {
-    if (e instanceof SVGElement) continue;
-    if (onPin && !e.classList.contains('pin')) continue;
-    const k = (e as HTMLElement).closest<HTMLElement>('[data-key]')?.dataset.key;
-    if (k) return k;
-  }
-  return undefined;
-}
-
-function drawWall(ui: CaseUI, root: HTMLElement) {
-  install();
-  const cork = el('div', 'cork wallc');
-  const wall = el('div', 'wall');
-  cork.append(wall);
-  cork.dataset.keep = 'wall';
-  root.append(cork);
-  const V = ui.k.victim;
-  ui.settleNames();
-  const pos = ui.wall;
-  // The victim is the first thing up, at the top in the middle.
-  if (!pos.has('v')) pos.set('v', { x: Math.round(wallWidth() / 2 - polW() / 2), y: 26 });
-
-  // What there is to pin: everyone met, every note.
-  const all = new Map<string, () => HTMLElement>();
-  all.set('v', () => personPin(ui, V, true));
-  for (const p of people(ui)) all.set(`p${p.id}`, () => personPin(ui, p, false));
-  for (const n of ui.notes) all.set(`n${n.id}`, () => (n.doc ? docPin(n) : notePin(ui, n)));
-  for (const [k, f] of ui.facts) all.set(k, () => factPin(f));
-  for (const k of [...pos.keys()]) if (!all.has(k)) unpin(ui, k);
-
-  // The drawer: what is not up yet, the newest first. Click — pinned under the victim; drag — pinned where it is let go.
-  const loose = [...all.keys()].filter((k) => !pos.has(k)).reverse();
-  const kindOf = (k: string) => (k[0] === 'n' ? ui.notes.find((n) => `n${n.id}` === k)!.kind : k[0]);
-  const drawer = el('div', 'drawer'), dh = el('div', 'dh'), strip = el('div', 'strip');
-  const sorts: [string, string][] = [['p', 'Люди'], ['scene', 'На месте'], ['paper', 'Бумаги'], ['talk', 'Разговоры'], ['lab', 'Лаборатория'], ['cam', 'Камеры'], ['f', 'Сведения']];
-  if (sort && !loose.some((k) => kindOf(k) === sort)) sort = null;
-  const pick = (id: string | null, name: string) => {
-    const n = id ? loose.filter((k) => kindOf(k) === id).length : loose.length;
-    if (!n) return;
-    const b = el('span', sort === id ? 'on' : '', `${name}<i>${n}</i>`);
-    b.addEventListener('click', () => { sort = id; leaf = 0; ui.renderBoard(); });
-    dh.append(b);
-  };
-  pick(null, 'Всё');
-  for (const [id, name] of sorts) pick(id, name);
-  drawer.append(dh, strip);
-  root.append(drawer);
-  if (!loose.length) strip.append(el('div', 'none', 'Ящик пуст: всё уже на доске'));
-  for (const k of loose) {
-    if (sort && kindOf(k) !== sort) continue;
-    const t = el('div', 'th'), node = all.get(k)!();
-    t.append(node);
-    strip.append(t);
-    settle(node);
-    // A photo goes in whole, with its name; a paper is known by its top.
-    const s = node.classList.contains('pol') ? (37 * unit()) / polH() : 0.8;
-    t.style.width = `${Math.round(node.offsetWidth * s)}px`;
-    node.style.transform = `scale(${s})`;
-    t.addEventListener('mousedown', (e) => {
-      if (e.button !== 0) return;
-      e.preventDefault();
-      const ghost = all.get(k)!();
-      ghost.classList.add('ghost');
-      root.append(ghost);
-      settle(ghost);
-      const gx = Math.round(ghost.offsetWidth / 2);
-      ghost.style.left = `${e.clientX - gx}px`;
-      ghost.style.top = `${e.clientY - GRIP}px`;
-      drag = { kind: 'new', key: k, sx: e.clientX, sy: e.clientY, ghost, gx };
-    });
-  }
-  strip.scrollLeft = leaf;
-  strip.addEventListener('scroll', () => { leaf = strip.scrollLeft; });
-  strip.addEventListener('wheel', (e) => { e.preventDefault(); strip.scrollLeft += e.deltaY || e.deltaX; }, { passive: false });
-
-  // The wall itself: only what the player put up.
-  const keys = [...pos.keys()];
-  const nodes = new Map<string, HTMLElement>();
-  for (const k of keys) {
-    const node = all.get(k)!();
-    node.dataset.key = k;
-    tilt(node, hash(k));
-    if (k !== 'v') {
-      const un = crossOff('снять');
-      un.addEventListener('mousedown', (e) => e.stopPropagation());
-      un.addEventListener('click', () => { unpin(ui, k); ui.renderBoard(); });
-      node.append(un);
-    }
-    const q = pos.get(k)!;
-    node.style.left = `${q.x}px`;
-    node.style.top = `${q.y}px`;
-    wall.append(node);
-    nodes.set(k, node);
-  }
-  const svg = document.createElementNS(SVGNS, 'svg');
-  svg.classList.add('threads');
-  wall.append(svg);
-  // The pins sit over the thread (it is wound under their heads), so they are a layer of their own, above it.
-  const pins = new Map<string, HTMLImageElement>();
-  for (const k of keys) {
-    const pn = el('img', 'pin');
-    pn.src = artUrl(k === 'v' ? 'pin-brass' : 'pin-red');
-    pn.draggable = false;
-    pn.dataset.key = k;
-    pn.style.setProperty('--pt', `${(hash(k) % 25) - 12}deg`);
-    wall.append(pn);
-    pins.set(k, pn);
-  }
-  const box = (k: string) => { const q = pos.get(k)!; const n = nodes.get(k)!; return { x: q.x, y: q.y, r: q.x + n.offsetWidth, b: q.y + n.offsetHeight }; };
-  const grow = () => {
-    // (Never less than the cork: its min-width and min-height.)
-    let w = 0, h = 0;
-    for (const k of keys) { const b = box(k); w = Math.max(w, b.r + 16); h = Math.max(h, b.b + 40); }
-    wall.style.width = `${w}px`;
-    wall.style.height = `${h}px`;
-  };
-
-  // The threads: from pin head to pin head, sagging a little under their own weight.
-  const pinAt = (k: string) => { const q = pos.get(k)!; return { x: q.x + nodes.get(k)!.offsetWidth / 2, y: q.y - 6 }; };
-  const path = (a: { x: number; y: number }, b: { x: number; y: number }) => {
-    const sag = Math.min(60, Math.hypot(b.x - a.x, b.y - a.y) * 0.1);
-    return `M${a.x},${a.y} Q${(a.x + b.x) / 2},${(a.y + b.y) / 2 + sag} ${b.x},${b.y}`;
-  };
-  const mk = (tag: string, at: Record<string, string>) => { const e = document.createElementNS(SVGNS, tag); for (const [k, v] of Object.entries(at)) e.setAttribute(k, v); svg.append(e); return e; };
-  const threads = () => {
-    for (const [k, pn] of pins) { const a = pinAt(k); pn.style.left = `${a.x - 14}px`; pn.style.top = `${a.y - 12}px`; }
-    svg.innerHTML = '';
-    ui.threads = ui.threads.filter((t) => nodes.has(t.a) && nodes.has(t.b));
-    for (const t of ui.threads) {
-      const d = path(pinAt(t.a), pinAt(t.b));
-      mk('path', { d, class: 'sh' });
-      mk('path', { d, class: 'th' });
-      const hit = mk('path', { d, class: 'hit' });
-      // A thread lies over the pins it ends at: pressed over a pin it pulls a new thread from it, pressed elsewhere it comes off.
-      hit.addEventListener('mousedown', (e) => {
-        if (e.button !== 0) return;
-        e.preventDefault();
-        e.stopPropagation();
-        const p = cardUnder(e.clientX, e.clientY, true);
-        if (p) { const r = wall.getBoundingClientRect(); drag = { kind: 'thread', from: p, x: e.clientX - r.left, y: e.clientY - r.top }; return; }
-        ui.threads = ui.threads.filter((x) => x !== t);
-        threads();
-      });
-    }
-    if (drag?.kind === 'thread') mk('path', { d: path(pinAt(drag.from), drag), class: 'th pull' });
-  };
-  live = { ui, wall, nodes, threads, grow };
-  // Paper first takes its size, then the wall and the threads are measured.
-  for (const n of nodes.values()) settle(n);
-  requestAnimationFrame(() => { if (live?.wall === wall) { grow(); threads(); } });
-  grow();
-  threads();
-
-  wall.addEventListener('mousedown', (e) => {
-    if (e.button !== 0) return;
-    const t = e.target as HTMLElement;
-    const card = t.closest<HTMLElement>('[data-key]');
-    // A lit fact on a note is for the click that takes it.
-    if (!card || t.closest('.fx')) return;
-    e.preventDefault();
-    const key = card.dataset.key!;
-    if (t.classList.contains('pin')) {
-      const r = wall.getBoundingClientRect();
-      drag = { kind: 'thread', from: key, x: e.clientX - r.left, y: e.clientY - r.top };
-    } else {
-      const q = pos.get(key)!;
-      drag = { kind: 'card', key, sx: e.clientX, sy: e.clientY, ox: q.x, oy: q.y };
-      // On top of the others: last of the cards, under the threads and the pins.
-      wall.insertBefore(card, svg);
-      card.classList.add('lift');
-    }
-  });
-}
+/** What there is to pin: everyone met, every note, the facts he took; and the drawer's kinds of them. */
+const AROUND: Around = {
+  papers: (ui) => {
+    const all = new Map<string, () => HTMLElement>([['v', () => personPin(ui, ui.k.victim, true)]]);
+    for (const p of people(ui)) all.set(`p${p.id}`, () => personPin(ui, p, false));
+    for (const n of ui.notes) all.set(`n${n.id}`, () => (n.doc ? docPin(n) : notePin(ui, n)));
+    for (const [k, f] of ui.facts) all.set(k, () => factPin(f));
+    return all;
+  },
+  settle,
+  sorts: [['p', 'Люди'], ['scene', 'На месте'], ['paper', 'Бумаги'], ['talk', 'Разговоры'], ['lab', 'Лаборатория'], ['cam', 'Камеры'], ['f', 'Сведения']],
+  kindOf: (ui, k) => (k[0] === 'n' ? ui.notes.find((n) => `n${n.id}` === k)!.kind : k[0]),
+  step: stepTab,
+};

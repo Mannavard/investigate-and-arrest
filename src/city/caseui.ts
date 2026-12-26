@@ -33,7 +33,9 @@ import { taskOf } from './tasks';
 import { QuestList } from './quests';
 import { FIBRES, clothOf, colourWord, fibreColour } from './wear';
 import { PHOTO, POL } from './paper';
-import { BOARD_CSS, currentQ, drawBoard, questions, pinTo, stepTab, unpin, type BoardTab, type SignId, type Signs } from './board';
+import { BOARD_CSS, currentQ, drawBoard, questions, stepTab, type BoardTab, type SignId, type Signs } from './board';
+import { handOver, newDesk, packDesk, rehang, unpackDesk, WU, type DeskSave } from './desk';
+import { dropWall, keepInk, leaveWall, pinTo, rekey, unpin, WALL_CSS, wallKey } from './wall';
 import {
   makeCase, motiveSays, nowOf, sawOf, tellEvening, tellWitnesses, evening, unitDoor, witnessesFor,
   type Case, type Cat, type Clue, type Motive, type Note, type Tag,
@@ -136,6 +138,8 @@ export interface CaseSave {
   notes: Note[]; nid: number; known: number[]; marks: [number, { m: number; a: number }][]; proofs: [string, number][];
   signs: Signs; locked: SignId[]; colourWord: string | null; sel: number | null;
   wall: [string, { x: number; y: number }][]; threads: { a: string; b: string }[]; facts: [string, Fact][];
+  /** What he drew and wrote on the wall. None: a save from when the wall was as wide as its window. */
+  desk?: DeskSave;
   coached: string[]; refused: number[]; warrants: number[]; searched: number[]; pinned: [string, number][];
   /** The clues made with the case: seen 1, taken 2, sent 4. Those added since, whole. */
   clues: number[]; added: Clue[];
@@ -209,9 +213,11 @@ export class CaseUI {
   colourWord: string | null = null;
   /** The person whose file is open beside the cards. */
   sel: number | null = null;
-  /** The wall: where each card is pinned (v — the victim, p<id> — a person, n<id> — a note), and the threads between them. */
+  /** The wall: where each card is pinned (v — the victim, p<id> — a person, n<id> — a note, s, m — desk.ts), the lowest first, and the threads between them. */
   wall = new Map<string, { x: number; y: number }>();
   threads: { a: string; b: string }[] = [];
+  /** The player's own on it: stickers, marks, ink. */
+  desk = newDesk();
   /** Facts taken from what was said and read, by the wall's key: each a card there. */
   facts = new Map<string, Fact>();
   /** The questions Harris has already spoken to (the first case only). */
@@ -352,10 +358,11 @@ export class CaseUI {
     const carId = (c: unknown) => this.squad.units.indexOf(c as Unit);
     const roles: Role[] = ['harris', 'cop', 'labMan'];
     const r = this.route, a = this.arrested;
+    keepInk(this);
     return {
       notes: this.notes, nid: this.nid, known: [...this.known], marks: [...this.marks], proofs: [...this.proofs],
       signs: this.signs, locked: [...this.locked], colourWord: this.colourWord, sel: this.sel,
-      wall: [...this.wall], threads: this.threads, facts: [...this.facts],
+      wall: [...this.wall], threads: this.threads, facts: [...this.facts], desk: packDesk(this.desk),
       coached: [...this.coached], refused: [...this.refused], warrants: [...this.warrants], searched: [...this.searched], pinned: [...this.pinned],
       clues: k.clues.slice(0, this.made).map((c) => (c.seen ? 1 : 0) | (c.taken ? 2 : 0) | (c.sent ? 4 : 0)), added: k.clues.slice(this.made),
       lab: this.lab.map((j) => ({ c: k.clues.indexOf(j.c), ready: j.ready })),
@@ -389,7 +396,9 @@ export class CaseUI {
     this.marks = new Map(s.marks);
     this.proofs = new Map(s.proofs);
     this.locked = new Set(s.locked);
-    this.wall = new Map(s.wall);
+    dropWall(this);
+    this.desk = s.desk ? unpackDesk(s.desk) : newDesk();
+    this.wall = new Map(s.desk ? s.wall : rehang(s.wall, WU / unit()));
     this.facts = new Map(s.facts);
     this.coached = new Set(s.coached);
     this.refused = new Set(s.refused);
@@ -505,6 +514,8 @@ export class CaseUI {
       if (at && !this.wall.has(to)) this.wall.set(to, at);
       this.wall.delete(key);
       this.facts.delete(key);
+      rekey(this, key, to);
+      handOver(this.desk, key, to);
       const seen = new Set<string>();
       this.threads = this.threads
         .map((t) => ({ a: t.a === key ? to : t.a, b: t.b === key ? to : t.b }))
@@ -1715,6 +1726,8 @@ export class CaseUI {
     if (!this.board.hidden) { if (code === 'Escape' || code === 'KeyB') this.toggleBoard(false); else if (!repeat && (code === 'KeyQ' || code === 'KeyE')) stepTab(this, code === 'KeyE' ? 1 : -1); return true; }
     return this.dlg.key(code);
   }
+  /** The player's wall has keys of its own (Tab, F, Ctrl+Z), before the town's. */
+  wallKey(e: KeyboardEvent) { return this.boardOpen && this.tab === 'wall' && !this.eyeOn.open && this.verdictEl.hidden && this.shopEl.hidden && wallKey(this, e); }
   get busy() { return this.dlg.open || this.eyeOn.open || !this.verdictEl.hidden || !this.shopEl.hidden || !this.board.hidden; }
   /** Screen px the board takes on the right: it is a whole screen now, opened and closed. */
   get panel() { return 0; }
@@ -1926,7 +1939,7 @@ export class CaseUI {
 
   /**
    * A face for the board, a picture made once a size: `bust` as in a talk, `head` the head and shoulders cut out
-   * of it, `small` the same for a list. Nobody, or one known only by name: a question mark (`ahead`: made ready all the same).
+   * of it, `small` the same for a list. Nobody, or one known only by name: a dark figure (`ahead`: made ready all the same).
    */
   private boardFaces = new Map<string, string>();
   /** The victim's face is his once he has seen the body (the board asks); anyone else's once he has met him. */
@@ -1972,7 +1985,7 @@ export class CaseUI {
     return c.toDataURL();
   }
 
-  /** A photo for the wall's polaroid, every px of the bust kept: softened evenly where they miss the screen's. Nobody: a question mark. */
+  /** A photo for the wall's polaroid, every px of the bust kept: softened evenly where they miss the screen's. Nobody: a dark figure. */
   private photos = new Map<string, string>();
   photo(p: Person | null, ahead = false): HTMLImageElement {
     if (!ahead) p = this.seenFace(p);
@@ -2000,6 +2013,7 @@ export class CaseUI {
   get boardOpen() { return !this.board.hidden; }
   /** Open or close the board (the town stands still while it is open). */
   toggleBoard(on: boolean = this.board.hidden === true) {
+    if (!on) leaveWall(this);
     this.board.hidden = !on;
     document.body.classList.toggle('board-open', on);
     this.renderBoard();

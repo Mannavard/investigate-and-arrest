@@ -36,44 +36,33 @@ export function onWall(face: HTMLCanvasElement): HTMLCanvasElement {
   return face;
 }
 
-const MARK = [
-  '..#####..',
-  '.#######.',
-  '###...###',
-  '##.....##',
-  '.......##',
-  '......###',
-  '....####.',
-  '...###...',
-  '...##....',
-  '...##....',
-  '.........',
-  '...##....',
-  '...##....',
-];
-/** From the lamp's side down: orange into red. */
-const HEAT = ['#f7a85c', '#f09048', '#e8783e', '#de6038', '#d04c36', '#bc3e36', '#a8383a'];
+/** The one not seen yet, from the dark up to the lamp's last light on him. */
+const SHADE = ['#0d0b16', '#141120', '#1c182c', '#27213c', '#352e50'];
+/** Half as wide as he is at a row of the 64-cell grid: a head, a neck and shoulders of nobody in particular. */
+function halfWidth(y: number): number {
+  const oval = (cy: number, rx: number, ry: number) => (Math.abs(y - cy) < ry ? rx * Math.sqrt(1 - ((y - cy) / ry) ** 2) : 0);
+  const skull = oval(22, 11.5, 12.5), jaw = y > 21 && y < 40 ? 11.4 - ((y - 21) / 19) ** 2.4 * 6.4 : 0, ear = y > 22 && y < 29 ? 12.4 : 0;
+  const neck = y > 34 ? 6.4 + Math.max(0, y - 40) * 0.5 : 0;
+  const shoulders = y > 43 ? 9 + 18.5 * Math.sqrt(Math.min(1, (y - 43) / 15)) : 0;
+  return Math.max(skull, jaw, ear, neck, shoulders);
+}
 let nobody: HTMLCanvasElement | null = null;
-/** In place of a face not seen yet: the same wall and a question mark on it. Draw it, do not paint on it. */
+/** In place of a face not seen yet: the same wall and a dark figure before it, of the same grain. Draw it, do not paint on it. */
 export function unknownFace(): HTMLCanvasElement {
   if (nobody) return nobody;
   nobody = document.createElement('canvas');
   nobody.width = nobody.height = BUST;
-  const g = nobody.getContext('2d')!, C = 6;
+  const g = nobody.getContext('2d')!;
   g.drawImage(backdrop(), 0, 0);
-  const on = (x: number, y: number) => MARK[y]?.[x] === '#';
-  const x0 = (BUST - MARK[0].length * C) / 2 - 1, y0 = 26;
-  const each = (f: (x: number, y: number, px: number, py: number) => void) => MARK.forEach((r, y) => [...r].forEach((_, x) => { if (on(x, y)) f(x, y, x0 + x * C, y0 + y * C); }));
-  // Its shadow on the wall, the outline, then the mark, lit along its upper edges.
-  g.fillStyle = 'rgba(21,18,31,.45)';
-  each((_x, _y, px, py) => g.fillRect(px + 4, py + 6, C, C));
-  g.fillStyle = '#15121f';
-  each((_x, _y, px, py) => { g.fillRect(px - 2, py, C + 4, C); g.fillRect(px, py - 2, C, C + 4); });
-  each((x, y, px, py) => {
-    g.fillStyle = HEAT[Math.floor((y * HEAT.length) / MARK.length)];
-    g.fillRect(px, py, C, C);
-    if (!on(x, y - 1)) { g.fillStyle = '#ffd08a'; g.fillRect(px, py, C, 2); }
-    if (!on(x, y + 1)) { g.fillStyle = '#8a2c36'; g.fillRect(px, py + C - 2, C, 2); }
-  });
+  const on = (x: number, y: number) => Math.abs(x + 0.5 - 32) < halfWidth(y);
+  for (let y = 0; y < BUST / 2; y++) for (let x = 0; x < BUST / 2; x++) {
+    if (!on(x, y)) continue;
+    // The lamp hangs over him: it catches the top of the head and the shoulders, and the face is lost.
+    const depth = [1, 2, 3, 4].find((d) => !on(x, y - d)) ?? 5, side = !on(x - 1, y) || !on(x + 1, y);
+    const light = 0.2 + (5 - depth) * 0.13 + (side ? 0.12 : 0) + (noise(x + 91, y + 37) - 0.5) * 0.3;
+    const t = Math.max(0, Math.min(0.999, light)) * (SHADE.length - 1);
+    g.fillStyle = SHADE[Math.floor(t) + (t % 1 > BAYER[(y & 3) * 4 + (x & 3)] ? 1 : 0)];
+    g.fillRect(x * 2, y * 2, 2, 2);
+  }
   return nobody;
 }
