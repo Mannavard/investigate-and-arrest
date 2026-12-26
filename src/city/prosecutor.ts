@@ -22,7 +22,8 @@ export function question(cat: Cat, k: Case, p: Person, killedAt: string): string
   if (cat === 'opp') return `Чем докажете, что ${killedAt} ${he(p, 'он был', 'она была')} там?`;
   return `Что связывает ${he(p, 'его', 'её')} с самим убийством? Не слова, а след.`;
 }
-export const killedAt = (k: Case) => `между ${hhmm(k.win[0])} и ${hhmm(k.win[1])}`;
+/** `win`: the hours as far as he knows them (CaseUI.win). */
+export const killedAt = (win: [number, number]) => `между ${hhmm(win[0])} и ${hhmm(win[1])}`;
 
 const about = (n: Note, cat: Cat, p: Person) => n.tags.some((t) => t.cat === cat && t.about === p.id);
 const said = (n: Note) => n.key.split(':')[2] ?? '';

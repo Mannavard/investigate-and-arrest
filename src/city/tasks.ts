@@ -21,6 +21,7 @@ export interface Task {
 export function taskOf(ui: CaseUI, q: Question): Task {
   const k = ui.k;
   const scene = { text: k.address, route: 'scene' };
+  const her = { text: 'лаборатория в Отделе', route: 'medic' };
   const [id, about] = q.id.split(':');
   const homeOf = (pid: number) => {
     const p = ui.h.city.people[pid];
@@ -28,7 +29,7 @@ export function taskOf(ui: CaseUI, q: Question): Task {
   };
   switch (id) {
     case 'gus': return { title: 'Поговори с Мэллори', why: 'Он ждёт тебя у входа.', where: { text: k.address, route: 'gus' } };
-    case 'what': return ui.forensics.cleared ? { title: 'Поговори с доктором Крейн', why: 'Тело увезли до осмотра. Она видела его и скажет, как и когда это случилось.', where: scene } : { title: 'Осмотри тело', why: 'Патрульный на месте. Узнай, как и когда это случилось.', where: scene };
+    case 'what': return ui.forensics.cleared && !k.clues.find((c) => c.kind === 'body')!.seen ? { title: 'Поговори с доктором Крейн', why: 'Тело увезли до осмотра. Она видела его и скажет, как и когда это случилось.', where: her } : { title: 'Осмотри тело', why: 'Патрульный на месте. Узнай, как и когда это случилось.', where: scene };
     case 'door': return { title: 'Осмотри входную дверь', why: 'Узнай, как убийца попал внутрь.', where: scene };
     case 'motive': return { title: 'Найди, у кого был повод', why: 'Посмотри бумаги и телефон на месте преступления.', where: scene };
     case 'heard': {
@@ -37,10 +38,15 @@ export function taskOf(ui: CaseUI, q: Question): Task {
       return { title: `Поговори с ${he(c, 'соседом', 'соседкой')}: ${c.name}`, why: he(c, 'Он вызвал полицию. Узнай, что и во сколько он слышал.', 'Она вызвала полицию. Узнай, что и во сколько она слышала.'), where: homeOf(c.id) };
     }
     case 'lab': return traces(ui, scene);
+    case 'autopsy': {
+      const { ready, told, waits } = ui.autopsy;
+      return told === null && !waits ? { title: 'Дождись вскрытия', why: `Доктор Крейн закончит к ${ui.clock(ready!)}. Пока поговори с соседями.` }
+        : { title: 'Поговори с доктором Крейн', why: 'Вскрытие закончено. Точное время она назовёт только лично.', where: her };
+    }
     case 'look': return { title: 'Узнай, как выглядит убийца', why: 'Расспроси соседей, посмотри камеры и отметь приметы.', tab: { text: 'приметы', to: 'people' } };
     case 'where': {
       const p = ui.h.city.people[Number(about)];
-      return { title: `Проверь, где в это время ${he(p, 'был', 'была')} ${p.name}`, why: 'Спроси и сверь с камерами. На слово не верь.', where: homeOf(p.id) };
+      return { title: `Проверь, где в это время ${he(p, 'был', 'была')} ${p.name}`, why: ui.autopsy.alibi(p).stale ? `Время уточнилось: между ${hhmm(ui.win[0])} и ${hhmm(ui.win[1])}. Прежние слова его не покрывают, спроси заново.` : 'Спроси и сверь с камерами. На слово не верь.', where: homeOf(p.id) };
     }
     case 'proof': return proof(ui, homeOf);
     case 'trial': { const t = ui.ending.trial; return { title: t ? `Суд ${ui.ending.day(t.at)} в ${hhmm(t.at)}` : 'Приговор', why: 'Приходить не обязательно: приговор сообщат.', where: { text: ui.courthouse.address, route: 'hall' } }; }
@@ -67,7 +73,7 @@ function traces(ui: CaseUI, scene: Where): Task {
   const F = ui.forensics;
   if (F.sceneDue) return { title: 'Вызови криминалистов', why: 'Осмотри, что считаешь нужным, и зови по рации. Улики они заберут в лабораторию, тело в Отдел.' };
   if (F.atScene) return { title: 'Дай криминалистам поработать', why: F.atScene === 'drive' ? 'Фургон в пути. Пока займись другим.' : 'Они на месте: снимают, собирают, пакуют. Ждать их не обязательно.', where: scene };
-  return waiting(ui, ui.k.clues.filter((c) => c.takeable || c.kind === 'nails'));
+  return waiting(ui, ui.k.clues.filter((c) => c.takeable));
 }
 
 /** What will stand in court: a sample, or the things out of his home by a warrant. */

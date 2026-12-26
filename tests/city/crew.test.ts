@@ -7,7 +7,8 @@ import type { City } from '../../src/city/gen';
 (globalThis as { location?: unknown }).location ??= { search: '' };
 const { generateCity } = await import('../../src/city/gen');
 const { makeCase } = await import('../../src/city/case');
-const { atScene, atStation, handAt } = await import('../../src/city/crew');
+const { locate } = await import('../../src/city/move');
+const { atScene, atStation, DOCTOR, doctorSpot, handAt } = await import('../../src/city/crew');
 
 const T0 = 23 * 3600;
 const all: { city: City; k: Case; name: string }[] = [];
@@ -35,6 +36,8 @@ describe('the technicians', () => {
       const s = atScene(city, k, kerb(k.b), T0, { kinds: kinds(k), missed: kinds(k) }), what = s.deeds.map((d) => d.do);
       expect(what, name).toEqual(['found', 'found', 'bag', 'bag', 'wrap', 'lift']);
       for (const d of s.deeds) if (d.do === 'bag') { const c = k.clues.find((x) => x.kind === d.kind)!; expect(s.hands[0].jobs.some((j) => j.act === 'photo' && j.x === c.x && j.y === c.y && j.t1 < d.t), `${name}: ${d.kind} photographed first`).toBe(true); }
+      const her = s.hands.find((h) => h.n === DOCTOR)!;
+      expect([her.t0, handAt(city, her, her.t0 + 1)?.b], `${name}: she goes after the body`).toEqual([s.carry![0], k.b.id]);
       expect((s.end - T0) / 60, name).toBeGreaterThan(8);
       expect((s.end - T0) / 60, name).toBeLessThan(30);
       sound(city, s, name);
@@ -43,8 +46,13 @@ describe('the technicians', () => {
   it('at any station: the body on the table, the bags in the laboratory', () => {
     for (const { city, name } of all.filter((_, i) => i % 2 === 0)) {
       const b = city.buildings.find((x) => x.kind === 'police')!, s = atStation(city, b, kerb(b), T0, true);
-      expect(s.deeds.map((d) => d.do).sort(), name).toEqual(['lab', 'table']);
-      expect(s.hands.length, name).toBe(3);
+      expect(s.deeds.map((d) => d.do).sort(), name).toEqual(['doctor', 'lab', 'table']);
+      expect(s.hands.length, name).toBe(4);
+      // The examiner ends up at her own place, clear of whoever is on duty there, once the body is on the table.
+      const her = s.hands.find((h) => h.n === DOCTOR)!, spot = doctorSpot(city, b)!, p = locate(city, her.p, her.t1);
+      expect([p.b, p.f, Math.floor(p.x) - b.x, Math.floor(p.y) - b.y], name).toEqual([b.id, spot.f, spot.x, spot.y]);
+      expect(s.deeds.findIndex((d) => d.do === 'doctor'), name).toBeGreaterThan(s.deeds.findIndex((d) => d.do === 'table'));
+      expect(city.people.some((q) => q.crew && q.stays.some((x) => x.place.k === 'in' && x.place.b === b.id && x.place.f === spot.f && x.place.x === spot.x && x.place.y === spot.y)), name).toBe(false);
       sound(city, s, name);
     }
   });

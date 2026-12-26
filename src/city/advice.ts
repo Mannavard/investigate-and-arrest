@@ -16,7 +16,7 @@ export function adviceOf(ui: CaseUI): Advice {
   const cur = currentQ(ui), [q, about] = (cur?.id ?? '').split(':');
   const homeOf = (id: number) => { const h = people[id].home; return h === null ? null : homeAddress(ui.h.city, ui.h.city.units[h]); };
   const at = (id: number) => { const h = homeOf(id); return h ? `${people[id].name}, ${h}` : people[id].name; };
-  const night = `с ${hhmm(k.win[0])} до ${hhmm(k.win[1])}`;
+  const night = `с ${hhmm(ui.win[0])} до ${hhmm(ui.win[1])}`;
   const wait = (t: number | null): Advice => ({ id: 'wait', steps: [`Тут я бессилен, напарник: наука думает.${t ? ` Обещали к ${hhmm(t)}, значит, к ${hhmm(t)}.` : ''} Выпей кофе или поговори с кем-нибудь, кто не в пробирке.`] });
   const ready = (list: typeof k.clues) => list.map((c) => ui.labReady(c)).filter((t): t is number => t !== null).sort((a, b) => a - b)[0] ?? null;
 
@@ -27,7 +27,7 @@ export function adviceOf(ui: CaseUI): Advice {
   const body: Advice = { id: 'body', way: 'scene', steps: [
     'Начни с того, кто уже никуда не торопится. Остальное подождёт.',
     'Я про тело. Пока не знаешь, как и во сколько, спрашивать людей не о чем. Разве что про погоду.',
-    `${k.address}. Осмотри тело, доктор Крейн назовёт время. От него и пляши.`] };
+    `${k.address}. Осмотри тело, доктор Крейн прикинет время. От него и пляши.`] };
   /** On to a sample, a search, the lab: what will stand in court. */
   const proof = (): Advice | null => {
     const own = k.clues.filter((c) => c.kind === 'sample' || c.kind === 'coat' || c.kind === 'shoes');
@@ -70,7 +70,11 @@ export function adviceOf(ui: CaseUI): Advice {
     `Положи рядом три вещи: время смерти, ${night}, слова каждого и записи камер. Кто-то врёт.`] };
 
   switch (q) {
-    case 'what': return ui.notes.some((n) => n.key === 'patrol') ? body : patrol;
+    case 'what': if (F.cleared) return { id: 'body:gone', way: 'medic', steps: [
+      'Тело-то уехало. А с ним и та, кто его видела.',
+      'Крейн. Она всё записала: как, чем и примерно во сколько. Но по рации не скажет, она у нас старой школы.',
+      'Отдел, третий этаж, лаборатория. Поговори с доктором Крейн.'] };
+      return ui.notes.some((n) => n.key === 'patrol') ? body : patrol;
     case 'door': return { id: 'door', way: 'scene', steps: [
       'Покойник в доме есть, а гостя нет. Как он туда попал, не думал?',
       'Да про дверь я, напарник. Одни ломают, у других ключ, третьи звонят, как приличные люди. И каждый оставляет замок по-своему.',
@@ -98,8 +102,12 @@ export function adviceOf(ui: CaseUI): Advice {
         'Гость трогал вещи, а глазами с них много не возьмёшь. Пусть посмотрят те, у кого есть микроскоп и нет личной жизни.',
         `Осмотри, что хотел, и вызывай по рации криминалистов на ${k.address}. Улики они увезут сами, тело тоже.`] };
       if (F.atScene) return { id: 'lab:work', steps: ['Криминалистам не помогай, они от этого звереют. Приедут, снимут, упакуют, увезут. А ты пока поговори с живыми.'] };
-      return wait(ready(k.clues.filter((c) => c.takeable || c.kind === 'nails')));
+      return wait(ready(k.clues.filter((c) => c.takeable)));
     }
+    case 'autopsy': return ui.autopsy.waits ? { id: 'autopsy', way: 'medic', steps: [
+      'Одна дама тебя заждалась. Не в том смысле, не радуйся.',
+      'Время смерти у тебя пока на глаз. А за час по этому городу можно трижды сходить туда и обратно. Крейн уже знает точнее.',
+      'Отдел, третий этаж, лаборатория. Крейн назовёт точное время, а ты приложи его к каждому алиби.'] } : wait(ui.autopsy.ready);
     case 'look': return { id: 'look', steps: [
       'Наш гость пришёл и ушёл. По улице, не по воздуху.',
       'А на улице прохожие и камеры. Рост, одежда, что на голове: кто-нибудь да запомнил.',

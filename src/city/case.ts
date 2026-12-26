@@ -15,7 +15,7 @@ import { cap, he, hhmm, way } from './words';
 import { fitCorpse, type CorpsePose } from './paint';
 import { Rng } from '../core/rng';
 import {
-  dressed, FT, MW, SPEED, homeAddress, isHome, streetLabel, streetNear,
+  dressed, FT, MW, SPEED, T0, homeAddress, isHome, streetLabel, streetNear,
   type Building, type City, type Person, type Place, type Seg, type Stay, type Unit,
 } from './gen';
 import { findPath, locate, realize, stayAt } from './move';
@@ -69,8 +69,8 @@ export interface Case {
   stranger: boolean;
   /** Death; the killer leaving home, arriving, leaving the flat, home again. */
   tk: number; dep: number; arr: number; leave: number; back: number;
-  /** The examiner's window round the death. */
-  win: [number, number];
+  /** When the death was: as the examiner puts it by the body at a glance, and after the autopsy (autopsy.ts). */
+  rough: [number, number]; win: [number, number];
   /** The victim's furniture that things could lie on, and the floor by the body (global tile middles). */
   surfaces: Surf[];
   call: number; caller: Person;
@@ -651,11 +651,13 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
   const phone = rng.shuffle(suspects.map((s) => ({ text: MOTIVES[s.motive].phone(s.p, V), tags: [{ cat: 'motive' as const, about: s.p.id }] })));
 
   const spanA = rng.int(10, 45) * 60;
-  const win: [number, number] = [Math.floor((tk - spanA) / 300) * 300, Math.ceil((tk - spanA + 3600) / 300) * 300];
+  // Nobody dies after the call about it.
+  const win: [number, number] = [Math.floor((tk - spanA) / 300) * 300, Math.min(Math.ceil((tk - spanA + 3600) / 300) * 300, Math.floor(call / 300) * 300)];
+  const rough: [number, number] = [Math.min(win[0], Math.max(T0, Math.floor((win[0] - (75 + (V.id % 4) * 15) * 60) / 1800) * 1800)), Math.ceil(call / 900) * 900];
   const claimStays = saved.k;
   return {
     n, victim: V, killer: K, suspects, unit: u, b, address: homeAddress(city, u), house: isHouse, stranger,
-    tk, dep, arr, leave, back, win, surfaces, call, caller, heard, saw, gossip, claim: claimStays, clues,
+    tk, dep, arr, leave, back, rough, win, surfaces, call, caller, heard, saw, gossip, claim: claimStays, clues,
     weapon: weapon.name, cause: weapon.cause, body: { x: bodyT.x, y: bodyT.y, side, pose }, papers, phone,
   };
 }

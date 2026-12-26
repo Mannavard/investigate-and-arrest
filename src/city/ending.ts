@@ -258,7 +258,7 @@ export class Ending {
   }
   /** One question. `only`: gone back to, the rest stand. */
   private ask(p: Person, c: Cat, only = false) {
-    const { ui } = this, q = question(c, ui.k, p, killedAt(ui.k)), taken = CATS.filter((x) => x !== c).map((x) => ui.charge[x]);
+    const { ui } = this, q = question(c, ui.k, p, killedAt(ui.win)), taken = CATS.filter((x) => x !== c).map((x) => ui.charge[x]);
     const on = () => { const n = CATS.slice(CATS.indexOf(c) + 1).find((x) => !this.gradeOf(x)); ui.renderBoard(); if (n && !only) this.ask(p, n); else this.sum(p); };
     const ch: Choice[] = answers(ui.notes, c, ui.k, p).filter((n) => !taken.includes(n.id)).map((n) => ({ text: gist(n), more: gist(n), run: () => {
       ui.charge[c] = n.id;

@@ -16,7 +16,7 @@ const kinds = (k: Case) => k.clues.filter((c) => c.takeable).map((c) => c.kind);
 describe('the technicians in a case', () => {
   /** The case as they see it, and a street where a van gets anywhere in five minutes. */
   const world = (city: City, k: Case) => {
-    const o = { t: T0, lab: [] as Clue[], rung: [] as string[], bodyIn: false, due: [] as { u: { onThere: ((t: number) => void) | null }; t: number }[] };
+    const o = { t: T0, lab: [] as Clue[], rung: [] as string[], bodyIn: false, doctor: 0, due: [] as { u: { onThere: ((t: number) => void) | null }; t: number }[] };
     const police = city.buildings.find((b) => b.kind === 'police')!, units: unknown[] = [];
     const drive = (u: never, t: number) => { o.due.push({ u, t: t + 300 }); };
     const squad = {
@@ -26,7 +26,7 @@ describe('the technicians in a case', () => {
     };
     const ui = {
       k, police, squad, dispatcher: {}, h: { city, now: () => o.t, det: { b: -1, f: 0, x: 0, y: 0 } }, labReady: () => null, renderBoard() {}, cleared() {},
-      ring: (_: unknown, text: string) => o.rung.push(text), found: (c: Clue) => { c.seen = true; }, bodyIn: () => { o.bodyIn = true; },
+      ring: (_: unknown, text: string) => o.rung.push(text), found: (c: Clue) => { c.seen = true; }, bodyIn: () => { o.bodyIn = true; }, autopsy: { begin: (t: number) => { o.doctor++; expect(o.bodyIn).toBe(true); expect(t).toBeLessThanOrEqual(o.t); } },
       toLab: (l: Clue[]) => { for (const c of l) { c.sent = true; o.lab.push(c); } },
     } as unknown as CaseUI;
     const step = (F: InstanceType<typeof Forensics>, secs: number) => { for (const end = o.t + secs; o.t < end;) { o.t += 5; for (const d of o.due.slice()) if (o.t >= d.t) { o.due.splice(o.due.indexOf(d), 1); const f = d.u.onThere; d.u.onThere = null; f?.(o.t); } F.tick(o.t); } };
@@ -52,6 +52,7 @@ describe('the technicians in a case', () => {
       step(F, 3600);
       expect(F.cleared).toBe(true);
       expect(o.bodyIn).toBe(true);
+      expect(o.doctor).toBe(1);
       expect(o.lab.map((c) => c.kind).sort()).toEqual(kinds(k).sort());
       expect(o.lab.every((c) => c.late && c.sent)).toBe(true);
       expect(units.length).toBe(0);

@@ -5,11 +5,12 @@
  */
 import type { CaseUI } from './caseui';
 import type { Clue, ClueKind } from './case';
-import { atPlace, atScene, atStation, handAt, table, type Deed, type SceneJob, type Show } from './crew';
+import { atPlace, atScene, atStation, DOCTOR, handAt, table, type Deed, type SceneJob, type Show } from './crew';
 import { CRIME_VAN } from './core/models';
 import type { Spot as Kerb } from './core/roads';
 import type { Unit } from './game/squad';
 import { homeAddress, T, type Pt } from './gen';
+import { castLook } from './cast';
 import { drawPerson, type Look } from './paint';
 import { cap, hhmm } from './words';
 
@@ -24,6 +25,7 @@ const PACK_UP = 60;
 /** What the detective passed by is worked on after the rest: so much later, game s. */
 export const LATE = 90 * 60;
 const LOOK: Look = { coat: '#e4e8ec', hair: '#e4e8ec', skin: '#c89878', hat: 'hood', hatColor: '#d4dae0', umbrella: null };
+const HER_LOOK = castLook('medic');
 /** A picture is taken every so many game seconds, the flash lasting so long. */
 const SHOT = 7, FLASH = 0.35;
 
@@ -34,9 +36,9 @@ export class Forensics {
   private later: Stop[] = [];
   /** The body: in its bag on the floor; on the table at the station. */
   wrapped = false;
-  private laid = false;
+  laid = false;
   /** Those in sight of the town now. */
-  private out: NonNullable<ReturnType<typeof handAt>>[] = [];
+  private seenNow: NonNullable<ReturnType<typeof handAt>>[] = [];
 
   constructor(private ui: CaseUI) {}
 
@@ -46,6 +48,8 @@ export class Forensics {
   private stops() { return [...(this.run?.stops ?? []), ...this.later]; }
   /** Everything is gone from the scene. */
   get cleared() { return this.body.taken; }
+  /** The van is out, or being unloaded. */
+  get out() { return !!this.run; }
   /** They are at the scene, or on their way to it. */
   get atScene(): 'drive' | 'work' | null { return !this.stops().some((s) => s.k === 'scene') ? null : this.run?.phase === 'work' && this.run.stops[0].k === 'scene' ? 'work' : 'drive'; }
   /** The scene is theirs to take, and nobody has asked them. */
@@ -94,6 +98,7 @@ export class Forensics {
       for (const kind of job.kinds) this.deed({ t, do: 'bag', kind });
       this.deed({ t, do: 'lift' });
       this.deed({ t, do: 'table' });
+      this.deed({ t, do: 'doctor' });
     }
     this.deed({ t, do: 'lab' });
   }
@@ -130,11 +135,11 @@ export class Forensics {
 
   tick(now: number) {
     const r = this.run, s = this.show;
-    this.out = [];
+    this.seenNow = [];
     if (!r || !s) return;
     while (r.done < s.deeds.length && now >= s.deeds[r.done].t) this.deed(s.deeds[r.done++]);
     if (now >= s.end) { this.onward(r, s.end); return; }
-    for (const h of s.hands) { const p = handAt(this.ui.h.city, h, now); if (p) this.out.push(p); }
+    for (const h of s.hands) { const p = handAt(this.ui.h.city, h, now); if (p) this.seenNow.push(p); }
   }
   /** Done here: to the next place, back to the station, or off. */
   private onward(r: Run, t: number) {
@@ -152,7 +157,7 @@ export class Forensics {
     if (r.stops.length && to) r.phase = 'drive';
     else {
       if (r.stops.length) this.atOnce(r.stops.splice(0), t);
-      if (!base) { if (r.body) this.deed({ t, do: 'table' }); this.deed({ t, do: 'lab' }); squad.retire(r.unit, t + 5); this.run = null; return; }
+      if (!base) { if (r.body) { this.deed({ t, do: 'table' }); this.deed({ t, do: 'doctor' }); } this.deed({ t, do: 'lab' }); squad.retire(r.unit, t + 5); this.run = null; return; }
       r.phase = 'home';
     }
     squad.go(r.unit, r.phase === 'drive' ? to! : base!, t + 4, null);
@@ -161,7 +166,7 @@ export class Forensics {
   }
   private left() {
     const { ui } = this, late = ui.k.clues.filter((c) => c.late).map((c) => c.name.toLowerCase());
-    ui.ring(ui.dispatcher, `Диспетчер. Криминалисты закончили: улики и тело везут в Отдел.${late.length ? ` Кстати, нашли то, о чём вы не говорили: ${late.join(', ')}. Ответ по этому будет позже.` : ''}`);
+    ui.ring(ui.dispatcher, `Диспетчер. Криминалисты закончили: улики и тело везут в Отдел, доктор Крейн едет с ними.${late.length ? ` Кстати, нашли то, о чём вы не говорили: ${late.join(', ')}. Ответ по этому будет позже.` : ''}`);
   }
 
   private pick(s: Stop) { if (s.k === 'pick') for (const c of this.ui.k.clues) if (c.wait && !c.taken && same(s, c.wait)) c.taken = true; }
@@ -174,6 +179,7 @@ export class Forensics {
       case 'lift': this.body.taken = true; if (this.run) this.run.body = true; ui.cleared(); break;
       case 'pick': if (this.run) this.pick(this.run.stops[0]); break;
       case 'table': this.laid = true; ui.bodyIn(); break;
+      case 'doctor': ui.autopsy.begin(d.t); break;
       case 'lab': ui.toLab(clues.filter((c) => c.taken && !c.sent && c.kind !== 'body'), d.t); break;
     }
     ui.renderBoard();
@@ -196,10 +202,10 @@ export class Forensics {
 
   /** Those on a floor (`b` −1: in the street), as the town draws its people; `top`: false while only shadows are laid. */
   figures(inside: boolean, seen: (b: number, f: number) => boolean, vx: number, vy: number, now: number, top: (g: Ctx) => boolean): ((g: Ctx) => void)[] {
-    const figs = this.out.filter((p) => (p.b >= 0) === inside && (!inside || seen(p.b, p.f)));
+    const figs = this.seenNow.filter((p) => (p.b >= 0) === inside && (!inside || seen(p.b, p.f)));
     const out = figs.map((p) => (g: Ctx) => {
       const x = p.x * T - vx, y = p.y * T - vy;
-      drawPerson(g, x, y, LOOK, p.dx, p.dy, now * 6 + p.n, p.moving && !p.job);
+      drawPerson(g, x, y, p.n === DOCTOR ? HER_LOOK : LOOK, p.dx, p.dy, now * 6 + p.n, p.moving && !p.job);
       if (top(g)) this.tool(g, x, y, p, now);
     });
     const c = this.show?.carry;
@@ -210,13 +216,13 @@ export class Forensics {
     return out;
   }
   /** Where they are, for the doors they go through. */
-  get walkers() { return this.out.map((p) => ({ x: p.x, y: p.y, inside: p.b >= 0, moving: p.moving })); }
+  get walkers() { return this.seenNow.map((p) => ({ x: p.x, y: p.y, inside: p.b >= 0, moving: p.moving })); }
   /** The camera's flashes now, the town's px. */
   flashes(now: number): { x: number; y: number; b: number; f: number }[] {
-    return this.out.filter((p) => p.job?.act === 'photo' && lit(now - p.job.t0)).map((p) => ({ x: p.x * T, y: p.y * T, b: p.b, f: p.f }));
+    return this.seenNow.filter((p) => p.job?.act === 'photo' && lit(now - p.job.t0)).map((p) => ({ x: p.x * T, y: p.y * T, b: p.b, f: p.f }));
   }
 
-  private tool(g: Ctx, px: number, py: number, p: (typeof this.out)[number], now: number) {
+  private tool(g: Ctx, px: number, py: number, p: (typeof this.seenNow)[number], now: number) {
     const d = Math.hypot(p.dx, p.dy) || 1, ux = p.dx / d, uy = p.dy / d;
     const r = (c: string, a: number, s: number, w: number, h: number) => { g.fillStyle = c; g.fillRect(Math.round(px + ux * a - uy * s - w / 2), Math.round(py + uy * a + ux * s - h / 2), w, h); };
     const t = p.job ? now - p.job.t0 : 0;
