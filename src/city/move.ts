@@ -333,6 +333,16 @@ export function realize(city: City, p: Person): Seg[] {
 /** Each one's day as first worked out: whoever has another by now was turned from it by the game. */
 const plans = new WeakMap<Person, Seg[]>();
 export const strayed = (p: Person, segs: Seg[] | null) => !!segs && plans.get(p) !== segs;
+/** His first plan, whatever the game has turned him to since: what the evening was before the detective came. */
+export function planOf(city: City, p: Person): Seg[] {
+  const now = p.segs, had = plans.get(p);
+  if (!now) return realize(city, p);
+  if (had) return had;
+  p.segs = null;
+  const plan = realize(city, p);
+  p.segs = now;
+  return plan;
+}
 
 // ---- where he is ---------------------------------------------------------------------------------
 
@@ -363,7 +373,12 @@ function segAt(segs: Seg[], t: number): number {
 
 export function locate(city: City, p: Person, t: number): Where {
   if (p.held !== undefined && t > p.held) return { ...locate(city, p, p.held), moving: false };
-  const segs = realize(city, p);
+  return whereOn(city, p, realize(city, p), t);
+}
+/** Where he was at t by his first plan: what a camera has of him. */
+export const locateThen = (city: City, p: Person, t: number): Where => whereOn(city, p, planOf(city, p), t);
+
+function whereOn(city: City, p: Person, segs: Seg[], t: number): Where {
   const seg = segs[segAt(segs, t)];
   if (seg.k === 'ride') {
     return { seg, b: -1, f: 0, x: seg.car.x / T, y: seg.car.y / T, dx: 0, dy: 1, moving: true, place: null, car: true };

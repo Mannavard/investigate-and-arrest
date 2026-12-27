@@ -4,11 +4,10 @@
  *
  * A task says no more than the notes do: who called is named only once the patrolman has said it.
  */
-import { camBy } from './cams';
 import { cap, he, hhmm } from './words';
 import { homeAddress } from './gen';
 import type { CaseUI } from './caseui';
-import type { BoardTab, Question } from './board';
+import { neighbourSaid, type BoardTab, type Question } from './board';
 
 export interface Task {
   title: string; why: string;
@@ -52,10 +51,21 @@ export function taskOf(ui: CaseUI, q: Question): Task {
       return { title: `Поговори с ${he(c, 'соседом', 'соседкой')}: ${c.name}`, why: he(c, 'Он вызвал полицию. Узнай, что и во сколько он слышал.', 'Она вызвала полицию. Узнай, что и во сколько она слышала.'), where: homeOf(c.id) };
     }
     case 'crew': return { title: 'Вызови криминалистов', why: 'Место осмотрено. Вызови их по рации: они заберут улики и тело.' };
-    case 'cams': { const c = camBy(ui.h.city, k.b)!; return { title: 'Забери запись камеры', why: 'Она снимает улицу рядом с домом. Записи хранят в том же здании, спроси у входа.', where: { text: c.name, route: 'cam' } }; }
+    case 'cams': return { title: 'Запроси записи с камер', why: 'Город снимает каждый перекрёсток. Вызови диспетчера по рации: записи за вечер пришлют сразу.' };
+    case 'faces': return { title: 'Найди, кто ходил рядом с домом', why: `${neighbourSaid(ui) ? 'Соседи назвали время, с него и начни.' : `Смерть между ${hhmm(ui.win[0])} и ${hhmm(ui.win[1])}, с этих часов и начни.`} Сними лица тех, кто шёл к дому или от него, и оставь в заметках.`, tab: { text: 'камеры', to: 'cams' } };
+    case 'way': {
+      const s = ui.tapes.followed, [door] = ui.tapes.leads.map((b) => ui.h.city.buildings[b]);
+      const title = s ? `Проследи, куда ${he(s.p, 'ушёл незнакомец', 'ушла незнакомка')} с записи` : 'Проследи, куда ушёл человек с записи';
+      if (s && door) return { title, why: 'Дальше видно только с камер у дверей. Их записи дают на месте, у входа.', where: { text: door.address, route: `b${door.id}` } };
+      return { title, why: 'Веди от камеры к камере, пока не увидишь дверь.', tab: { text: 'камеры', to: 'cams' } };
+    }
+    case 'house': {
+      const s = ui.tapes.followed, b = s && ui.tapes.houseOf(s);
+      return b ? { title: `Узнай, кто живёт: ${b.address}`, why: `${he(s!.p, 'Незнакомец с записи вошёл', 'Незнакомка с записи вошла')} сюда. Поговори с жильцами: снимок у тебя с собой.`, where: { text: b.address, route: `b${b.id}` } } : decide;
+    }
     case 'lab': return { title: 'Поговори с Майлзом Картером', why: 'Он исследовал улики и покажет, что нашёл.', where: { text: her.text, route: 'lab' } };
     case 'autopsy': return { title: 'Поговори с доктором Крейн', why: 'Вскрытие закончено. Точное время она назовёт только лично.', where: her };
-    case 'look': return { title: 'Узнай, как выглядит убийца', why: 'Кто-то из соседей мог его видеть. Сверь их слова с записью камеры и отметь приметы.', tab: { text: 'приметы', to: 'people' } };
+    case 'look': return { title: 'Узнай, как выглядит убийца', why: 'Кто-то из соседей мог его видеть. Сверь их слова с записями камер и отметь приметы.', tab: { text: 'приметы', to: 'people' } };
     case 'where': {
       const p = ui.h.city.people[Number(about)];
       return { title: `Проверь, где в это время ${he(p, 'был', 'была')} ${p.name}`, why: ui.autopsy.alibi(p).stale ? `Время уточнилось: между ${hhmm(ui.win[0])} и ${hhmm(ui.win[1])}. Прежние слова его не покрывают, спроси заново.` : 'Спроси и сверь с камерами. На слово не верь.', where: homeOf(p.id) };

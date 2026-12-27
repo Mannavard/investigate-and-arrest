@@ -14,7 +14,7 @@ import { T } from './gen';
 import { byTheBody, meeting, pavement, wayIn, type Spot } from './meeting';
 import { indoorPath, unpack } from './move';
 import { drawBusy, drawPerson } from './paint';
-import { he } from './words';
+import { he, hhmm } from './words';
 
 /** `door`: at the entrance, not answered yet; `with`: leads the case; `gone`: he was told no. */
 type Stage = 'door' | 'with' | 'gone';
@@ -63,6 +63,13 @@ export class Mentor {
 
   /** A word of his on what has just happened, if the case is his too. */
   aside(text: string) { return this.stage === 'with' ? this.pages([text]) : []; }
+
+  /** His word on a question said at once, before what it is about comes up. */
+  brief(key: string, told: Set<string>): Page[] {
+    if (this.stage !== 'with' || told.has(key)) return [];
+    told.add(key);
+    return this.pages((this.word = this.advice(key) ?? []));
+  }
 
   /** The man is being led to the interview room: Gus comes in from the street and takes the second chair. */
   come(c: Chair) {
@@ -282,8 +289,15 @@ export class Mentor {
       case 'heard': return [`${this.ui.forensics.cleared ? 'Тут без нас управились' : 'Ребята приедут и сами разберутся, стоять над ними незачем'}. А мы к соседям. Лучший сыщик в любом городе — тот, кому не спится за стенкой.`,
         ...(this.ui.notes.some((n) => n.key === 'patrol') ? [`Начни с того, кто звонил: ${c.name}. Спроси, что было слышно и во сколько. И ${he(V, 'каким он был', 'какой она была')}, соседи про это знают больше родни.`] : [])];
       case 'board': return ['Наслушался? Теперь отметь это на доске расследования: кто, что и во сколько. В голове всё не удержишь, я пробовал, там теперь одни анекдоты.'];
-      case 'cams': return ['Слушай, а на улице-то камеры висят. Одна как раз недалеко от дома. Забери у них запись и посмотри, кто тут ходил в это время.',
-        'Камера, в отличие от соседа, не добавит от себя, что сразу всё понял.'];
+      case 'cams': return ['Соседей послушали. А теперь свидетель, который не спит и не привирает: камеры. Над каждым перекрёстком висит, город ставил их от угонщиков.',
+        'Достань рацию и попроси у Дорис записи за вечер. Гость шёл сюда по улице, значит, где-то его видно.'];
+      case 'faces': return [`Весь вечер у нас в кармане. ${neighbourSaid(this.ui) ? 'Соседи назвали время, вот вокруг него и смотри' : `Смотри часы вокруг ${hhmm(this.ui.win[1])}`}: кто шёл сюда до и кто уходил после. Один и тот же человек туда и обратно — уже интересно.`,
+        'Лицо видно, только когда идут на камеру. Со спины мы все красавцы.'];
+      case 'way': return ['Лицо есть, а имени нет. Знакомая история, у меня так два раза было с жёнами.',
+        this.ui.tapes.leads.length ? `Дальше город не видит, зато видят камеры у дверей. ${this.ui.h.city.buildings[this.ui.tapes.leads[0]].address}: сходи и попроси запись. По рации хозяева не отвечают.`
+          : 'Посмотри, куда человек пошёл дальше: с перекрёстка на перекрёсток. Где город уже не видит, там свои камеры у дверей. За теми записями придётся сходить, хозяева по рации не отвечают.'];
+      case 'house': return ['Вот и дверь. Сходи познакомься. Только вежливо: пока это просто человек, который поздно гуляет.',
+        'Не откроют — покажи снимок соседям. Соседи своих узнают даже со спины.'];
       case 'lab': return ['Картер закончил с уликами. Сходи к нему сам, в Отдел. Он молодой, ему важно, чтобы кто-нибудь восхитился.'];
       case 'autopsy': return ['Крейн закончила. Сходи сам, ножками: по рации она не рассказывает, обижается за покойных.',
         'А как узнаешь точное время, пройдись по алиби ещё раз. Половина обычно держится на честном слове и плохих часах.'];

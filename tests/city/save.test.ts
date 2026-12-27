@@ -5,7 +5,6 @@ const { generateCity, signalAt, MW, T0 } = await import('../../src/city/gen');
 const { findPath, hold, letGo, locate, realize, walkOut, cutAt } = await import('../../src/city/move');
 const { packLevels, packRuns, packSegs, unpackLevels, unpackRuns, unpackSegs } = await import('../../src/city/save/pack');
 const { loadPeople, savePeople } = await import('../../src/city/save/people');
-const { packTape, recordings, unpackTape } = await import('../../src/city/cams');
 const { World } = await import('../../src/city/engine/world');
 const { Traffic } = await import('../../src/city/core/traffic');
 const { Squad } = await import('../../src/city/game/squad');
@@ -74,12 +73,6 @@ describe('what a night keeps', () => {
     loadDoors(b, s);
     through.open = false;
     expect(doorBits(b)).toEqual(doorBits(a));
-  });
-  it('a recording: every row, the same words', () => {
-    const city = generateCity(7), job = recordings(city, city.cams, T0, T0 + 4 * 3600);
-    let r = job.next();
-    while (!r.done) r = job.next();
-    r.value.forEach((rows, i) => expect(unpackTape(city, json(packTape(city, city.cams[i], 5, rows)))).toEqual({ cam: city.cams[i], t1: 5, rows }));
   });
 });
 

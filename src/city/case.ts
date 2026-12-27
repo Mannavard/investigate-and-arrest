@@ -26,7 +26,7 @@ import { FIBRES, clothOf, fibreColour, inWear, wearAfar } from './wear';
 export type Motive = 'debt' | 'work' | 'ex' | 'heir' | 'partner' | 'grudge' | 'jealous' | 'gang';
 export type Cat = 'motive' | 'opp' | 'phys';
 export interface Tag { cat: Cat; about: number }
-export interface Note { id: number; t: number; src: string; text: string; tags: Tag[]; kind: 'scene' | 'paper' | 'talk' | 'lab' | 'cam'; key: string; /** The people it names (never read from the text: many share a name). */ who?: number[]; /** The paper itself, when it is one. */ doc?: Doc }
+export interface Note { /** Off a camera: who, and whether his face shows. */ seen?: { p: number; face: boolean }; id: number; t: number; src: string; text: string; tags: Tag[]; kind: 'scene' | 'paper' | 'talk' | 'lab' | 'cam'; key: string; /** The people it names (never read from the text: many share a name). */ who?: number[]; /** The paper itself, when it is one. */ doc?: Doc }
 /**
  * nails: what the examiner takes from under her nails; sample: a person's DNA swab; coat, shoes: seized at
  * his home under a warrant — each compared with the traces from the scene; prints: those the technicians lifted

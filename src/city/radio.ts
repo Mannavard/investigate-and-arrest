@@ -2,7 +2,7 @@
  * The detective's own radio (R): who can be called now. It is of use only when there is somebody to call and a
  * reason to: till then the key does nothing and is not taught. Gus is on it when he is not at hand — sent off, or
  * left behind at the scene — and from the second case on, retired, by telephone. Through the dispatcher the
- * technicians are called (forensics.ts) and those who take a man in (takedown.ts); she gives the call in every case herself.
+ * technicians are called (forensics.ts), the city's recordings asked for (tape/box.ts) and those who take a man in (takedown.ts); she gives the call in every case herself.
  */
 import type { CaseUI } from './caseui';
 import type { Choice, Dialogue, Speaker } from './dialogue';
@@ -24,7 +24,7 @@ export class Radio {
   constructor(private ui: CaseUI, private dlg: Dialogue, readonly gus: Gus) {}
 
   /** There is someone to call, and something to call about. */
-  get ready() { return !this.ui.closed && (this.gus.away || this.ui.forensics.wanted || this.ui.takedown.wanted); }
+  get ready() { return !this.ui.closed && (this.gus.away || this.ui.forensics.wanted || this.ui.takedown.wanted || this.ui.tapes.wanted); }
   /** Out in his hand, at the list of whom to call. */
   get out() { return this.dlg.speaker === this.idle; }
 
@@ -38,12 +38,26 @@ export class Radio {
     const { gus } = this, K = this.ui.takedown, F = this.ui.forensics, n = F.waiting.length, rows: Choice[] = [
       ...(F.wanted ? [{ text: 'Криминалисты', mark: { text: F.sceneDue ? 'Вызвать на место' : `Забрать образцы: ${n}`, cls: 'dim' as const }, run: () => this.crew() }] : []),
       ...(K.wanted ? [{ text: 'Группа задержания', mark: { text: K.due ? cap(K.state) : 'Вызвать', cls: 'dim' as const }, run: () => K.whom(() => this.open()) }] : []),
+      ...(this.ui.tapes.wanted ? [{ text: 'Городские камеры', mark: { text: 'Запросить записи', cls: 'dim' as const }, run: () => this.cameras() }] : []),
       ...(gus.away ? [{ text: 'Гас Мэллори', mark: { text: gus.retired ? 'Позвонить на пенсию' : 'Спросить совета', cls: 'dim' as const }, run: () => gus.advise() }] : []),
       { text: 'Диспетчер', mark: { text: 'Уточнить вызов', cls: 'dim' }, run: () => this.dispatch('Диспетчер. Слушаю вас, детектив.') },
     ];
     this.dlg.choose(this.idle, null, rows, () => this.shut(), 'Убрать рацию');
   }
   shut() { this.dlg.close(); }
+
+  /** The city's recordings: there at once, and on the screen as soon as she has done. */
+  private cameras() {
+    // Gus has his say now: once the recordings are on the screen he would have to wait till they are off it.
+    const { ui } = this, { tapes } = ui, gus = ui.mentor?.brief('faces', ui.told) ?? [];
+    tapes.take();
+    ui.renderBoard();
+    this.dlg.show([
+      { who: ui.dispatcher, text: `Перекрёстки, с восьми вечера до вашего приезда. Отправила. Там полгорода гуляет, так что заварите чай.` },
+      { who: ui.dispatcher, text: 'То, что снимают у дверей, у нас не хранится. Такие записи у хозяев домов, за ними ногами.' },
+      ...gus,
+    ], () => { this.dlg.close(); tapes.open(); });
+  }
 
   /** The technicians: to the scene, or for what has been left for them. */
   private crew() {
