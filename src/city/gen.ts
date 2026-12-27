@@ -3219,6 +3219,12 @@ function bedsOf(city: City, unitId: number): Map<number, number> {
   return out;
 }
 
+/** A guest's place in someone's home: before the television, as friends sit. */
+export function guestPlace(city: City, unit: number, what: string): Place & { k: 'in' } {
+  const u = city.units[unit], s = unitSpots(city, unit).tv, q: Spot = s[s.length > 1 ? 1 : 0] ?? { x: 1, y: 1 };
+  return { k: 'in', b: u.b, f: q.f ?? u.floor, x: q.x, y: q.y, unit, what, pose: 'sit' };
+}
+
 /** Where in a home each pastime happens: by the furniture for it, on whatever floor it stands. */
 function unitSpots(city: City, unitId: number): Record<Act, Spot[]> {
   const hit = spotCache.get(unitId);

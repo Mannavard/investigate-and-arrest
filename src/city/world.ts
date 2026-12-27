@@ -53,6 +53,8 @@ export interface CaseRec {
   tier?: { f: number; x: number; y: number };
   /** Made since the killers' hands were told apart (hand.ts); none: laid out as the old ones were. */
   hands?: boolean;
+  /** Made by the people's history (secret.ts); none: without it. */
+  past?: boolean;
   /** How long he got. */
   years?: number;
 }

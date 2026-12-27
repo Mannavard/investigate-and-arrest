@@ -38,7 +38,7 @@ import { BOARD_CSS, currentQ, drawBoard, questions, stepTab, type BoardTab, type
 import { handOver, newDesk, packDesk, rehang, unpackDesk, WU, type DeskSave } from './desk';
 import { dropWall, keepInk, leaveWall, pinTo, rekey, unpin, WALL_CSS, wallKey } from './wall';
 import {
-  type ClueKind, makeCase, motiveSays, nowOf, sawOf, tellEvening, tellWitnesses, evening, unitDoor, witnessesFor,
+  type ClueKind, loreOf, makeCase, motiveSays, nowOf, sawOf, tellEvening, tellWitnesses, evening, unitDoor, witnessesFor,
   type Case, type Cat, type Clue, type Motive, type Note, type Tag,
 } from './case';
 import type { Cand } from './aim';
@@ -215,7 +215,9 @@ export function startCase(host: Host, n: number, kind: string | null = null) {
   const recent = world().cases.filter((e) => e.n < n).slice(-2).map((e) => e.motive).filter((m): m is Motive => !!m && m !== 'stranger');
   // A case begun before the killers' hands were told apart is laid out as it was then.
   const begun = world().cases.find((e) => e.n === n);
-  const kase = makeCase(city, n, kind === 'stranger' || kind === 'known' ? kind : null, recent, n === 1 || (!!begun && !begun.hands));
+  // By the people's history: not for new cases yet (step 2в turns it on), ?past=1 for a look.
+  const past = begun ? !!begun.past : new URLSearchParams(location.search).get('past') === '1';
+  const kase = makeCase(city, n, kind === 'stranger' || kind === 'known' ? kind : null, recent, n === 1 || (!!begun && !begun.hands), past);
   if (!kase) { console.warn('no case could be made in this city'); return null; }
   console.info(`case ${n}: ${kase.victim.name} killed ${hhmm(kase.tk)} by ${kase.killer.name} (${kase.suspects.find((s) => s.killer)?.motive ?? 'stranger'}); ${Math.round(performance.now() - t0)} ms`);
   if (kase.house) sceneCars(city, kase.b);
@@ -225,7 +227,7 @@ export function startCase(host: Host, n: number, kind: string | null = null) {
   if (!had || had.victim !== kase.victim.id || (!had.verdict && had.killer !== kase.killer.id)) {
     w.cases = w.cases.filter((e) => e.n !== n);
     w.events = w.events.filter((e) => !(e.k === 'dead' && e.p === had?.victim && e.day === had.day));
-    w.cases.push({ n, day: city.day, victim: kase.victim.id, killer: kase.killer.id, verdict: null, hands: true, motive: kase.stranger ? 'stranger' : kase.suspects.find((s) => s.killer)?.motive });
+    w.cases.push({ n, day: city.day, victim: kase.victim.id, killer: kase.killer.id, verdict: null, hands: true, ...(past && { past }), motive: kase.stranger ? 'stranger' : kase.suspects.find((s) => s.killer)?.motive });
     w.cases.sort((a, b) => a.n - b.n);
     w.events.push({ day: city.day, k: 'dead', p: kase.victim.id, why: 'murder' });
     saveWorld(w);
@@ -1088,7 +1090,7 @@ export class CaseUI {
         seen('Дверь', 'Замок цел, следов взлома нет. Ключ изнутри, в замке.', 'door');
         shots.push({ art: 'door', name: 'Дверь', text: pages[pages.length - 1].text });
         break;
-      case 'weapon': case 'cups': case 'print': case 'casing': case 'torn': case 'washed': case 'block': {
+      case 'weapon': case 'cups': case 'print': case 'print2': case 'casing': case 'torn': case 'washed': case 'block': {
         const e = this.evidence(c);
         seen(e.src, e.text, c.kind);
         shots.push(...e.shots);
@@ -1124,6 +1126,7 @@ export class CaseUI {
     if (c.kind === 'washed') return one('washed', 'Сушилка', 'В сушилке чашка, ещё мокрая. Вся остальная посуда сухая. Кто-то вымыл за собой перед уходом.');
     if (c.kind === 'block') return one('blockfull', 'Подставка для ножей', 'Все ножи на месте. Гость пришёл со своим.');
     if (c.kind === 'cups') { const text = 'Две чашки на столе. Из обеих пили — был гость.'; return { src: 'Чашки', text, shots: [{ art: 'cups', name: 'Чашки', text }] }; }
+    if (c.kind === 'print2') { const text = this.k.hand.print ? 'Рядом ещё один мокрый след, тоже носком внутрь. Рисунок подошвы другой: у порога стояли двое.' : 'У порога мокрый след ботинка, носком внутрь.'; return { src: name, text, shots: [{ art: 'print', name, text }] }; }
     const text = `У порога — мокрый след ботинка, носком в ${this.k.house ? 'дом' : 'квартиру'}. Обуви такого размера в прихожей нет.${this.k.hand.guest === 'print' ? ' За стол гостя не звали.' : ''}`;
     return { src: 'След ботинка', text, shots: [{ art: 'print', name: 'След ботинка', text }] };
   }
@@ -1303,7 +1306,10 @@ export class CaseUI {
         : { text: `Баллистика. Пистолет, ${p.name}: гильза с места не от него.`, tags: [] };
     }
     if (c.kind === 'shoes') {
-      if (!this.k.clues.some((x) => x.kind === 'print' && x.taken)) return { text: `Ботинки, ${p.name}: сравнить не с чем — след у порога ещё не снят.`, tags: [] };
+      const other = this.k.clues.find((x) => x.kind === 'print2' && x.taken);
+      // He was there; that is not to say he killed.
+      if (other && this.k.secrets?.some((s) => s.kind === 'found' && s.p === p)) return { text: `Ботинки, ${p.name}: ${this.k.hand.print ? 'второй след' : 'след'} у порога от них. Тот же размер, тот же рисунок.`, tags: [{ cat: 'opp', about: p.id }] };
+      if (!other && !this.k.clues.some((x) => x.kind === 'print' && x.taken)) return { text: `Ботинки, ${p.name}: сравнить не с чем — след у порога ещё не снят.`, tags: [] };
       return p === K
         ? { text: `Ботинки, ${p.name}: след у порога оставлен левым ботинком — тот же размер, протектор «ёлочкой», тот же износ пятки.`, tags: [{ cat: 'phys', about: p.id }] }
         : { text: `Ботинки, ${p.name}: со следом у порога не совпадают.`, tags: [] };
@@ -1382,7 +1388,8 @@ export class CaseUI {
       taken.push(name);
     };
     seize('coat', `${coat}: ${p.name}`);
-    if (this.k.clues.some((c) => c.kind === 'print')) seize('shoes', `ботинки: ${p.name}`);
+    const soles = this.k.clues.some((c) => c.kind === 'print' || c.kind === 'print2');
+    if (soles) seize('shoes', `ботинки: ${p.name}`);
     if (this.hasBlade(p)) seize('blade', `складной нож: ${p.name}`);
     // What tells of a gun is found too, whatever he came for; where one was shot with, the gun itself is looked for.
     const pistol = this.hasGun(p) && this.k.clues.some((c) => c.kind === 'casing');
@@ -1390,7 +1397,7 @@ export class CaseUI {
     const gun = pistol ? null : this.armOf(p);
     if (gun) this.learnArm(p, 'home', 'обыск');
     this.note('scene', 'Обыск', `Обыск у ${p.name} по ордеру.${gun ? ` ${gun}` : ''} Изъято: ${taken.join(', ')}. ${this.arrested === p ? 'Уже в лаборатории.' : 'Опечатано, ждёт криминалистов.'}`, [], `search:${p.id}`, [p]);
-    this.dlg.show([{ who: null, text: `Обыск. ${cap(coat)} — в прихожей, на вешалке${this.k.clues.some((c) => c.kind === 'print') ? '; ботинки — под ней' : ''}. Изъято под опись и опечатано: ${taken.join(', ')}.${gun ? ` И ещё: ${gun.charAt(0).toLowerCase()}${gun.slice(1)}` : ''}` }]);
+    this.dlg.show([{ who: null, text: `Обыск. ${cap(coat)} — в прихожей, на вешалке${soles ? '; ботинки — под ней' : ''}. Изъято под опись и опечатано: ${taken.join(', ')}.${gun ? ` И ещё: ${gun.charAt(0).toLowerCase()}${gun.slice(1)}` : ''}` }]);
     this.renderBoard();
   }
 
@@ -2057,7 +2064,7 @@ export class CaseUI {
     const near = p === k.caller || k.heard.has(p.id), tied = p.links.some((x) => x.to === V.id) || V.links.some((x) => x.to === p.id);
     const sameHouse = p.home !== null && city.units[p.home].b === k.b.id;
     /** One of hers, not only a neighbour. How much this one knows of the dead: from his own chance, the same whenever he is asked. */
-    const close = [...p.links.filter((x) => x.to === V.id), ...V.links.filter((x) => x.to === p.id)].some((x) => !/сосед/.test(x.kind)), lore = new Rng(city.seed * 17 + p.id * 31 + k.n).next();
+    const close = [...p.links.filter((x) => x.to === V.id), ...V.links.filter((x) => x.to === p.id)].some((x) => !/сосед/.test(x.kind)), lore = loreOf(city, p, k.n);
     if (!this.identified && p !== V && k.clues.some((c) => c.kind === 'body' && c.seen)) out.push({
       key: 'victim', text: `По адресу ${k.address} ${he(V, 'погиб мужчина', 'погибла женщина')}, на вид около ${Math.round(V.age / 5) * 5}. Кто ${he(V, 'он', 'она')}?`, short: `Кто ${he(V, 'этот погибший', 'эта погибшая')}?`,
       ask: () => {
@@ -2090,7 +2097,7 @@ export class CaseUI {
       key: 'knew', text: `Вы знали ${he(V, 'погибшего', 'погибшую')}?`, ask: () => {
         const own = p.links.find((x) => x.to === V.id);
         const link = own ? { a: p, b: V, kind: own.kind } : undefined;
-        if (sus) return { text: motiveSays(sus.motive, p, V), tags: [], link: { a: p, b: V, kind: /^(в ссоре|любовни|из )/.test(own?.kind ?? '') ? he(V, 'знакомый', 'знакомая') : own?.kind ?? he(V, 'знакомый', 'знакомая') } };
+        if (sus) return { text: sus.says ?? motiveSays(sus.motive, p, V), tags: [], link: { a: p, b: V, kind: /^(в ссоре|любовни|из )/.test(own?.kind ?? '') ? he(V, 'знакомый', 'знакомая') : own?.kind ?? he(V, 'знакомый', 'знакомая') } };
         const l = V.links.find((x) => x.to === p.id);
         if (!l && sameHouse) return { text: `Только в лицо: живём в одном доме.`, tags: [], link: { a: p, b: V, kind: 'в лицо, один дом' } };
         if (!l && near) return { text: 'По-соседски: здоровались, не больше.', tags: [], link: { a: p, b: V, kind: 'в лицо, по соседству' } };
@@ -2856,7 +2863,7 @@ function drawThing(S: Ctx, c: Clue, px: number, py: number, weapon: string) {
     case 'block': r('#6a4428', -2, -1, 4, 3); r('#15151a', -2, -2, 1, 1); r('#15151a', 0, -2, 1, 1); r('#15151a', 1, -2, 1, 1); break;
     case 'cups': r('#e8e4dc', -3, -1, 2, 2); r('#e8e4dc', 1, 0, 2, 2); r('#5a3a1a', 2, 0, 1, 1); break;
     // A wet sole on the floor: the tread in short bars, the heel apart.
-    case 'print': r('#3a3a44', -2, -4, 4, 5); r('#4a4a56', -1, -3, 2, 1); r('#4a4a56', -1, -1, 2, 1); r('#3a3a44', -2, 2, 4, 3); r('#4a4a56', -1, 3, 2, 1); break;
+    case 'print': case 'print2': r('#3a3a44', -2, -4, 4, 5); r('#4a4a56', -1, -3, 2, 1); r('#4a4a56', -1, -1, 2, 1); r('#3a3a44', -2, 2, 4, 3); r('#4a4a56', -1, 3, 2, 1); break;
   }
 }
 

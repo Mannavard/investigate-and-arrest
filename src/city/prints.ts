@@ -62,10 +62,10 @@ export function latents(k: Case, city: City): Latent[] {
   const cups = k.clues.some((c) => c.kind === 'cups');
   const hard = k.surfaces.filter((s) => PRINTED.has(s.kind));
   const body = { x: k.b.x + k.body.x + 0.5, y: k.b.y + k.body.y + 0.5 };
-  const put = (view: string, pid: number | null, look: Latent['look'] = 'whorl', zi = -1, worn = false) => {
+  const put = (view: string, pid: number | null, look: Latent['look'] = 'whorl', zi = -1, worn = false, tight = 1) => {
     const zs = TOUCH[view];
     const fw = FINGER_PX[view] ?? 4;
-    for (let tries = 0; tries < 40; tries++) {
+    for (let tries = 0; tries < 40 / tight; tries++) {
       const z = zi >= 0 ? zi : rng.int(0, zs.length - 1);
       const t = zs[z];
       const xs = t.poly.map((p) => p[0]), ys = t.poly.map((p) => p[1]);
@@ -75,7 +75,7 @@ export function latents(k: Case, city: City): Latent[] {
       const m = Math.min(fw / 2, (Math.min(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) - 1) / 2);
       if (![[0, 0], [m, 0], [-m, 0], [0, m], [0, -m]].every(([dx, dy]) => inPoly(t.poly, x + dx, y + dy))) continue;
       // Prints on one thing keep apart, so each can be found and read on its own.
-      if (out.some((l) => l.view === view && Math.hypot(l.x - x, l.y - y) < fw * 1.8 + 2)) continue;
+      if (out.some((l) => l.view === view && Math.hypot(l.x - x, l.y - y) < (fw * 1.8 + 2) * tight)) continue;
       // Along a lever, across an edge, any way on a knob; tip this way or that.
       const along = t.a === null ? rng.next() * 360 : t.a + (rng.next() - 0.5) * 40 + (rng.next() < 0.5 ? 0 : 180);
       const sprite = look === 'glove' ? 'glove' : rng.pick(fingersOf(pid ?? 0));
@@ -88,7 +88,9 @@ export function latents(k: Case, city: City): Latent[] {
     }
   };
   // Her own, on most of what she used, a few times over.
-  put('door', V, 'whorl', 0);
+  const came = k.secrets?.find((s) => s.kind === 'visited'), after = k.secrets?.find((s) => s.kind === 'found');
+  // A handle has room for two or three hands: hers goes on it last where others matter more (`tight`: closer together).
+  if (!came && !after) put('door', V, 'whorl', 0);
   for (const s of hard) if (rng.next() < 0.9) for (let n = rng.int(1, 2); n > 0; n--) put(s.kind, V);
 
   // His: the door he came through, the cup he was given, and whatever stood within reach of where it happened.
@@ -101,14 +103,21 @@ export function latents(k: Case, city: City): Latent[] {
     put('door', null, 'glove', 0);
     if (byBody) put(nearBody.kind, null, 'glove');
   } else {
-    put('door', K, 'whorl', 0);
+    put('door', K, 'whorl', 0, false, came || after ? 0.6 : 1);
     if (cups) put('cups', K);
     if (byBody && rng.next() < 0.6) put(nearBody.kind, K);
   }
 
+  // Whoever was here another day and will not own to it; or came in after, and held on to the door.
+  if (after) put('door', after.p.id, 'whorl', 0, false, 0.6);
+  if (came) {
+    put('door', came.p.id, 'whorl', 0, false, 0.6);
+    for (const s of rng.shuffle(hard.filter((s) => GUEST.includes(s.kind))).slice(0, rng.int(1, 2))) put(s.kind, came.p.id);
+  }
+  if (came || after) put('door', V, 'whorl', 0);
   // Someone else who had a reason to come round, on another day.
   if (!k.stranger) {
-    const guest = rng.shuffle(k.suspects.filter((s) => !s.killer && VISITS.has(s.motive)))[0];
+    const guest = came ? null : rng.shuffle(k.suspects.filter((s) => !s.killer && VISITS.has(s.motive)))[0];
     if (guest && rng.next() < 0.75) {
       put('door', guest.p.id, 'whorl', 0);
       for (const s of rng.shuffle(hard.filter((s) => GUEST.includes(s.kind))).slice(0, rng.int(1, 2))) put(s.kind, guest.p.id);

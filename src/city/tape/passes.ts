@@ -50,6 +50,13 @@ export function* passes(city: City, cams: Eye[], t0: number, t1: number): Genera
   const done: Pass[][] = [];
   return (i) => (done[i] ??= passesOf(city, cams[i], rows[i], t1));
 }
+/** One man on these cameras, at once. */
+export function onTape(city: City, cams: Eye[], p: Person, t0: number, t1: number): (Pass & { eye: Eye })[] {
+  const job = recordings(city, cams, t0, t1, [p]);
+  let r = job.next();
+  while (!r.done) r = job.next();
+  return r.value.flatMap((rows, i) => passesOf(city, cams[i], rows, t1).map((q) => ({ ...q, eye: cams[i] }))).sort((a, b) => a.t - b.t);
+}
 function passesOf(city: City, cam: Eye, rows: CamRow[], t1: number): Pass[] {
   const out: Pass[] = [], last = new Map<number, Pass>();
   for (const r of rows) {

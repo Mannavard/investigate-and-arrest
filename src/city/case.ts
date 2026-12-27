@@ -24,6 +24,8 @@ import { exactly, loosely, nameIn, placeIn, vouch, type Told } from './speech';
 import { FIBRES, clothOf, fibreColour, inWear, wearAfar } from './wear';
 import { TORN, WEAPON, handsOf, noiseOf, plainHand, type Hand } from './hand';
 import { kindOf } from './grill';
+import { secretsOf, troubled, type Secret } from './secret';
+import { tieWords, type Loan } from './tietext';
 
 export type Motive = 'debt' | 'work' | 'ex' | 'heir' | 'partner' | 'grudge' | 'jealous' | 'gang';
 export type Cat = 'motive' | 'opp' | 'phys';
@@ -36,7 +38,9 @@ export interface Note { /** Off a camera: who, and whether his face shows. */ se
  */
 export type ClueKind = 'patrol' | 'body' | 'door' | 'weapon' | 'phone' | 'papers' | 'cups' | 'print' | 'nails' | 'sample' | 'coat' | 'shoes' | 'prints' | 'spot'
   // By the killer's hand (hand.ts): a case on the floor, a thing torn off him, a washed cup, a knife block with none missing; seized: his gun, his knife.
-  | 'casing' | 'torn' | 'washed' | 'block' | 'gun' | 'blade';
+  | 'casing' | 'torn' | 'washed' | 'block' | 'gun' | 'blade'
+  // The sole of someone who came after the killer (secret.ts).
+  | 'print2';
 /** A piece of the victim's furniture things can lie on, looked at close (devices.ts says what lies there). */
 export type Surface = 'desk' | 'coffee' | 'night' | 'kitchen' | 'shelf' | 'sideboard' | 'floor'
   | 'stove' | 'sink' | 'fridge' | 'bin' | 'bathtub' | 'shower' | 'basin' | 'toilet' | 'washer' | 'hamper'
@@ -58,7 +62,8 @@ export interface Clue {
   /** A spot: which of the case's surfaces. */
   spot?: number;
 }
-export interface Suspect { p: Person; motive: Motive; killer: boolean }
+/** `loan`, `ended`, `says`: only in a case that goes by the people's history: the money lent, when they divorced, his own word for the dead. */
+export interface Suspect { p: Person; motive: Motive; killer: boolean; loan?: Loan; ended?: string; says?: string }
 export interface Fact { about: number; text: string; tags: Tag[] }
 export interface Case {
   n: number;
@@ -95,6 +100,8 @@ export interface Case {
   /** Before the murder was put in: to undo arrests etc. */
   papers: { title: string; text: string; tags: Tag[] }[];
   phone: { text: string; tags: Tag[] }[];
+  /** What the innocent hide of that evening, out of their own lives. None: the case was made without the people's history. */
+  secrets?: Secret[];
 }
 
 // ---- small words -------------------------------------------------------------------------------------
@@ -176,8 +183,8 @@ function freeTiles(b: Building, f: number, uid: number, noHall = false) {
 
 // ---- where he was ----------------------------------------------------------------------------------
 
-const homeAt = (city: City, p: Person, t: number, awake = true) => { const pl = stayAt(city, p, t); return !!pl && pl.k === 'in' && pl.unit === p.home && (!awake || pl.act !== 'sleep'); };
-const during = (a: number, b: number, ok: (t: number) => boolean) => { for (let t = a; t <= b; t += 120) if (!ok(t)) return false; return ok(b); };
+export const homeAt = (city: City, p: Person, t: number, awake = true) => { const pl = stayAt(city, p, t); return !!pl && pl.k === 'in' && pl.unit === p.home && (!awake || pl.act !== 'sleep'); };
+export const during = (a: number, b: number, ok: (t: number) => boolean) => { for (let t = a; t <= b; t += 120) if (!ok(t)) return false; return ok(b); };
 
 /** Index of the stay running at t (segs and stays line up one to one). */
 function stayIndex(city: City, p: Person, t: number): number {
@@ -192,7 +199,7 @@ function stayIndex(city: City, p: Person, t: number): number {
 
 // ---- the motives ---------------------------------------------------------------------------------------
 
-interface MotiveText {
+export interface MotiveText {
   /** What the suspect is to the victim (for the victim's links), and the other way round. */
   is: (s: Person, v: Person) => string; of: (s: Person, v: Person) => string;
   paper: (s: Person, v: Person) => { title: string; text: string };
@@ -335,7 +342,8 @@ const NOISE = '{шум}';
 /** `kind` overrides which sort of case it is (the lab's ?kind=); else every fourth, from the second, is a stranger's. */
 /** `plain`: everything left as it was before the killers' hands were told apart (the first case; a case of an old save). */
 /** `recent`: the motives of the last cases, put back in the queue so the next one is a different story. */
-export function makeCase(city: City, n: number, kind: 'stranger' | 'known' | null = null, recent: Motive[] = [], plain = n === 1): Case | null {
+/** `past`: the case goes by the people's history (past.ts): the innocent have secrets, a debt or a divorce its own day. */
+export function makeCase(city: City, n: number, kind: 'stranger' | 'known' | null = null, recent: Motive[] = [], plain = n === 1, past = false): Case | null {
   const stranger = kind ? kind === 'stranger' : n % 4 === 2;
   const rng = new Rng(city.seed * 7919 + n * 104729);
   const P = city.people;
@@ -371,7 +379,7 @@ export function makeCase(city: City, n: number, kind: 'stranger' | 'known' | nul
         const dur = rng.int(12, 22) * 60;
         if (!during(dep - 300, dep + 2 * W + dur + 600, (t) => homeAt(city, K, t, t <= dep))) continue;
         if (!during(dep + W - 300, dep + W + dur + 300, (t) => homeAt(city, V, t))) continue;
-        const made = build(city, rng, V, K, u, b, door, tiles, dep, dur, W, n, false, m, plain);
+        const made = build(city, rng, V, K, u, b, door, tiles, dep, dur, W, n, false, m, plain, past);
         if (made) return made;
       }
     }
@@ -397,7 +405,7 @@ export function makeCase(city: City, n: number, kind: 'stranger' | 'known' | nul
         const dur = rng.int(12, 22) * 60;
         if (!during(dep - 300, dep + 2 * W + dur + 600, (t) => homeAt(city, K, t, t <= dep))) continue;
         if (!during(dep + W - 300, dep + W + dur + 300, (t) => homeAt(city, V, t))) continue;
-        const made = build(city, rng, V, K, u, b, door, tiles, dep, dur, W, n, stranger, null, plain);
+        const made = build(city, rng, V, K, u, b, door, tiles, dep, dur, W, n, stranger, null, plain, past);
         if (made) return made;
       }
     }
@@ -406,7 +414,7 @@ export function makeCase(city: City, n: number, kind: 'stranger' | 'known' | nul
 }
 
 function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building, door: NonNullable<ReturnType<typeof unitDoor>>,
-  tiles: { x: number; y: number; type: string }[], dep: number, dur: number, W: number, n: number, stranger = false, forced: Motive | null = null, plain = false): Case | null {
+  tiles: { x: number; y: number; type: string }[], dep: number, dur: number, W: number, n: number, stranger = false, forced: Motive | null = null, plain = false, past = false): Case | null {
   const P = city.people;
   const saved = { k: K.stays, v: V.stays };
   const undo = () => { K.stays = saved.k; K.segs = null; V.stays = saved.v; V.segs = null; return null; };
@@ -485,7 +493,7 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
   if (!heard.size) return undo();
   const callers = [...heard.keys()].map((id) => P[id]).sort((a, c) => isHouse ? gap(a) - gap(c) : Math.abs(city.units[a.home!].floor - u.floor) - Math.abs(city.units[c.home!].floor - u.floor));
   const caller = callers[0];
-  const call = tk + rng.int(7, 15) * 60;
+  let call = tk + rng.int(7, 15) * 60;
 
   // Who met him on the way, out on the street.
   const saw = new Map<number, Fact>();
@@ -522,6 +530,8 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
   const used = new Set<number>([V.id, K.id, ...house.map((q) => q.id), ...(city.units[V.home!].residents)]);
   const can = (m: Motive, s: Person) => {
     // Made up for the night only where it costs the city nothing: a loan, a divorce, a quarrel.
+    // By their history there was no such marriage: only where neither has had another.
+    if (m === 'ex' && past && [s, V].some((x) => x.links.some((l) => /^(муж|жена|бывш)/.test(l.kind)))) return false;
     if (m === 'ex') return s.sex !== V.sex && Math.abs(s.age - V.age) <= 12 && !s.links.some((l) => l.kind === 'муж' || l.kind === 'жена');
     return m === 'debt' || m === 'grudge';
   };
@@ -553,6 +563,11 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
   // Then, if too few, a loan or an old quarrel nobody knew of till tonight (the world keeps it after).
   const kinds = rng.shuffle<Motive>(['debt', 'grudge', 'ex']);
   const pool = rng.shuffle(P.filter((q) => q.resident && q.home !== null && q.age >= 20 && !q.gone && !used.has(q.id) && q.job?.b !== city.buildings.find((x) => x.kind === 'police')?.id));
+  // By their history, first those who have something of their own to hide.
+  if (past) {
+    const r = new Rng(city.seed * 5003 + n * 7001 + 3), key = new Map(pool.map((q) => [q, r.next() / troubled(city, q, tk)]));
+    pool.sort((x, y) => key.get(x)! - key.get(y)!);
+  }
   for (const m of kinds) {
     if (suspects.length >= 3) break;
     if (suspects.some((s) => s.motive === m)) continue;
@@ -562,11 +577,16 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
   for (const s of rng.shuffle(suspects)) {
     const p = s.p;
     const mt = MOTIVES[s.motive];
+    // What they are to each other already is their history: not to be written over.
+    if (past && V.links.some((l) => l.to === p.id) && motiveOf(city, p, V) === s.motive) continue;
     V.links = V.links.filter((l) => l.to !== p.id);
     p.links = p.links.filter((l) => l.to !== V.id);
     V.links.push({ to: p.id, kind: mt.is(p, V) });
     p.links.push({ to: V.id, kind: mt.of(p, V) });
   }
+
+  const words = (s: Suspect): MotiveText => ({ ...MOTIVES[s.motive], ...(past ? tieWords(city, s.motive, s.p, V, HOME) : {}) });
+  if (past) for (const s of suspects) { const w = tieWords(city, s.motive, s.p, V, HOME); s.says = words(s).says(s.p, V); s.loan = w.loan; s.ended = w.ended; }
 
   // Who knows what: neighbours and friends of the victim, colleagues for a work quarrel.
   const gossip = new Map<number, Fact[]>();
@@ -577,7 +597,7 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
   const tell = (q: Person, s: Suspect) => {
     const list = gossip.get(q.id) ?? [];
     if (list.some((f) => f.about === s.p.id)) return false;
-    list.push({ about: s.p.id, text: MOTIVES[s.motive].gossip(s.p, V), tags: [{ cat: 'motive', about: s.p.id }] });
+    list.push({ about: s.p.id, text: words(s).gossip(s.p, V), tags: [{ cat: 'motive', about: s.p.id }] });
     gossip.set(q.id, list);
     if (!V.links.some((l) => l.to === q.id)) {
       const ns = isHouse ? house.includes(q) : city.units[q.home!].b === b.id;
@@ -668,8 +688,19 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
   for (const [kind, kinds] of SURF) { if (kind === 'sink' && hand.guest === 'washed') continue; const f = furn(kinds); if (f) surfaces.push({ kind, ...at(f, bodyT), ...(f.flip ? { flip: true } : {}) }); }
   surfaces.push({ kind: 'floor', ...g(spare()) });
 
-  const papers = suspects.map((s) => ({ ...MOTIVES[s.motive].paper(s.p, V), tags: [{ cat: 'motive' as const, about: s.p.id }] }));
-  const phone = rng.shuffle(suspects.map((s) => ({ text: MOTIVES[s.motive].phone(s.p, V), tags: [{ cat: 'motive' as const, about: s.p.id }] })));
+  const papers = suspects.map((s) => ({ ...words(s).paper(s.p, V), tags: [{ cat: 'motive' as const, about: s.p.id }] }));
+  const phone = rng.shuffle(suspects.map((s) => ({ text: words(s).phone(s.p, V), tags: [{ cat: 'motive' as const, about: s.p.id }] })));
+
+  // What the innocent did that evening, or on another day, and will not say. By dice of its own.
+  const secrets = past ? secretsOf({ city, n, V, K, b, u, tk, leave, call, caller, heard, saw, suspects, hand, stranger, spot: standT, first: n === 1 }) : undefined;
+  for (const s of secrets ?? []) {
+    if (s.call) call = s.call;
+    if (s.message) phone.push({ text: s.message.text, tags: [] });
+    if (!s.trip || s.kind !== 'found') continue;
+    // Whose it is stays with the secret: a clue that names a person tells the notes of him.
+    clues.push(clue('print2', g(byDoor()), hand.print ? 'Второй след ботинка' : 'След ботинка', true));
+    lab('print2', `${hand.print ? 'Второй след' : 'След'} подошвы: ${he(s.p, 'мужской', 'женский')} ботинок, размер ${shoeSize(s.p)}, протектор в мелкую клетку. Песок и соль с тротуара. Для сравнения нужна ${he(s.p, 'его', 'её')} обувь.`);
+  }
 
   const spanA = rng.int(10, 45) * 60;
   // Nobody dies after the call about it.
@@ -680,7 +711,7 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
   return {
     n, victim: V, killer: K, suspects, unit: u, b, address: homeAddress(city, u), house: isHouse, stranger,
     tk, dep, arr, leave, back, rough, win, surfaces, call, caller, heard, saw, glimpse, gossip, claim: claimStays, clues,
-    weapon: weapon.name, cause: weapon.cause, hand, body: { x: bodyT.x, y: bodyT.y, side, pose }, papers, phone,
+    weapon: weapon.name, cause: weapon.cause, hand, body: { x: bodyT.x, y: bodyT.y, side, pose }, papers, phone, ...(secrets && { secrets }),
   };
 }
 
@@ -721,6 +752,7 @@ function told(city: City, p: Person, pl: Place): { key: string; text: string; we
     const q = host ?? city.people.find((x) => x.name === name);
     return { key: w, text: `в гостях у ${q ? nameIn(q, 'gen') : name}`, went: q ? `${drop} к ${nameIn(q, 'dat')}` : `${g('был', 'была')} ${w}` };
   }
+  if (w.startsWith('подрабатывает: ')) { const at = placeIn(w.slice('подрабатывает: '.length), 'where'); return { key: w, text: `на подработке, ${at}`, went: `${g('подрабатывал', 'подрабатывала')} ${at}` }; }
   if (w === 'гуляет с собакой') return { key: w, text: 'на улице с собакой', went: g('погулял с собакой', 'погуляла с собакой'), began: g('вышел с собакой', 'вышла с собакой') };
   if (w === 'гуляет') return { key: w, text: 'на улице, просто гулял' + g('', 'а'), went: g('прошёлся по улице', 'прошлась по улице'), began: g('вышел пройтись', 'вышла пройтись') };
   if (w === 'сидит на скамейке') return { key: w, text: 'в сквере, на скамейке', went: g('посидел на скамейке в сквере', 'посидела на скамейке в сквере'), began: g('вышел в сквер посидеть', 'вышла в сквер посидеть') };
@@ -765,6 +797,9 @@ export function tellWitnesses(city: City, p: Person, ws: Person[], ev: Told[]): 
   const staff = ws.filter((q) => !home.includes(q) && q.job?.b != null && keys.has(city.buildings[q.job.b].name));
   return vouch(p, home, staff, ws.filter((q) => !home.includes(q) && !staff.includes(q)));
 }
+
+/** How much he knows of the dead, 0…1 (the lower the more): the same whenever he is asked. */
+export const loreOf = (city: City, p: Person, n: number) => new Rng(city.seed * 17 + p.id * 31 + n).next();
 
 /** Who was really with p at the places p names for [a, b]. */
 export function witnessesFor(city: City, p: Person, a: number, b: number, now: number, stays?: Stay[]): Person[] {

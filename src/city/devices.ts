@@ -261,7 +261,7 @@ export function things(k: Case, city: City): Things {
     const m: Motive = s.motive;
     if (m === 'debt') {
       const iou: Doc = { paper: 'note', hand: true, title: 'Расписка',
-        body: `Я, ${p.name}, ${he(p, 'получил', 'получила')} в долг 9 000 долларов. Обязуюсь вернуть до 1 ноября.`, sign: last(p) };
+        body: `Я, ${p.name}, ${he(p, 'получил', 'получила')} в долг ${s.loan?.sum ?? '9 000'} долларов. Обязуюсь вернуть до ${s.loan?.due ?? '1 ноября'}.`, sign: last(p) };
       // Afraid of the one who owes her, she may have hidden it with her cash in a bag in the cistern.
       if (!hide({ art: 'stash', name: 'Пакет в бачке', ev, doc: iou, inside: true }, 'toilet', 0.5))
         put({ art: 'note', name: 'Листок из блокнота', ev, doc: iou }, ['desk', 'night', 'kitchen', 'sideboard', 'shelf', 'coffee']);
@@ -275,7 +275,7 @@ export function things(k: Case, city: City): Things {
       put({ art: 'envelope', name: 'Конверт', ev, doc: {
         paper: 'a4', head: { name: `Адвокатское бюро «${firm}»`, sub: 'семейное право · раздел имущества', color: '#7a2433', mark: firm[0] },
         meta: [`№ ${rng.int(100, 900)}/С`, date(3)], to: V.name, title: 'Уведомление',
-        body: `Сообщаем, что ${he(p, 'наш клиент', 'наша клиентка')}, ${p.name}, оспаривает раздел ${homeGen} после развода и требует признать за собой долю.\n\nСудебное заседание назначено через две недели. Просим явиться лично или через представителя.`,
+        body: `Сообщаем, что ${he(p, 'наш клиент', 'наша клиентка')}, ${p.name}, оспаривает раздел ${homeGen} после развода${s.ended ? ` (${s.ended})` : ''} и требует признать за собой долю.\n\nСудебное заседание назначено через две недели. Просим явиться лично или через представителя.`,
         sign: `${firm.split(' ')[0]}, адвокат` } }, ['sideboard', 'desk', 'kitchen', 'shelf', 'coffee']);
     } else if (m === 'heir') {
       put({ art: 'a4stamp', name: 'Документ с печатью', ev, doc: {
@@ -316,7 +316,15 @@ export function things(k: Case, city: City): Things {
     phoneAt = put({ art: 'phonelie', name: 'Телефон', open: 'phone' }, where);
   }
 
+  // Who had come round another day: her phone tells of it, and with no phone here a leaf by her own hand.
+  const came = k.secrets?.find((s) => s.message);
+  if (came && !phoneAt) {
+    const { sticky } = came.message!;
+    put({ art: 'sticky', name: 'Стикер', ev: { key: `visit:${came.p.id}`, title: 'Стикер', text: `«${sticky.replace(/\n/g, ', ')}»`, tags: [] }, doc: { paper: 'sticky', hand: true, body: sticky } }, ['desk', 'kitchen', 'sideboard', 'night', 'coffee', 'fridge']);
+  }
+
   // ---- the wallet: always there; emptied if the killer was after money, and then thrown down ----
+  const looted = !!k.secrets?.some((s) => s.kind === 'found');
   const robbed = k.stranger || (killerMotive === 'debt' && rng.chance(0.5));
   const born = `${String(rng.int(1, 28)).padStart(2, '0')}.${String(rng.int(1, 12)).padStart(2, '0')}.${2026 - V.age - (rng.chance(0.5) ? 1 : 0)}`;
   const id: IdCard = {
@@ -325,7 +333,8 @@ export function things(k: Case, city: City): Things {
     issued: `${String(rng.int(1, 28)).padStart(2, '0')}.${String(rng.int(1, 12)).padStart(2, '0')}.${rng.int(2018, 2024)}`, until: '',
   };
   id.until = id.issued.replace(/\d{4}$/, (y) => String(+y + 10));
-  put({ art: 'wallet', name: 'Кошелёк', open: 'wallet' }, robbed ? ['floor'] : rng.shuffle(['sideboard', 'night', 'desk', 'kitchen', 'coffee', 'coats'] as Surface[]));
+  // Whoever came in after the killer has it at home now.
+  if (!looted) put({ art: 'wallet', name: 'Кошелёк', open: 'wallet' }, robbed ? ['floor'] : rng.shuffle(['sideboard', 'night', 'desk', 'kitchen', 'coffee', 'coats'] as Surface[]));
   // The shop she bought food in: a real one near home (the all-night one, the market, the mall), the nearest few.
   const near = (b: Building) => Math.hypot(b.x - k.b.x, b.y - k.b.y);
   const shops = city.buildings.filter((b) => b.kind === 'market' || b.kind === 'mall' || (b.kind === 'shop' && /24|продукт|маркет/i.test(b.name))).sort((a, b) => near(a) - near(b)).slice(0, 3);
@@ -339,7 +348,7 @@ export function things(k: Case, city: City): Things {
   ];
   if (rng.chance(V.age < 60 ? 0.7 : 0.35)) cards.push({ kind: 'gym', name: upFirst(F.gym), sub: 'абонемент', no: `№ ${rng.int(1000, 9999)}`, holder, color: '#1e1e22', ink: '#d8ff5a' });
   // A robber who emptied it took the bank card too.
-  const wallet: Wallet = { cash: !robbed, id, cards, bankGone: robbed && rng.chance(0.7) };
+  const wallet: Wallet = { cash: !robbed, id, cards, bankGone: robbed && !looted && rng.chance(0.7) };
 
   // ---- the ordinary things ----
   const pw = `${rng.pick(PASSWORDS)}${rng.int(10, 99)}`;
@@ -390,7 +399,7 @@ export function things(k: Case, city: City): Things {
   else statement.push({ date: '10.12', time: '00:01', what: `Автоплатёж · ${F.utility}`, sum: -Math.round(monthSum * 100) / 100 });
   // The suspects' money with her: what makes a motive show in figures.
   for (const x of k.suspects) {
-    if (x.motive === 'debt') statement.push({ date: '28.09', time: '14:20', what: `Перевод → ${x.p.name}`, sum: -9000 });
+    if (x.motive === 'debt') statement.push({ date: x.loan?.date ?? '28.09', time: '14:20', what: `Перевод → ${x.p.name}`, sum: -(x.loan?.n ?? 9000) });
     if (x.motive === 'partner') statement.push({ date: day(2), time: '10:05', what: 'Списание · кредит автомастерской — просрочка', sum: 0 });
     if (x.motive === 'heir' && rng.chance(0.6)) statement.push({ date: day(5), time: '16:40', what: `Перевод → ${x.p.name}`, sum: -rng.int(2, 6) * 100 });
     if (x.motive === 'ex') statement.push({ date: day(8), time: '11:00', what: 'Оплата · адвокатское бюро', sum: -rng.int(3, 8) * 100 });
