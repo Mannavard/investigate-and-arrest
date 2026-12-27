@@ -12,14 +12,20 @@ const { latents } = await import('../../../src/city/prints');
 const { stayAt } = await import('../../../src/city/move');
 const { pastOf, tieOf } = await import('../../../src/city/past');
 const { back } = await import('../../../src/city/pasttext');
+const { refuses, traced } = await import('../../../src/city/swab');
+const { touches } = await import('../../../src/city/hand');
 const { eyes, onTape } = await import('../../../src/city/tape/passes');
 
+/** The counts, to be read: TALK=1. */
+const TALK = !!(globalThis as { process?: { env: Record<string, string> } }).process?.env.TALK;
 const KINDS: SecretKind[] = ['affair', 'visited', 'found', 'covers', 'side', 'police'];
 
 /** Six cases by the people's history in every one of these cities (in parts, so that they run side by side). */
 export function secretsIn(from: number, to: number) {
   describe(`what the innocent hide, cities ${from}–${to}`, () => {
     const met = new Set<SecretKind>();
+    /** Of the cases where the killer is one of those with a reason: how many, and in how many he alone refuses a swab. */
+    const swabs = { all: 0, only: 0 };
     for (let seed = from; seed <= to; seed++) it(`city ${seed}`, { timeout: 90_000 }, () => {
       // One city in four has lived a month already.
       const city = buildCity({ gen: GEN, seed, day: 0, sim: 0, events: [], cases: [] } as never, seed % 4 ? 0 : 30);
@@ -29,11 +35,32 @@ export function secretsIn(from: number, to: number) {
         expect(k, `${seed}/${n}`).toBeTruthy();
         sound(city, k, `${seed}/${n}`);
         for (const s of k.secrets!) met.add(s.kind);
+        swab(city, k, `${seed}/${n}`, swabs);
         city.people.forEach((q, i) => { [q.stays, q.segs, q.links] = was[i]; });
       }
     });
+    it('a refusal does not give the killer away: he alone refuses in a third of the cases at most', () => { if (TALK) console.log(`alone: ${swabs.only} of ${swabs.all}`); expect(swabs.only / swabs.all, `${swabs.only} of ${swabs.all}`).toBeLessThanOrEqual(1 / 3); });
     it('all six of them are met', () => expect([...met].sort()).toEqual([...KINDS].sort()));
   });
+}
+
+/** Who gives a sample, and that the case can be solved when the killer does. */
+function swab(city: City, k: Case, at: string, count: { all: number; only: number }) {
+  const no = k.suspects.map((s) => s.p).filter((p) => refuses(k, city, p));
+  for (const s of k.secrets!) {
+    if (s.kind === 'found' || s.kind === 'police') expect(no, `${at} ${s.kind}`).toContain(s.p);
+    // Out with it, he has nothing against it.
+    expect(refuses(k, city, s.p, true), at).toBe(false);
+  }
+  if (!k.stranger) { count.all++; if (no.length === 1 && no[0] === k.killer) count.only++; }
+  if (refuses(k, city, k.killer)) return;
+  // He gives it only where nothing of him would match it.
+  expect(k.stranger || traced(k, city), at).toBe(false);
+  // A reason and his face near the scene make a warrant; at home there is what ties him to it.
+  const door = k.b.door;
+  expect(k.papers.some((x) => x.tags.some((t) => t.cat === 'motive' && t.about === k.killer.id)), at).toBe(true);
+  expect(onTape(city, eyes(city, k.b.id), k.killer, k.dep, k.call + 1200).some((x) => x.face && Math.hypot(x.eye.x - door.x - 0.5, x.eye.y - door.y - 0.5) < 45 && Math.abs(x.t - k.tk) <= 2700), `${at}: on a camera near the scene`).toBe(true);
+  expect(touches(k.hand).some((t) => ['fibres', 'torn', 'gun', 'blade'].includes(t)), at).toBe(true);
 }
 
 function sound(city: City, k: Case, at: string) {

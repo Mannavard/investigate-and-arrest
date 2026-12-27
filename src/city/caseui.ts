@@ -60,6 +60,7 @@ import { Takedown, type TakedownSave } from './takedown';
 import { Ending, type EndingSave } from './ending';
 import { CATS, NO_MOTIVE, gist, killedAt, question, yearsWord } from './prosecutor';
 import { SolvedWindow } from './solved';
+import { NO_DNA, refusal, refuses } from './swab';
 import { Truth, type TruthSave } from './truth';
 import { oldLine } from './secret';
 import { pastOf } from './past';
@@ -249,7 +250,7 @@ export interface Answer { text: string; tags: Tag[]; who?: Person[]; link?: { a:
   of?: Note['of']; eve?: boolean; check?: string }
 
 /** What is asked first, by the first part of the key: what follows from his last words, the night, the dead, then the rest. */
-const RANK = ['intro', 'name', 'press', 'wallet', 'shot', 'word', 'kin', 'guest', 'prints', 'letter', 'like', 'sole', 'base', 'when', 'alibi', 'call', 'victim', 'photo', 'saw', 'where', 'vjob', 'knew', 'last', 'enemies', 'complaint', 'about', 'in', 'who', 'dna', 'job'];
+const RANK = ['intro', 'name', 'press', 'dna+', 'wallet', 'shot', 'word', 'kin', 'guest', 'prints', 'letter', 'like', 'sole', 'why', 'base', 'when', 'alibi', 'call', 'victim', 'photo', 'saw', 'where', 'vjob', 'knew', 'last', 'enemies', 'complaint', 'about', 'in', 'who', 'dna', 'job'];
 /** Questions of a talk in sight at once. */
 const FRESH = 3;
 
@@ -523,6 +524,7 @@ export class CaseUI {
     this.autopsy.load(s.autopsy);
     this.freed = new Set(s.freed);
     this.truth.load(s.truth);
+    for (const id of s.truth?.own ?? []) this.refused.delete(id);
     this.takedown.load(s.takedown);
     if (s.things) this.eyeOn.load(this.things(), s.things);
     if (s.arrested !== null) {
@@ -1331,7 +1333,7 @@ export class CaseUI {
       const with_ = where.join(' и ');
       if (p === K) { parts.push(`ДНК совпадает ${with_}. Вероятность случайного совпадения — меньше одной на миллиард.`); proof = true; }
       else parts.push(`ДНК не совпадает ${with_}.`);
-    }
+    } else parts.push(NO_DNA);
     // Prints say who touched it, never when: a match is a fact, what it means is the detective's.
     const read = this.liftedReadable();
     if (read.length) {
@@ -1341,7 +1343,8 @@ export class CaseUI {
         if (p === K) proof = true;
       } else parts.push(`С узорами с места (${[...new Set(read.map((l) => this.letters.get(l.pid!)))].join(', ')}) отпечатки не совпадают.`);
     }
-    return { text: `${p.name}: ${parts.join(' ') || 'сравнить не с чем.'}`, tags: proof ? [{ cat: 'phys', about: p.id }] : [] };
+    if (!where.length && !read.some((l) => l.pid === p.id)) parts.push('Это ещё не алиби: следов могли и не оставить.');
+    return { text: `${p.name}: ${parts.join(' ')}`, tags: proof ? [{ cat: 'phys', about: p.id }] : [] };
   }
 
   // ---- the warrant ----
@@ -2066,16 +2069,13 @@ export class CaseUI {
       key: 'name', text: this.h.inDoorway?.(p) ? 'Как вас зовут?' : 'Полиция, веду расследование. Как вас зовут?',
       ask: () => { this.meet(p); return { text: `${p.name}.`, tags: [], self: { name: p.name } }; },
     }];
-    // His prints (and a swab), by consent: to rule him out. Whoever did it will not give them.
+    // His prints (and a swab), by consent: to rule him out. Who gives them and who does not: swab.ts. Once his secret is out he is asked anew.
+    const open = this.truth.stage(p) === '+', again = open && this.wasAsked(`${p.id}:dna`);
     if (p !== V && !this.sampleOf(p) && this.arrested !== p) out.push({
-      key: 'dna', text: this.dnaTraces().length ? 'Сдадите образец ДНК и отпечатки пальцев? Это минута.' : 'Дадите откатать отпечатки пальцев? Чтобы исключить ваши.', short: this.dnaTraces().length ? 'Сдадите ДНК и отпечатки пальцев?' : 'Дадите откатать отпечатки?', ask: () => {
-        const wary = k.secrets?.find((s) => s.kind === 'police' && s.p === p);
-        const scared = !!wary || new Rng(this.h.city.seed * 13 + p.id * 101 + k.n).next() < 0.15;
-        if (p === k.killer || scared) this.refused.add(p.id);
-        if (p === k.killer) return { text: new Rng(p.id + k.n).next() < 0.5 ? 'С какой стати? Без адвоката ничего сдавать не буду.' : 'Нет. Меня ни в чём не обвиняют, это моё право.', tags: [] };
-        if (scared) return { text: 'Нет. Не хочу, чтобы мои данные где-то лежали. Это моё право.', tags: [] };
+      key: again ? 'dna+' : 'dna', text: again ? 'Теперь сдадите образец и отпечатки?' : this.dnaTraces().length ? 'Сдадите образец ДНК и отпечатки пальцев? Это минута.' : 'Дадите откатать отпечатки пальцев? Чтобы исключить ваши.', short: again ? undefined : this.dnaTraces().length ? 'Сдадите ДНК и отпечатки пальцев?' : 'Дадите откатать отпечатки?', ask: () => {
+        if (refuses(k, city, p, open)) { this.refused.add(p.id); return { text: refusal(k, p), tags: [] }; }
         this.takeSample(p);
-        return { text: 'Берите. Мне скрывать нечего.', tags: [] };
+        return { text: again ? 'Берите. Вы и так уже всё знаете.' : 'Берите. Мне скрывать нечего.', tags: [] };
       },
     });
     // No name for the dead yet: whoever lives by or knew the victim can give it.

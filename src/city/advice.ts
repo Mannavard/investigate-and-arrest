@@ -43,14 +43,15 @@ export function adviceOf(ui: CaseUI): Advice {
       'Бумага подписана. Чего ждём, хорошей погоды?',
       'Вещи выбрасывают не сразу: жалко. Но выбрасывают, так что я бы не тянул.',
       `${at(open)}. Обыщи жильё, опечатай ${ui.sought}, а везут пусть криминалисты.`] };
-    const no = [...ui.refused].find((id) => !ui.warrants.has(id) && !own.some((c) => c.pid === id));
-    if (no !== undefined) return { id: `refused:${no}`, way: 'pros', steps: [
-      'Тебе сказали «нет». Это тоже ответ. Но на стену его не повесишь.',
-      'Не даёт по-хорошему — есть закон. Только Торну мало твоих честных глаз, ему подавай две причины.',
-      `Иди к Торну и проси обыск: ${people[no].name}. Мотив, был рядом в то время, отказ от образца. Любые два.`] };
+    const refused = [...ui.refused].filter((id) => !ui.warrants.has(id) && !own.some((c) => c.pid === id));
+    const why = ui.truth?.on ? refused.find((id) => !ui.wasAsked(`${id}:why`)) : undefined;
+    if (why !== undefined) return { id: `why:${why}`, way: `p${why}`, steps: [
+      'Тебе сказали «нет». Не спеши радоваться: я тоже врачу не всё показываю.',
+      'У каждого «нет» есть причина. Старое дело, дурной характер, чужой секрет. Или то, что мы ищем. По лицу не отличишь.',
+      `${at(why)}. Спроси, почему отказ, и прочти, что на человека есть в базе. Потом решай.`] };
     const tried = own.filter((c) => c.sent && c.pid !== undefined).map((c) => c.pid!);
     // Only those a note has given a reason, as he has read it himself.
-    const reasons = [...new Set(ui.notes.flatMap((n) => n.tags.filter((t) => t.cat === 'motive').map((t) => t.about)))].filter((id) => id !== k.victim.id && !tried.includes(id));
+    const reasons = [...new Set(ui.notes.flatMap((n) => n.tags.filter((t) => t.cat === 'motive').map((t) => t.about)))].filter((id) => id !== k.victim.id && !tried.includes(id) && !ui.refused.has(id));
     if (reasons.length) {
       const [p] = reasons, more = tried.length > 0;
       return { id: `sample:${tried.length}`, way: `p${p}`, steps: [
@@ -58,6 +59,16 @@ export function adviceOf(ui: CaseUI): Advice {
         more ? 'Кто ещё остался и что о нём не проверено? Со следами сравнили не всех.' : 'Разговорами тут не возьмёшь. Нужно то, что не умеет врать, и сдают это добровольно. Или не сдают.',
         `Попроси образец ДНК у каждого, у кого был повод, и пусть его сверят со следами. Начать можно отсюда: ${at(p)}.`] };
     }
+    const [no] = refused;
+    if (no !== undefined) return { id: `refused:${no}`, way: 'pros', steps: [
+      'Причину ты услышал. Верить или нет, дело твоё. Но на стену её не повесишь.',
+      'Не даёт по-хорошему — есть закон. Обыск вопрос снимет, в ту или в другую сторону. Только Торну мало твоих честных глаз, ему подавай две причины.',
+      `Собери два основания и иди к Торну: ${people[no].name}. Мотив, был рядом в то время, отказ от образца. Любые два.`] };
+    // Whoever left neither skin nor spit gives a sample with a light heart.
+    if (tried.length && !k.clues.some((c) => c.kind === 'nails' || c.kind === 'cups')) return { id: 'clean', steps: [
+      'Ни у кого не совпало? А было с чем сравнивать?',
+      'Аккуратный гость моет за собой чашку и не снимает перчаток. Такой и образец сдаст, ещё и улыбнётся. А пальто-то дома висит.',
+      `Вернись к тем, у кого был повод, и сверь их слова с камерами, ${night}. Повод и «был рядом» — уже два основания, Торн подпишет обыск.`] };
     if (tried.length) return { id: 'nobody', steps: [
       'А может, ты копаешь не там? Я так однажды полдачи перекопал, а труба была у соседа.',
       'Ты перебираешь тех, кто знал жертву. А дверь открывают не только знакомым.',

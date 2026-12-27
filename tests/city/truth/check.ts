@@ -99,7 +99,13 @@ function innocent(city: City, k: Open['k'], s: NonNullable<Open['k']['secrets']>
     done = put(ui, p, 'letter');
   } else if (s.kind === 'police') {
     expect(put(ui, p, 'dna').text, say).toContain(s.lie);
+    expect(ui.grounds(p), say).toContain('отказ сдать образец');
+    expect(put(ui, p, 'why').text, say).toMatch(/» — .{10}/);
     done = put(ui, p, 'base');
+    // It is no ground any more, and he gives the sample.
+    expect(ui.grounds(p), say).not.toContain('отказ сдать образец');
+    expect(put(ui, p, 'dna').text, say).toContain('Берите');
+    expect(ui.sampleOf(p), say).toBeTruthy();
   } else {
     // Off a camera, or, where there is none, by a neighbour's word.
     const cam = s.proofs.find((x) => x.seen?.p === goer.id && x.seen.face)?.seen;
@@ -167,6 +173,8 @@ function killer(city: City, k: Open['k'], say: string) {
   if (TALK) console.log(`\n=== ${say} KILLER`);
   const ui = open(city, k), K = k.killer;
   meet(ui, K);
+  // Whoever refuses is asked why, the killer like the rest.
+  for (const q of k.suspects.map((x) => x.p).concat(K)) { meet(ui, q); if (ui.sampleOf(q) || ui.refused.has(q.id)) continue; put(ui, q, 'dna'); expect(!!find(ui, q, 'why'), say).toBe(ui.refused.has(q.id)); if (ui.refused.has(q.id)) put(ui, q, 'why'); }
   const lie = put(ui, K, 'where:').text;
   const hit = onTape(city, ui.tapes.eyes, K, k.dep, Math.min(k.back, k.call + 1200)).find((x) => x.face && stayed(city, k, x.t));
   if (!hit) return;

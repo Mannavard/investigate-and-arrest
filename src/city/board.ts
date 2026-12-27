@@ -31,6 +31,7 @@ import { hintCap, hintMouse } from './keyhints';
 import { artUrl, dress, PHOTO, POL, POLAROID, type Paper } from './paper';
 import { crossOff, leaveWall, pinTo, showWall, unpin, wallBusy, type Around } from './wall';
 import { doneTitle, taskOf } from './tasks';
+import { NO_DNA } from './swab';
 import { tieSaid, workSaid } from './dossier';
 import { world } from './world';
 import { WEATHER } from './season';
@@ -633,6 +634,11 @@ function labCell(ui: CaseUI, p: Person): Cell {
   const held = own.find((c) => !c.sent);
   if (held) return { st: 'изъято', cls: 'warn', sub: ui.forensics.stateOf(held) };
   if (out) return { st: 'в лаборатории', cls: 'warn', sub: `к ${hhmm(ui.labReady(out)!)}` };
+  // His fingers are there, whatever else is not his: he was in the flat, and nobody says when.
+  const hand = done.find((n) => n.text.includes('совпадают с узором'));
+  if (hand) return { st: 'отпечатки', cls: 'warn', sub: he(p, 'бывал там', 'бывала там'), note: hand };
+  // Nothing but fingers to go by: that clears nobody.
+  if (done.length === 1 && done[0].text.includes(NO_DNA)) return { st: 'не совпало', cls: 'dim', sub: 'но ДНК с места нет', note: done[0] };
   if (done.length) return { st: 'не совпало', cls: 'bad', sub: KIN[done[0].key.split(':')[1]]!, note: done[0] };
   if (ui.refused.has(p.id)) return { st: 'отказ', cls: 'warn', sub: he(p, 'не дал образец', 'не дала образец') };
   return { st: 'образца нет', cls: 'dim', sub: '' };
@@ -747,6 +753,7 @@ function drawFile(ui: CaseUI, p: Person, box: HTMLElement) {
   if (ui.warrants.has(p.id)) can('Обыскать дом', ui.searched.has(p.id) ? 'обыск проведён' : 'ордер подписан', 'ok');
   else can('Просить ордер', g.length >= 2 ? `${g.join(', ')}: достаточно` : g.length ? `есть только ${g[0]}, нужно два основания` : 'оснований пока нет', g.length >= 2 ? 'ok' : 'dim');
   if (!ui.sampleOf(p) && !ui.refused.has(p.id) && !ui.freed.has(p.id)) can('Взять образец ДНК', 'попроси при разговоре');
+  if (ui.refused.has(p.id) && ui.truth.on && !ui.wasAsked(`${p.id}:why`)) can('Узнать причину отказа', 'спроси при разговоре, почему');
   const lack = cs.filter(([, c]) => c.cls !== 'ok').map(([n]) => ({ Мотив: 'мотива', Возможность: 'возможности', Экспертиза: 'экспертизы' })[n]);
   if (ui.arrested === p) can(he(p, 'Задержан', 'Задержана'), ui.whereHeld(p), 'warn');
   else {

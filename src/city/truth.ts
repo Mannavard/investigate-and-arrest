@@ -17,6 +17,7 @@ import { findPath, locate, realize } from './move';
 import { pastOf } from './past';
 import { oldLine, type Proof, type Secret } from './secret';
 import { nameIn, placeIn } from './speech';
+import { whyNot } from './swab';
 import { he, hhmm } from './words';
 
 /** `own`: who have given their secret up; `half`: who own to going out and no more; `sorry`: the excuses given («<person>:where», «<person>:flat»). */
@@ -227,6 +228,7 @@ export class Truth {
       key: 'sole', text: `След у порога ${Vgen} от ваших ботинок.`, ask: () => this.give(p, true) ?? { text: this.own.has(p.id) ? `От моих. Я ${he(p, 'рассказал', 'рассказала')}, как было.` : 'Таких ботинок в городе сотня. Мало ли кто там ходил.', tags: [] },
     });
     if (this.wallet(p) && this.noteOf(`search:${p.id}`)) out.push({ key: 'wallet', text: `Откуда у вас дома кошелёк ${Vgen}?`, ask: () => this.give(p, true) ?? { text: `Я же ${he(p, 'сказал', 'сказала')}. ${he(p, 'Взял', 'Взяла')} и ${he(p, 'ушёл', 'ушла')}.`, tags: [] } });
+    if (ui.refused.has(p.id)) out.push({ key: 'why', text: 'Почему отказываетесь?', ask: () => ({ text: whyNot(k, city, p), tags: [] }) });
     const [old] = pastOf(city, p).old;
     if (old && ui.refused.has(p.id)) out.push({
       key: 'base', text: `В базе отдела за вами старое дело. ${oldLine(old)} Поэтому не сдаёте образец?`, short: 'Не сдаёте образец из-за старого дела?',
@@ -302,6 +304,8 @@ export class Truth {
     const st = this.story(l), kind = kindIn(this.k, p);
     this.own.add(p.id);
     this.half.delete(p.id);
+    // Nothing more to be afraid of: he will give a sample, and his «no» is a ground no longer.
+    this.ui.refused.delete(p.id);
     // Whom he went out on, or who has lied for him: his words break theirs now.
     const other = l.goer ? l.s.p : l.s.theirs ? l.s.other! : null;
     return {

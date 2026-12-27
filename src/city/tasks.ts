@@ -96,5 +96,5 @@ function proof(ui: CaseUI, homeOf: (pid: number) => Where | undefined): Task {
   if (open !== undefined) return { title: `Обыщи дом: ${ui.h.city.people[open].name}`, why: `Ордер подписан. Ищи ${ui.sought}.`, where: homeOf(open) };
   const at = busy.map((c) => ui.labReady(c)).filter((x): x is number => x !== null).sort((a, b) => a - b)[0];
   if (busy.length) return { title: 'Добудь улику для суда', why: `Образцы в лаборатории${at ? `, позвонят к ${ui.clock(at)}` : ''}. Пока возьми образец у кого-нибудь ещё.`, tab: { text: 'подозреваемые', to: 'people' } };
-  return { title: 'Добудь улику для суда', why: 'Попроси у подозреваемого образец ДНК. Откажется — проси у прокурора ордер.', tab: { text: 'подозреваемые', to: 'people' } };
+  return { title: 'Добудь улику для суда', why: 'Попроси у подозреваемого образец ДНК. Откажется — спроси почему: это ещё не вина. Для обыска прокурору нужны два основания.', tab: { text: 'подозреваемые', to: 'people' } };
 }
