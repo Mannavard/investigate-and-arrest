@@ -21,7 +21,7 @@ import { world } from './world';
 
 type G = CanvasRenderingContext2D;
 /** One of those who came. `t1`: into the car, gone; `down`: shot, since when. */
-interface Man { n: number; p: Person; t1: number; down: number | null }
+export interface Man { n: number; p: Person; t1: number; down: number | null }
 /** `drive`, `wait` at the kerb, `go` to him, `act`: he does what he does, `back` to the car. `here`: sent to where he stood, not to his home. */
 interface Run { p: Person; force: Force; unit: Unit; here: boolean; phase: 'drive' | 'wait' | 'go' | 'act' | 'back'; since: number; at: number; tries: number; rung: boolean; men: Man[]; medic: Unit | null; /** Where he was found: he waits there. */ held: Place | null }
 export interface TakedownSave {
@@ -36,11 +36,11 @@ const OFF = 10;
 const NEAR = 18;
 /** The ambulance stands so long. */
 const LOADS = 40;
-const COP: Look = { coat: '#1e2a4a', hair: '#2a1c14', skin: '#d8a888', hat: 'cap', hatColor: '#141c34', umbrella: null };
+export const COP: Look = { coat: '#1e2a4a', hair: '#2a1c14', skin: '#d8a888', hat: 'cap', hatColor: '#141c34', umbrella: null };
 /** Black from head to foot, the helmet a shade lighter. */
 const SQUAD: Look = { coat: '#23262c', hair: '#23262c', skin: '#3a3e46', hat: 'cap', hatColor: '#454b55', umbrella: null };
 
-const nobody = (n: number, at: Pt, t: number) => ({ id: -40 - n, ox: 0, oy: 0, stays: [], segs: [{ k: 'stay', place: { k: 'out', x: at.x + 0.5, y: at.y + 0.5, what: 'на службе' }, t0: t - 1, t1: Infinity }] }) as unknown as Person;
+export const nobody = (n: number, at: Pt, t: number) => ({ id: -40 - n, ox: 0, oy: 0, stays: [], segs: [{ k: 'stay', place: { k: 'out', x: at.x + 0.5, y: at.y + 0.5, what: 'на службе' }, t0: t - 1, t1: Infinity }] }) as unknown as Person;
 
 /** From the car to round him, each to a place of his own; `at`: when all are there. */
 export function goTo(city: City, count: number, from: Pt, t0: number, w: { b: number; f: number; x: number; y: number }): { men: Man[]; at: number } {
@@ -66,7 +66,7 @@ export function goTo(city: City, count: number, from: Pt, t0: number, w: { b: nu
   return { men, at };
 }
 /** A free tile of the pavement by a point in the street, its middle. */
-function beside(city: City, w: { x: number; y: number }, off: number, taken: Pt[]): Pt {
+export function beside(city: City, w: { x: number; y: number }, off: number, taken: Pt[]): Pt {
   let best: Pt = { x: Math.floor(w.x) + 0.5, y: Math.floor(w.y) + 0.5 }, least = Infinity;
   for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) {
     const x = Math.floor(w.x) + dx + 0.5, y = Math.floor(w.y) + dy + 0.5, r = Math.hypot(x - w.x, y - w.y);

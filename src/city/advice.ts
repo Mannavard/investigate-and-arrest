@@ -41,8 +41,8 @@ export function adviceOf(ui: CaseUI): Advice {
     const open = [...ui.warrants].find((id) => !ui.searched.has(id));
     if (open !== undefined) return { id: `search:${open}`, way: `p${open}`, steps: [
       'Бумага подписана. Чего ждём, хорошей погоды?',
-      'Вещи выбрасывают не сразу: жалко. Но выбрасывают, так что я бы не тянул.',
-      `${at(open)}. Обыщи жильё, опечатай ${ui.sought}, а везут пусть криминалисты.`] };
+      'Патруль уже у двери, вещи никуда не денутся. А парень там стоит на ногах, так что я бы не тянул.',
+      `${at(open)}. Поговори с патрульным, он впустит. Обыщи жильё, опечатай ${ui.sought}, а везут пусть криминалисты.`] };
     const refused = [...ui.refused].filter((id) => !ui.warrants.has(id) && !own.some((c) => c.pid === id));
     const why = ui.truth?.on ? refused.find((id) => !ui.wasAsked(`${id}:why`)) : undefined;
     if (why !== undefined) return { id: `why:${why}`, way: `p${why}`, steps: [

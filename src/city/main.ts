@@ -473,7 +473,7 @@ function lightRooms(t: number) {
 /** The cars to be drawn: the town's, or the recording's. */
 const carsNow = () => tape ? tape.cars() : traffic.each();
 await stage('Открываем дело', 0.65, 300);
-const kase: CaseUI | null = caseOn ? startCase({ city, now: () => gameT + skip, advance: (s) => { skip += s; }, rushing: () => skip > 0, det, say, onScreen, booth, sfx: (n) => sound.fx(n), doorAsk, inDoorway: (p) => answer?.p === p, sit: (x, y, dx, dy, talk) => { det.seat = { ...(det.seat ?? { x: det.x, y: det.y }), talk }; det.x = x + 0.5; det.y = y + 0.5; det.dx = dx; det.dy = dy; }, doorOnly: (p) => answer?.p === p && !answer.intro, doorHello }, caseN, saved ? saved.kind : q.get('kind')) : null;
+const kase: CaseUI | null = caseOn ? startCase({ city, now: () => gameT + skip, advance: (s) => { skip += s; }, rushing: () => skip > 0, det, say, onScreen, booth, sfx: (n) => sound.fx(n), doorAsk, inDoorway: (p) => answer?.p === p, sit: (x, y, dx, dy, talk) => { det.seat = { ...(det.seat ?? { x: det.x, y: det.y }), talk }; det.x = x + 0.5; det.y = y + 0.5; det.dx = dx; det.dy = dy; }, doorOnly: (p) => answer?.p === p && !answer.intro, doorHello, shutHome }, caseN, saved ? saved.kind : q.get('kind')) : null;
 const cityMap = new CityMap({ city, det, kase: () => kase });
 await stage('Зажигаем фонари', 0.8, 500);
 // Painted once the case is there: a murder at a house brings the patrol car and the ambulance to its kerb.
@@ -528,10 +528,23 @@ const stamp = stampOf(city, kase?.k ?? null, doors.size);
 
 function setOpen(d: Door, open: boolean) {
   if (d.broken || d.open === open) return;
+  if (open && kase?.posts.taped(d)) { say('Опечатано. Впустит патрульный у двери.', 'no'); return; }
   if (!open && onTile(d)) return;
   if (open && isLocked(d)) { say('Заперто.', 'no'); return; }
   d.open = open;
   passing.delete(d);
+}
+
+/** The door of a home a patrol holds till it is searched: shut and locked, then opened for him by the man at it. */
+function shutHome(unit: number, shut: boolean) {
+  const u = city.units[unit];
+  for (const d of doors.values()) {
+    if (d.b !== u.b || d.broken || (u.kind === 'house' ? d.kind !== 'front' : d.kind !== 'unit' || d.unit !== unit)) continue;
+    d.hours = false;
+    d.locked = shut;
+    d.open = !shut;
+    passing.delete(d);
+  }
 }
 
 /** E: the plain thing with whatever he means. */
@@ -844,6 +857,7 @@ let menuAnimal: Animal | null = null;
 function openMenu(d: Door): boolean {
   if (busy) return true;
   menuDoor = d;
+  if (kase?.posts.taped(d)) { menu.show([{ text: 'Опечатано', ok: false, note: 'впустит патрульный', run: () => {} }]); return true; }
   const locked = isLocked(d);
   const key = kit.keys.has(d.id);
   const items: MenuItem[] = [];
@@ -906,7 +920,7 @@ const passing = new Set<Door>();
 /** Each door's last state, to hear it open and shut. */
 const wasOpen = new Map<Door, boolean>();
 function tickDoors(dt: number) {
-  const folk = [...drawn, ...(kase?.forensics.walkers ?? []), ...(kase?.takedown.walkers ?? []), ...(kase?.mentor?.walkers ?? [])];
+  const folk = [...drawn, ...(kase?.forensics.walkers ?? []), ...(kase?.takedown.walkers ?? []), ...(kase?.posts.walkers(gameT) ?? []), ...(kase?.mentor?.walkers ?? [])];
   for (const d of doors.values()) {
     stepDoorSwing(d, dt);
     // A door heard: on his floor, not the shops' sliding glass; one kicked in has its own crash.
@@ -971,7 +985,7 @@ function signOf(it: OnE): Pick<Sign, 'name' | 'act' | 'done'> {
   if (it.k === 'animal') return { name: it.a.owner ? it.a.name : it.a.kind === 'cat' ? 'Кошка' : 'Собака', act: 'погладить' };
   if (it.k === 'taxi') return { name: 'Такси', act: taxi.canLeave ? 'выйти' : 'сесть' };
   if (it.k === 'car') return { name: 'Ваша машина', act: 'сесть' };
-  return { name: 'Дверь', act: it.d.open ? 'закрыть' : 'открыть' };
+  return kase?.posts.taped(it.d) ? { name: 'Дверь', act: 'опечатано', done: true } : { name: 'Дверь', act: it.d.open ? 'закрыть' : 'открыть' };
 }
 /**
  * The plate over what E acts on, once he slows down by it; `tip`: where the mark over it points (px of S).
@@ -990,7 +1004,7 @@ function sign(dt: number, here: Door | null, lock: boolean, tip: { x: number; y:
   }
   doorPlate.show({
     x: ((at.gx + 0.5) * T - vx) * zoom, y: (at.gy * T - vy - 12) * zoom,
-    name: u.label[0].toUpperCase() + u.label.slice(1), who: kase?.livesAt(u.id) ?? '', act: !here || !settled ? '' : lock ? 'осмотреть замок' : at.open ? 'закрыть' : 'открыть', want: !!kase?.wantedUnits().has(u.id),
+    name: u.label[0].toUpperCase() + u.label.slice(1), who: kase?.livesAt(u.id) ?? '', act: kase?.posts.taped(at) ? 'опечатано' : !here || !settled ? '' : lock ? 'осмотреть замок' : at.open ? 'закрыть' : 'открыть', want: !!kase?.wantedUnits().has(u.id),
   });
 }
 
@@ -1003,6 +1017,8 @@ function drawDoors(interiors: { b: Building; f: number }[]) {
     for (const d of doorsOf.get(`${b.id}:${f}`) ?? [])
       if (kase.k.house ? d.kind === 'front' : d.kind === 'unit' && d.unit === kase.k.unit.id) drawTape(S, d, d.gx * T - vx, d.gy * T - vy);
   }
+  // A home held till it is searched.
+  if (kase) for (const { b, f } of interiors) for (const d of doorsOf.get(`${b.id}:${f}`) ?? []) if (kase.posts.taped(d)) drawTape(S, d, d.gx * T - vx, d.gy * T - vy);
   if (busy) {
     const px = Math.round(det.x * T - vx) - 8;
     const py = Math.round(det.y * T - vy) - 16;
@@ -2006,7 +2022,7 @@ function drawFolk(inside: boolean, extra: ((g: Ctx) => void)[] = []) {
   if (kase && !tape) {
     const fo = kase.forensics, { b: sb, unit } = kase.k;
     const seen = (b: number, f: number) => (det.b === b && det.f === f) || (det.b < 0 && peek === b && f === 0) || (xray && f === 0 && det.b !== b);
-    figs.push(...fo.figures(inside, seen, vx, vy, gameT, (g) => g === S), ...kase.takedown.figures(inside, seen, vx, vy, gameT, (g) => g === S));
+    figs.push(...fo.figures(inside, seen, vx, vy, gameT, (g) => g === S), ...kase.takedown.figures(inside, seen, vx, vy, gameT, (g) => g === S), ...kase.posts.figures(inside, seen, vx, vy, gameT));
     if (inside && seen(sb.id, unit.floor)) bodyOnly.push(() => fo.drawCards(S, vx, vy, sb.id, unit.floor));
   }
   figs.push(...extra);

@@ -750,7 +750,7 @@ function drawFile(ui: CaseUI, p: Person, box: HTMLElement) {
   box.append(el('h3', '', 'Что можно сделать'));
   const can = (what: string, how: string, cls = 'dim') => box.append(el('div', 'pt', `${what}<div class="${cls}">${esc(how)}</div>`));
   const g = ui.grounds(p);
-  if (ui.warrants.has(p.id)) can('Обыскать дом', ui.searched.has(p.id) ? 'обыск проведён' : 'ордер подписан', 'ok');
+  if (ui.warrants.has(p.id)) can('Обыскать дом', ui.searched.has(p.id) ? 'обыск проведён' : ui.posts.state(p) || 'ордер подписан', 'ok');
   else can('Просить ордер', g.length >= 2 ? `${g.join(', ')}: достаточно` : g.length ? `есть только ${g[0]}, нужно два основания` : 'оснований пока нет', g.length >= 2 ? 'ok' : 'dim');
   if (!ui.sampleOf(p) && !ui.refused.has(p.id) && !ui.freed.has(p.id)) can('Взять образец ДНК', 'попроси при разговоре');
   if (ui.refused.has(p.id) && ui.truth.on && !ui.wasAsked(`${p.id}:why`)) can('Узнать причину отказа', 'спроси при разговоре, почему');

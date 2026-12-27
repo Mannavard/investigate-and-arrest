@@ -56,6 +56,7 @@ import { DIES, FINE, enough, knownSigns, lackOf, reaction, signField, signsOf, w
 import { drawFallen, fallenPages, nextName, wallSpot } from './fallen';
 import { kindIn, word as wordOn } from './grill';
 import { TORN, WEAPON } from './hand';
+import { Posts, type PostsSave } from './post';
 import { Takedown, type TakedownSave } from './takedown';
 import { Ending, type EndingSave } from './ending';
 import { CATS, NO_MOTIVE, gist, killedAt, question, yearsWord } from './prosecutor';
@@ -90,6 +91,8 @@ export interface Host {
   inDoorway?(p: Person): boolean;
   /** The detective sits down on the chair at this tile, facing (dx, dy); he gets up by walking off. */
   sit?(x: number, y: number, dx: number, dy: number, talk?: boolean): void;
+  /** The door of a home a patrol holds: shut and locked, or opened for him. */
+  shutHome?(unit: number, shut: boolean): void;
   /** Hours are being played through quickly. */
   rushing?(): boolean;
 }
@@ -99,6 +102,8 @@ export type Target = { k: 'clue'; c: Clue; d: number } | { k: 'person'; p: Perso
   /** The examiner, by her table at the station; the laboratory's man, by his bench. */
   | { k: 'medic'; d: number; x: number; y: number }
   | { k: 'lab'; d: number; x: number; y: number }
+  /** The patrolman at the door of a home to be searched. */
+  | { k: 'post'; unit: number; d: number; x: number; y: number }
   /** His partner, in the first case. */
   | { k: 'gus'; d: number; x: number; y: number }
   /** Something of a gun lying about in someone's home. */
@@ -183,6 +188,8 @@ export interface CaseSave {
   autopsy?: AutopsySave;
   /** None: a save from when he took people in by himself. */
   takedown?: TakedownSave;
+  /** Those who hold the homes to be searched; none in a save from before them. */
+  posts?: PostsSave;
   /** Who was let go. */
   freed?: number[];
   /** Whose secrets are out, and what excuses were given. None: a save from before anybody but the killer lied. */
@@ -299,6 +306,8 @@ export class CaseUI {
   readonly expert: Expert;
   /** Those who come to take someone in. */
   readonly takedown: Takedown;
+  /** Those who hold a home till it is searched. */
+  readonly posts: Posts;
   /** Who hides what of that evening, and what has come out. */
   readonly truth = new Truth(this);
   /** Whom he has taken and let go: they have nothing more to say to him. */
@@ -398,6 +407,7 @@ export class CaseUI {
     this.autopsy = new Autopsy(this, this.dlg, host);
     this.expert = new Expert(this, this.dlg, host, () => this.coached);
     this.takedown = new Takedown(this, this.dlg, host);
+    this.posts = new Posts(this, this.dlg, host);
     this.mentor = kase.n === 1 ? new Mentor(this, this.dlg, host) : null;
     this.paperDue = world().cases.some((e) => e.n === kase.n - 1 && e.verdict === 'guilty');
     this.tapes = new Tapes(this, host);
@@ -470,7 +480,7 @@ export class CaseUI {
       route: r && { ...r, path: r.path && packRuns(r.path), inner: r.inner && packRuns(r.inner) },
       asked: [...this.asked], tab: this.tab, focusQ: this.focusQ, inSight: [...this.inSight], putAway: [...this.putAway], fresh: [...this.fresh], small: this.banner.classList.contains('small'),
       calls: this.calls.flatMap((c) => { const who = roles.find((x) => this[x] === c.who); return who ? [{ ...c, who }] : []; }),
-      closed: this.closed, ending: this.ending.save(), forensics: this.forensics.save(), autopsy: this.autopsy.save(), takedown: this.takedown.save(), freed: [...this.freed], truth: this.truth.save(),
+      closed: this.closed, ending: this.ending.save(), forensics: this.forensics.save(), autopsy: this.autopsy.save(), takedown: this.takedown.save(), posts: this.posts.save(), freed: [...this.freed], truth: this.truth.save(),
     };
   }
 
@@ -544,6 +554,8 @@ export class CaseUI {
     this.route = s.route && { ...s.route, path: s.route.path && unpackRuns(s.route.path), inner: s.route.inner && unpackRuns(s.route.inner) };
     this.calls = s.calls.map((c) => ({ ...c, who: this[c.who] }));
     this.banner.classList.toggle('small', s.small);
+    // Last: whom the case holds by now is known.
+    this.posts.load(s.posts);
     this.renderBoard();
     if (this.ending.done?.up) this.showSolved(true);
   }
@@ -666,6 +678,7 @@ export class CaseUI {
     this.quests.tick(!covered && !this.busy);
     this.tickArrest(now);
     this.takedown.tick(now);
+    this.posts.tick(now);
     this.ending.tick();
     this.forensics.tick(now);
     this.autopsy.tick();
@@ -804,6 +817,8 @@ export class CaseUI {
       const { x, y } = lab, dist = Math.hypot(x - d.x, y - d.y);
       if (dist < 1.5 && clear(x, y)) out.push({ v: { k: 'lab', d: dist, x, y }, x, y, hw: 0.3, hh: 0.3, bias: 0.15 });
     }
+    const post = this.posts.inReach;
+    if (post && !d.half && clear(post.x, post.y)) out.push({ v: { k: 'post', ...post }, x: post.x, y: post.y, hw: 0.3, hh: 0.3, bias: -0.2 });
     const gus = this.mentor?.inReach;
     if (gus && clear(gus.x, gus.y)) out.push({ v: { k: 'gus', ...gus }, x: gus.x, y: gus.y, hw: 0.3, hh: 0.3, bias: this.mentor!.waits ? -0.6 : 0.2 });
     const bye = this.farewell?.reach;
@@ -895,6 +910,7 @@ export class CaseUI {
     if (t.k === 'arm') { const done = this.knows(t.p, 'home'); return { name: this.armOf(t.p).includes('кобура') ? 'Кобура' : 'Коробка', act: done ? 'осмотрено' : 'осмотреть', done }; }
     if (t.k === 'fallen') return { name: 'Фотографии на стене', act: 'посмотреть' };
     if (t.k === 'pros' || t.k === 'gus' || t.k === 'medic' || t.k === 'lab') return { name: CAST[t.k].name, act: 'поговорить' };
+    if (t.k === 'post') return { name: 'Патрульный', act: 'поговорить' };
     if (t.k === 'bye') return { name: CAST.gus.name, act: 'попрощаться' };
     if (t.k === 'book') return { name: 'Блокнот Гаса', act: 'открыть' };
     if (t.k === 'person') {
@@ -923,6 +939,7 @@ export class CaseUI {
     else if (t.k === 'book') this.openBook();
     else if (t.k === 'medic') this.autopsy.talk();
     else if (t.k === 'lab') this.expert.talk();
+    else if (t.k === 'post') this.posts.report(t.unit);
     else if (t.k === 'arm') this.lookArm(t.p);
     else if (t.k === 'fallen') this.dlg.show(fallenPages(world().fallen ?? []));
     else this.examine(t.c);
@@ -946,6 +963,7 @@ export class CaseUI {
       return items;
     }
     if (t.k === 'arm' || t.k === 'fallen' || t.k === 'bye' || t.k === 'book') return [{ text: this.eText(t), ok: true, run: () => this.act(t) }];
+    if (t.k === 'post') return [{ text: 'Поговорить', ok: true, run: () => this.posts.report(t.unit) }];
     if (t.k === 'lab') return [{ text: 'Поговорить', ok: true, run: () => this.expert.talk() }];
     if (t.k === 'medic') return [{ text: 'Поговорить', ok: true, run: () => this.autopsy.talk() }];
     if (t.k === 'gus') return [{ text: 'Поговорить', ok: true, run: () => this.mentor?.talk() }];
@@ -970,8 +988,9 @@ export class CaseUI {
     // In the home of someone the prosecutor let us search: the search.
     for (const id of this.warrants) {
       const p = this.h.city.people[id];
-      if (p.home === null || this.h.city.units[p.home].b !== d.b) continue;
-      items.push({ text: `Обыск по ордеру: ${p.name}`, ok: !this.searched.has(id), note: this.searched.has(id) ? 'проведён' : undefined, run: () => this.search(p) });
+      if (p.home === null || !this.posts.detIn(p.home)) continue;
+      const done = this.searched.has(id), lack = done ? 'проведён' : this.posts.lack(p);
+      items.push({ text: `Обыск по ордеру: ${p.name}`, ok: !lack, note: lack ?? undefined, run: () => this.search(p) });
     }
     if (d.b === this.police.id) {
       items.push({ text: 'Улучшения', ok: true, run: () => this.openShop('office') });
@@ -1377,7 +1396,8 @@ export class CaseUI {
       if (g.length >= 2 || match) {
         this.warrants.add(p.id);
         this.note('paper', 'Прокурор', `Ордер на обыск жилья и задержание: ${p.name}. Основания: ${g.join(', ')}.`, [], `warrant:${p.id}`, [p]);
-        this.dlg.show([{ who: this.prosecutor, text: `${cap(g.join(', '))}. Достаточно. Подписываю обыск жилья: ${p.name}. Изымайте ${this.sought}. Дойдёт до задержания, эта же бумага пустит вас через порог.` }]);
+        this.dlg.show([{ who: this.prosecutor, text: `${cap(g.join(', '))}. Достаточно. Подписываю обыск жилья: ${p.name}. Изымайте ${this.sought}. Дойдёт до задержания, эта же бумага пустит вас через порог.` }, { who: this.dispatcher, text: `Диспетчер. Патруль выехал, адрес: ${homeAddress(this.h.city, this.h.city.units[p.home!])}. Встанут у двери и никого не впустят до вас.` }]);
+        this.posts.send(p);
       } else {
         const lack = g.length ? `Есть только одно: ${g[0]}.` : 'У вас на этого человека ничего нет.';
         this.dlg.show([{ who: this.prosecutor, text: `${lack} Нужно хотя бы два основания: мотив, что был рядом в то время, отказ сдать образец. Без них суд ордер не примет.` }]);
@@ -1976,7 +1996,7 @@ export class CaseUI {
     if (!s) { s = { name: CAST[id].name, sub, face: faceCanvas(CAST[id].genome, '#2a2440', true) }; this.faces.set(key, s); }
     return s;
   }
-  private get cop() { return this.staff('cop', 'Патрульный', '', 'm', 1, { uniform: 'police', cap: true }); }
+  get cop() { return this.staff('cop', 'Патрульный', '', 'm', 1, { uniform: 'police', cap: true }); }
   /** She is spoken with only where she stands: by her table at the station. */
   get medic() { return Object.assign(this.lasting('medic', 'судмедэксперт'), { at: () => { const m = this.autopsy.at; return m ? this.h.onScreen?.(m) ?? null : null; } }); }
   private get medicHere() { return this.medicOn(this.h.det.b, this.h.det.f); }

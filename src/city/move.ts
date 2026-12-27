@@ -482,7 +482,7 @@ export function letGo(city: City, p: Person, t: number) {
   }
 }
 
-function shiftBy(s: Seg, d: number): Seg {
+export function shiftBy(s: Seg, d: number): Seg {
   if (s.k === 'ride') return { ...s, t0: s.t0 + d, t1: s.t1 + d };
   if (s.k === 'stay') return { ...s, t0: s.t0 + d, t1: s.t1 + d };
   if (s.k === 'iwalk') return { ...s, t0: s.t0 + d, t1: s.t1 + d, at: s.at.map((v) => v + d) };

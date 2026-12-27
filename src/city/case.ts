@@ -766,7 +766,8 @@ function told(city: City, p: Person, pl: Place): { key: string; text: string; we
   if (w.startsWith('пациент')) return { key: w, text: 'в больнице', went: g('попал в больницу', 'попала в больницу') };
   if (/камер|у решётки/.test(w)) return { key: 'cell', text: 'в камере', went: g('сидел в камере', 'сидела в камере') };
   // «разговаривает»: only where the detective himself stopped him on his way (move.ts, letGo).
-  if (w === 'мёртв' || w === 'разговаривает') return null;
+  // «ждёт у двери»: kept out of his home while it is searched (post.ts).
+  if (w === 'мёртв' || w === 'разговаривает' || /^ждёт(:| у )/.test(w)) return null;
   // At the dead one's: the killer never tells it, whoever came after him may (secret.ts).
   if (w.startsWith('у ')) { const q = pl.k === 'in' && pl.unit >= 0 ? city.units[pl.unit].residents.map((id) => city.people[id]).find((x) => `у ${x.name}` === w) : undefined; return q ? { key: w, text: `у ${nameIn(q, 'gen')}`, went: `${drop} к ${nameIn(q, 'dat')}` } : null; }
   if (/^(бар |магазин|прачечная|ресторан|закусочная|торговый центр|кафе)/.test(w)) return { key: w, text: placeIn(w, 'where'), went: `${/^(магазин|прачечная)/.test(w) ? drop : go} ${placeIn(w, 'to')}` };
