@@ -8,7 +8,7 @@
  * A trip is put into his evening the way the killer's is, so cameras and passers-by see what was. With every secret
  * goes what he says instead (`lie`, `claim`), the truth of it, and the proofs: `breaks` — it cannot be so if his words
  * are true; `clears` — it shows the secret is all there is to it. Each secret has two at least that clear it, all to
- * be found in this very case; one that has not is not taken. Who says what of it is not here (step 2в).
+ * be found in this very case; one that has not is not taken. How it is told, and when he gives it up: truth.ts.
  */
 import { Rng } from '../core/rng';
 import { during, homeAt, loreOf, nearScene, shoeSize, tallWord, tellsApart, type Fact, type Motive, type Suspect } from './case';
@@ -29,6 +29,8 @@ export interface Proof {
   by: ProofBy; text: string; breaks?: boolean; clears?: boolean;
   /** Whose word. */
   who?: number;
+  /** A word said when asked what he saw, of someone he cannot name; none: said of him when asked about him. */
+  saw?: true;
   /** Whom the camera has (the one covered for, not always himself), whose camera (`b`: the house, −1 — over a crossing), and when. */
   seen?: { p: number; face: boolean; cam: string; b: number; x: number; y: number; t: number };
 }
@@ -75,6 +77,8 @@ const ON_DAY = ['В понедельник', 'Во вторник', 'В сред
 const SHORT = ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'];
 const OLD: Record<Old['what'], string> = { fight: 'драка', theft: 'кража', fraud: 'мошенничество', drugs: 'наркотики', robbery: 'ограбление', murder: 'убийство', mistake: 'задержание по ошибке' };
 const END: Record<Old['end'], string> = { cleared: 'невиновность доказана', dropped: 'до суда не дошло', fine: 'штраф', probation: 'условный срок', term: 'срок' };
+/** An old matter as the department's base has it. */
+export const oldLine = (o: Old) => `${calDate(o.day, 0, true).slice(-4)} год: ${OLD[o.what]}. ${cap(END[o.end])}.`;
 
 const LATE = 20 * 60;
 
@@ -185,7 +189,7 @@ class Tries {
     return {
       kind: 'police', p, lie: 'Нет. Не хочу, чтобы мои данные где-то лежали. Это моё право.',
       truth: old.what === 'mistake' ? `Один раз уже ${he(p, 'сдал', 'сдала')}. Полгода ${he(p, 'доказывал', 'доказывала')}, что это не я.` : `В ${year} году меня уже забирали. С тех пор я полиции ничего не даю.`,
-      proofs: [{ by: 'base', text: `${year} год: ${OLD[old.what]}. ${cap(END[old.end])}.`, breaks: true, clears: true }, ...alibi, ...(far ? [this.shot(p, far, false)] : [])],
+      proofs: [{ by: 'base', text: oldLine(old), breaks: true, clears: true }, ...alibi, ...(far ? [this.shot(p, far, false)] : [])],
     };
   }
 
@@ -204,7 +208,7 @@ class Tries {
       proofs: [
         { by: 'print', text: 'Отпечатки пальцев на ручке двери.', breaks: true },
         { by: 'note', text: `${on}: ${REASON[s.motive](p)}.`, breaks: true, clears: true },
-        { by: 'word', who: near.id, breaks: true, clears: true, text: `${on}, часов в ${hour === 18 ? 'шесть' : hour === 19 ? 'семь' : 'восемь'} вечера, к ${he(V, 'нему', 'ней')} ${f ? 'приходила женщина' : 'приходил мужчина'}: ${tallWord(p.height, f)}, ${inWear(p)}. ${f ? 'Ушла' : 'Ушёл'} минут через двадцать.` },
+        { by: 'word', who: near.id, saw: true, breaks: true, clears: true, text: `${on}, часов в ${hour === 18 ? 'шесть' : hour === 19 ? 'семь' : 'восемь'} вечера, к ${he(V, 'нему', 'ней')} ${f ? 'приходила женщина' : 'приходил мужчина'}: ${tallWord(p.height, f)}, ${inWear(p)}. ${f ? 'Ушла' : 'Ушёл'} минут через двадцать.` },
         ...this.alibi(),
       ],
     };
@@ -414,7 +418,7 @@ class Tries {
     const door = city.buildings[at.b].door, f = p.sex === 'f';
     const far = (q: Person) => { const u = city.units[q.home!], d = city.buildings[u.b].door; return u.b === at.b ? Math.abs(u.floor - (at.f ?? 0)) : 5 + Math.hypot(d.x - door.x, d.y - door.y); };
     const q = city.people.filter((o) => o !== p && o.resident && o.age >= 16 && o.home !== null && o.home !== at.unit && o.home !== p.home && !this.taken(o) && homeAt(city, o, t.arr) && far(o) < 25).sort((x, y) => far(x) - far(y) || x.id - y.id)[0];
-    return q ? [this.word(q, `Около ${r5(t.arr)} к соседям ${f ? 'пришла женщина' : 'пришёл мужчина'}: ${tallWord(p.height, f)}, ${inWear(p)}. ${city.units[q.home!].b === at.b ? 'Мы разминулись на лестнице' : 'Из окна было видно'}.`)] : [];
+    return q ? [{ ...this.word(q, `Около ${r5(t.arr)} к соседям ${f ? 'пришла женщина' : 'пришёл мужчина'}: ${tallWord(p.height, f)}, ${inWear(p)}. ${city.units[q.home!].b === at.b ? 'Мы разминулись на лестнице' : 'Из окна было видно'}.`), saw: true }] : [];
   }
   private shot(p: Person, x: ReturnType<typeof onTape>[number], breaks = true): Proof {
     return { by: 'cam', breaks, clears: true, text: `${hhmm(x.t)}, ${x.eye.name}: ${p.name}${x.face ? '' : ', со спины'}.`, seen: { face: x.face, p: p.id, cam: x.eye.name, b: x.eye.b, x: x.eye.x, y: x.eye.y, t: x.t } };

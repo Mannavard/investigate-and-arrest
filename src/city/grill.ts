@@ -14,6 +14,7 @@ import type { Person } from './gen';
 import { WEAPON } from './hand';
 import { nameIn } from './speech';
 import { cap, he } from './words';
+import type { Hid } from './truth';
 import { inWear } from './wear';
 
 /** soft — gives in to a raised voice; hot — flares up and lets it slip; sly — counts; cold — nothing but proof; gang — silent. */
@@ -90,14 +91,22 @@ export const LAWYER: Record<Kind, string> = {
 
 // ---- what he is asked ----------------------------------------------------------------------------------
 
-/** `evening`: his evening as he tells it; `home`: all of it at home; `visited`: his prints are in the flat from another day. */
-export interface Ctx { k: Case; p: Person; evening: string; span: string; home: boolean; visited: boolean }
+/**
+ * `evening`: his evening as he tells it; `home`: all of it at home; `visited`: his prints are in the flat from another day.
+ * `hid`: what an innocent keeps back (truth.ts); `excused`: what he has owned to already, in the street.
+ */
+export interface Ctx { k: Case; p: Person; evening: string; span: string; home: boolean; visited: boolean; hid?: Hid; excused?: { where: boolean; flat: boolean } }
 /** Asked; said; the same as a line of the record; what he says when it is broken, or when he saw the proof in time. */
 export interface Word { ask: string; say: string; claim: string; caught: string; early: string }
 
 export function word(c: Ctx, t: Topic): Word {
   const { k, p } = c, V = k.victim, guilty = p === k.killer, a = he(p, '', 'а');
   const Vgen = nameIn(V, 'gen'), Vins = nameIn(V, 'ins'), was = he(p, 'был', 'была');
+  if (t === 'where' && c.hid?.where) return {
+    ask: `Где вы были ${c.span}?`, say: c.hid.more ? `${c.evening} ${c.hid.more}` : c.evening, claim: c.hid.more ?? (c.home ? `В тот вечер не выходил${a} из дома` : `Рассказал${a}, где ${was} в тот вечер`),
+    caught: c.hid.where, early: c.hid.where,
+  };
+  if (t === 'where' && c.excused?.where) return { ask: `Где вы были ${c.span}?`, say: c.evening, claim: `Выходил${a} только пройтись`, caught: `Ну, проходил${a} я мимо. И что? Я ни к кому не заходил${a}.`, early: `Я же говорю, выходил${a} пройтись.` };
   if (t === 'where') return {
     ask: `Где вы были ${c.span}?`, say: c.evening, claim: c.home ? `В тот вечер не выходил${a} из дома` : `Рассказал${a}, где ${was} в тот вечер`,
     caught: `Ну, выходил${a}. Ненадолго. Забыл${a} сказать, вот и всё.`, early: `Выходил${a} пройтись. Это теперь запрещено?`,
@@ -108,12 +117,18 @@ export function word(c: Ctx, t: Topic): Word {
     : { ask: 'В чём вы были в тот вечер?', say: `Как обычно: ${p.coatName}. А что?`, claim: `${cap(was)} как обычно: ${p.coatName}`, caught: '', early: 'Да, это моё. И что?' };
   if (t === 'flat') {
     const ask = `Когда вы в последний раз были дома у ${Vgen}?`;
-    if (c.visited && !guilty) return { ask, say: 'На той неделе. Минут на десять.', claim: `Заходил${a} к ${nameIn(V, 'dat')} на той неделе`, caught: '', early: `Я же говорю, заходил${a} на той неделе.` };
+    if (c.hid?.flat && k.secrets?.some((s) => s.kind === 'visited' && s.p === p)) return { ask, say: he(p, 'Никогда там не был.', 'Никогда там не была.'), claim: `Никогда не ${was} у ${Vgen}`, caught: c.hid.flat, early: c.hid.flat };
+    if (c.excused?.flat) return { ask, say: `Заходил${a} на днях, на минуту. Какой был день, не помню.`, claim: `Заходил${a} к ${nameIn(V, 'dat')}, но в другой день`,
+      caught: c.hid?.flat ?? `Да, я заходил${a}. Мы поговорили, и я ${he(p, 'ушёл', 'ушла')}. ${he(V, 'Он был жив', 'Она была жива')}!`, early: c.hid?.flat ?? `Я же говорю, заходил${a} на днях.` };
+    const mine = !guilty && k.secrets?.find((s) => s.p === p);
+    // His secret is out: he says it as it was.
+    if (mine && !c.hid && (mine.kind === 'visited' || mine.kind === 'found')) return { ask, say: mine.kind === 'found' ? `В тот самый вечер. Я уже всё рассказал${a}.` : `За несколько дней до этого. Я уже рассказал${a}.`, claim: `Заходил${a} к ${nameIn(V, 'dat')}, но ${he(V, 'его', 'её')} не трогал${a}`, caught: '', early: `Я же всё рассказал${a}.` };
+    if (c.visited && !guilty && !c.hid?.flat) return { ask, say: 'На той неделе. Минут на десять.', claim: `Заходил${a} к ${nameIn(V, 'dat')} на той неделе`, caught: '', early: `Я же говорю, заходил${a} на той неделе.` };
     const knew = motiveIn(k, p) || p.links.some((l) => l.to === V.id);
     return {
       ask, say: knew ? 'Давно. Месяца три назад, а то и больше.' : 'Никогда. Я даже не знаю, где это.', claim: knew ? `Три месяца не ${was} у ${Vgen}` : `Никогда не ${was} у ${Vgen}`,
-      caught: k.stranger ? `${he(p, 'Ошибся', 'Ошиблась')} дверью. Бывает.` : `Да, я заходил${a}. Мы поговорили, и я ${he(p, 'ушёл', 'ушла')}. ${he(V, 'Он был жив', 'Она была жива')}!`,
-      early: knew ? `Так я там бывал${a}. Конечно, что-то осталось.` : `Может, и заходил${a} когда-то. Не помню.`,
+      caught: c.hid?.flat ?? (k.stranger ? `${he(p, 'Ошибся', 'Ошиблась')} дверью. Бывает.` : `Да, я заходил${a}. Мы поговорили, и я ${he(p, 'ушёл', 'ушла')}. ${he(V, 'Он был жив', 'Она была жива')}!`),
+      early: c.hid?.flat ?? (knew ? `Так я там бывал${a}. Конечно, что-то осталось.` : `Может, и заходил${a} когда-то. Не помню.`),
     };
   }
   const m = motiveIn(k, p), ask = `Что у вас было с ${Vins}?`;
@@ -135,11 +150,11 @@ export function word(c: Ctx, t: Topic): Word {
 }
 export const caughtLine = (c: Ctx, t: Topic, kind: Kind) => `${HIT[kind]} ${word(c, t).caught}`;
 
-/** Which of his words a note breaks. Those of an innocent are true, all but the quarrel he would rather not speak of. */
+/** Which of his words a note breaks. Those of an innocent are true, all but the quarrel he would rather not speak of, and what he hides (truth.ts). */
 export function breaks(n: Note, c: Ctx): Topic[] {
   const { p, k } = c, has = (cat: string) => n.tags.some((t) => t.cat === cat && t.about === p.id), out: Topic[] = [];
   if (has('motive') && motiveIn(k, p)) out.push('tie');
-  if (p !== k.killer) return out;
+  if (p !== k.killer) return [...out, ...(c.hid?.breaks(n) ?? [])];
   if (has('opp')) { out.push('where'); if (n.text.includes(p.coatName) || n.text.includes(inWear(p))) out.push('dress'); }
   if (has('phys')) { out.push('flat'); if (n.key.startsWith('lab:coat')) out.push('dress'); }
   return out;
@@ -148,10 +163,12 @@ export function breaks(n: Note, c: Ctx): Topic[] {
 /** His own words are no news to him: not laid on the table. */
 const own = (n: Note, p: Person) => n.kind === 'talk' && Number(n.key.split(':')[1]) === p.id;
 /** What can be laid before him: all that names him, and all that shows someone unnamed — the player judges if it is he. */
-export function table(notes: Note[], p: Person): Note[] {
+export function table(notes: Note[], p: Person, c?: Ctx): Note[] {
   const named = (n: Note) => !!n.who?.includes(p.id) || n.tags.some((t) => t.cat === 'motive' && t.about === p.id);
   const open = (n: Note) => n.kind === 'cam' || n.tags.some((t) => t.cat === 'opp') || (n.kind === 'lab' && n.key.split(':').length === 2);
-  return notes.filter((n) => !own(n, p) && !/^(warrant|search|roll|confess)/.test(n.key) && (named(n) || (!n.who?.length && open(n))))
+  // Whom somebody went to, or whom he covers for: that names another, but it is about his own words.
+  const his = (n: Note) => !!c?.hid?.breaks(n).length || (n.key.startsWith('search:') && n.text.includes('кошелёк'));
+  return notes.filter((n) => !own(n, p) && ((his(n) && (named(n) || !n.key.startsWith('search:'))) || (!/^(warrant|search|roll|confess)/.test(n.key) && (named(n) || (!n.who?.length && open(n))))))
     .sort((a, b) => Number(named(b)) - Number(named(a)) || b.t - a.t);
 }
 

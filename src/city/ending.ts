@@ -206,7 +206,7 @@ export class Ending {
       return { text: w.ask, run: () => { answer(s, t); s.duo.heat = null; this.ui.note('talk', p.name, `«${w.ask}» — ${w.say}`, [], `talk:${p.id}:ask-${t}`); this.menu(p, w.say, w.ask); } };
     }), () => this.menu(p, null), 'Назад');
   }
-  private papers(p: Person, s: AskState) { return table(this.ui.notes, p).filter((n) => !s.used.includes(n.id)); }
+  private papers(p: Person, s: AskState) { return table(this.ui.notes, p, this.ctx(p)).filter((n) => !s.used.includes(n.id)); }
 
   private evidence(p: Person) {
     const s = this.asks.get(p.id)!;
@@ -221,14 +221,19 @@ export class Ending {
       s.duo.heat = null;
       this.h.sfx?.('paper');
       if (!against(s, n, t, c)) { this.menu(p, s.end ? LAWYER[kind] : miss(kind), undefined, was); return; }
-      this.ui.note('talk', p.name, `Поймано на допросе. Говорил${he(p, '', 'а')}: «${w.claim}». Против этого: ${gist(n)} Ответ: «${w.caught}»`,
-        t === 'where' || t === 'flat' ? [{ cat: 'opp', about: p.id }] : t === 'tie' ? [{ cat: 'motive', about: p.id }] : [], `talk:${p.id}:lie-${t}`, [p]);
+      const out = this.ui.truth.caught(p, t);
+      const line = this.ui.note('talk', p.name, `Поймано на допросе. Говорил${he(p, '', 'а')}: «${w.claim}». Против этого: ${gist(n)} Ответ: «${w.caught}»${out.check ? ` Проверить: ${out.check}.` : ''}`,
+        out.tags ?? (t === 'where' || t === 'flat' ? [{ cat: 'opp', about: p.id }] : t === 'tie' ? [{ cat: 'motive', about: p.id }] : []), `talk:${p.id}:lie-${t}`, [p, ...(out.who ?? []).map((id) => this.h.city.people[id])]);
+      if (line) Object.assign(line, { ...(out.of && { of: out.of }), ...(out.eve && { eve: true }) });
       this.menu(p, caughtLine(c, t, kind), `${src}. А вы говорили другое.`, was);
     } }));
     ch.push({ text: 'Просто показать и послушать.', more: gist(n), run: () => {
-      const t = show(s, n, c);
+      const t = show(s, n, c) ?? breaks(n, c)[0] ?? null, back = t ? word(c, t).early : nothing(kind);
       s.duo.heat = null;
-      this.menu(p, t ? word(c, t).early : breaks(n, c).length ? word(c, breaks(n, c)[0]).early : nothing(kind), src);
+      // Shown it before he could lie, or after: what he hid is out.
+      const out = t ? this.ui.truth.caught(p, t) : {};
+      if (out.check) { const line = this.ui.note('talk', p.name, `«${src}. Что скажете?» — ${back} Проверить: ${out.check}.`, out.tags ?? [], `talk:${p.id}:own-${t}`, [p, ...(out.who ?? []).map((id) => this.h.city.people[id])]); if (line) Object.assign(line, { ...(out.of && { of: out.of }), ...(out.eve && { eve: true }) }); }
+      this.menu(p, back, src);
     } });
     this.dlg.choose(this.face(p, s), open.length ? `Какие ${he(p, 'его', 'её')} слова это опровергает?` : `${he(p, 'Он', 'Она')} об этом ещё ничего не говорил${he(p, '', 'а')}.`, ch, () => this.evidence(p), 'Назад');
   }

@@ -36,7 +36,8 @@ function dossierHtml(city: City, p: Person, look: Person, under: string | null) 
   if (f.work) h += row('Работа', `${f.work.text}${srcTag(f.work)}`);
   // The base's records: what happened to him that some paper has (a job, a move, a hospital, a jail, a divorce).
   const rec = lifeOf(city, w.events, w.cases, p).filter((l) => !l.private).slice(-4);
-  if (rec.length) h += `<h4>В базе отдела</h4><ul>${rec.map((l) => `<li>${l.text}</li>`).join('')}</ul>`;
+  const base = [...(f.old ? [f.old.text] : []), ...rec.map((l) => l.text)];
+  if (base.length) h += `<h4>В базе отдела</h4><ul>${base.map((l) => `<li>${l}</li>`).join('')}</ul>`;
   // Ties: what he said of others, and what others said he is to them.
   const ties: string[] = [];
   for (const [id, l] of Object.entries(d?.links ?? {})) ties.push(`<li>${city.people[Number(id)].name} — ${l.text}${srcTag(l)}</li>`);

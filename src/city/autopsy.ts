@@ -113,9 +113,9 @@ export class Autopsy {
   /** What he last said of where he was. `stale`: he spoke of the rough hours, and in the exact ones, by his own words, he was not in one place all along; `covers`: he was. */
   alibi(p: Person): { note: Note | null; stale: boolean; covers: boolean } {
     const { ui } = this, { k } = ui;
-    const note = ui.notes.filter((n) => n.kind === 'talk' && n.key.startsWith(`talk:${p.id}:where:`)).pop() ?? null;
+    const note = ui.notes.filter((n) => n.kind === 'talk' && (n.key.startsWith(`talk:${p.id}:where:`) || (n.eve && n.key.startsWith(`talk:${p.id}:`)))).pop() ?? null;
     if (!note || this.told === null || note.t >= this.told) return { note, stale: false, covers: false };
-    const whole = evening(this.h.city, p, k.win[0], k.win[1], p === k.killer ? k.claim : undefined).length === 1;
+    const whole = evening(this.h.city, p, k.win[0], k.win[1], ui.truth.stays(p)).length === 1;
     return { note, stale: !whole, covers: whole };
   }
 

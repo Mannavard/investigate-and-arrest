@@ -30,7 +30,9 @@ import { tieWords, type Loan } from './tietext';
 export type Motive = 'debt' | 'work' | 'ex' | 'heir' | 'partner' | 'grudge' | 'jealous' | 'gang';
 export type Cat = 'motive' | 'opp' | 'phys';
 export interface Tag { cat: Cat; about: number }
-export interface Note { /** Off a camera: who, and whether his face shows. */ seen?: { p: number; face: boolean }; id: number; t: number; src: string; text: string; tags: Tag[]; kind: 'scene' | 'paper' | 'talk' | 'lab' | 'cam'; key: string; /** The people it names (never read from the text: many share a name). */ who?: number[]; /** The paper itself, when it is one. */ doc?: Doc }
+export interface Note { /** Off a camera: who, and whether his face shows. */ seen?: { p: number; face: boolean }; id: number; t: number; src: string; text: string; tags: Tag[]; kind: 'scene' | 'paper' | 'talk' | 'lab' | 'cam'; key: string; /** The people it names (never read from the text: many share a name). */ who?: number[]; /** The paper itself, when it is one. */ doc?: Doc;
+  /** Somebody's words of where `p` was; `clash`: they argue with his own (truth.ts). */ of?: { p: number; clash: boolean; text: string };
+  /** He has told of his evening anew. */ eve?: boolean }
 /**
  * nails: what the examiner takes from under her nails; sample: a person's DNA swab; coat, shoes: seized at
  * his home under a warrant — each compared with the traces from the scene; prints: those the technicians lifted
@@ -765,7 +767,8 @@ function told(city: City, p: Person, pl: Place): { key: string; text: string; we
   if (/камер|у решётки/.test(w)) return { key: 'cell', text: 'в камере', went: g('сидел в камере', 'сидела в камере') };
   // «разговаривает»: only where the detective himself stopped him on his way (move.ts, letGo).
   if (w === 'мёртв' || w === 'разговаривает') return null;
-  if (w.startsWith('у ')) return null;
+  // At the dead one's: the killer never tells it, whoever came after him may (secret.ts).
+  if (w.startsWith('у ')) { const q = pl.k === 'in' && pl.unit >= 0 ? city.units[pl.unit].residents.map((id) => city.people[id]).find((x) => `у ${x.name}` === w) : undefined; return q ? { key: w, text: `у ${nameIn(q, 'gen')}`, went: `${drop} к ${nameIn(q, 'dat')}` } : null; }
   if (/^(бар |магазин|прачечная|ресторан|закусочная|торговый центр|кафе)/.test(w)) return { key: w, text: placeIn(w, 'where'), went: `${/^(магазин|прачечная)/.test(w) ? drop : go} ${placeIn(w, 'to')}` };
   return { key: w, text: w, went: `${g('был', 'была')} ${w}` };
 }
@@ -802,7 +805,8 @@ export function tellWitnesses(city: City, p: Person, ws: Person[], ev: Told[]): 
 export const loreOf = (city: City, p: Person, n: number) => new Rng(city.seed * 17 + p.id * 31 + n).next();
 
 /** Who was really with p at the places p names for [a, b]. */
-export function witnessesFor(city: City, p: Person, a: number, b: number, now: number, stays?: Stay[]): Person[] {
+/** `as`: whoever says he was elsewhere, as he says it. */
+export function witnessesFor(city: City, p: Person, a: number, b: number, now: number, stays?: Stay[], as: (q: Person) => Person = (q) => q): Person[] {
   const ev = evening(city, p, a, Math.min(b, now), stays);
   const out = new Set<Person>();
   const segs = stays ? realize(city, { ...p, stays, segs: null }) : realize(city, p);
@@ -817,7 +821,7 @@ export function witnessesFor(city: City, p: Person, a: number, b: number, now: n
       const cands = homeish ? city.units[pl.unit].residents.map((id) => city.people[id]) : city.people;
       for (const q of cands) {
         if (q === p || out.has(q) || q.appears > t) continue;
-        const qp = stayAt(city, q, t);
+        const qp = stayAt(city, as(q), t);
         if (!qp || qp.k !== 'in' || qp.b !== pl.b || qp.act === 'sleep') continue;
         if (homeish ? qp.unit !== pl.unit : qp.unit >= 0 && isHome(city.units[qp.unit])) continue;
         // Staff and people at the next table; not the whole hospital.
@@ -858,7 +862,8 @@ export function sawOf(city: City, A: Person, S: Person, a: number, b: number, no
     const prev = runs[i - 1];
     if (r.s === 'with') {
       if (shared) parts.push(prev?.s === 'away' ? `Около ${about(r.t0)} ${pr('вернулся', 'вернулась')}.` : `${cap(pr('он', 'она'))} ${pr('был', 'была')} дома${i === 0 ? '' : ` с ${about(r.t0)}`}.`);
-      else parts.push(`Мы были вместе — ${r.where ?? 'там же'}, примерно с ${about(r.t0)} до ${about(r.t1)}.`);
+      // A moment apart, and together again for a moment: nothing to tell.
+      else if (!parts.length || about(r.t0) !== about(r.t1)) parts.push(`Мы были вместе — ${r.where ?? 'там же'}, примерно с ${about(r.t0)} до ${about(r.t1)}.`);
     } else if (r.s === 'away') {
       parts.push(prev?.s === 'with' ? `Около ${about(r.t0)} ${pr('ушёл', 'ушла')}, не ${pr('сказал', 'сказала')} куда.` : `${pr('Его', 'Её')} не было дома${i === 0 ? '' : ` с ${about(r.t0)}`}.`);
     } else if (r.s === 'asleep' && runs.slice(0, i).some((x) => x.s === 'with' || x.s === 'away')) {
@@ -869,14 +874,14 @@ export function sawOf(city: City, A: Person, S: Person, a: number, b: number, no
   return { text: parts.join(' '), tags: gone ? [{ cat: 'opp', about: S.id }] : [] };
 }
 
-/** Where S is now, as a housemate would put it. */
-export function nowOf(city: City, A: Person, S: Person, now: number): string | null {
+/** Where S is now, as a housemate would put it. `hid`: they were not told where he went. */
+export function nowOf(city: City, A: Person, S: Person, now: number, hid = false): string | null {
   if (A.home === null || A.home !== S.home) return null;
   const w = locate(city, S, now);
   const homeB = city.units[S.home].b;
   // At home, or just about the house.
   if ((w.place?.k === 'in' && w.place.unit === S.home) || (!w.place && w.b === homeB)) return null;
-  if (!w.place) return `Сейчас ${he(S, 'его', 'её')} нет — ${he(S, 'ушёл', 'ушла')} куда-то.`;
+  if (!w.place || hid) return `Сейчас ${he(S, 'его', 'её')} нет — ${he(S, 'ушёл', 'ушла')} куда-то.`;
   const tl = told(city, S, w.place);
   return `Сейчас ${he(S, 'его', 'её')} нет — ${tl ? tl.text : 'где-то в городе'}.`;
 }

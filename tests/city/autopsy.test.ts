@@ -22,6 +22,7 @@ function world({ city, k }: (typeof cases)[number]) {
     k, h, police: city.buildings.find((b) => b.kind === 'police')!, medic: { name: 'medic' }, dispatcher: { name: 'disp' }, notes: o.notes,
     forensics: { cleared: false, laid: false, out: false }, ring: (_: unknown, t: string) => o.rung.push(t), renderBoard() {}, bodyPages: pages,
     examine: (c: Clue) => { o.pages = pages(c) as Page[]; }, toLab: (l: Clue[]) => { for (const c of l) c.sent = true; o.lab.push(...l); },
+    truth: { stays: (p: unknown) => (p === k.killer ? k.claim : undefined) },
     note: (kind: string, src: string, text: string, tags: unknown[], key: string) => o.notes.push({ kind, src, text, tags, key, t: o.t, id: o.notes.length + 1 } as unknown as Note),
   };
   const dlg = { show: (p: Page[]) => { o.pages = p; }, choose: (who: unknown, text: string, list: { run: () => void }[]) => { o.pages = [{ who, text }] as Page[]; o.choice = list; }, close() {} } as unknown as Dialogue;
