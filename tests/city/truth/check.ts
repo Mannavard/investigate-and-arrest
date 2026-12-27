@@ -9,7 +9,7 @@ import type { Note } from '../../../src/city/case';
 const any: unknown = new Proxy(function () {}, { get: (_t, k) => (k === Symbol.toPrimitive ? () => 0 : k === Symbol.iterator ? function* () {} : k === 'length' ? 0 : any), set: () => true, apply: () => any, construct: () => any as object });
 Object.assign(globalThis, { innerWidth: 1280, innerHeight: 720, devicePixelRatio: 1, addEventListener: () => {}, document: any, Image: any, getComputedStyle: any, Path2D: any, ResizeObserver: any, matchMedia: any, window: { setTimeout: (f: () => void) => f(), addEventListener: () => {} }, localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} } });
 const { GEN, buildCity, setWorld, world } = await import('../../../src/city/world');
-const { makeCase } = await import('../../../src/city/case');
+const { dealCase } = await import('../../../src/city/case');
 const { CaseUI } = await import('../../../src/city/caseui');
 const { learnField } = await import('../../../src/city/dossier');
 const { against, answer, breaks, caughtLine, kindIn, newAsk, word } = await import('../../../src/city/grill');
@@ -23,7 +23,7 @@ type Open = Omit<UI, 'k' | 'identified'> & { k: UI['k']; questions(p: Person): Q
 const TALK = !!(globalThis as { process?: { env: Record<string, string> } }).process?.env.TALK;
 const NAMED = /undefined|null|NaN|\[object/;
 
-function open(city: City, k: NonNullable<ReturnType<typeof makeCase>>): Open {
+function open(city: City, k: NonNullable<ReturnType<typeof dealCase>>): Open {
   const ui = new CaseUI({ city, now: () => k.call + 7200, advance: () => {}, det: { x: 0, y: 0, b: -1, f: 0, half: false }, say: () => {} }, k) as unknown as Open;
   // Neither the board nor the box is looked at here.
   Object.assign(ui, { renderBoard: () => {}, talkMenu: () => {}, speakerOf: () => ({ name: '' }) });
@@ -63,7 +63,7 @@ export function liesIn(from: number, to: number) {
       const city = buildCity({ gen: GEN, seed, day: 0, sim: 0, events: [], cases: [] } as never, seed % 4 ? 0 : 30);
       for (let n = 1; n <= 4; n++) {
         const was = city.people.map((q) => [q.stays, q.segs, q.links] as const);
-        const k = makeCase(city, n, null, [], n === 1, true)!;
+        const k = dealCase(city, n)!;
         setWorld({ gen: GEN, seed, day: 0, sim: 0, events: [], cases: [] });
         for (const s of k.secrets!) { met.add(s.kind); innocent(city, k, s, `${seed}/${n} ${s.kind} ${s.p.name}`); }
         killer(city, k, `${seed}/${n}`);

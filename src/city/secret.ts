@@ -59,6 +59,8 @@ export interface Night {
   /** Free floor by the body (the building's tiles). */
   spot: { x: number; y: number };
   first: boolean;
+  /** How many are to hide something, at least and at most (deck.ts); none: a case from before the cards. */
+  want?: [number, number];
 }
 
 const COME: Partial<Record<Motive, number>> = { debt: 1, ex: 0.9, partner: 1, heir: 1, work: 0.5, grudge: 0.5, jealous: 0.6, gang: 0.3 };
@@ -86,7 +88,7 @@ const LATE = 20 * 60;
 export function secretsOf(k: Night): Secret[] {
   const { city, n } = k, rng = new Rng(city.seed * 4421 + n * 6841 + 29);
   const list = k.suspects.filter((s) => !s.killer).flatMap((s) => wishes(k, s).map((w) => ({ s, ...w, w: w.w * (0.6 + 0.8 * rng.next()) }))).sort((a, b) => b.w - a.w);
-  const want = k.first || rng.next() < 0.45 ? 1 : 2, out: Secret[] = [];
+  const want = k.want ? rng.int(...k.want) : k.first || rng.next() < 0.45 ? 1 : 2, out: Secret[] = [];
   const net = { eyes: eyes(city, k.b.id), busy: new Set<number>([k.K.id, k.V.id]) };
   for (const { s, make } of list) {
     if (out.length >= want) break;

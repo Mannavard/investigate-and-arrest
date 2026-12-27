@@ -6,7 +6,7 @@ import type { HomeSpot } from '../../src/city/home';
 Object.assign(globalThis, { localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} } });
 (globalThis as { location?: unknown }).location ??= { search: '' };
 const { GEN, buildCity } = await import('../../src/city/world');
-const { makeCase } = await import('../../src/city/case');
+const { dealCase } = await import('../../src/city/case');
 const { homeSpots } = await import('../../src/city/home');
 const { hideIn } = await import('../../src/city/hide');
 const { footprint } = await import('../../src/city/devices');
@@ -25,7 +25,7 @@ describe('what a search is for lies in the home', () => {
   for (let seed = 1; seed <= 9; seed++) it(`city ${seed}: every suspect's home has all of it, each thing once, in the picture`, { timeout: 60_000 }, () => {
     const city = buildCity({ gen: GEN, seed, day: 0, sim: 0, events: [], cases: [] } as never, 0);
     for (let n = 1; n <= 5; n++) {
-      const was = city.people.map((q) => [q.stays, q.segs, q.links] as const), k = makeCase(city, n, null, [], n === 1, true)!;
+      const was = city.people.map((q) => [q.stays, q.segs, q.links] as const), k = dealCase(city, n)!;
       for (const p of new Set([k.killer, ...k.suspects.map((s) => s.p)])) {
         const spots = laid(city, k, p.home!), all = takes(spots), at = `${seed}/${n} ${p.id}`;
         const has = (kind: string) => all.filter((x) => x.t.kind === kind && x.t.pid === p.id);

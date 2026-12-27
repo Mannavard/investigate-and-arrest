@@ -130,7 +130,7 @@ export interface Wallet { cash: boolean; id: IdCard; cards: WCard[]; bankGone: b
 export interface Things {
   spots: Spot[]; pc: Pc | null; phone: Phone | null; wallet: Wallet | null; ident: Ev;
   /** Her bank, and what it gives the police on request: the statement (see caseui's bank inquiry). */
-  bank: { name: string; mark: string; color: string; last4: string; statement: Tx[]; balance: number };
+  bank: { name: string; mark: string; color: string; last4: string; statement: Tx[]; balance: number; /** Whose reason its lines show. */ tags?: Tag[] };
 }
 
 /**
@@ -277,6 +277,7 @@ export function things(k: Case, city: City): Things {
 
   // ---- each suspect's paper, where it would be ----
   k.suspects.forEach((s, i) => {
+    if (s.seen && !s.seen.includes('paper')) return;
     const p = s.p;
     const ev = evOf(i);
     const text = k.papers[i].text;
@@ -334,7 +335,7 @@ export function things(k: Case, city: City): Things {
 
   // ---- the phone: dropped by the body, or where it was left; a robber may have taken it ----
   let phoneAt: Spot | null = null;
-  if (!k.hand.phoneGone && !(k.stranger && rng.chance(0.4))) {
+  if (!k.hand.phoneGone && !(k.stranger && k.hand.clean === undefined && rng.chance(0.4))) {
     const where: Surface[] = rng.chance(0.4) ? ['floor'] : rng.shuffle(['night', 'coffee', 'desk', 'kitchen', 'sideboard', 'bed', 'sofa', 'armchair'] as Surface[]);
     phoneAt = put({ art: 'phonelie', name: 'Телефон', open: 'phone' }, where);
   }
@@ -422,9 +423,10 @@ export function things(k: Case, city: City): Things {
   else statement.push({ date: '10.12', time: '00:01', what: `Автоплатёж · ${F.utility}`, sum: -Math.round(monthSum * 100) / 100 });
   // The suspects' money with her: what makes a motive show in figures.
   for (const x of k.suspects) {
+    if (x.seen && !x.seen.includes('bank')) continue;
     if (x.motive === 'debt') statement.push({ date: x.loan?.date ?? '28.09', time: '14:20', what: `Перевод → ${x.p.name}`, sum: -(x.loan?.n ?? 9000) });
-    if (x.motive === 'partner') statement.push({ date: day(2), time: '10:05', what: 'Списание · кредит автомастерской — просрочка', sum: 0 });
-    if (x.motive === 'heir' && rng.chance(0.6)) statement.push({ date: day(5), time: '16:40', what: `Перевод → ${x.p.name}`, sum: -rng.int(2, 6) * 100 });
+    if (x.motive === 'partner') statement.push({ date: day(2), time: '10:05', what: `Списание · кредит автомастерской${x.seen ? `, созаёмщик ${x.p.name}` : ''} — просрочка`, sum: 0 });
+    if (x.motive === 'heir' && (x.seen || rng.chance(0.6))) statement.push({ date: day(5), time: '16:40', what: `Перевод → ${x.p.name}`, sum: -rng.int(2, 6) * 100 });
     if (x.motive === 'ex') statement.push({ date: day(8), time: '11:00', what: 'Оплата · адвокатское бюро', sum: -rng.int(3, 8) * 100 });
   }
   // The robber with her card: tried it the same night (the bank sees the attempt, the till does not).
@@ -503,8 +505,10 @@ export function things(k: Case, city: City): Things {
     phone = { chats, calls, photos: rng.shuffle(PHOTOS.slice()).slice(0, rng.int(4, 6)), battery: rng.int(9, 64) };
   }
 
+  // What the statement says against somebody, in a case made of cards: there it is one of the two places.
+  const shown: Tag[] = k.suspects.filter((x) => x.seen?.includes('bank')).map((x) => ({ cat: 'motive', about: x.p.id }));
   const ident: Ev = { key: 'ident', title: 'Личность', text: `${V.name}, ${V.age}. ${k.address}.`, tags: [] };
-  return { spots: spots.filter((s) => s.items.length || SURFACES[s.surf].lid), pc, phone, wallet, ident, bank: { name: F.bank, mark: F.bankMark, color: '#1f5f7b', last4, statement, balance } };
+  return { spots: spots.filter((s) => s.items.length || SURFACES[s.surf].lid), pc, phone, wallet, ident, bank: { name: F.bank, mark: F.bankMark, color: '#1f5f7b', last4, statement, balance, ...(shown.length && { tags: shown }) } };
 }
 
 /**

@@ -1,0 +1,43 @@
+/**
+ * The frames: what sort of story a case is. A frame says whom to cast as the dead and the killer, whether they knew each
+ * other, and what such a story never has. All the rest is the other cards' and the city's.
+ *
+ * A new one is a card of its own put into FRAMES, with the deck's next number (deck.ts): nothing here is to be changed
+ * for it, and the cases already begun are not dealt it.
+ */
+import type { Rng } from '../core/rng';
+import type { Card } from './cards';
+import type { Motive } from './case';
+import type { City, Person } from './gen';
+
+/** Whom a frame may choose from tonight. The lists are made when they are first asked for. */
+export interface Casting {
+  city: City; rng: Rng;
+  /** Those with a reason, the strongest first, each with someone who is alone at home. */
+  feuds(): Iterable<Cast>;
+  /** Those who live alone, and with each a few who could have come; `unknown`: only people she has nothing to do with. */
+  callers(unknown: boolean): Iterable<Cast>;
+}
+/** `m`: his reason, or null: none known, or none at all. */
+export interface Cast { V: Person; K: Person; m: Motive | null }
+
+export interface Frame extends Card {
+  /** They had nothing to do with each other: he is not among those with a reason, and all of those are innocent. */
+  stranger: boolean;
+  cast(o: Casting): Iterable<Cast>;
+}
+
+/** Somebody of her own came to talk it out. */
+const quarrel: Frame = {
+  id: 'quarrel', name: 'Ссора дома', stranger: false, gives: { phone: 1 }, takes: {}, weight: 2, since: 3,
+  *cast(o) { yield* o.feuds(); yield* o.callers(false); },
+};
+/** A man off the street, on a pretext: no reason, no cup, and her phone may go with him; the street shows him. */
+const stranger: Frame = {
+  id: 'stranger', name: 'Незнакомец', stranger: true, gives: { phone: 1, print: 1 }, takes: { cups: 1, phone: 0.4 }, weight: 1, since: 3,
+  cast: (o) => o.callers(true),
+};
+
+export const FRAMES: Frame[] = [quarrel, stranger];
+/** By its own name, or the lab's word for the first of them. */
+export const frameOf = (id: string): Frame | undefined => FRAMES.find((f) => f.id === (id === 'known' ? 'quarrel' : id));

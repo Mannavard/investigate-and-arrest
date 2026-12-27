@@ -28,6 +28,7 @@ import { FT, MW, T, T0, weekday, faceAt, homeAddress, lookAt, onShift, sceneCars
 import { Rng } from '../core/rng';
 import { cutAt, findPath, hold, indoorPath, iwalk, letGo, locate, runTo, stayAt, walkInto, walkOut, type Spot } from './move';
 import type { Squad, Unit } from './game/squad';
+import { DECK, madeBy, played, playedOf } from './deck';
 import { cotOf, gapAfter, newGame, saveWorld, world, type CaseRec } from './world';
 import { nameIn, placeIn } from './speech';
 import { dossier, hasDos, learnField, learnLink, learnTold, metSelf } from './dossier';
@@ -40,7 +41,7 @@ import { BOARD_CSS, currentQ, drawBoard, questions, stepTab, type BoardTab, type
 import { handOver, newDesk, packDesk, rehang, unpackDesk, WU, type DeskSave } from './desk';
 import { dropWall, keepInk, leaveWall, pinTo, rekey, unpin, WALL_CSS, wallKey } from './wall';
 import {
-  type ClueKind, loreOf, makeCase, motiveSays, nowOf, tellEvening, tellWitnesses, evening, unitDoor,
+  type ClueKind, dealCase, loreOf, motiveSays, nowOf, tellEvening, tellWitnesses, evening, unitDoor,
   type Case, type Cat, type Clue, type Motive, type Note, type Tag,
 } from './case';
 import type { Cand } from './aim';
@@ -236,14 +237,13 @@ export function startCase(host: Host, n: number, kind: string | null = null) {
   const t0 = performance.now();
   // Read here, not as the file loads: a save opened by then has laid out its own.
   try { Object.assign(meta, JSON.parse(localStorage.getItem(META_KEY) ?? '{}')); } catch { /* a broken entry is none */ }
-  const recent = world().cases.filter((e) => e.n < n).slice(-2).map((e) => e.motive).filter((m): m is Motive => !!m && m !== 'stranger');
-  // A case begun before the killers' hands were told apart is laid out as it was then.
-  const begun = world().cases.find((e) => e.n === n);
-  // By the people's history; one begun before that is laid out as it was. ?past=0: without it (lab only).
-  const past = begun ? !!begun.past : new URLSearchParams(location.search).get('past') !== '0';
-  const kase = makeCase(city, n, kind === 'stranger' || kind === 'known' ? kind : null, recent, n === 1 || (!!begun && !begun.hands), past);
+  const last = world().cases.filter((e) => e.n < n).map(played);
+  // A case already begun is made as it was then; a new one of the cards. ?made=2 and lower: as before them (lab only).
+  const begun = world().cases.find((e) => e.n === n), asked = new URLSearchParams(location.search).get('made');
+  const made = begun ? madeBy(begun) : asked === null ? DECK : Number(asked);
+  const kase = dealCase(city, n, { made, last, frame: kind ?? begun?.cards?.frame });
   if (!kase) { console.warn('no case could be made in this city'); return null; }
-  console.info(`case ${n}: ${kase.victim.name} killed ${hhmm(kase.tk)} by ${kase.killer.name} (${kase.suspects.find((s) => s.killer)?.motive ?? 'stranger'}); ${Math.round(performance.now() - t0)} ms`);
+  console.info(`case ${n}: ${kase.victim.name} killed ${hhmm(kase.tk)} by ${kase.killer.name} (${kase.suspects.find((s) => s.killer)?.motive ?? 'stranger'}); deck ${made}: ${kase.frame ?? 'as before'}, ${kase.hand.kind}/${kase.hand.way}; ${Math.round(performance.now() - t0)} ms`);
   if (kase.house) sceneCars(city, kase.b);
   // The case goes into the city's record now: whatever comes of it, she is dead in the cases after.
   const w = world();
@@ -251,7 +251,7 @@ export function startCase(host: Host, n: number, kind: string | null = null) {
   if (!had || had.victim !== kase.victim.id || (!had.verdict && had.killer !== kase.killer.id)) {
     w.cases = w.cases.filter((e) => e.n !== n);
     w.events = w.events.filter((e) => !(e.k === 'dead' && e.p === had?.victim && e.day === had.day));
-    w.cases.push({ n, day: city.day, victim: kase.victim.id, killer: kase.killer.id, verdict: null, hands: true, ...(past && { past }), motive: kase.stranger ? 'stranger' : kase.suspects.find((s) => s.killer)?.motive });
+    w.cases.push({ n, day: city.day, victim: kase.victim.id, killer: kase.killer.id, verdict: null, made, cards: playedOf(kase), motive: kase.stranger ? 'stranger' : kase.suspects.find((s) => s.killer)?.motive });
     w.cases.sort((a, b) => a.n - b.n);
     w.events.push({ day: city.day, k: 'dead', p: kase.victim.id, why: 'murder' });
     saveWorld(w);
@@ -2280,7 +2280,7 @@ export class CaseUI {
     // The district officer: complaints that came to him from her, and what he did with them.
     if (/участков/.test(p.job?.title ?? '') && this.known.has(V.id)) out.push({
       key: 'complaint', text: `Поступали от ${nameIn(V, 'gen')} заявления?`, ask: () => {
-        const i = k.suspects.findIndex((x) => x.motive === 'grudge');
+        const i = k.suspects.findIndex((x) => x.motive === 'grudge' && (!x.seen || x.seen.includes('talk') || x.seen.includes('paper')));
         if (i < 0) return { text: `Нет. От ${he(V, 'него', 'неё')} ко мне ничего не поступало.`, tags: [] };
         const g = k.suspects[i].p;
         return { text: `Было. ${he(V, 'Жаловался', 'Жаловалась')} на ${nameIn(g, 'acc')}: угрозы, крики на весь подъезд. Я ${he(p, 'ходил', 'ходила')} к ${he(g, 'нему', 'ней')}, ${he(g, 'он', 'она')} всё ${he(g, 'отрицал', 'отрицала')}. Дальше беседы не пошло.`, tags: k.papers[i].tags, who: [g] };
@@ -2710,7 +2710,7 @@ export class CaseUI {
         if (!got) {
           this.h.advance(1800);
           const lines = bk.statement.map((t) => `${t.date} ${t.time} — ${t.what}${t.sum ? `: ${t.sum > 0 ? '+' : ''}${t.sum.toFixed(2).replace('.', ',')} $` : ''}`);
-          const n = this.note('paper', `Выписка · ${bk.name}`, `${lines.join('\n')}\nОстаток: ${bk.balance.toFixed(2).replace('.', ',')} $`, [], 'bank:statement');
+          const n = this.note('paper', `Выписка · ${bk.name}`, `${lines.join('\n')}\nОстаток: ${bk.balance.toFixed(2).replace('.', ',')} $`, bk.tags ?? [], 'bank:statement');
           if (n) n.doc = { paper: 'a4', body: '', st: { ...bk, holder: this.k.victim.name } };
           this.h.say('Банк прислал выписку по счёту.', 'news');
         }

@@ -26,6 +26,9 @@ import { TORN, WEAPON, handsOf, noiseOf, plainHand, type Hand } from './hand';
 import { kindOf } from './grill';
 import { secretsOf, troubled, type Secret } from './secret';
 import { tieWords, type Loan } from './tietext';
+import { MOTIVE_CARDS, placesOf, type Place4 } from './cards';
+import { DECK, faults, framesFor, handsBy, levelOf, lure, nearOf, placed, type Deal, type Played } from './deck';
+import { FRAMES, frameOf, type Casting, type Frame } from './frames';
 
 export type Motive = 'debt' | 'work' | 'ex' | 'heir' | 'partner' | 'grudge' | 'jealous' | 'gang';
 export type Cat = 'motive' | 'opp' | 'phys';
@@ -65,7 +68,8 @@ export interface Clue {
   spot?: number;
 }
 /** `loan`, `ended`, `says`: only in a case that goes by the people's history: the money lent, when they divorced, his own word for the dead. */
-export interface Suspect { p: Person; motive: Motive; killer: boolean; loan?: Loan; ended?: string; says?: string }
+/** `seen`: the two places his reason shows in; none: a case from before the cards, where it shows everywhere. */
+export interface Suspect { p: Person; motive: Motive; killer: boolean; loan?: Loan; ended?: string; says?: string; seen?: Place4[] }
 export interface Fact { about: number; text: string; tags: Tag[] }
 export interface Case {
   n: number;
@@ -78,6 +82,8 @@ export interface Case {
    * all innocent; he is found from the street — the cameras, the passers-by, his housemates.
    */
   stranger: boolean;
+  /** What sort of story it is (frames.ts); none: a case from before the cards. */
+  frame?: string;
   /** Death; the killer leaving home, arriving, leaving the flat, home again. */
   tk: number; dep: number; arr: number; leave: number; back: number;
   /** When the death was: as the examiner puts it by the body at a glance, and after the autopsy (autopsy.ts). */
@@ -341,14 +347,58 @@ const NOISE = '{шум}';
 
 // ---- making the case -----------------------------------------------------------------------------------
 
-/** `kind` overrides which sort of case it is (the lab's ?kind=); else every fourth, from the second, is a stranger's. */
-/** `plain`: everything left as it was before the killers' hands were told apart (the first case; a case of an old save). */
-/** `recent`: the motives of the last cases, put back in the queue so the next one is a different story. */
-/** `past`: the case goes by the people's history (past.ts): the innocent have secrets, a debt or a divorce its own day. */
+/** What decides how a case is made, besides the city and its number. */
+export interface Making {
+  /** By which number of the deck (deck.ts): a case begun with an earlier one is made as it was then. */
+  made?: number;
+  /** The cases before it, the latest at the end: this one is to be different. */
+  last?: Played[];
+  /** The frame it has to have (the lab's ?kind=; a begun case has its own). */
+  frame?: string;
+  /** Only for a test: other frames than the game's. */
+  deck?: Frame[];
+}
+/** The case number `n` of this city, by the number of the deck it is to be made with. */
+export function dealCase(city: City, n: number, o: Making = {}): Case | null {
+  const made = o.made ?? DECK, last = o.last ?? [], kind = o.frame === 'stranger' ? 'stranger' : o.frame ? 'known' : null;
+  const recent = last.slice(-2).map((p) => p.motive).filter((m): m is Motive => !!m);
+  // The first is always the same one, and simple: everything lies in sight, one secret.
+  if (made < 3 || n === 1) return makeCase(city, n, kind, recent, n === 1 || made < 1, made >= 2);
+  const rng = new Rng(city.seed * 9173 + n * 6007 + 71), P = city.people, deck = o.deck ?? FRAMES;
+  const was = P.map((p) => ({ stays: p.stays, links: p.links.map((l) => ({ ...l })) }));
+  const undo = () => P.forEach((p, i) => { if (p.stays !== was[i].stays) { p.stays = was[i].stays; p.segs = null; } p.links = was[i].links.map((l) => ({ ...l })); });
+  for (const slack of [0, 1, 2]) {
+    const d: Deal = { made, n, level: levelOf(n), last, slack }, forced = o.frame && (deck.find((f) => f.id === o.frame) ?? frameOf(o.frame));
+    for (const F of forced ? [forced] : framesFor(d, rng, deck)) {
+      // Dice of its own for each: a begun case is made by its frame alone, whatever was tried before it.
+      let tries = 0;
+      // As many secrets as there should be, if that can be had soon: one is enough for a case to be fair.
+      const k = cast(city, n, new Rng(`case ${city.seed} ${n} ${F.id} ${slack}`), F, d, (k) => { if (!faults(city, k, undefined, tries++ < 5 ? d : undefined).length) return true; undo(); return false; });
+      if (k) return k;
+    }
+  }
+  // A town where nothing can be made by the rules still has its murder.
+  return makeCase(city, n, kind, recent, false, true);
+}
+
+/**
+ * Before the cards: a stranger's case is every fourth, from the second; whatever can be made is taken.
+ * `plain`: everything left as it was before the killers' hands were told apart (the first case; a case of an old save).
+ * `recent`: the motives of the last cases, put back in the queue so the next one is a different story.
+ * `past`: the case goes by the people's history (past.ts): the innocent have secrets, a debt or a divorce its own day.
+ * Not to be changed: the cases of old saves are made by it.
+ */
 export function makeCase(city: City, n: number, kind: 'stranger' | 'known' | null = null, recent: Motive[] = [], plain = n === 1, past = false): Case | null {
-  const stranger = kind ? kind === 'stranger' : n % 4 === 2;
-  const rng = new Rng(city.seed * 7919 + n * 104729);
-  const P = city.people;
+  const F = frameOf(kind ?? (n % 4 === 2 ? 'stranger' : 'quarrel'))!;
+  return cast(city, n, new Rng(city.seed * 7919 + n * 104729), F, { recent, plain, past }, () => true);
+}
+
+interface Old { recent: Motive[]; plain: boolean; past: boolean }
+const isDeal = (how: Old | Deal): how is Deal => 'level' in how;
+
+/** Goes through those the frame would cast, and the hours he could have come at, till a case is made that will do. */
+function cast(city: City, n: number, rng: Rng, F: Frame, how: Old | Deal, ok: (k: Case) => boolean): Case | null {
+  const P = city.people, deal = isDeal(how) ? how : null;
   const police = city.buildings.find((b) => b.kind === 'police');
   const adults = P.filter((p) => p.resident && p.home !== null && isHome(city.units[p.home]) && p.age >= 20 && p.job?.b !== police?.id);
   // Each next case in the same city starts further down the list, so it is somebody else's turn.
@@ -361,62 +411,56 @@ export function makeCase(city: City, n: number, kind: 'stranger' | 'known' | nul
   const visitsUnit = (uid: number, except: Person[]) => P.some((q) => !except.includes(q) && q.stays.some((s) => s.place.k === 'in' && s.place.unit === uid));
   GANGS_OF = new Map(city.gangs.flatMap((g) => g.members.map((id) => [id, g.name] as [number, string])));
 
-  // The city's own: whoever has the strongest reason tonight, and the chance to — the victim alone at home.
-  if (!stranger) {
-    const alone = new Set(adults.filter((p) => p.age >= 20 && city.units[p.home!].residents.length === 1).map((p) => p.id));
-    const adultIds = new Set(adults.map((p) => p.id));
-    const ranked = tensions(city, rng).filter((x) => alone.has(x.V.id) && adultIds.has(x.K.id))
-      .map((x) => ({ ...x, w: x.w * (recent.includes(x.m) ? 0.35 : 1) })).sort((a, b) => b.w - a.w);
-    for (const { V, K, m } of ranked.slice(0, 40)) {
-      const u = city.units[V.home!];
-      const b = city.buildings[u.b];
-      if (city.units[K.home!].b === u.b || visitsUnit(u.id, [V, K])) continue;
-      const door = u.kind === 'house' ? houseDoor(b) : unitDoor(b, u.floor, u.id);
-      if (!door) continue;
-      const tiles = freeTiles(b, u.floor, u.id, u.kind === 'house');
-      if (tiles.length < 6) continue;
-      const kb = city.buildings[city.units[K.home!].b];
-      const W = findPath(city, kb.door, b.door).length / SPEED + 90;
-      for (const dep of rng.shuffle(Array.from({ length: 14 }, (_, i) => 21 * 3600 + 10 * 60 + i * 600))) {
-        const dur = rng.int(12, 22) * 60;
-        if (!during(dep - 300, dep + 2 * W + dur + 600, (t) => homeAt(city, K, t, t <= dep))) continue;
-        if (!during(dep + W - 300, dep + W + dur + 300, (t) => homeAt(city, V, t))) continue;
-        const made = build(city, rng, V, K, u, b, door, tiles, dep, dur, W, n, false, m, plain, past);
-        if (made) return made;
-      }
-    }
-  }
-
-  for (const V of victims.slice(0, 80)) {
-    const u = city.units[V.home!];
-    const b = city.buildings[u.b];
-    if (visitsUnit(u.id, [V])) continue;
+  /** Her home, if it can happen there. */
+  const sceneOf = (V: Person) => {
+    const u = city.units[V.home!], b = city.buildings[u.b];
     const door = u.kind === 'house' ? houseDoor(b) : unitDoor(b, u.floor, u.id);
-    if (!door) continue;
+    if (!door) return null;
     const tiles = freeTiles(b, u.floor, u.id, u.kind === 'house');
-    if (tiles.length < 6) continue;
-    // A stranger: no tie to her at all, most often a man, not old; someone she knows otherwise.
-    const killers = rng.shuffle(adults.filter((K) => K !== V && city.units[K.home!].b !== u.b && K.age <= 72
-      && (!stranger || (K.age <= 60 && !V.links.some((l) => l.to === K.id) && (K.sex === 'm' || (K.id % 7 === 0))))));
-    for (const K of killers.slice(0, 30)) {
-      const kb = city.buildings[city.units[K.home!].b];
-      const path = findPath(city, kb.door, b.door);
-      const W = path.length / SPEED + 90;
-      const deps = rng.shuffle(Array.from({ length: 14 }, (_, i) => 21 * 3600 + 10 * 60 + i * 600));
-      for (const dep of deps) {
-        const dur = rng.int(12, 22) * 60;
-        if (!during(dep - 300, dep + 2 * W + dur + 600, (t) => homeAt(city, K, t, t <= dep))) continue;
-        if (!during(dep + W - 300, dep + W + dur + 300, (t) => homeAt(city, V, t))) continue;
-        const made = build(city, rng, V, K, u, b, door, tiles, dep, dur, W, n, stranger, null, plain, past);
-        if (made) return made;
+    return tiles.length < 6 ? null : { u, b, door, tiles };
+  };
+  const casting: Casting = {
+    city, rng,
+    // The city's own: whoever has the strongest reason tonight, and the chance to — the victim alone at home.
+    *feuds() {
+      const alone = new Set(adults.filter((p) => p.age >= 20 && city.units[p.home!].residents.length === 1).map((p) => p.id));
+      const adultIds = new Set(adults.map((p) => p.id));
+      const ranked = tensions(city, rng).filter((x) => alone.has(x.V.id) && adultIds.has(x.K.id))
+        .map((x) => ({ ...x, w: x.w * (deal ? lure(deal, x.K, x.m) : (how as Old).recent.includes(x.m) ? 0.35 : 1) })).sort((a, b) => b.w - a.w);
+      for (const { V, K, m } of ranked.slice(0, 40)) if (city.units[K.home!].b !== city.units[V.home!].b && !visitsUnit(V.home!, [V, K])) yield { V, K, m };
+    },
+    *callers(unknown) {
+      for (const V of victims.slice(0, 80)) {
+        const u = city.units[V.home!];
+        if (visitsUnit(u.id, [V]) || !sceneOf(V)) continue;
+        // A stranger: no tie to her at all, most often a man, not old; someone she knows otherwise.
+        const killers = rng.shuffle(adults.filter((K) => K !== V && city.units[K.home!].b !== u.b && K.age <= 72
+          && (!unknown || (K.age <= 60 && !V.links.some((l) => l.to === K.id) && (K.sex === 'm' || (K.id % 7 === 0))))));
+        for (const K of killers.slice(0, 30)) yield { V, K, m: null };
       }
+    },
+  };
+  for (const { V, K, m } of F.cast(casting)) {
+    const at = sceneOf(V);
+    if (!at) continue;
+    // No way of his that the rules let through: no use in trying the hours.
+    if (deal && (F.stranger || m) && !handsBy(city, K, m ?? '', F, deal).length) continue;
+    const { u, b, door, tiles } = at, kb = city.buildings[city.units[K.home!].b];
+    const W = findPath(city, kb.door, b.door).length / SPEED + 90;
+    for (const dep of rng.shuffle(Array.from({ length: 14 }, (_, i) => 21 * 3600 + 10 * 60 + i * 600))) {
+      const dur = rng.int(12, 22) * 60;
+      if (!during(dep - 300, dep + 2 * W + dur + 600, (t) => homeAt(city, K, t, t <= dep))) continue;
+      if (!during(dep + W - 300, dep + W + dur + 300, (t) => homeAt(city, V, t))) continue;
+      const made = build(city, rng, V, K, u, b, door, tiles, dep, dur, W, n, F, m, how);
+      if (made && ok(made)) return made;
     }
   }
   return null;
 }
 
 function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building, door: NonNullable<ReturnType<typeof unitDoor>>,
-  tiles: { x: number; y: number; type: string }[], dep: number, dur: number, W: number, n: number, stranger = false, forced: Motive | null = null, plain = false, past = false): Case | null {
+  tiles: { x: number; y: number; type: string }[], dep: number, dur: number, W: number, n: number, F: Frame, forced: Motive | null, how: Old | Deal): Case | null {
+  const { stranger } = F, deal = isDeal(how) ? how : null, plain = !isDeal(how) && how.plain, past = isDeal(how) || how.past;
   const P = city.people;
   const saved = { k: K.stays, v: V.stays };
   const undo = () => { K.stays = saved.k; K.segs = null; V.stays = saved.v; V.segs = null; return null; };
@@ -527,6 +571,10 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
   // A stranger leaves nothing at her place that names him: the street must show him at least twice.
   if (stranger ? camHits < 1 || camHits + saw.size < 2 : !camHits && !saw.size) return undo();
 
+  const glimpse = glimpses(city, n, K, [...heard.keys()].map((id) => P[id]).filter((q) => homeAt(city, q, leave + 60)), u, leave, deal?.level.window);
+  // Not enough to place him there: no use in making the rest.
+  if (deal && !placed(stranger, nearOf(city, { killer: K, b, tk, dep, call, saw, glimpse }))) return undo();
+
   HOME = isHouse ? HOUSE_WORDS : FLAT_WORDS;
   // The motives: his, and two more people's.
   const used = new Set<number>([V.id, K.id, ...house.map((q) => q.id), ...(city.units[V.home!].residents)]);
@@ -545,7 +593,7 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
   const apartBy = (hand: Hand) => (q: Person) => tellsApart(city, K, q, { near: byScene, saw: saw.size > 0, stranger, hand }).length > 0;
   // How he did it: the likeliest for him. A stranger is found from the street: no more than a couple of people in the
   // district may fit what is known of him, so of his ways one that leaves enough.
-  const hand = (plain ? [plainHand(kindOf(K, stranger ? 'stranger' : km), 'knife', stranger)] : handsOf(city, K, n, stranger ? 'stranger' : km, stranger))
+  const hand = (deal ? handsBy(city, K, km, F, deal) : plain ? [plainHand(kindOf(K, stranger ? 'stranger' : km), 'knife', stranger)] : handsOf(city, K, n, stranger ? 'stranger' : km, stranger))
     .find((h) => !stranger || P.slice(0, city.base).filter((q) => q !== K && q.resident && !q.gone && q.age >= 18 && !apartBy(h)(q)).length <= 2);
   if (!hand) return undo();
   const apart = apartBy(hand);
@@ -587,6 +635,9 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
     p.links.push({ to: V.id, kind: mt.of(p, V) });
   }
 
+  // Where each reason shows: in two places, not everywhere.
+  if (deal) for (const s of suspects) s.seen = placesOf(MOTIVE_CARDS[s.motive], { phone: !hand.phoneGone, told: stepsBetween(city, s.p.id, V.id).some((st) => st.m === s.motive) });
+  const shows = (s: Suspect, p: Place4) => !s.seen || s.seen.includes(p);
   const words = (s: Suspect): MotiveText => ({ ...MOTIVES[s.motive], ...(past ? tieWords(city, s.motive, s.p, V, HOME) : {}) });
   if (past) for (const s of suspects) { const w = tieWords(city, s.motive, s.p, V, HOME); s.says = words(s).says(s.p, V); s.loan = w.loan; s.ended = w.ended; }
 
@@ -611,7 +662,7 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
   // Those who saw the steps of a story between a suspect and her tell it as they saw it, from the first.
   for (const s of suspects) {
     for (const st of stepsBetween(city, s.p.id, V.id)) {
-      if (st.m !== s.motive) continue;
+      if (st.m !== s.motive || !shows(s, 'talk')) continue;
       for (const id of st.w) {
         const q = P[id];
         if (!q || q === V || !q.resident || q.gone || q.home === null || suspects.some((x) => x.p === q)) continue;
@@ -630,6 +681,7 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
   }
   let k = 0;
   for (const s of suspects) {
+    if (!shows(s, 'talk')) continue;
     const want = s.killer ? 2 : 1;
     let got = 0;
     const colleagues = s.motive === 'work' ? P.filter((q) => q.resident && q.home !== null && q !== V && q !== s.p && q.job?.where === V.job?.where && !suspects.some((x) => x.p === q)) : [];
@@ -691,10 +743,10 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
   surfaces.push({ kind: 'floor', ...g(spare()) });
 
   const papers = suspects.map((s) => ({ ...words(s).paper(s.p, V), tags: [{ cat: 'motive' as const, about: s.p.id }] }));
-  const phone = rng.shuffle(suspects.map((s) => ({ text: words(s).phone(s.p, V), tags: [{ cat: 'motive' as const, about: s.p.id }] })));
+  const phone = rng.shuffle(suspects.filter((s) => shows(s, 'phone')).map((s) => ({ text: words(s).phone(s.p, V), tags: [{ cat: 'motive' as const, about: s.p.id }] })));
 
   // What the innocent did that evening, or on another day, and will not say. By dice of its own.
-  const secrets = past ? secretsOf({ city, n, V, K, b, u, tk, leave, call, caller, heard, saw, suspects, hand, stranger, spot: standT, first: n === 1 }) : undefined;
+  const secrets = past ? secretsOf({ city, n, V, K, b, u, tk, leave, call, caller, heard, saw, suspects, hand, stranger, spot: standT, first: n === 1, ...(deal && { want: deal.level.secrets }) }) : undefined;
   for (const s of secrets ?? []) {
     if (s.call) call = s.call;
     if (s.message) phone.push({ text: s.message.text, tags: [] });
@@ -709,11 +761,10 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
   const win: [number, number] = [Math.floor((tk - spanA) / 300) * 300, Math.min(Math.ceil((tk - spanA + 3600) / 300) * 300, Math.floor(call / 300) * 300)];
   const rough: [number, number] = [Math.min(win[0], Math.max(T0, Math.floor((win[0] - (75 + (V.id % 4) * 15) * 60) / 1800) * 1800)), Math.ceil(call / 900) * 900];
   const claimStays = saved.k;
-  const glimpse = glimpses(city, n, K, [...heard.keys()].map((id) => P[id]).filter((q) => homeAt(city, q, leave + 60)), u, leave);
   return {
     n, victim: V, killer: K, suspects, unit: u, b, address: homeAddress(city, u), house: isHouse, stranger,
     tk, dep, arr, leave, back, rough, win, surfaces, call, caller, heard, saw, glimpse, gossip, claim: claimStays, clues,
-    weapon: weapon.name, cause: weapon.cause, hand, body: { x: bodyT.x, y: bodyT.y, side, pose }, papers, phone, ...(secrets && { secrets }),
+    weapon: weapon.name, cause: weapon.cause, hand, body: { x: bodyT.x, y: bodyT.y, side, pose }, papers, phone, ...(secrets && { secrets }), ...(deal && { frame: F.id }),
   };
 }
 
@@ -721,7 +772,7 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
  * Which of the neighbours awake at the time went to look when the door slammed. Most do not; some see a figure, and
  * some see him well. By a chance of its own, so the rest of the case is what it was.
  */
-function glimpses(city: City, n: number, K: Person, awake: Person[], u: Unit, leave: number): Case['glimpse'] {
+function glimpses(city: City, n: number, K: Person, awake: Person[], u: Unit, leave: number, well = 0.3): Case['glimpse'] {
   const out: Case['glimpse'] = new Map(), f = K.sex === 'f';
   for (const q of awake) {
     const r = new Rng(city.seed * 31 + n * 977 + q.id * 13).next();
@@ -729,7 +780,7 @@ function glimpses(city: City, n: number, K: Person, awake: Person[], u: Unit, le
     const home = city.units[q.home!], landing = u.kind !== 'house' && home.floor === u.floor;
     const look = landing ? he(q, 'Я глянул в глазок', 'Я глянула в глазок') : he(q, 'Я выглянул в окно', 'Я выглянула в окно');
     const from = landing ? 'из той двери' : u.kind === 'house' ? 'из того дома' : 'из подъезда';
-    out.set(q.id, r < 0.3
+    out.set(q.id, r < well
       ? { text: `${look}, было около ${r5(leave)}: ${from} ${f ? 'вышла женщина' : 'вышел мужчина'} — ${tallWord(K.height, f)}, ${landing ? inWear(K) : wearAfar(K)}, ${headWear(K)}. ${f ? 'Ушла' : 'Ушёл'} быстро.`, tags: [{ cat: 'opp', about: K.id }] }
       : { text: `${look}, было около ${r5(leave)}: кто-то вышел ${from} и быстро ушёл. Мужчина или женщина, не ${he(q, 'разобрал', 'разобрала')}.`, tags: [] });
   }

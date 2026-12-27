@@ -51,6 +51,10 @@ export interface CaseRec {
   motive?: string;
   /** Where the convict sits: the route on the board leads to the tier outside it. */
   tier?: { f: number; x: number; y: number };
+  /** By which number of the deck it was made (deck.ts): it is laid out by the same again. None: see `hands` and `past`. */
+  made?: number;
+  /** The cards it was made of: the next ones are to be different. */
+  cards?: import('./deck').Played;
   /** Made since the killers' hands were told apart (hand.ts); none: laid out as the old ones were. */
   hands?: boolean;
   /** Made by the people's history (secret.ts); none: without it. */

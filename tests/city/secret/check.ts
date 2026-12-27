@@ -6,12 +6,13 @@ import type { SecretKind, Trip } from '../../../src/city/secret';
 Object.assign(globalThis, { localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} } });
 (globalThis as { location?: unknown }).location ??= { search: '' };
 const { GEN, buildCity } = await import('../../../src/city/world');
-const { homeAt, makeCase, nearScene, tellsApart } = await import('../../../src/city/case');
+const { dealCase, homeAt, nearScene, tellsApart } = await import('../../../src/city/case');
 const { things } = await import('../../../src/city/devices');
 const { latents } = await import('../../../src/city/prints');
 const { stayAt } = await import('../../../src/city/move');
 const { pastOf, tieOf } = await import('../../../src/city/past');
 const { back } = await import('../../../src/city/pasttext');
+const { playedOf } = await import('../../../src/city/deck');
 const { refuses, traced } = await import('../../../src/city/swab');
 const { touches } = await import('../../../src/city/hand');
 const { eyes, onTape } = await import('../../../src/city/tape/passes');
@@ -29,9 +30,11 @@ export function secretsIn(from: number, to: number) {
     for (let seed = from; seed <= to; seed++) it(`city ${seed}`, { timeout: 90_000 }, () => {
       // One city in four has lived a month already.
       const city = buildCity({ gen: GEN, seed, day: 0, sim: 0, events: [], cases: [] } as never, seed % 4 ? 0 : 30);
+      const last: ReturnType<typeof playedOf>[] = [];
       for (let n = 1; n <= 6; n++) {
         const was = city.people.map((q) => [q.stays, q.segs, q.links] as const);
-        const k = makeCase(city, n, null, [], n === 1, true)!;
+        const k = dealCase(city, n, { last })!;
+        last.push(playedOf(k));
         expect(k, `${seed}/${n}`).toBeTruthy();
         sound(city, k, `${seed}/${n}`);
         for (const s of k.secrets!) met.add(s.kind);
@@ -159,7 +162,7 @@ function sound(city: City, k: Case, at: string) {
     if (s.motive === 'debt') {
       expect(paper, say).toContain(`${s.loan!.sum} долларов`);
       expect(T.wallet, say).toBeTruthy();
-      expect(JSON.stringify(T.bank.statement), say).toContain(`-${s.loan!.n}`);
+      if (!s.seen || s.seen.includes('bank')) expect(JSON.stringify(T.bank.statement), say).toContain(`-${s.loan!.n}`);
     }
     if (s.motive === 'ex') { expect(s.ended, say).toMatch(/\d{4}/); expect(s.says, say).toContain(back(city.day - tie.turn!.day)); }
     expect(s.says, say).toBeTruthy();

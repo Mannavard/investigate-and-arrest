@@ -37,6 +37,8 @@ export interface Hand {
   wiped: boolean; gloves: boolean;
   /** The victim's phone went with him. */
   phoneGone: boolean;
+  /** Nothing of his fingers is left (deck.ts); none: a case from before the cards, where it was left to chance. */
+  clean?: boolean;
 }
 
 interface Weapon {
@@ -56,9 +58,9 @@ export const WEAPON: Record<WeaponId, Weapon> = {
   blade: { name: 'складной нож', cause: 'Ножевое ранение в грудь', from: '', told: (p) => `Нож был мой. Я ${he(p, 'унёс', 'унесла')} его с собой.` },
   pistol: { name: 'пистолет', cause: 'Огнестрельное ранение в грудь', from: '', told: (p) => `Выстрелил${a(p)} один раз. Гильзу искал${a(p)}, не ${he(p, 'нашёл', 'нашла')}.` },
 };
-const HOUSE: WeaponId[] = ['knife', 'statue', 'hammer', 'bottle'];
+export const HOUSE: WeaponId[] = ['knife', 'statue', 'hammer', 'bottle'];
 
-/** How each nature goes about it; `gun` counts only for one who has a gun. */
+/** How each nature goes about it; `gun` counts only for one who has a gun. For cases from before the cards: those have theirs in cards.ts. */
 const WAYS: Record<Kind, Record<Way, number>> = {
   hot: { house: 8, cord: 2, blade: 1, gun: 7 },
   soft: { house: 7, cord: 3, blade: 0, gun: 5 },
@@ -86,7 +88,7 @@ export function touches(h: Hand): string[] {
 export const plainHand = (kind: Kind, weapon: WeaponId, stranger: boolean): Hand =>
   ({ kind, way: 'house', weapon, fibres: true, nails: true, guest: stranger ? 'print' : 'cups', print: stranger, torn: null, wiped: false, gloves: false, phoneGone: false });
 
-/** The ways he might have done it, the likeliest for him first; the last always leaves the most to go by. */
+/** Before the cards (now: `handsBy` in deck.ts): the ways he might have done it, the likeliest for him first; the last always leaves the most to go by. */
 export function handsOf(city: City, K: Person, n: number, motive: string, stranger: boolean): Hand[] {
   const rng = new Rng(city.seed * 6151 + n * 3571 + K.id * 17), kind = kindOf(K, motive);
   const gun = armed(city, K, n), left = new Map((Object.keys(WAYS[kind]) as Way[]).filter((w) => WAYS[kind][w] && (w !== 'gun' || gun)).map((w) => [w, WAYS[kind][w]]));
@@ -122,7 +124,7 @@ export function noiseOf(h: Hand): string {
   const row = h.kind === 'hot' ? 'ругались двое, всё громче, потом ' : '';
   if (h.way === 'gun') return `${row}хлопок, громкий, как выстрел, и сразу тихо.`;
   if (h.way === 'cord') return `${row}возня, что-то упало и разбилось, и сразу тихо.`;
-  return !h.nails ? 'глухой удар, что-то тяжело упало, и больше ни звука.' : `${row}крик, потом что-то тяжело упало.`;
+  return !h.nails ? row + 'глухой удар, что-то тяжело упало, и больше ни звука.' : `${row}крик, потом что-то тяжело упало.`;
 }
 
 /** With what, as far as it can be seen without a weapon there; null — it lies there itself. */
