@@ -125,6 +125,19 @@ describe('the prosecutor', () => {
       for (const n of A.answers(all, 'phys', k, p)) expect(A.grade(n, 'phys', all, k, p)).toBe(0);
     }
   });
+  it('his own gun or knife, matched, ties him to the blow; his shoes only to the flat', () => {
+    for (const k of cases) {
+      const p = k.killer, by = (kind: string) => note('lab', `lab:${kind}:${p.id}`, 'Совпало.', [['phys', p]], [p]);
+      for (const [kind, g] of [['gun', 2], ['blade', 2], ['shoes', 1]] as const) {
+        const n = by(kind);
+        expect(A.grade(n, 'phys', [n], k, p), kind).toBe(g);
+        expect(/заход/.test(A.remark(n, 'phys', g, p)), kind).toBe(g === 1);
+      }
+      // Somebody else's gun, looked at and cleared.
+      const other = note('lab', 'lab:gun:0', 'Гильза не от него.');
+      expect(A.grade(other, 'phys', [other], k, p)).toBe(0);
+    }
+  });
   it('without a motive only an iron case goes', () => {
     expect([A.gradeNone(2, 2), A.gradeNone(2, 1), A.gradeNone(1, 2)]).toEqual([1, 0, 0]);
   });

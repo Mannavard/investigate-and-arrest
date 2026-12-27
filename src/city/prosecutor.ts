@@ -27,6 +27,8 @@ export const killedAt = (win: [number, number]) => `между ${hhmm(win[0])} �
 
 const about = (n: Note, cat: Cat, p: Person) => n.tags.some((t) => t.cat === cat && t.about === p.id);
 const said = (n: Note) => n.key.split(':')[2] ?? '';
+/** What he killed with, his own, and the laboratory has matched it: the blow itself, not a visit. */
+const weaponOf = (n: Note) => (/^lab:(gun|blade):/.exec(n.key)?.[1] ?? null) as 'gun' | 'blade' | null;
 export const confessed = (n: Note) => n.kind === 'talk' && (said(n) === 'confess' || n.key.startsWith('confess:'));
 
 /** What a note looks like it might answer, by what it is, never by whether it does. */
@@ -54,18 +56,18 @@ export function grade(n: Note, cat: Cat, notes: Note[], _k: Case, p: Person): Gr
   const others = notes.some((x) => x !== n && about(x, cat, p) && x.src !== n.src);
   if (cat === 'motive') return n.kind === 'paper' || others ? 2 : 1;
   if (cat === 'opp') return n.kind === 'cam' || said(n).startsWith('lie-') || others ? 2 : 1;
-  return /ДНК совпадает|идентичны/.test(n.text) || others ? 2 : 1;
+  return /ДНК совпадает|идентичны/.test(n.text) || weaponOf(n) || others ? 2 : 1;
 }
 /** No motive at all holds only on the strength of the rest. */
 export const gradeNone = (opp: Grade, phys: Grade): Grade => (opp === 2 && phys === 2 ? 1 : 0);
 
 /** His word on an answer. */
 export function remark(n: Note, cat: Cat, g: Grade, p: Person): string {
-  if (said(n) === 'false') return `Признание, в котором ${he(p, 'он не знает', 'она не знает')}, чем ${he(p, 'бил', 'била')}? Это крик о помощи, а не признание. Уберите.`;
+  if (said(n) === 'false') return `Признание, в котором ${he(p, 'он не знает', 'она не знает')}, чем ${he(p, 'убил', 'убила')}? Это крик о помощи, а не признание. Уберите.`;
   if (confessed(n)) return g === 2 ? 'Собственные слова, под запись. Лучше не бывает.' : g === 1 ? 'Слова есть. Но от слов отказываются. Лучше бы след.' : `${he(p, 'Он сознался', 'Она созналась')}, но о самом ударе ни слова. Мне нужен след.`;
   if (g === 2) return cat === 'motive' ? (n.kind === 'paper' ? 'На бумаге. С этим не поспоришь.' : 'Два человека говорят одно и то же. Присяжные поверят.')
     : cat === 'opp' ? (n.kind === 'cam' ? 'Время, место, приметы. Хорошо.' : said(n).startsWith('lie-') ? 'Поймали на слове, под запись. Отлично.' : 'Одно подтверждает другое. Годится.')
-    : /ДНК совпадает/.test(n.text) ? 'ДНК. Это уже почти приговор.' : 'След к следу. Крепко.';
+    : weaponOf(n) === 'gun' ? `Пистолет ${he(p, 'его', 'её')}, гильза с места. С баллистикой не спорят.` : weaponOf(n) === 'blade' ? `Нож ${he(p, 'его', 'её')}, а кровь на нём чужая. Присяжным больше ничего не нужно.` : /ДНК совпадает/.test(n.text) ? 'ДНК. Это уже почти приговор.' : 'След к следу. Крепко.';
   if (g === 1) return cat === 'motive' ? 'Слова одного человека. Защита скажет: сплетни.' : cat === 'opp' ? 'Кто-то видел кого-то. Зацепиться можно, но защита ударит сюда.' : `Это след, но не удар. Защита скажет: просто ${he(p, 'заходил', 'заходила')} в гости.`;
   return cat === 'motive' ? 'И где здесь причина убить? Не вижу.' : cat === 'opp' ? `Это не о том, где ${he(p, 'был', 'была')} ${p.name}.` : n.kind === 'lab' ? `Это чей-то след. Чей, здесь не сказано. Сравните с образцом.` : 'Это не след. Мне нужен ответ лаборатории.';
 }

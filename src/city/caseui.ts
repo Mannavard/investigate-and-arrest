@@ -1310,7 +1310,7 @@ export class CaseUI {
     }
     const parts: string[] = [];
     let proof = false;
-    const where = this.dnaTraces().map((t) => (t.kind === 'nails' ? 'с ДНК из-под ногтей погибшей' : 'с ДНК со второй чашки'));
+    const where = this.dnaTraces().map((t) => (t.kind === 'nails' ? `с ДНК из-под ногтей ${he(this.k.victim, 'погибшего', 'погибшей')}` : 'с ДНК со второй чашки'));
     if (where.length) {
       const with_ = where.join(' и ');
       if (p === K) { parts.push(`ДНК совпадает ${with_}. Вероятность случайного совпадения — меньше одной на миллиард.`); proof = true; }
@@ -1358,13 +1358,18 @@ export class CaseUI {
       if (g.length >= 2 || match) {
         this.warrants.add(p.id);
         this.note('paper', 'Прокурор', `Ордер на обыск жилья и задержание: ${p.name}. Основания: ${g.join(', ')}.`, [], `warrant:${p.id}`, [p]);
-        this.dlg.show([{ who: this.prosecutor, text: `${cap(g.join(', '))}. Достаточно. Подписываю обыск жилья: ${p.name}. Изымайте одежду и обувь. Дойдёт до задержания, эта же бумага пустит вас через порог.` }]);
+        this.dlg.show([{ who: this.prosecutor, text: `${cap(g.join(', '))}. Достаточно. Подписываю обыск жилья: ${p.name}. Изымайте ${this.sought}. Дойдёт до задержания, эта же бумага пустит вас через порог.` }]);
       } else {
         const lack = g.length ? `Есть только одно: ${g[0]}.` : 'У вас на этого человека ничего нет.';
         this.dlg.show([{ who: this.prosecutor, text: `${lack} Нужно хотя бы два основания: мотив, что был рядом в то время, отказ сдать образец. Без них суд ордер не примет.` }]);
       }
       this.renderBoard();
     } })), () => this.dlg.close(), 'Назад');
+  }
+  /** What a search is for: of what he killed with, only what is known to be missing. */
+  get sought() {
+    const seen = (kind: ClueKind) => this.k.clues.some((c) => c.kind === kind && c.seen), { way } = this.k.hand;
+    return way === 'gun' && seen('casing') ? 'одежду, обувь и пистолет' : way === 'blade' && seen('body') ? 'одежду, обувь и нож' : 'одежду и обувь';
   }
   /** His home searched: what he wears from the hall and, if there was a print, his shoes — sealed there for the technicians. */
   private search(p: Person) {

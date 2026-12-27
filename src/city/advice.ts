@@ -42,7 +42,7 @@ export function adviceOf(ui: CaseUI): Advice {
     if (open !== undefined) return { id: `search:${open}`, way: `p${open}`, steps: [
       'Бумага подписана. Чего ждём, хорошей погоды?',
       'Вещи выбрасывают не сразу: жалко. Но выбрасывают, так что я бы не тянул.',
-      `${at(open)}. Обыщи жильё, опечатай одежду и обувь, а везут пусть криминалисты.`] };
+      `${at(open)}. Обыщи жильё, опечатай ${ui.sought}, а везут пусть криминалисты.`] };
     const no = [...ui.refused].find((id) => !ui.warrants.has(id) && !own.some((c) => c.pid === id));
     if (no !== undefined) return { id: `refused:${no}`, way: 'pros', steps: [
       'Тебе сказали «нет». Это тоже ответ. Но на стену его не повесишь.',

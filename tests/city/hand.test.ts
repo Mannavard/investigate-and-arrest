@@ -35,6 +35,9 @@ describe('the killer’s hand', () => {
       for (const t of k.heard.values()) expect(t).not.toContain('{');
     }
   });
+  it('one of them at least holds in court by itself: a shoe alone does not', () => {
+    for (const { k } of made) expect(touches(k.hand).some((t) => t !== 'print'), `${k.n}`).toBe(true);
+  });
   it('each innocent can be told from him', () => { for (const { apart } of made) for (const a of apart) expect(a).toBeGreaterThan(0); });
   it('only one who has a gun shoots', () => { for (const { city, k } of made) if (k.hand.way === 'gun') expect(armed(city, k.killer, k.n)).toBe(true); });
   it('gloves and a wiped flat leave none of his prints on the door', () => {

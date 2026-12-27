@@ -145,11 +145,12 @@ export class Takedown {
   private pick(p: Person, here: boolean) {
     const { ui } = this, D = ui.dispatcher, shut = () => this.dlg.close();
     const signs = knownSigns(world(), this.h.city, p, ui.k.n);
+    const disarmed = ui.k.clues.some((c) => c.kind === 'gun' && c.pid === p.id);
     const send = (force: Force) => () => { this.order(p, force, here); this.dlg.show([{ who: D, text: force === 'patrol' ? 'Патруль выезжает, двое. Без вас не начнут, ждите их на месте.' : 'SWAT выезжает. Будьте на месте, но под ногами у них не стойте.' }]); };
     const ch: Choice[] = [
       { text: 'Патруль.', mark: { text: 'если безоружен', cls: 'dim' }, run: send('patrol') },
       { text: 'SWAT.', mark: { text: 'если вооружён', cls: 'dim' }, run: send('swat') },
-      { text: 'Что о нём известно?', run: () => this.dlg.show([{ who: D, text: signs.length ? `${signs.map((s) => `${s.text} Источник: ${s.src}.`).join(' ')} ${signs.length === 1 ? 'Одно это ещё ничего не значит.' : 'По мне, так это уже разговор.'}` : 'Про оружие у нас ничего. Может, его и нет. А может, вы ещё не спросили тех, кто живёт рядом.' }], () => this.pick(p, here), shut) },
+      { text: 'Что о нём известно?', run: () => this.dlg.show([{ who: D, text: disarmed ? `Пистолет у ${he(p, 'него', 'неё')} уже изъяли. Есть ли второй, база не знает.` : signs.length ? `${signs.map((s) => `${s.text} Источник: ${s.src}.`).join(' ')} ${signs.length === 1 ? 'Одно это ещё ничего не значит.' : 'По мне, так это уже разговор.'}` : 'Про оружие у нас ничего. Может, его и нет. А может, вы ещё не спросили тех, кто живёт рядом.' }], () => this.pick(p, here), shut) },
     ];
     this.dlg.choose(D, `${p.name}. Кого прислать? Ошибётесь — отвечать вам.`, ch, shut, 'Назад', {});
   }

@@ -93,7 +93,7 @@ function proof(ui: CaseUI, homeOf: (pid: number) => Where | undefined): Task {
   if (ui.forensics.waiting.length) return { title: 'Вызови криминалистов за образцами', why: 'Образцы опечатаны и ждут там, где взяты. Их сравнят со следами с места.' };
   const busy = own.filter((c) => !c.sent || ui.labReady(c));
   const open = [...ui.warrants].find((id) => !ui.searched.has(id));
-  if (open !== undefined) return { title: `Обыщи дом: ${ui.h.city.people[open].name}`, why: 'Ордер подписан. Ищи одежду и обувь.', where: homeOf(open) };
+  if (open !== undefined) return { title: `Обыщи дом: ${ui.h.city.people[open].name}`, why: `Ордер подписан. Ищи ${ui.sought}.`, where: homeOf(open) };
   const at = busy.map((c) => ui.labReady(c)).filter((x): x is number => x !== null).sort((a, b) => a - b)[0];
   if (busy.length) return { title: 'Добудь улику для суда', why: `Образцы в лаборатории${at ? `, позвонят к ${ui.clock(at)}` : ''}. Пока возьми образец у кого-нибудь ещё.`, tab: { text: 'подозреваемые', to: 'people' } };
   return { title: 'Добудь улику для суда', why: 'Попроси у подозреваемого образец ДНК. Откажется — проси у прокурора ордер.', tab: { text: 'подозреваемые', to: 'people' } };
