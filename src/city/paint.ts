@@ -1363,7 +1363,7 @@ export function fitCorpse(free: (dx: number, dy: number) => boolean, pick: <T>(x
 /** A body on the floor of tile (px, py) in one of the poses above; a dark pool spreading from the head. */
 export function drawCorpse(g: Ctx, px: number, py: number, side: Dir, p: { coat: string; skin: string; hair: string; bald?: boolean }, pose: CorpsePose = 'sprawl',
   /** `seed` shapes the blood (each body its own); `free` (as fitCorpse's) keeps it to open floor. */
-  opt: { seed?: number; free?: (dx: number, dy: number) => boolean; /** The body gone: only what it left on the floor. */ gone?: boolean } = {}) {
+  opt: { seed?: number; free?: (dx: number, dy: number) => boolean; /** The body gone: only what it left on the floor. */ gone?: boolean; /** No blood: strangled. */ dry?: boolean } = {}) {
   const X = Math.round(px);
   const Y = Math.round(py);
   // (ux, uy) toward the head, (wx, wy) across the body.
@@ -1385,6 +1385,7 @@ export function drawCorpse(g: Ctx, px: number, py: number, side: Dir, p: { coat:
    * sometimes a smear where he slid or was moved, a scatter of drops. Only on open floor (opt.free).
    */
   const pool = (a: number, b: number, ra: number, rb: number) => {
+    if (opt.dry) return;
     g.save();
     if (opt.free) {
       g.beginPath();

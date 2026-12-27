@@ -21,6 +21,7 @@ import { he, hhmm } from './words';
 import '../styles/fonts.css';
 import type { Person } from './gen';
 import { type Note } from './case';
+import { goneWeapon } from './hand';
 import { COLOUR_WORDS, WEAR, WEARS, colourWord, fibreColour, type Wear } from './wear';
 import { camBy } from './cams';
 import type { CaseUI } from './caseui';
@@ -122,8 +123,8 @@ export function questions(ui: CaseUI): Question[] {
   out.push({ id: 'name', q: 'Кто погибший?', a: ui.identified ? `${k.victim.name}, ${k.victim.age}.` : null });
   // What he left undone the technicians do once they are called.
   const theirs = F.sceneDue ? null : 'Этим занялись криминалисты.';
-  out.push({ id: 'weapon', q: 'Чем убили?', a: seen('weapon') ? `${k.weapon[0].toUpperCase()}${k.weapon.slice(1)}.` : theirs });
-  out.push({ id: 'guest', q: 'Что оставил гость?', a: seen('cups') ? 'Две чашки: гостя угощали.' : seen('print') ? 'След ботинка у порога.' : theirs });
+  out.push({ id: 'weapon', q: 'Чем убили?', a: seen('weapon') ? `${k.weapon[0].toUpperCase()}${k.weapon.slice(1)}.` : seen(k.hand.way === 'gun' ? 'casing' : 'body') ? goneWeapon(k.hand) ?? theirs : theirs });
+  out.push({ id: 'guest', q: 'Что оставил гость?', a: seen('cups') ? 'Две чашки: гостя угощали.' : seen('washed') ? 'Вымытую чашку: гость убрал за собой.' : seen('print') ? 'След ботинка у порога.' : theirs });
   out.push({ id: 'door', q: 'Как убийца попал внутрь?', a: seen('door') ? 'Без взлома: дверь открыли сами.' : null });
   out.push({ id: 'prints', q: 'Чьи здесь отпечатки?', a: ui.notes.some((n) => n.key.startsWith('fp:')) ? 'Отпечатки с места сняты.' : theirs });
   // Who had a reason: whoever a note names with one.
@@ -155,7 +156,7 @@ export function questions(ui: CaseUI): Question[] {
   });
   // What will stand in court: a sample that matches a trace from the scene.
   const match = ui.notes.find((n) => n.kind === 'lab' && n.tags.some((t) => t.cat === 'phys'));
-  const samples = k.clues.filter((c) => c.kind === 'sample' || c.kind === 'coat' || c.kind === 'shoes');
+  const samples = k.clues.filter((c) => c.kind === 'sample' || c.kind === 'coat' || c.kind === 'shoes' || c.kind === 'gun' || c.kind === 'blade');
   if (match || samples.length || ui.arrested || k.clues.some((c) => c.kind === 'nails')) {
     out.push({
       id: 'proof', q: 'Чем это доказать?', a: match ? shortT(match.text, 110) : null,

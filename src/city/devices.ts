@@ -311,7 +311,7 @@ export function things(k: Case, city: City): Things {
 
   // ---- the phone: dropped by the body, or where it was left; a robber may have taken it ----
   let phoneAt: Spot | null = null;
-  if (!(k.stranger && rng.chance(0.4))) {
+  if (!k.hand.phoneGone && !(k.stranger && rng.chance(0.4))) {
     const where: Surface[] = rng.chance(0.4) ? ['floor'] : rng.shuffle(['night', 'coffee', 'desk', 'kitchen', 'sideboard', 'bed', 'sofa', 'armchair'] as Surface[]);
     phoneAt = put({ art: 'phonelie', name: 'Телефон', open: 'phone' }, where);
   }

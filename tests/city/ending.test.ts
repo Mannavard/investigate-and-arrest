@@ -5,12 +5,15 @@ import type { Person } from '../../src/city/gen';
 // The town reads its options from the address bar.
 (globalThis as { location?: unknown }).location ??= { search: '' };
 const { generateCity } = await import('../../src/city/gen');
+const { WEAPON } = await import('../../src/city/hand');
 const { makeCase } = await import('../../src/city/case');
 const G = await import('../../src/city/grill');
 const A = await import('../../src/city/prosecutor');
 
 const cases: Case[] = [];
 for (const seed of [1, 3, 11]) for (const kind of ['known', 'stranger'] as const) { const k = makeCase(generateCity(seed), 1, kind); if (k) cases.push(k); }
+// Later ones, each killer with a hand of his own; the last is shot.
+for (const [seed, n] of [[42, 4], [77, 7], [11, 4], [11, 8]]) { const k = makeCase(generateCity(seed), n); if (k) cases.push(k); }
 
 let id = 1;
 const note = (kind: Note['kind'], key: string, text: string, tags: [Cat, Person][] = [], who: Person[] = []): Note =>
@@ -62,7 +65,7 @@ describe('the interrogation', () => {
       expect(G.against(s, coat, 'dress', c)).toBe(true);
       for (const m of all(kind)) if (s.guard && G.force(kind, m, s.caught.length)) G.make(s, kind, m);
       expect(s.guard, kind).toBe(0);
-      expect(G.finish(s, kind, c)).toMatch(k.weapon === 'кухонный нож' ? /Нож/ : /статуэтк/);
+      expect(G.finish(s, kind, c)).toContain(WEAPON[k.hand.weapon].told(p));
       expect(s.end).toBe('confess');
     }
   });

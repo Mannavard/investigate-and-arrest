@@ -10,6 +10,7 @@ import { doctorSpot } from './crew';
 import type { Dialogue, Page } from './dialogue';
 import { waitHere } from './expert';
 import type { Person } from './gen';
+import { woundOf } from './hand';
 import type { Spot } from './meeting';
 import { he, hhmm } from './words';
 
@@ -88,7 +89,12 @@ export class Autopsy {
       { who, src, text: `Пришли сами, это правильно. Время теперь точнее: смерть наступила ${this.exact}.` },
       { who, src, text: `${k.cause}. От этого и ${he(V, 'умер', 'умерла')}, быстро. Других причин я искала и не нашла.` },
     );
-    if (!k.clues.some((c) => c.kind === 'nails')) {
+    const wound = woundOf(k.hand);
+    if (wound) { ui.note('scene', src, wound, [], 'wound'); pages.push({ who, src, text: wound }); }
+    if (!k.hand.nails) {
+      ui.note('scene', src, `Под ногтями чисто: ${he(V, 'он', 'она')} не ${he(V, 'сопротивлялся', 'сопротивлялась')}.`, [], 'nails');
+      pages.push({ who, src, text: `Под ногтями чисто. ${he(V, 'Он не сопротивлялся', 'Она не сопротивлялась')}: ${he(V, 'не успел', 'не успела')} или не ${he(V, 'ждал', 'ждала')}.` });
+    } else if (!k.clues.some((c) => c.kind === 'nails')) {
       const K = k.killer;
       const nails: Clue = { kind: 'nails', b: -1, f: 0, x: 0, y: 0, name: 'соскоб из-под ногтей', seen: true, taken: true, takeable: false, sent: false,
         lab: { text: `Соскоб из-под ногтей погибше${he(V, 'го', 'й')}: чужая кожа. ДНК — ${he(K, 'мужчина', 'женщина')}, в базе не числится. Пригодна для сравнения с образцом.`, tags: [] } };
