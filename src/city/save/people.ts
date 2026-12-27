@@ -3,7 +3,7 @@
  * their plan are kept (talked to, called to the door, arrested): a few dozen out of thousands.
  */
 import type { Car, City, Person, Seg } from '../gen';
-import { letGo, realize, strayed } from '../move';
+import { letGo, planOf, realize, strayed } from '../move';
 import { packSegs, unpackSegs, type SegSave } from './pack';
 
 export interface PersonSave {
@@ -44,11 +44,3 @@ export function loadPeople(city: City, saved: PersonSave[], carOf: (id: number) 
 /** One timeline kept aside for a person (an arrested man's own evening): null — his first plan. */
 export const saveAside = (p: Person, segs: Seg[] | null, carId: (c: Car) => number) => (segs && strayed(p, segs) ? packSegs(segs, carId) : null);
 export const loadAside = (city: City, p: Person, s: SegSave[] | null, carOf: (id: number) => Car | undefined) => (s ? unpackSegs(s, carOf) : planOf(city, p));
-/** His first plan, whatever he is doing now. */
-function planOf(city: City, p: Person): Seg[] {
-  const now = p.segs;
-  p.segs = null;
-  const plan = realize(city, p);
-  p.segs = now ?? plan;
-  return plan;
-}

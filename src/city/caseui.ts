@@ -2,19 +2,19 @@
  * Lab (dev only): the case on screen — the call at the top, the board on the right, talking to people,
  * the scene in the flat, the lab, camera recordings, the arrest and the court.
  */
-import { camBy, packTape, recordings, unpackTape, type CamRow, type TapeSave } from './cams';
 import { dropNow } from './save/file';
 import { packRuns, packT, unpackRuns, unpackT, type SegSave } from './save/pack';
 import { loadAside, saveAside } from './save/people';
+import { Tapes, type Skill, type TapesSave } from './tape/box';
+import type { Booth } from './tape/viewer';
 import { chores, type Job } from './engine/chores';
 import { addCss, el, esc } from './ui/dom';
-import { longList } from './ui/longlist';
 import type { MenuItem } from './menu';
 import { WD_SHORT, cap, he, hhmm, short } from './words';
 import type { Tone } from './toast';
 import { faceCanvas, makeGenome, type Genome } from '../render/faceGen';
 import { CAST, type CastId } from './cast';
-import { onWall, unknownFace } from '../render/portrait/backdrop';
+import { backdrop, onWall, unknownFace } from '../render/portrait/backdrop';
 import { FACT_CSS, litHtml, spansOf, type Fact, type Span } from './facts';
 import { onPlate, unit, wayButton } from './frame';
 import { Dialogue, type Choice, type Page, type Speaker } from './dialogue';
@@ -22,7 +22,7 @@ import { Closeup, type CloseupSave, type ThingShot } from './closeup';
 import { SURFACES, things, type Ev, type Things } from './devices';
 import { fingersOf, latents, PRINTED, type Latent } from './prints';
 import { USES, type StationUse } from './precinct';
-import { FT, MW, T, T0, weekday, faceAt, homeAddress, lookAt, onShift, sceneCars, type Building, type Cam, type City, type Furn, type Person, type Place, type Pt, type Seg } from './gen';
+import { FT, MW, T, T0, weekday, faceAt, homeAddress, lookAt, onShift, sceneCars, type Building, type City, type Furn, type Person, type Place, type Pt, type Seg } from './gen';
 import { Rng } from '../core/rng';
 import { cutAt, findPath, hold, indoorPath, iwalk, letGo, locate, runTo, stayAt, walkInto, walkOut, type Spot } from './move';
 import type { Squad, Unit } from './game/squad';
@@ -72,6 +72,8 @@ export interface Host {
   say(text: string, tone?: Tone): void;
   /** Where on the screen someone (or a spot, in tiles) is; null: not in the picture. */
   onScreen?(who: Person | { x: number; y: number }): { x: number; y: number } | null;
+  /** Draws the town as a camera had it; none in a test. */
+  booth?: Booth;
   /** A sound of the hands: a click, a paper. */
   sfx?(n: 'ui-click' | 'paper' | 'quest-done'): void;
   /** Questions for whoever stands in his own doorway: who the detective is, whom he is after, to call them, to come in. */
@@ -108,7 +110,7 @@ export type Target = { k: 'clue'; c: Clue; d: number } | { k: 'person'; p: Perso
 
 // ---- what carries over between cases ------------------------------------------------------------------
 
-interface Meta { points: number; lab: number; archive: boolean; picks: boolean; solved: number; lost: number }
+interface Meta { points: number; lab: number; archive: boolean; auto?: boolean; trace?: boolean; picks: boolean; solved: number; lost: number }
 const META_KEY = 'city.case.meta';
 const meta: Meta = { points: 0, lab: 1, archive: false, picks: false, solved: 0, lost: 0 };
 const saveMeta = () => localStorage.setItem(META_KEY, JSON.stringify(meta));
@@ -116,7 +118,9 @@ const LAB_MIN = [0, 40, 20, 10];
 const UPGRADES: { id: string; name: string; what: string; cost: number; has: () => boolean; buy: () => void; place: 'office' | 'home' }[] = [
   { id: 'lab2', name: 'Лаборатория: второй эксперт', what: 'результаты за 20 минут', cost: 3, has: () => meta.lab >= 2, buy: () => { meta.lab = 2; }, place: 'office' },
   { id: 'lab3', name: 'Лаборатория: ночная смена', what: 'результаты за 10 минут', cost: 5, has: () => meta.lab >= 3, buy: () => { meta.lab = Math.max(meta.lab, 3); }, place: 'office' },
-  { id: 'archive', name: 'Доступ к городским камерам', what: 'записи всех камер — из отдела', cost: 4, has: () => meta.archive, buy: () => { meta.archive = true; }, place: 'office' },
+  { id: 'auto', name: 'Камеры: распознавание лиц', what: 'снимают каждого, кто идёт на камеру', cost: 3, has: () => !!meta.auto, buy: () => { meta.auto = true; }, place: 'office' },
+  { id: 'archive', name: 'Камеры у дверей', what: 'их записи приходят сами, ходить за ними не нужно', cost: 4, has: () => meta.archive, buy: () => { meta.archive = true; }, place: 'office' },
+  { id: 'trace', name: 'Камеры: слежение по лицу', what: 'сами ведут человека от камеры к камере', cost: 5, has: () => !!meta.trace, buy: () => { meta.trace = true; }, place: 'office' },
   { id: 'picks', name: 'Хороший набор отмычек', what: 'хороший замок — за 3 секунды', cost: 2, has: () => meta.picks, buy: () => { meta.picks = true; }, place: 'home' },
 ];
 
@@ -185,7 +189,8 @@ export interface CaseSave {
   /** The clues made with the case: seen 1, taken 2, sent 4, late 8. Those added since, whole. */
   clues: number[]; added: Clue[];
   lab: { c: number; ready: number }[];
-  tapes: TapeSave[]; pulling: number[];
+  /** What the cameras have shown. A list: a save from when each recording was a list of its own. */
+  tapes: TapesSave | { cam: number }[];
   prints: { lifted: number[]; letters: [number, string][]; rolled: number[] } | null; scanner: boolean;
   things: CloseupSave | null; identified: boolean;
   arrested: number | null; aside: SegSave[] | null;
@@ -196,7 +201,7 @@ export interface CaseSave {
   jailed: { p: number; b: number; place: Place & { k: 'in' }; tier: Spot } | null;
   charge: Record<Cat, number>;
   route: { x: number; y: number; label: string; path: number[] | null; inner: number[] | null; at: number; spot: (Spot & { b: number }) | null; unit?: number } | null;
-  asked: string[]; tab: BoardTab; focusQ: string | null; inSight: string[]; putAway: string[]; fresh: string[]; cam: [string, string, string, string?]; small: boolean;
+  asked: string[]; tab: BoardTab; focusQ: string | null; inSight: string[]; putAway: string[]; fresh: string[]; small: boolean;
   calls: (Omit<Page, 'who'> & { who: Role })[];
   closed: boolean; /** None: a save from before the interrogations. */ ending?: EndingSave;
 }
@@ -228,7 +233,6 @@ export function startCase(host: Host, n: number, kind: string | null = null) {
   return new CaseUI(host, kase);
 }
 
-interface Tape { cam: Cam; t1: number; rows: CamRow[] }
 /**
  * `link`: a's word for b, as a said it; `told`: what was said of someone; `self`: what he said of himself
  * (field → text). All of it goes into the department's dossier (dossier.ts) with the speaker as its source.
@@ -236,7 +240,7 @@ interface Tape { cam: Cam; t1: number; rows: CamRow[] }
 export interface Answer { text: string; tags: Tag[]; who?: Person[]; link?: { a: Person; b: Person; kind: string }; told?: { about: Person; text: string }[]; self?: Record<string, string>; /** He walks off after saying it: the talk ends. */ end?: boolean }
 
 /** What is asked first, by the first part of the key: what follows from his last words, the night, the dead, then the rest. */
-const RANK = ['intro', 'name', 'when', 'alibi', 'call', 'victim', 'saw', 'where', 'vjob', 'knew', 'enemies', 'complaint', 'about', 'in', 'who', 'dna', 'job'];
+const RANK = ['intro', 'name', 'when', 'alibi', 'call', 'victim', 'photo', 'saw', 'where', 'vjob', 'knew', 'enemies', 'complaint', 'about', 'in', 'who', 'dna', 'job'];
 /** Questions of a talk in sight at once. */
 const FRESH = 3;
 
@@ -265,6 +269,7 @@ export class CaseUI {
   facts = new Map<string, Fact>();
   /** What has been said of the case: the call, his partner's word on each question, his advice step by step. */
   private coached = new Set<string>();
+  get told() { return this.coached; }
   /** His partner, who leads the first case. */
   readonly mentor: Mentor | null;
   /** His goodbye, once the first case is closed. */
@@ -293,7 +298,7 @@ export class CaseUI {
   warrants = new Set<number>();
   searched = new Set<number>();
   lab: { c: Clue; ready: number }[] = [];
-  tapes: Tape[] = [];
+  readonly tapes: Tapes;
   private pinned = new Map<string, number>();
   arrested: Person | null = null;
   /** The car taking each detainee somewhere: on its way to him, with him in it, or done. */
@@ -383,6 +388,7 @@ export class CaseUI {
     this.takedown = new Takedown(this, this.dlg, host);
     this.mentor = kase.n === 1 ? new Mentor(this, this.dlg, host) : null;
     this.paperDue = world().cases.some((e) => e.n === kase.n - 1 && e.verdict === 'guilty');
+    this.tapes = new Tapes(this, host);
     this.radio = new Radio(this, this.dlg, new Gus(this, this.dlg, () => this.coached));
     this.ending = new Ending(this, this.dlg, host);
     addCss(CSS + BOARD_CSS + WALL_CSS + FACT_CSS);
@@ -426,7 +432,7 @@ export class CaseUI {
   private made: number;
 
   save(): CaseSave {
-    const { k } = this, { people, cams } = this.h.city;
+    const { k } = this, { people } = this.h.city;
     const carId = (c: unknown) => this.squad.units.indexOf(c as Unit);
     const roles: Role[] = ['dispatcher', 'cop', 'labMan', 'harris'];
     const r = this.route, a = this.arrested;
@@ -438,7 +444,7 @@ export class CaseUI {
       paper: this.paperDue, mentor: this.mentor?.save(), coached: [...this.coached], refused: [...this.refused], warrants: [...this.warrants], searched: [...this.searched], pinned: [...this.pinned],
       clues: k.clues.slice(0, this.made).map((c) => (c.seen ? 1 : 0) | (c.taken ? 2 : 0) | (c.sent ? 4 : 0) | (c.late ? 8 : 0)), added: k.clues.slice(this.made),
       lab: this.lab.map((j) => ({ c: k.clues.indexOf(j.c), ready: j.ready })),
-      tapes: this.tapes.map((t) => packTape(this.h.city, t.cam, t.t1, t.rows)), pulling: [...this.pulling].map((c) => cams.indexOf(c)),
+      tapes: this.tapes.save(),
       prints: this.fp ? { lifted: this.fp.l.flatMap((l, i) => (l.lifted ? [i] : [])), letters: [...this.letters], rolled: [...this.rolled] } : null, scanner: this.scanner,
       things: this.eyeOn.save(), identified: this.identified,
       arrested: a?.id ?? null, aside: a && saveAside(a, this.savedSegs, carId),
@@ -450,7 +456,7 @@ export class CaseUI {
       jailed: this.jailed && { ...this.jailed, p: this.jailed.p.id, b: this.jailed.b.id },
       charge: this.charge,
       route: r && { ...r, path: r.path && packRuns(r.path), inner: r.inner && packRuns(r.inner) },
-      asked: [...this.asked], tab: this.tab, focusQ: this.focusQ, inSight: [...this.inSight], putAway: [...this.putAway], fresh: [...this.fresh], cam: [this.camFrom, this.camTo, this.camLook, this.camAuto], small: this.banner.classList.contains('small'),
+      asked: [...this.asked], tab: this.tab, focusQ: this.focusQ, inSight: [...this.inSight], putAway: [...this.putAway], fresh: [...this.fresh], small: this.banner.classList.contains('small'),
       calls: this.calls.flatMap((c) => { const who = roles.find((x) => this[x] === c.who); return who ? [{ ...c, who }] : []; }),
       closed: this.closed, ending: this.ending.save(), forensics: this.forensics.save(), autopsy: this.autopsy.save(), takedown: this.takedown.save(), freed: [...this.freed],
     };
@@ -488,13 +494,13 @@ export class CaseUI {
     this.inSight = new Set(s.inSight);
     this.putAway = new Set(s.putAway);
     this.quests.reset();
-    [this.camFrom, this.camTo, this.camLook, this.camAuto = ''] = s.cam;
     s.clues.forEach((v, i) => Object.assign(k.clues[i], { seen: !!(v & 1), taken: !!(v & 2), sent: !!(v & 4), ...(v & 8 ? { late: true } : {}) }));
     k.clues.push(...s.added);
     const body = k.clues.find((c) => c.kind === 'body');
     if (body && s.identified) body.name = k.victim.name;
     this.lab = s.lab.map((j) => ({ c: k.clues[j.c], ready: j.ready }));
-    this.tapes = s.tapes.map((t) => unpackTape(this.h.city, t));
+    // An older one had some cameras' lists: the city's recordings are his, and those doors'.
+    this.tapes.load(!Array.isArray(s.tapes) ? s.tapes : s.tapes.length ? { town: true, doors: [...new Set(s.tapes.map((t) => cams[t.cam].b))].filter((b) => b !== k.b.id), opened: [], leads: [], goal: null, subs: [] } : undefined);
     if (s.prints) {
       const l = this.latents();
       this.letters = new Map(s.prints.letters);
@@ -526,8 +532,6 @@ export class CaseUI {
     this.banner.classList.toggle('small', s.small);
     this.renderBoard();
     if (this.ending.done?.up) this.showSolved(true);
-    // A recording that was being pulled up: from the start.
-    if (s.pulling.length) this.pull(s.pulling.map((i) => cams[i]), () => {});
   }
 
   // ---- notes ----
@@ -956,7 +960,6 @@ export class CaseUI {
       items.push({ text: `Обыск по ордеру: ${p.name}`, ok: !this.searched.has(id), note: this.searched.has(id) ? 'проведён' : undefined, run: () => this.search(p) });
     }
     if (d.b === this.police.id) {
-      if (meta.archive) items.push({ text: 'Записи всех камер района', ok: true, run: () => this.fetchAll() });
       items.push({ text: 'Улучшения', ok: true, run: () => this.openShop('office') });
     }
     if ((this.home && d.b === this.home.b.id) || d.b === this.courthouse.id) items.push(...this.ending.waitItems());
@@ -967,17 +970,25 @@ export class CaseUI {
     return items;
   }
 
-  /** A camera over this street door, its recording not looked at yet, and he knows already what hour he is after. */
-  wantsFootage(b: Building): boolean {
-    return !this.closed && !!this.k.clues.find((c) => c.kind === 'body')?.seen && this.h.city.cams.some((c) => c.b === b.id && !this.tapes.some((t) => t.cam === c));
-  }
+  /** What the department has bought (openShop). */
+  skill(s: Skill) { return !!(s === 'doors' ? meta.archive : meta[s]); }
+  /** Whoever he follows on the recordings may have passed this street door. */
+  wantsFootage(b: Building): boolean { return !this.closed && this.tapes.leads.includes(b.id); }
   /** On a building's street door: its camera's recording. */
   doorMenu(b: Building): MenuItem[] {
-    const cams = this.h.city.cams.filter((c) => c.b === b.id);
-    return cams.map((cam) => {
-      const had = this.tapes.find((t) => t.cam === cam);
-      return { text: had ? 'Забрать свежую запись камеры' : 'Забрать запись камеры', ok: true, run: () => this.fetch(cam) };
-    });
+    if (this.closed || !this.k.clues.find((c) => c.kind === 'body')?.seen) return [];
+    const { tapes } = this;
+    if (b === this.k.b) return [{ text: 'Запись камеры', ok: false, note: 'разбита', run: () => {} }];
+    return [tapes.doors.has(b.id) ? { text: 'Посмотреть запись камеры', ok: true, run: () => tapes.openDoor(b) } : {
+      text: 'Забрать запись камеры', ok: true, run: () => {
+        if (!tapes.fetch(b)) return;
+        if (this.route?.label === `b${b.id}`) this.route = null;
+        this.h.say(`Запись у двери: ${b.address}.`, 'news');
+        this.renderBoard();
+        // On somebody's trail it is looked at here and now.
+        if (tapes.goal || !tapes.town) tapes.openDoor(b);
+      },
+    }];
   }
 
   // ---- the scene ----
@@ -1378,34 +1389,6 @@ export class CaseUI {
     this.renderBoard();
   }
 
-  /** The recordings being pulled up now. */
-  private pulling = new Set<Cam>();
-  /** The recordings of these cameras up to now: thousands of people's evenings are gone through, a little each frame. */
-  private pull(cams: Cam[], done: (rows: CamRow[][]) => void) {
-    if (cams.some((c) => this.pulling.has(c))) return;
-    const now = this.h.now(), job = recordings(this.h.city, cams, T0, now);
-    for (const c of cams) this.pulling.add(c);
-    // The town is still being worked out: it takes seconds, not a blink.
-    if (!chores.idle) this.h.say('Поднимаем запись…');
-    const run = function* (ui: CaseUI): Job {
-      try {
-        const rows = yield* job;
-        cams.forEach((cam, i) => {
-          const old = ui.tapes.find((t) => t.cam === cam);
-          if (old) { old.rows = rows[i]; old.t1 = now; } else ui.tapes.push({ cam, t1: now, rows: rows[i] });
-        });
-        done(rows);
-        ui.tab = 'cams';
-        ui.renderBoard();
-      } finally { for (const c of cams) ui.pulling.delete(c); }
-    };
-    chores.add(run(this), 8);
-  }
-  private fetch(cam: Cam) {
-    this.pull([cam], ([rows]) => { this.h.say(`Запись камеры «${cam.name}»: ${rows.length} человек.`, 'news'); this.fresh.add('cams'); });
-  }
-  private fetchAll() { this.pull(this.h.city.cams, () => {}); }
-
   /**
    * Made ready while he walks, so nothing stops when it is first needed: the words that light up in a talk,
    * the faces of those the case is about, as the board and a talk show them.
@@ -1413,6 +1396,7 @@ export class CaseUI {
   *warm(): Job {
     this.spans('', '');
     yield;
+    chores.add(this.tapes.prepare(), 3);
     const k = this.k;
     for (const who of ['dispatcher', 'cop', 'medic', 'labMan', 'prosecutor'] as const) { void this[who]; yield; }
     for (const p of new Set([null, k.caller, k.victim, ...k.suspects.map((s) => s.p)])) {
@@ -2017,6 +2001,8 @@ export class CaseUI {
     this.learnFrom(p, ans);
     // Before the name there is nothing to write down, nor under whom.
     if (key !== 'name' && !key.startsWith('intro')) this.note('talk', p.name, `«${text}» — ${ans.text}`, ans.tags, `talk:${once}:${ans.text.length}`, ans.who);
+    // A face off the cameras may have a name now.
+    this.tapes.settle();
     this.renderBoard();
     const said = { asked: text, ids: this.notes.find((n) => n.key === `talk:${once}:${ans.text.length}`)?.who };
     // The answer stays, the next questions under it; if he walks off, it is the last line.
@@ -2146,6 +2132,21 @@ export class CaseUI {
         return { text: `Было. ${he(V, 'Жаловался', 'Жаловалась')} на ${nameIn(g, 'acc')}: угрозы, крики на весь подъезд. Я ${he(p, 'ходил', 'ходила')} к ${he(g, 'нему', 'ней')}, ${he(g, 'он', 'она')} всё ${he(g, 'отрицал', 'отрицала')}. Дальше беседы не пошло.`, tags: k.papers[i].tags, who: [g] };
       },
     });
+    // The pictures off the cameras: whose face is this?
+    for (const s of this.tapes.noted.filter((q) => q.face && !this.tapes.named(q.p)).slice(-3)) {
+      const q = s.p, n = this.notes.find((x) => x.key === `cam:${q.id}`);
+      if (!n) continue;
+      out.push({
+        key: `photo:${q.id}`, text: `Вот снимок с камеры, ${hhmm(s.hits[0].t)}. Знаете ${he(q, 'этого человека', 'эту женщину')}?`, short: `${he(q, 'Знаете человека', 'Знаете женщину')} на снимке? (${hhmm(s.hits[0].t)})`,
+        ask: () => {
+          if (q === p) return { text: `Ну да, это я. А что, по улице ходить уже нельзя?`, tags: [], who: [p] };
+          const link = p.links.find((x) => x.to === q.id), home = q.home !== null && p.home !== null && city.units[q.home].b === city.units[p.home].b, job = !!q.job && !!p.job && q.job.b !== null && q.job.b === p.job.b;
+          const r = new Rng(city.seed * 23 + p.id * 41 + q.id).next();
+          if (link || job || (home && r < 0.75)) return { text: `${he(q, 'Знаю', 'Знаю')}. Это ${q.name}${q.home === null ? '' : `, ${homeAddress(city, city.units[q.home])}`}.`, tags: [], who: [q] };
+          return { text: home ? `Лицо знакомое, живёт где-то здесь. А имени не знаю.` : 'Впервые вижу.', tags: [] };
+        },
+      });
+    }
     out.push({
       key: 'saw', text: 'Видели или слышали что-нибудь?', ask: () => {
         const parts: string[] = [];
@@ -2217,7 +2218,7 @@ export class CaseUI {
   }
   /** The player's wall has keys of its own (Tab, F, Ctrl+Z), before the town's. */
   wallKey(e: KeyboardEvent) { return this.boardOpen && this.tab === 'wall' && !this.eyeOn.open && !this.solved.open && this.shopEl.hidden && wallKey(this, e); }
-  get busy() { return this.paper.open || this.book.open || this.dlg.open || this.eyeOn.open || this.solved.open || !this.shopEl.hidden || !this.board.hidden; }
+  get busy() { return this.tapes.up || this.paper.open || this.book.open || this.dlg.open || this.eyeOn.open || this.solved.open || !this.shopEl.hidden || !this.board.hidden; }
   /** Screen px the board takes on the right: it is a whole screen now, opened and closed. */
   get panel() { return 0; }
   /** Screen px a talk takes at the bottom. */
@@ -2391,7 +2392,7 @@ export class CaseUI {
   /** The quest he is on, as it was last shown. */
   private onQ: string | null = null;
   /** The radio's key is worth a word: with Gus on the case, only once there is something to call for. */
-  get radioDue() { return this.radio.ready && (this.mentor?.stage !== 'with' || this.onQ === 'crew' || this.forensics.waiting.length > 0 || this.takedown.wanted); }
+  get radioDue() { return this.radio.ready && (this.mentor?.stage !== 'with' || this.onQ === 'crew' || this.onQ === 'cams' || this.forensics.waiting.length > 0 || this.takedown.wanted); }
   /** The board's key: in the first case after a neighbour has told him something to put there. */
   get boardDue() { return this.mentor?.stage === 'with' ? this.coached.has('board') : this.notes.length > 0; }
   questInSight(id: string) { return this.inSight.has(id); }
@@ -2509,7 +2510,7 @@ export class CaseUI {
     else if (label === 'gus') { const g = this.mentor?.at; if (g && g.b < 0) this.routeTo(Math.floor(g.x), Math.floor(g.y), 'gus'); else this.routeToScene(); }
     else if (label === 'scene') this.routeToScene();
     else if (label === 'bye' && this.farewell) { const b = this.police, a = this.farewell.at; this.routeTo(b.door.x, b.door.y, 'bye', { b: b.id, f: a.f, x: Math.floor(a.x) - b.x, y: Math.floor(a.y) - b.y }); }
-    else if (label === 'cam') { const c = camBy(this.h.city, this.k.b); if (c) this.routeToB(this.h.city.buildings[c.b], 'cam'); }
+    else if (/^b\d+$/.test(label)) this.routeToB(this.h.city.buildings[Number(label.slice(1))], label);
     else if (label === 'medic' || label === 'lab') { const m = label === 'lab' ? this.expert.at : this.autopsy.at; if (m) { const b = this.h.city.buildings[m.b]; this.routeTo(b.door.x, b.door.y, label, { b: b.id, f: m.f, x: Math.floor(m.x) - b.x, y: Math.floor(m.y) - b.y }); } else this.routeToB(this.police, label); }
     else if (label === 'pros') this.routeToPros();
     else if (label === 'ask') this.ending.wayUp();
@@ -2607,74 +2608,45 @@ export class CaseUI {
     }
   }
 
-  private camFrom = '';
-  private camTo = '';
-  private camLook = '';
-  /** The hours last put there by themselves. */
-  private camAuto = '';
-  /** How much of the list is made so far; a new filter starts it over. */
-  private camShown = { n: 0 };
-  private camLater = 0;
+  /** «Камеры»: whose recordings he has, and those of them he has written down. */
   boardCams(side: HTMLElement, body: HTMLElement) {
-    if (!this.tapes.length) { body.append(el('div', 'dim', 'Записей нет.')); return; }
-    const k = this.k;
-    // The hours of the death with some to spare, till he sets his own; they follow what is known of it.
-    const [w0, w1] = this.win, wide = this.autopsy.told === null ? 1800 : 3600;
-    const [f0, f1] = k.clues.find((c) => c.kind === 'body')!.seen ? [hhmm(w0 - wide), hhmm(w1 + wide)] : ['20:00', '06:00'];
-    if (!this.camFrom || `${this.camFrom} ${this.camTo}` === this.camAuto) { this.camFrom = f0; this.camTo = f1; this.camAuto = `${f0} ${f1}`; }
-    const field = (name: string, i: HTMLElement) => { const l = el('label', '', name); l.append(i); side.append(l); };
-    const i0 = el('input'); i0.type = 'time'; i0.value = this.camFrom;
-    const i1 = el('input'); i1.type = 'time'; i1.value = this.camTo;
-    i0.addEventListener('change', () => { this.camFrom = i0.value; this.camShown.n = 0; this.renderBoard(); });
-    i1.addEventListener('change', () => { this.camTo = i1.value; this.camShown.n = 0; this.renderBoard(); });
-    field('С', i0);
-    field('До', i1);
-    // A word of the look: «коричнев», «185», «зонт».
-    const look = el('input');
-    look.type = 'search';
-    look.placeholder = 'зонт, 185…';
-    look.value = this.camLook;
-    look.addEventListener('input', () => { 
-      this.camLook = look.value;
-      this.camShown.n = 0;
-      // Once he stops typing, not at every letter.
-      clearTimeout(this.camLater);
-      this.camLater = window.setTimeout(() => {
-        if (!look.isConnected) return;
-        this.renderBoard();
-        const again = this.board.querySelector<HTMLInputElement>('input[type=search]');
-        again?.focus();
-        again?.setSelectionRange(look.value.length, look.value.length);
-      }, 150);
-    });
-    field('Приметы', look);
-    const sec = (s: string) => { const [h, m] = s.split(':').map(Number); const v = h * 3600 + m * 60; return v < 12 * 3600 ? v + 86400 : v; };
-    const a = sec(this.camFrom);
-    const b = sec(this.camTo);
-    const words = this.camLook.toLowerCase().split(/\s+/).filter(Boolean);
-    const lines: (() => HTMLElement)[] = [];
-    for (const tp of this.tapes) {
-      lines.push(() => el('h3', '', `${esc(tp.cam.name)} <span class="dim">· до ${hhmm(tp.t1)}</span>`));
-      const rows = tp.rows.filter((r) => r.t >= a && r.t <= b && words.every((w) => r.text.toLowerCase().includes(w)));
-      if (!rows.length) lines.push(() => el('div', 'row dim', 'никого'));
-      for (const r of rows) lines.push(() => {
-        const key = `cam:${tp.cam.id}:${r.t}:${r.pid}`;
-        const pin = this.pinned.has(key);
-        const row = el('div', 'nt cam', `<span class="t">${hhmm(r.t)}</span><div>${esc(r.text)}</div><span class="btn${pin ? ' on' : ''}">${pin ? 'в записях' : 'в записи'}</span>`);
-        row.addEventListener('click', () => {
-          if (pin) { const id = this.pinned.get(key)!; this.notes = this.notes.filter((x) => x.id !== id); this.pinned.delete(key); }
-          else {
-            const near = Math.hypot(tp.cam.x - (k.b.door.x + 0.5), tp.cam.y - (k.b.door.y + 0.5)) < 45;
-            const tags: Tag[] = near && Math.abs(r.t - k.tk) <= 45 * 60 ? [{ cat: 'opp', about: r.pid }] : [];
-            const n = this.note('cam', `Камера «${tp.cam.name}»`, `${hhmm(r.t)}: ${r.text}`, tags, key);
-            if (n) this.pinned.set(key, n.id);
-          }
-          this.renderBoard();
-        });
-        return row;
-      });
+    const { tapes } = this, watch = (text: string, at?: { cam: number; t?: number }) => { const b = el('span', 'btn', text); b.addEventListener('click', () => { this.toggleBoard(false); tapes.open(at); }); return b; };
+    if (tapes.town) {
+      const b = watch('Смотреть записи');
+      b.classList.add('big');
+      side.append(el('h3', '', 'Город'), el('div', 'row', `Камера на каждом перекрёстке. С ${hhmm(tapes.t0)} до ${hhmm(tapes.t1)}.`), b);
     }
-    longList(body, lines.length, (i) => lines[i](), this.camShown);
+    side.append(el('h3', '', 'У дверей'));
+    for (const id of tapes.doors) {
+      const i = tapes.eyes.findIndex((e) => e.b === id), r = el('div', 'row', `<span>${esc(tapes.eyes[i].name)}</span>`);
+      r.append(watch('смотреть', { cam: i }));
+      side.append(r);
+    }
+    if (!tapes.doors.size) side.append(el('div', 'dim', 'Эти записи хранят хозяева. Их забирают на месте, у входной двери.'));
+    const list = tapes.noted;
+    body.append(el('h3', '', 'Кто попал в заметки'));
+    if (!list.length) { body.append(el('div', 'dim', 'Пока никто. Открой запись и сними лица тех, кто проходил рядом с домом в нужное время.')); return; }
+    for (const s of list) {
+      const n = this.notes.find((x) => x.key === `cam:${s.p.id}`);
+      if (!n) continue;
+      const r = el('div', 'nt cam', `<div class="tx">${this.noteHtml(n)}</div>`), key = `n${n.id}`, on = this.wall.has(key), acts = el('div', 'acts'), pin = el('span', `btn${on ? ' on' : ''}`, on ? 'на доске ✓' : 'на доску');
+      r.dataset.note = String(n.id);
+      r.prepend(this.tapeFace(n)!);
+      pin.addEventListener('click', () => { if (on) unpin(this, key); else pinTo(this, key); this.renderBoard(); });
+      acts.append(watch('на записи', s.hits[0]), pin);
+      r.append(acts);
+      body.append(r);
+    }
+  }
+  /** The picture off a camera that goes with a note: his face, or the dark figure. */
+  tapeFace(n: Note): HTMLCanvasElement | null {
+    if (!n.seen) return null;
+    const c = document.createElement('canvas'), g = c.getContext('2d')!;
+    c.width = c.height = 64;
+    c.className = 'shot';
+    if (n.seen.face) { g.drawImage(backdrop(), 32, 26, 64, 64, 0, 0, 64, 64); g.imageSmoothingEnabled = false; g.drawImage(faceCanvas(faceAt(this.h.city.people[n.seen.p], this.tapes.t0)), 32, 26, 64, 64, 0, 0, 64, 64); }
+    else g.drawImage(unknownFace(), 32, 26, 64, 64, 0, 0, 64, 64);
+    return c;
   }
 
   /** «Суд»: what the prosecutor will ask, and what he has been answered; the talk itself is at his desk. */

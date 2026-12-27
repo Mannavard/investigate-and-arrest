@@ -20,9 +20,11 @@ type UI = Parameters<typeof adviceOf>[0];
 const city = generateCity(11), k = makeCase(city, 1)!;
 // The places to search are laid out by the game as it opens the case.
 k.clues.push({ ...k.clues[0], kind: 'spot', seen: false, taken: false, sent: false, takeable: false });
+/** The recordings: none asked for yet. */
+const footage = (over: object = {}) => ({ town: false, noted: [], followed: null, leads: [], houseOf: () => null, named: () => false, ...over }) as unknown as UI['tapes'];
 /** The case as the advice sees it: only what the detective has. */
 const at = (over: Partial<UI> = {}) => ({
-  k, h: { city, now: () => k.call }, notes: [], tapes: [], expert: { waits: false }, signs: { sex: null, tall: null, tone: null, colour: null, wear: null }, focusQ: null, arrested: null, closed: false,
+  k, h: { city, now: () => k.call }, notes: [], tapes: footage(), expert: { waits: false }, signs: { sex: null, tall: null, tone: null, colour: null, wear: null }, focusQ: null, arrested: null, closed: false,
   identified: false, known: new Set<number>(), warrants: new Set<number>(), searched: new Set<number>(), refused: new Set<number>(), charge: {}, labReady: () => null,
   forensics: { sceneDue: true, atScene: null, cleared: false, waiting: [] },
   win: k.rough, autopsy: { ready: null, told: null, waits: false, alibi: () => ({ note: null, stale: false, covers: false }) },
@@ -37,7 +39,7 @@ const print = { ...patrol, key: 'fp:0', id: 2 } as UI['notes'][number];
 const motive = { ...patrol, key: 'paper', kind: 'paper', id: 3, tags: [{ cat: 'motive', about: k.suspects[0].p.id }] } as unknown as UI['notes'][number];
 
 test('the scene is gone over step by step, and only then the technicians are called and the neighbours asked', () => {
-  const steps: string[] = [], on = (over: Partial<UI>) => { const ui = at(over), id = currentQ(ui)!.id; steps.push(id); if (id !== 'who') expect(adviceOf(ui).id, 'the advice is of the same').toBe(id === 'what' ? 'body' : id); };
+  const steps: string[] = [], on = (over: Partial<UI>) => { const ui = at(over), id = currentQ(ui)!.id; steps.push(id); if (id !== 'who') expect(adviceOf(ui).id.split(':')[0], 'the advice is of the same').toBe(id === 'what' ? 'body' : id); };
   see();
   on({});
   expect(questions(at()).map((q) => q.id)).toEqual(['patrol']);
@@ -54,8 +56,14 @@ test('the scene is gone over step by step, and only then the technicians are cal
   on({ ...done, forensics: gone });
   const heard = { ...patrol, kind: 'talk', key: `talk:${k.caller.id}:saw:9`, text: '«…» — крик', src: k.caller.name, id: 4 } as UI['notes'][number];
   on({ ...done, forensics: gone, notes: [...done.notes, heard] });
-  on({ ...done, forensics: gone, notes: [...done.notes, heard], tapes: [{ cam: city.cams[0], t1: 0, rows: [] }] });
-  expect(steps).toEqual(['patrol', 'what', 'name', 'weapon', 'guest', 'door', 'prints', 'motive', 'crew', 'heard', 'cams', 'look']);
+  on({ ...done, forensics: gone, notes: [...done.notes, heard], tapes: footage({ town: true }) });
+  // One written down off them; then he is followed, to a door, and it has a name.
+  const s = { p: k.killer, face: true, hits: [], state: 'note' }, ui = { ...done, forensics: gone, notes: [...done.notes, heard] } as Partial<UI>, home = city.buildings[city.units[k.killer.home!].b];
+  on({ ...ui, tapes: footage({ town: true, noted: [s] }) });
+  on({ ...ui, tapes: footage({ town: true, noted: [s], followed: s, leads: [home.id] }) });
+  on({ ...ui, tapes: footage({ town: true, noted: [s], followed: s, houseOf: () => home }) });
+  on({ ...ui, tapes: footage({ named: () => true, town: true, noted: [s], followed: s, houseOf: () => home }) });
+  expect(steps).toEqual(['patrol', 'what', 'name', 'weapon', 'guest', 'door', 'prints', 'motive', 'crew', 'heard', 'cams', 'faces', 'way', 'way', 'house', 'look']);
 });
 
 test('a step skipped is come back to; what the technicians are called for is theirs', () => {

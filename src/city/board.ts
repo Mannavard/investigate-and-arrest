@@ -23,7 +23,6 @@ import type { Person } from './gen';
 import { type Note } from './case';
 import { goneWeapon } from './hand';
 import { COLOUR_WORDS, WEAR, WEARS, colourWord, fibreColour, type Wear } from './wear';
-import { camBy } from './cams';
 import type { CaseUI } from './caseui';
 import { FACT_NAME, type Fact } from './facts';
 import { paperEl } from './closeup';
@@ -137,7 +136,15 @@ export function questions(ui: CaseUI): Question[] {
   const later = (q: Question) => { if (!F.sceneDue || q.a !== null) out.push(q); };
   const heard = neighbourSaid(ui);
   later({ id: 'heard', q: 'Что слышали соседи?', a: heard ? `${heard.src}: ${shortT(after(heard.text), 110)}` : null });
-  if (camBy(ui.h.city, k.b)) later({ id: 'cams', q: 'Что видели камеры?', a: ui.tapes.length ? `Есть запись: ${ui.tapes.map((t) => t.cam.name).join(', ')}.` : null });
+  // The city's recordings; who was about on them; where the one he follows went to, and who lives there.
+  const tapes = ui.tapes;
+  later({ id: 'cams', q: 'Что видели камеры?', a: tapes.town ? 'Записи городских камер получены.' : null });
+  if (tapes.town) {
+    const faces = tapes.noted.filter((s) => s.face), on = tapes.followed, home = on && tapes.houseOf(on);
+    later({ id: 'faces', q: 'Кто ходил рядом с домом?', a: faces.length ? `Снято лиц: ${faces.length}.` : null });
+    if (on || faces.some((s) => !tapes.named(s.p))) later({ id: 'way', q: `Куда ${on ? he(on.p, 'ушёл незнакомец', 'ушла незнакомка') : 'ушёл человек'} с записи?`, a: home ? `${home.address}.` : null });
+    if (on && home) later({ id: 'house', q: `Кто живёт: ${home.address}?`, a: tapes.named(on.p) ? `${on.p.name}.` : null });
+  }
   // The experts at the station tell what they have found in person. Till they are done there is nothing to do about it.
   const told = k.clues.flatMap((c) => (c.takeable && !c.late ? ui.notes.filter((n) => n.key === `lab:${c.kind}`) : []));
   if (ui.expert.waits || told.length) out.push({ id: 'lab', q: 'Что скажет лаборатория?', a: ui.expert.waits ? null : told.map((n) => shortT(n.text, 90)).join(' '), hint: 'Картер ждёт в Отделе' });
@@ -324,7 +331,8 @@ body.board-open #hud, body.board-open #bannerWrap, body.board-open #keys, body.b
 #board .nt .tm { color: #837f9c; }
 #board .said0 { display: block; color: #aaa5b4; }
 #board .cam { cursor: pointer; padding: ${U(1)} ${U(3)}; }
-#board .cam:hover { background: #2b2743; }
+#board .shot { float: left; width: ${U(21)}; height: ${U(21)}; margin: 0 ${U(4)} ${U(2)} 0; image-rendering: pixelated; box-shadow: 0 0 0 1px #5a5678; }
+#board .nt.cam { grid-template-columns: ${U(21)} minmax(0, 1fr) auto; } #board .nt.cam .shot { float: none; margin: 0; } #board .nt.cam .acts { display: flex; flex-direction: column; gap: ${U(2)}; align-items: flex-end; }
 #board input, #board select { box-sizing: border-box; width: 100%; background: #17142a; color: #f4e6c8; border: var(--u) solid #37324f; font: inherit; padding: ${U(1)} ${U(2)}; color-scheme: dark; }
 #board input:focus, #board select:focus { outline: none; border-color: #e0a050; }
 #board .cols.charge .plq { margin: ${U(5)} 0 ${U(3)} var(--u); }
@@ -410,7 +418,7 @@ const nameFrom = (p: Person) => { const s = world().dossier?.[p.id]?.f.name?.src
 /** The tabs there are: the cameras and the court come up once there is something in them. */
 function tabsOf(ui: CaseUI): [BoardTab, string][] {
   const t: [BoardTab, string][] = [['case', 'Дело'], ['people', 'Подозреваемые'], ['notes', 'Записи']];
-  if (ui.tapes.length || ui.tab === 'cams') t.push(['cams', 'Камеры']);
+  if (ui.tapes.any || ui.tab === 'cams') t.push(['cams', 'Камеры']);
   t.push(['wall', 'Доска']);
   if (ui.arrested || ui.closed || ui.tab === 'charge') t.push(['charge', 'Суд']);
   return t;
@@ -427,7 +435,7 @@ const TIP: Record<Exclude<BoardTab, 'wall'>, string> = {
   case: 'Сделать активным',
   people: 'Щёлкни по клетке, чтобы подложить под неё запись',
   notes: 'Щёлкни по цветному слову, чтобы отправить его на доску',
-  cams: 'Щёлкни по строке, чтобы она попала в записи',
+  cams: 'Щёлкни «на записи», чтобы увидеть это место на камере',
   charge: 'На эти вопросы отвечают прокурору лично',
 };
 
@@ -786,7 +794,9 @@ function notePin(ui: CaseUI, n: Note): HTMLElement {
   const c = el('div', 'wc');
   c.dataset.note = String(n.id);
   c.dataset.paper = PAPER[n.kind];
-  c.append(el('div', 'hd', `${esc(n.src)}<span class="tm">${hhmm(n.t)}</span>`), el('div', 'tx', ui.noteHtml(n)));
+  const face = ui.tapeFace(n), tx = el('div', 'tx', ui.noteHtml(n));
+  if (face) tx.prepend(face);
+  c.append(el('div', 'hd', `${esc(n.src)}<span class="tm">${hhmm(n.t)}</span>`), tx);
   return c;
 }
 /** A note that is a paper: the paper itself. */
@@ -868,6 +878,8 @@ function drawRecords(ui: CaseUI, col: Col) {
       for (const n of list) {
         const r = el('div', 'nt', `<span class="tm">${hhmm(n.t)}</span><div class="tx">${words(ui, n)}</div>`);
         r.dataset.note = String(n.id);
+        const face = ui.tapeFace(n);
+        if (face) r.querySelector('.tx')!.prepend(face);
         const key = `n${n.id}`, on = ui.wall.has(key);
         const b = el('span', `btn${on ? ' on' : ''}`, on ? 'на доске ✓' : 'на доску');
         b.addEventListener('click', () => { if (on) unpin(ui, key); else pinTo(ui, key); ui.renderBoard(); });

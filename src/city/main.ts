@@ -19,7 +19,7 @@ import {
   lookAt, onShift, signalAt, restOn, clearOfThin, SPEED,
 } from './gen';
 import type { Side } from '../core/types';
-import { fromDoor, locate, realize, stairStep, stairZone, stayAt, toDoor, type Spot as Tile } from './move';
+import { fromDoor, locate, locateThen, realize, stairStep, stairZone, stayAt, toDoor, type Spot as Tile } from './move';
 import { castCard, type Standing } from './castcard';
 import { Squad } from './game/squad';
 import { chores, type Job } from './engine/chores';
@@ -28,6 +28,7 @@ import { Lru } from './engine/lru';
 import { setText } from './ui/dom';
 import { WD_SHORT, cap, hhmm } from './words';
 import { CamLog } from './cams';
+import type { Booth, Shown } from './tape/viewer';
 import { Menu, type MenuItem } from './menu';
 import { showPerson } from './person';
 import { Rain } from './rain';
@@ -200,11 +201,13 @@ addEventListener('keydown', (e) => {
   // The notebook: over anything but the menus, and from a text field too.
   if (e.code === 'F1') {
     e.preventDefault();
-    if (e.repeat || introUp || pause.open || hints.helpOpen) return;
+    if (e.repeat || introUp || pause.open || hints.helpOpen || kase?.tapes.up) return;
     keys.clear(); notebook.toggle(); hints.used('f1');
     return;
   }
   if (notebook.open) { if (notebook.key(e.code)) e.preventDefault(); return; }
+  // A recording on the screen: the keys are its own.
+  if (kase?.tapes.up) { keys.clear(); kase.tapes.key(e, true); return; }
   // Typing in the board's fields is not walking.
   if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
   if (kase?.wallKey(e)) { e.preventDefault(); keys.clear(); return; }
@@ -252,9 +255,10 @@ addEventListener('keydown', (e) => {
     if (menu.open) hints.used('f');
   }
 });
-addEventListener('keyup', (e) => { keys.delete(e.code); hints.released(e.code); });
+addEventListener('keyup', (e) => { if (kase?.tapes.up) kase.tapes.key(e, false); keys.delete(e.code); hints.released(e.code); });
 addEventListener('blur', () => keys.clear());
 addEventListener('wheel', (e) => {
+  if (kase?.tapes.up) return;
   const z = Math.max(2, Math.min(5, zoom + (e.deltaY < 0 ? 1 : -1)));
   if (z !== zoom) { zoom = z; resize(); }
 }, { passive: true });
@@ -434,8 +438,42 @@ function onScreen(who: Person | { x: number; y: number }): { x: number; y: numbe
   const d = 'genome' in who ? drawn.find((e) => e.p === who) : who;
   return d ? { x: (d.x * T - vx) * zoom, y: (d.y * T - vy) * zoom } : null;
 }
+/**
+ * A recording is on the screen: the town as it was at that hour. Neither the detective, nor his car, nor any that came
+ * after the call are in it; the walkers and the cars are the recording's own.
+ */
+let tape: Shown | null = null;
+/** The live town's zoom, kept while a recording has its own. */
+let zoom0: number | null = null;
+let litAt = NaN;
+const booth: Booth = {
+  draw(o) {
+    const was = { gameT, vx, vy, peek, xray, drawn };
+    zoom0 ??= zoom;
+    if (zoom !== o.zoom) { zoom = o.zoom; resize(); }
+    tape = o; gameT = o.t; vx = o.vx; vy = o.vy; peek = -1; xray = false; drawn = [];
+    realT += o.dt;
+    sky.at(gameT);
+    if (!(Math.abs(o.t - litAt) < 60)) { litAt = o.t; lightRooms(o.t); }
+    try { paint(o.dt); } finally { tape = null; ({ gameT, vx, vy, peek, xray, drawn } = was); }
+  },
+  close() { if (zoom0 !== null) { zoom = zoom0; zoom0 = null; resize(); } litAt = NaN; sky.at(gameT); },
+};
+/** The windows lit at an hour gone by. */
+function lightRooms(t: number) {
+  litRooms.clear();
+  for (const p of city.people) {
+    if (!p.segs) continue;
+    const pl = locateThen(city, p, t).place;
+    if (pl?.k !== 'in' || pl.act === 'sleep') continue;
+    const b = city.buildings[pl.b], key = `${b.id}:${pl.f}:${b.floors[pl.f].room[Math.floor(pl.y) * b.w + Math.floor(pl.x)]}`;
+    if (pl.act !== 'tv') litRooms.set(key, 'warm'); else if (!litRooms.has(key)) litRooms.set(key, 'tv');
+  }
+}
+/** The cars to be drawn: the town's, or the recording's. */
+const carsNow = () => tape ? tape.cars() : traffic.each();
 await stage('Открываем дело', 0.65, 300);
-const kase: CaseUI | null = caseOn ? startCase({ city, now: () => gameT + skip, advance: (s) => { skip += s; }, rushing: () => skip > 0, det, say, onScreen, sfx: (n) => sound.fx(n), doorAsk, inDoorway: (p) => answer?.p === p, sit: (x, y, dx, dy, talk) => { det.seat = { ...(det.seat ?? { x: det.x, y: det.y }), talk }; det.x = x + 0.5; det.y = y + 0.5; det.dx = dx; det.dy = dy; }, doorOnly: (p) => answer?.p === p && !answer.intro, doorHello }, caseN, saved ? saved.kind : q.get('kind')) : null;
+const kase: CaseUI | null = caseOn ? startCase({ city, now: () => gameT + skip, advance: (s) => { skip += s; }, rushing: () => skip > 0, det, say, onScreen, booth, sfx: (n) => sound.fx(n), doorAsk, inDoorway: (p) => answer?.p === p, sit: (x, y, dx, dy, talk) => { det.seat = { ...(det.seat ?? { x: det.x, y: det.y }), talk }; det.x = x + 0.5; det.y = y + 0.5; det.dx = dx; det.dy = dy; }, doorOnly: (p) => answer?.p === p && !answer.intro, doorHello }, caseN, saved ? saved.kind : q.get('kind')) : null;
 const cityMap = new CityMap({ city, det, kase: () => kase });
 await stage('Зажигаем фонари', 0.8, 500);
 // Painted once the case is there: a murder at a house brings the patrol car and the ambulance to its kerb.
@@ -821,7 +859,8 @@ function openMenu(d: Door): boolean {
   }
   if (!d.open && !d.broken) items.push({ text: 'Постучать', ok: true, run: () => knock(d) });
   if (kase) items.push(...kase.lockMenu(d));
-  if (kase && d.kind === 'front') items.push(...kase.doorMenu(city.buildings[d.b]));
+  // Somebody's trail has led here: the recording comes first.
+  if (kase && d.kind === 'front') { const b = city.buildings[d.b]; items[kase.wantsFootage(b) ? 'unshift' : 'push'](...kase.doorMenu(b)); }
   if (!items.length) { menuDoor = null; return false; }
   menu.show(items);
   return true;
@@ -1296,7 +1335,7 @@ function beam(x: number, y: number, a0: number, half: number, far: number): { x:
   return pts;
 }
 /** The technicians' camera flashes on his floor now, each a short bright beam. */
-const camFlashes = () => (kase?.forensics.flashes(gameT) ?? []).filter((f) => f.b >= 0 && det.b === f.b && det.f === f.f).map((f) => ({ ...f, poly: beam(f.x, f.y, f.a, 0.62, 6) }));
+const camFlashes = () => tape ? [] : (kase?.forensics.flashes(gameT) ?? []).filter((f) => f.b >= 0 && det.b === f.b && det.f === f.f).map((f) => ({ ...f, poly: beam(f.x, f.y, f.a, 0.62, 6) }));
 function fillBeam(g: CanvasRenderingContext2D, x: number, y: number, far: number, poly: { x: number; y: number }[], rgb: string, a: number) {
   const gr = g.createRadialGradient(x * T, y * T, 0, x * T, y * T, far * T);
   gr.addColorStop(0, `rgba(${rgb},${a})`);
@@ -1373,21 +1412,23 @@ function lighting(interiors: { b: Building; f: number }[]) {
       L.fillRect((b.x + r.x) * T - 2, (b.y + r.y) * T - 2, r.w * T + 4, r.h * T + 4);
     });
   }
-  for (const { car, x, y, a } of traffic.each()) {
+  for (const { car, x, y, a } of carsNow()) {
       if (sky.dark < 0.25 || !inView(x - 120, y - 120, 240, 240)) continue;
       const ux = Math.cos(a), uy = Math.sin(a);
       headlights(L, { x, y, a }, CAR_L / 2, 95, 0.2, 0.6 * sky.dark);
       glow(L, x - ux * MODELS[car.model ?? 'sedan'].hl, y - uy * MODELS[car.model ?? 'sedan'].hl, 16, '255,40,40', 0.5);
     }
-  taxi.light(L, glow, sky.dark, realT);
-  garage.light(L, glow, sky.dark, flashes);
-  glow(L, det.x * T, det.y * T, 26, '190,200,255', 0.25 * sky.dark);
+  if (!tape) {
+    taxi.light(L, glow, sky.dark, realT);
+    garage.light(L, glow, sky.dark, flashes);
+    glow(L, det.x * T, det.y * T, 26, '190,200,255', 0.25 * sky.dark);
+  }
   if (xmas) {
     xmas.light(L, glow, sky.dark, inView);
     // The plows' and the tractors' beacons sweep the snow amber.
     for (const b of beacons()) if (beaconOn(realT, b.ph) && inView(b.x - 50, b.y - 50, 100, 100)) glow(L, b.x, b.y, 48, '255,170,50', 0.55 * Math.max(0.3, sky.dark));
   }
-  if (det.torch) {
+  if (det.torch && !tape) {
     const poly = torchPoly();
     const gr = L.createRadialGradient(det.x * T, det.y * T, 0, det.x * T, det.y * T, 9 * T);
     gr.addColorStop(0, 'rgba(255,245,220,0.85)');
@@ -1473,7 +1514,7 @@ function emissive() {
     if (w.ny) S.fillRect(px + 3, py + (w.ny > 0 ? T - 1 : 0), T - 6, 1);
     else S.fillRect(px + (w.nx > 0 ? T - 1 : 0), py + 3, 1, T - 6);
   }
-  for (const { car, x, y, a, signal } of traffic.each()) {
+  for (const { car, x, y, a, signal } of carsNow()) {
       if (!inView(x - 30, y - 30, 60, 60)) continue;
       const ux = Math.cos(a), uy = Math.sin(a);
       const px = (ox: number, oy: number) => [Math.round(x - vx + ux * ox - uy * oy), Math.round(y - vy + uy * ox + ux * oy)];
@@ -1490,8 +1531,8 @@ function emissive() {
         if (f) flashes.push({ x: f.x + vx, y: f.y + vy, rgb: f.rgb });
       }
     }
-  taxi.lamps(S, vx, vy, realT);
-  flashes = [...flashes, ...garage.lamps(S, vx, vy, realT, sky.dark)];
+  if (!tape) taxi.lamps(S, vx, vy, realT);
+  if (!tape) flashes = [...flashes, ...garage.lamps(S, vx, vy, realT, sky.dark)];
   // Lit signal lamps stay bright through the night shading, with a little halo.
   for (const g of glints) {
     S.fillStyle = g.rgb;
@@ -1511,14 +1552,14 @@ function emissive() {
     }
   }
   // The cones go on a layer of their own, the buildings drawn over the street cut out of it.
+  if (tape) return;
   if (showCams) {
     if (coneLayer.width !== sw || coneLayer.height !== sh) { coneLayer.width = sw; coneLayer.height = sh; }
     CL.setTransform(1, 0, 0, 1, 0, 0);
     CL.clearRect(0, 0, sw, sh);
   }
-  for (const cam of city.cams) {
-    const x = cam.x * T - vx;
-    const y = cam.y * T - vy;
+  for (const cam of kase?.tapes.eyes ?? []) {
+    const at = cam.post, x = at.x * T - vx, y = at.y * T - vy;
     if (x < -20 || y < -20 || x > sw + 20 || y > sh + 20) continue;
     if (showCams) {
       CL.fillStyle = 'rgba(255,70,70,0.07)';
@@ -1532,8 +1573,9 @@ function emissive() {
     if (covered(x, y)) continue;
     S.fillStyle = '#18181e';
     S.fillRect(Math.round(x) - 2, Math.round(y) - 2, 4, 4);
+    const dir = Math.atan2(cam.mid.y - at.y, cam.mid.x - at.x);
     S.fillStyle = '#4a4a52';
-    S.fillRect(Math.round(x + Math.cos(cam.dir) * 2) - 1, Math.round(y + Math.sin(cam.dir) * 2) - 1, 2, 2);
+    S.fillRect(Math.round(x + Math.cos(dir) * 2) - 1, Math.round(y + Math.sin(dir) * 2) - 1, 2, 2);
     if (Math.floor(realT * 1.5 + cam.id) % 2) { S.fillStyle = '#ff2a2a'; S.fillRect(Math.round(x) - 1, Math.round(y) - 1, 1, 1); }
   }
   if (showCams) { cutCovered(CL); S.drawImage(coneLayer, 0, 0); }
@@ -1581,6 +1623,7 @@ function cutCovered(g: CanvasRenderingContext2D) {
 
 /** Where the amber beacons are: one on each plow's cab (two lamps, taking turns), one on each tractor. */
 function beacons(): { x: number; y: number; ph: number }[] {
+  if (tape) return [];
   const out = tractors ? tractors.beacons() : [];
   if (!plows) return out;
   for (const { car, x, y, a } of traffic.each()) {
@@ -1701,9 +1744,9 @@ function frame(now: number) {
   // The whole map open: the town stands still behind it.
   if (cityMap.open) cityMap.drawBig(now / 1000);
   // The case's board open, a menu, the notebook: the same, the town waits, and so do the hints about it.
-  const still = cityMap.open || kase?.boardOpen || pause.open || hints.helpOpen || notebook.open || introUp;
+  const still = kase?.tapes.up || cityMap.open || kase?.boardOpen || pause.open || hints.helpOpen || notebook.open || introUp;
   sound.hush(!!still);
-  if (still) hints.wait();
+  if (still) { hints.wait(); if (kase?.tapes.up) kase.tapes.frame(dt); }
   else step(dt);
   chores.run();
   if (now - kept > 60_000) keep();
@@ -1767,16 +1810,25 @@ function step(dt: number) {
   kase?.farewell?.tick(dt);
   takeAim();
   listen(dt);
+  paint(dt);
+  hud();
+  cityMap.drawMini(realT);
+  placeMenu();
+}
+
+/** The picture: the town from (vx, vy) at `gameT`, or, for a recording, as it was then. */
+function paint(dt: number) {
   S.globalCompositeOperation = 'source-over';
+  if (tape) { S.fillStyle = '#0c0a16'; S.fillRect(0, 0, sw, sh); }
   S.drawImage(ground, vx, vy, sw, sh, 0, 0, sw, sh);
   if (snow) {
     snow.draw(S, vx, vy, sw, sh);
     S.drawImage(groundTop!, vx, vy, sw, sh, 0, 0, sw, sh);
-    tractors!.draw(S, vx, vy, sw, sh);
+    if (!tape) tractors!.draw(S, vx, vy, sw, sh);
   }
-  for (const { car, x, y, a } of traffic.each()) if (inView(x - 30, y - 30, 60, 60)) drawCarAt(S, x - vx, y - vy, a, car.color, car.model);
+  for (const { car, x, y, a } of carsNow()) if (inView(x - 30, y - 30, 60, 60)) drawCarAt(S, x - vx, y - vy, a, car.color, car.model);
   // The case's own cars: the patrol taking someone in, the backup.
-  if (kase) for (const u of kase.squad.units) {
+  if (kase && !tape) for (const u of kase.squad.units) {
     if (!u.shown || !inView(u.x - 30, u.y - 30, 60, 60)) continue;
     drawCarAt(S, u.x - vx, u.y - vy, u.a, u.color, u.model);
     // On its way the light bar goes; pulled up, it goes on a while, then stops.
@@ -1786,7 +1838,7 @@ function step(dt: number) {
     }
   }
   // Muzzle flashes: a burst of light for a moment where he fires from.
-  if (kase) for (const f of kase.shots) {
+  if (kase && !tape) for (const f of kase.shots) {
     const age = gameT - f.t;
     if (age < 0 || age > 0.35) continue;
     const x = f.x * T - vx, y = f.y * T - vy;
@@ -1797,9 +1849,11 @@ function step(dt: number) {
     S.fillStyle = grad;
     S.fillRect(x - r, y - r, r * 2, r * 2);
   }
-  taxi.draw(S, vx, vy);
-  kase?.mentor?.draw(S, vx, vy, -1);
-  garage.draw(S, vx, vy, sw, sh);
+  if (!tape) {
+    taxi.draw(S, vx, vy);
+    kase?.mentor?.draw(S, vx, vy, -1);
+    garage.draw(S, vx, vy, sw, sh);
+  }
   const interiors: { b: Building; f: number }[] = [];
   for (const b of city.buildings) {
     const mine = peek === b.id;
@@ -1816,8 +1870,8 @@ function step(dt: number) {
     for (const { b, f } of interiors) kase?.drawFloor(S, vx, vy, b.id, f, (x, y, who) => drawPerson(S, x, y, STAFF_LOOK[who], 0, 1, 0, false));
   };
   // The detective goes into the same passes as the people round him (his shadow and theirs one layer).
-  const detFig = (): ((g: Ctx) => void)[] => taxi.hidesDet || garage.hidesDet ? [] : det.seat ? [(g) => drawBusy(g, det.x * T - vx, det.y * T - vy, DET_LOOK, det.dx, det.dy, det.seat?.talk ? undefined : 'pc', 'sit', realT, 0, undefined, [Math.sign(det.dx), Math.sign(det.dy)])] : [(g) => drawPerson(g, det.x * T - vx, det.y * T - vy, DET_LOOK, det.dx, det.dy, det.phase, det.moving)];
-  const drawArm = () => { if (!taxi.hidesDet && !garage.hidesDet) taxi.drawArm(S, vx, vy, realT); };
+  const detFig = (): ((g: Ctx) => void)[] => tape || taxi.hidesDet || garage.hidesDet ? [] : det.seat ? [(g) => drawBusy(g, det.x * T - vx, det.y * T - vy, DET_LOOK, det.dx, det.dy, det.seat?.talk ? undefined : 'pc', 'sit', realT, 0, undefined, [Math.sign(det.dx), Math.sign(det.dy)])] : [(g) => drawPerson(g, det.x * T - vx, det.y * T - vy, DET_LOOK, det.dx, det.dy, det.phase, det.moving)];
+  const drawArm = () => { if (!tape && !taxi.hidesDet && !garage.hidesDet) taxi.drawArm(S, vx, vy, realT); };
   spots = [];
   shapes = [];
   glints = [];
@@ -1826,7 +1880,7 @@ function step(dt: number) {
     // he is in (or every one, with the plans open) stays a flat plan.
     drawFolk(false, det.b < 0 ? detFig() : []);
     if (det.b < 0) drawArm();
-    drawAnimals(S, animals, vx, vy, sw, sh, realT, aim?.k === 'animal' ? aim.a : null);
+    if (!tape) drawAnimals(S, animals, vx, vy, sw, sh, realT, aim?.k === 'animal' ? aim.a : null);
     drawAwnings(dt);
     roofsRelief ??= paintRoofs(city, false);
     const v: View = { cx: sw / 2, cy: sh / 2, vx, vy, sw, sh, k: LEAN / (Math.max(sw, sh) / 2) };
@@ -1858,7 +1912,7 @@ function step(dt: number) {
     S.drawImage(flatRoofs ??= paintRoofs(city), vx, vy, sw, sh, 0, 0, sw, sh);
     drawInteriors();
     drawFolk(false);
-    drawAnimals(S, animals, vx, vy, sw, sh, realT, aim?.k === 'animal' ? aim.a : null);
+    if (!tape) drawAnimals(S, animals, vx, vy, sw, sh, realT, aim?.k === 'animal' ? aim.a : null);
     drawFolk(true, detFig());
     drawArm();
     drawAwnings(dt);
@@ -1874,11 +1928,11 @@ function step(dt: number) {
   }
   lighting(interiors);
   emissive();
-  kase?.overlay(S, vx, vy, realT);
+  if (!tape) kase?.overlay(S, vx, vy, realT);
   // One mark over whatever E acts on now.
   let doorHere: Door | null = null;
   let tip: { x: number; y: number } | null = null;
-  {
+  if (!tape) {
     const it = onE();
     const a = it?.k === 'animal' ? it.a : null;
     const m = it?.k === 'case' ? kase!.markAt(it.t) : null;
@@ -1919,10 +1973,7 @@ function step(dt: number) {
 
   sg.imageSmoothingEnabled = false;
   sg.drawImage(grade.apply(scene), 0, 0, sw, sh, 0, 0, sw * zoom, sh * zoom);
-  sign(dt, doorHere, aim?.k === 'case', tip);
-  hud();
-  cityMap.drawMini(realT);
-  placeMenu();
+  if (!tape) sign(dt, doorHere, aim?.k === 'case', tip);
 }
 
 /** Each figure's heading eases round to where it is going instead of snapping (rad/s). */
@@ -1950,8 +2001,9 @@ let SL: CanvasRenderingContext2D;
 function drawFolk(inside: boolean, extra: ((g: Ctx) => void)[] = []) {
   const figs: ((g: Ctx) => void)[] = [];
   const bodyOnly: (() => void)[] = [];
-  gatherFolk(inside, figs, bodyOnly);
-  if (kase) {
+  if (tape) { if (!inside) figs.push(...tape.figs(vx, vy)); }
+  else gatherFolk(inside, figs, bodyOnly);
+  if (kase && !tape) {
     const fo = kase.forensics, { b: sb, unit } = kase.k;
     const seen = (b: number, f: number) => (det.b === b && det.f === f) || (det.b < 0 && peek === b && f === 0) || (xray && f === 0 && det.b !== b);
     figs.push(...fo.figures(inside, seen, vx, vy, gameT, (g) => g === S), ...kase.takedown.figures(inside, seen, vx, vy, gameT, (g) => g === S));
@@ -2030,7 +2082,7 @@ function saveNight(): Night {
   // Getting out of a car: he is out of it.
   const out = taxi.landing ?? garage.landing;
   return {
-    n: caseN, day: night, kind: saved ? saved.kind : q.get('kind'), stamp, t: gameT, skip, zoom,
+    n: caseN, day: night, kind: saved ? saved.kind : q.get('kind'), stamp, t: gameT, skip, zoom: zoom0 ?? zoom,
     det: { x: out ? out.x / T : det.x, y: out ? out.y / T : det.y, b: det.b, f: det.f, half: det.half, dx: det.dx, dy: det.dy, phase: det.phase, torch: det.torch, seat: det.seat },
     doors: saveDoors(doors, doors0, passing), kicks: [...kicks], knocked: [...knocked],
     answer: answer && { ...answer, d: answer.d.id, p: answer.p.id, asked: [...answer.asked] },
