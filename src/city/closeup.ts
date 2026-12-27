@@ -45,12 +45,15 @@ export interface ScanMark {
 export interface Scanner { readonly on: boolean; toggle(): void; marks(view: string): ScanMark[] | null; lift(m: ScanMark): void }
 
 /** A thing or a spot looked at closely, and what the eye makes of it. */
-export interface ThingShot { art: 'knife' | 'knifeblock' | 'statue' | 'cups' | 'print' | 'door'; name: string; text: string }
+export interface ThingShot { art: 'knife' | 'knifeblock' | 'blockfull' | 'statue' | 'hammer' | 'bottle' | 'cord' | 'cups' | 'washed' | 'print' | 'door' | 'casing' | 'button' | 'slider' | 'lace' | 'blade' | 'pistol'; name: string; text: string }
 
 /** The stage of every close-up, in art px. */
 const W = 256, H = 192;
 /** What each thing is laid on; null — a whole picture of its own. */
-const UNDER: Record<ThingShot['art'], 'floor' | 'table' | null> = { knifeblock: null, knife: 'floor', statue: 'floor', cups: 'table', print: null, door: null };
+const UNDER: Record<ThingShot['art'], 'floor' | 'table' | null> = {
+  knifeblock: null, blockfull: null, knife: 'floor', statue: 'floor', hammer: 'floor', bottle: 'floor', cord: 'floor', casing: 'floor', button: 'floor', slider: 'floor', lace: 'floor',
+  cups: 'table', blade: 'table', pistol: 'table', washed: null, print: null, door: null,
+};
 /** Where the words go on each paper, in its own px (left, top, right, bottom). */
 const AREA: Record<Doc['paper'], [number, number, number, number]> = {
   a4: [6, 6, 57, 85], a4stamp: [6, 6, 57, 60], note: [8, 3, 28, 51], sticky: [2, 2, 14, 13], receipt: [3, 5, 19, 66],

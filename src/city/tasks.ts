@@ -40,7 +40,8 @@ export function taskOf(ui: CaseUI, q: Question): Task {
     case 'patrol': return { title: 'Поговори с патрульным', why: 'Он приехал первым. Узнай, кто вызвал полицию и что он застал.', where: scene };
     case 'what': return ui.forensics.cleared && !k.clues.find((c) => c.kind === 'body')!.seen ? { title: 'Поговори с доктором Крейн', why: 'Тело увезли до осмотра. Она скажет, как и когда это случилось.', where: her } : { title: 'Осмотри тело', why: 'Узнай, как это случилось и давно ли.', where: scene };
     case 'name': return { title: `Узнай, кто ${he(k.victim, 'погибший', 'погибшая')}`, why: 'Поищи документы или загляни в компьютер. Имя могут знать и соседи.', where: scene };
-    case 'weapon': return { title: 'Осмотри орудие убийства', why: 'Оно должно быть рядом с телом.', where: scene };
+    case 'weapon': if (k.hand.way === 'gun') return { title: 'Найди, чем убили', why: 'Осмотри пол рядом с телом.', where: scene };
+      return { title: 'Осмотри орудие убийства', why: 'Оно должно быть рядом с телом.', where: scene };
     case 'guest': return { title: 'Найди, что оставил гость', why: 'Посмотри на посуду и на пол у порога.', where: scene };
     case 'door': return { title: 'Осмотри входную дверь', why: 'Узнай, как убийца попал внутрь.', where: scene };
     case 'prints': return { title: 'Проверь отпечатки пальцев', why: 'Пройдись сканером по двери, посуде и мебели: по всему, за что берутся рукой.', where: scene };
@@ -88,7 +89,7 @@ export function doneTitle(ui: CaseUI, q: Question): string {
 type Where = NonNullable<Task['where']>;
 /** What will stand in court: a sample, or the things out of his home by a warrant. */
 function proof(ui: CaseUI, homeOf: (pid: number) => Where | undefined): Task {
-  const own = ui.k.clues.filter((c) => c.kind === 'sample' || c.kind === 'coat' || c.kind === 'shoes');
+  const own = ui.k.clues.filter((c) => c.kind === 'sample' || c.kind === 'coat' || c.kind === 'shoes' || c.kind === 'gun' || c.kind === 'blade');
   if (ui.forensics.waiting.length) return { title: 'Вызови криминалистов за образцами', why: 'Образцы опечатаны и ждут там, где взяты. Их сравнят со следами с места.' };
   const busy = own.filter((c) => !c.sent || ui.labReady(c));
   const open = [...ui.warrants].find((id) => !ui.searched.has(id));

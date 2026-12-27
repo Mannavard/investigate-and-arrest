@@ -11,6 +11,7 @@
  */
 import type { Case, Motive, Note } from './case';
 import type { Person } from './gen';
+import { WEAPON } from './hand';
 import { nameIn } from './speech';
 import { cap, he } from './words';
 import { inWear } from './wear';
@@ -285,8 +286,8 @@ export function finish(s: AskState, kind: Kind, c: Ctx): string {
     return motiveIn(k, p) ? `Да, я ${he(V, 'его ненавидел', 'её ненавидел')}${a}. Может, и смерти желал${a}. Но я ${Vacc} не трогал${a}. Ищите другого.` : `Я ${Vacc} не трогал${a}. Хоть до утра спрашивайте, другого не скажу.`;
   }
   s.end = 'confess';
-  const how = k.weapon === 'кухонный нож' ? `Нож взял${a} там же, на кухне.` : `На полке стояла статуэтка, бронзовая. Я ударил${a} ею.`;
-  if (k.stranger) return `${cap(Vhe)} сам${he(V, '', 'а')} открыл${he(V, '', 'а')} дверь. Люди всегда открывают. ${how} Потом вытер${he(p, '', 'ла')} и ${he(p, 'ушёл', 'ушла')}. Вот и всё.`;
+  const how = WEAPON[k.hand.weapon].told(p), wiped = k.hand.way === 'house' || k.hand.way === 'cord' ? ` Потом вытер${he(p, '', 'ла')} и ${he(p, 'ушёл', 'ушла')}.` : ` Потом ${he(p, 'ушёл', 'ушла')}.`;
+  if (k.stranger) return `${cap(Vhe)} сам${he(V, '', 'а')} открыл${he(V, '', 'а')} дверь. Люди всегда открывают. ${how}${wiped} Вот и всё.`;
   const m = motiveIn(k, p) ?? 'debt';
   const why: Record<Motive, string> = {
     debt: `Я просил${a} месяц. Всего месяц. А ${Vhe} сказал${he(V, '', 'а')}: завтра к юристу.`,

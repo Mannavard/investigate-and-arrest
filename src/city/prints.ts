@@ -94,7 +94,10 @@ export function latents(k: Case, city: City): Latent[] {
   // His: the door he came through, the cup he was given, and whatever stood within reach of where it happened.
   const nearBody = hard.slice().sort((a, b) => Math.hypot(a.x - body.x, a.y - body.y) - Math.hypot(b.x - body.x, b.y - body.y))[0];
   const byBody = nearBody && Math.hypot(nearBody.x - body.x, nearBody.y - body.y) < 4;
-  if (k.stranger && rng.next() < 0.5) {
+  if (k.hand.wiped) {
+    // He went over all he remembered touching; one thing in two cases he forgot.
+    if (byBody && rng.next() < 0.5) put(nearBody.kind, K);
+  } else if (k.hand.gloves || (k.stranger && rng.next() < 0.5)) {
     put('door', null, 'glove', 0);
     if (byBody) put(nearBody.kind, null, 'glove');
   } else {

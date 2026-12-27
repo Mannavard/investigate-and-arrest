@@ -22,6 +22,8 @@ import { findPath, locate, realize, stayAt } from './move';
 import { arcKey, stepsBetween, stepTold } from './story';
 import { exactly, loosely, nameIn, placeIn, vouch, type Told } from './speech';
 import { FIBRES, clothOf, fibreColour, inWear, wearAfar } from './wear';
+import { TORN, WEAPON, handsOf, noiseOf, plainHand, type Hand } from './hand';
+import { kindOf } from './grill';
 
 export type Motive = 'debt' | 'work' | 'ex' | 'heir' | 'partner' | 'grudge' | 'jealous' | 'gang';
 export type Cat = 'motive' | 'opp' | 'phys';
@@ -32,7 +34,9 @@ export interface Note { /** Off a camera: who, and whether his face shows. */ se
  * his home under a warrant — each compared with the traces from the scene; prints: those the technicians lifted
  * themselves.
  */
-export type ClueKind = 'patrol' | 'body' | 'door' | 'weapon' | 'phone' | 'papers' | 'cups' | 'print' | 'nails' | 'sample' | 'coat' | 'shoes' | 'prints' | 'spot';
+export type ClueKind = 'patrol' | 'body' | 'door' | 'weapon' | 'phone' | 'papers' | 'cups' | 'print' | 'nails' | 'sample' | 'coat' | 'shoes' | 'prints' | 'spot'
+  // By the killer's hand (hand.ts): a case on the floor, a thing torn off him, a washed cup, a knife block with none missing; seized: his gun, his knife.
+  | 'casing' | 'torn' | 'washed' | 'block' | 'gun' | 'blade';
 /** A piece of the victim's furniture things can lie on, looked at close (devices.ts says what lies there). */
 export type Surface = 'desk' | 'coffee' | 'night' | 'kitchen' | 'shelf' | 'sideboard' | 'floor'
   | 'stove' | 'sink' | 'fridge' | 'bin' | 'bathtub' | 'shower' | 'basin' | 'toilet' | 'washer' | 'hamper'
@@ -85,6 +89,8 @@ export interface Case {
   claim: Stay[];
   clues: Clue[];
   weapon: string; cause: string;
+  /** How he did it and what he left (hand.ts). */
+  hand: Hand;
   body: { x: number; y: number; side: 'N' | 'S' | 'W' | 'E'; pose?: CorpsePose };
   /** Before the murder was put in: to undo arrests etc. */
   papers: { title: string; text: string; tags: Tag[] }[];
@@ -111,11 +117,11 @@ export const streetAt = (city: City, x: number, y: number) => streetNear(city, x
  * (the colour and the stuff of his clothes), the DNA on the cup (man or woman), the shoe print (size), the street witness
  * (height, clothes, hat), and being by the scene near the time on a camera or not. An empty list: nothing.
  */
-export function tellsApart(city: City, K: Person, S: Person, o: { near: (p: Person) => boolean; saw: boolean; stranger: boolean }): string[] {
-  const out: string[] = [];
-  if (fibreColour(K) !== fibreColour(S) || clothOf(K) !== clothOf(S)) out.push('волокна');
-  if (!o.stranger && K.sex !== S.sex) out.push('ДНК');
-  if (o.stranger && shoeSize(K) !== shoeSize(S)) out.push('след');
+export function tellsApart(city: City, K: Person, S: Person, o: { near: (p: Person) => boolean; saw: boolean; stranger: boolean; hand?: Hand }): string[] {
+  const out: string[] = [], h = o.hand ?? plainHand('soft', 'knife', o.stranger);
+  if ((h.fibres || h.torn) && (fibreColour(K) !== fibreColour(S) || clothOf(K) !== clothOf(S))) out.push('волокна');
+  if (!o.stranger && (h.nails || h.guest === 'cups') && K.sex !== S.sex) out.push('ДНК');
+  if (h.print && shoeSize(K) !== shoeSize(S)) out.push('след');
   if (o.saw && (K.sex !== S.sex || tallWord(K.height, K.sex === 'f') !== tallWord(S.height, S.sex === 'f') || inWear(K) !== inWear(S))) out.push('свидетель');
   if (o.near(K) && !o.near(S)) out.push('камера');
   return out;
@@ -321,16 +327,15 @@ const MOTIVES: Record<Motive, MotiveText> = {
   },
 };
 
-const WEAPONS: { name: string; cause: string; kind: 'knife' | 'blunt' }[] = [
-  { name: 'кухонный нож', cause: 'Ножевое ранение в грудь', kind: 'knife' },
-  { name: 'бронзовая статуэтка', cause: 'Удар тяжёлым предметом по голове', kind: 'blunt' },
-];
+/** Stands in a neighbour's words for what he heard, till it is settled how it was done. */
+const NOISE = '{шум}';
 
 // ---- making the case -----------------------------------------------------------------------------------
 
 /** `kind` overrides which sort of case it is (the lab's ?kind=); else every fourth, from the second, is a stranger's. */
+/** `plain`: everything left as it was before the killers' hands were told apart (the first case; a case of an old save). */
 /** `recent`: the motives of the last cases, put back in the queue so the next one is a different story. */
-export function makeCase(city: City, n: number, kind: 'stranger' | 'known' | null = null, recent: Motive[] = []): Case | null {
+export function makeCase(city: City, n: number, kind: 'stranger' | 'known' | null = null, recent: Motive[] = [], plain = n === 1): Case | null {
   const stranger = kind ? kind === 'stranger' : n % 4 === 2;
   const rng = new Rng(city.seed * 7919 + n * 104729);
   const P = city.people;
@@ -366,7 +371,7 @@ export function makeCase(city: City, n: number, kind: 'stranger' | 'known' | nul
         const dur = rng.int(12, 22) * 60;
         if (!during(dep - 300, dep + 2 * W + dur + 600, (t) => homeAt(city, K, t, t <= dep))) continue;
         if (!during(dep + W - 300, dep + W + dur + 300, (t) => homeAt(city, V, t))) continue;
-        const made = build(city, rng, V, K, u, b, door, tiles, dep, dur, W, n, false, m);
+        const made = build(city, rng, V, K, u, b, door, tiles, dep, dur, W, n, false, m, plain);
         if (made) return made;
       }
     }
@@ -392,7 +397,7 @@ export function makeCase(city: City, n: number, kind: 'stranger' | 'known' | nul
         const dur = rng.int(12, 22) * 60;
         if (!during(dep - 300, dep + 2 * W + dur + 600, (t) => homeAt(city, K, t, t <= dep))) continue;
         if (!during(dep + W - 300, dep + W + dur + 300, (t) => homeAt(city, V, t))) continue;
-        const made = build(city, rng, V, K, u, b, door, tiles, dep, dur, W, n, stranger);
+        const made = build(city, rng, V, K, u, b, door, tiles, dep, dur, W, n, stranger, null, plain);
         if (made) return made;
       }
     }
@@ -401,7 +406,7 @@ export function makeCase(city: City, n: number, kind: 'stranger' | 'known' | nul
 }
 
 function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building, door: NonNullable<ReturnType<typeof unitDoor>>,
-  tiles: { x: number; y: number; type: string }[], dep: number, dur: number, W: number, n: number, stranger = false, forced: Motive | null = null): Case | null {
+  tiles: { x: number; y: number; type: string }[], dep: number, dur: number, W: number, n: number, stranger = false, forced: Motive | null = null, plain = false): Case | null {
   const P = city.people;
   const saved = { k: K.stays, v: V.stays };
   const undo = () => { K.stays = saved.k; K.segs = null; V.stays = saved.v; V.segs = null; return null; };
@@ -467,7 +472,7 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
       const steps = homeAt(city, q, leave + 60) ? ` Минут через пять хлопнула входная дверь, кто-то быстро ушёл по дорожке к улице${he(K, '', '; по шагам — женщина')}.` : '';
       // Across the road the porch light shows someone at the door, no more than a shape, dark or light.
       const porch = awakeAtDoor && !back ? `Около ${r5(arr)} видел${he(q, '', 'а')} в окно: у ${he(V, 'его', 'её')} двери под фонарём кто-то стоял — ${wearAfar(K)}, ${headWear(K)}. Потом ${he(V, 'он', 'она')} ${he(K, 'его', 'её')} впустил${he(V, '', 'а')}. ` : '';
-      heard.set(q.id, `${porch}Около ${heardAt} ${from} — крик, потом что-то тяжело упало.${steps}`);
+      heard.set(q.id, `${porch}Около ${heardAt} ${from} — ${NOISE}${steps}`);
       continue;
     }
     const df = city.units[q.home!].floor - u.floor;
@@ -475,7 +480,7 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
     const steps = homeAt(city, q, leave + 60) ? ` Минут через пять хлопнула дверь, кто-то быстро спустился по лестнице${he(K, '', '; по шагам — женщина')}.` : '';
     // Through the wall on the same landing: the bell next door, a voice, what it said.
     const bell = awakeAtDoor && df === 0 ? `Около ${r5(arr)} к ${he(V, 'нему', 'ней')} позвонили. ${he(K, 'Мужской', 'Женский')} голос: «${pretext}». ${he(V, 'Он', 'Она')} открыл${he(V, '', 'а')}. ` : '';
-    heard.set(q.id, `${bell}Около ${heardAt} ${from} — крик, потом что-то тяжело упало.${steps}`);
+    heard.set(q.id, `${bell}Около ${heardAt} ${from} — ${NOISE}${steps}`);
   }
   if (!heard.size) return undo();
   const callers = [...heard.keys()].map((id) => P[id]).sort((a, c) => isHouse ? gap(a) - gap(c) : Math.abs(city.units[a.home!].floor - u.floor) - Math.abs(city.units[c.home!].floor - u.floor));
@@ -524,10 +529,15 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
   const nearC = new Map<number, boolean>();
   const isNear = nearScene(city, b, tk);
   const byScene = (p: Person) => { let v = nearC.get(p.id); if (v === undefined) nearC.set(p.id, v = isNear(p)); return v; };
-  const apart = (q: Person) => tellsApart(city, K, q, { near: byScene, saw: saw.size > 0, stranger }).length > 0;
-  // A stranger is found from the street: no more than a couple of people in the district may fit what is known of him.
-  if (stranger && P.slice(0, city.base).filter((q) => q !== K && q.resident && !q.gone && q.age >= 18 && !apart(q)).length > 2) return undo();
   const km: Motive = forced ?? motiveOf(city, K, V) ?? (['debt', 'grudge', 'ex'] as Motive[]).find((m) => can(m, K)) ?? 'debt';
+  const apartBy = (hand: Hand) => (q: Person) => tellsApart(city, K, q, { near: byScene, saw: saw.size > 0, stranger, hand }).length > 0;
+  // How he did it: the likeliest for him. A stranger is found from the street: no more than a couple of people in the
+  // district may fit what is known of him, so of his ways one that leaves enough.
+  const hand = (plain ? [plainHand(kindOf(K, stranger ? 'stranger' : km), 'knife', stranger)] : handsOf(city, K, n, stranger ? 'stranger' : km, stranger))
+    .find((h) => !stranger || P.slice(0, city.base).filter((q) => q !== K && q.resident && !q.gone && q.age >= 18 && !apartBy(h)(q)).length <= 2);
+  if (!hand) return undo();
+  const apart = apartBy(hand);
+  for (const [id, text] of heard) heard.set(id, text.replace(NOISE, noiseOf(hand)));
   // A stranger's case: three people with a grudge, every one of them innocent; he is not among them.
   const suspects: Suspect[] = stranger ? [] : [{ p: K, motive: km, killer: true }];
   // There are fewer drawn faces than people: nobody in one case may share a face with another.
@@ -618,27 +628,36 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
     taken.add(`${t.x},${t.y}`);
     return t;
   };
-  const weapon = rng.pick(WEAPONS);
+  // Drawn either way, so all that is laid out after it stays where it was.
+  const old = rng.pick(['knife', 'statue'] as const);
+  if (plain) hand.weapon = old;
+  const weapon = WEAPON[hand.weapon];
   const clue = (kind: ClueKind, pos: { x: number; y: number }, name: string, takeable = false): Clue => ({ kind, b: b.id, f: u.floor, x: pos.x, y: pos.y, name, seen: false, taken: false, takeable, sent: false });
   const clues: Clue[] = [
     // In a house the patrolman waits in the hall, beside the door; at a flat, on the landing outside it.
     clue('patrol', g(isHouse ? { x: door.ix + (fl.room[door.iy * b.w + door.ix - 1] >= 0 && !fl.solid[door.iy * b.w + door.ix - 1] ? -1 : 1), y: door.iy } : { x: door.ox, y: door.oy }), 'Патрульный'),
     clue('body', g(bodyT), V.name),
     clue('door', g({ x: door.x, y: door.y }), isHouse ? 'Входная дверь' : 'Дверь квартиры'),
-    clue('weapon', g(spare()), weapon.name, true),
-    // Someone she knew sat down for a cup; a stranger was never asked in that far — he left a wet print.
-    stranger
-      ? clue('print', g(tiles.filter((q) => !taken.has(`${q.x},${q.y}`)).sort((a, c) => Math.hypot(a.x - door.ix, a.y - door.iy) - Math.hypot(c.x - door.ix, c.y - door.iy))[0] ?? spare()), 'След ботинка', true)
-      : clue('cups', at(furn(['table', 'counter']), tiles[tiles.length - 1]), 'Две чашки', true),
+    // His own he took with him: of a gun there is the case on the floor, of a knife nothing.
+    ...(hand.way === 'gun' ? [clue('casing', g(spare()), 'гильза', true)] : hand.way === 'blade' ? [] : [clue('weapon', g(spare()), weapon.name, true)]),
   ];
-  clues.find((c) => c.kind === 'weapon')!.lab = { text: `${cap(weapon.name)}: отпечатков нет — вытерт. Волокна ${fibreColour(K)}, ${FIBRES[clothOf(K)].of} — как ${FIBRES[clothOf(K)].from}. Для сравнения нужна его одежда.`, tags: [] };
-  const cups = clues.find((c) => c.kind === 'cups');
-  if (cups) cups.lab = { text: `Вторая чашка: следы слюны. ДНК — ${he(K, 'мужчина', 'женщина')}, в базе не числится. Пригодна для сравнения с образцом.`, tags: [] };
-  const print = clues.find((c) => c.kind === 'print');
-  if (print) {
-    const size = shoeSize(K);
-    print.lab = { text: `След подошвы: ${he(K, 'мужской', 'женский')} ботинок, размер ${size}, протектор «ёлочкой», стёрт с внешней стороны пятки. Песок и соль с тротуара. Для сравнения нужна его обувь.`, tags: [] };
-  }
+  // Someone she knew sat down for a cup; a stranger was never asked in that far — he left a wet print.
+  const byDoor = () => { const t = tiles.filter((q) => !taken.has(`${q.x},${q.y}`)).sort((a, c) => Math.hypot(a.x - door.ix, a.y - door.iy) - Math.hypot(c.x - door.ix, c.y - door.iy))[0] ?? spare(); if (!plain) taken.add(`${t.x},${t.y}`); return t; };
+  if (hand.guest === 'cups') clues.push(clue('cups', at(furn(['table', 'counter']), tiles[tiles.length - 1]), 'Две чашки', true));
+  if (hand.guest === 'washed') clues.push(clue('washed', at(furn(['sink', 'counter', 'table']), tiles[tiles.length - 1]), 'Сушилка для посуды'));
+  if (hand.print) clues.push(clue('print', g(byDoor()), 'След ботинка', true));
+  if (hand.torn) clues.push(clue('torn', g(spare()), TORN[hand.torn].name, true));
+  // None of the kitchen's knives is missing: he came with one.
+  const sunk = clues.find((c) => c.kind === 'washed');
+  const block = hand.way === 'blade' && fl.furn.find((f) => f.kind === 'counter' && mine(f.x, f.y) && !(sunk && Math.hypot(at(f, bodyT).x - sunk.x, at(f, bodyT).y - sunk.y) < 1));
+  if (block) clues.push(clue('block', at(block, bodyT), 'Подставка для ножей'));
+  const lab = (kind: ClueKind, text: string) => { const c = clues.find((x) => x.kind === kind); if (c) c.lab = { text, tags: [] }; };
+  const threads = `${fibreColour(K)}, ${FIBRES[clothOf(K)].of} — как ${FIBRES[clothOf(K)].from}`;
+  lab('weapon', `${cap(weapon.name)}: отпечатков нет — вытерт${hand.weapon === 'statue' || hand.weapon === 'bottle' ? 'а' : ''}. Волокна ${threads}. Для сравнения нужна его одежда.`);
+  lab('cups', `Вторая чашка: следы слюны. ДНК — ${he(K, 'мужчина', 'женщина')}, в базе не числится. Пригодна для сравнения с образцом.`);
+  lab('print', `След подошвы: ${he(K, 'мужской', 'женский')} ботинок, размер ${shoeSize(K)}, протектор «ёлочкой», стёрт с внешней стороны пятки. Песок и соль с тротуара. Для сравнения нужна его обувь.`);
+  lab('casing', 'Гильза девятого калибра, отпечатков нет. След бойка чёткий, у каждого пистолета он свой. Для сравнения нужен сам пистолет.');
+  if (hand.torn) lab('torn', `${cap(TORN[hand.torn].name)}: на ${hand.torn === 'button' ? 'ней' : 'нём'} волокна ${threads}. Вырвали с силой. Для сравнения нужна его одежда.`);
 
   // What the phone, the papers and the wallet can lie on: each piece of furniture once, and the floor.
   const SURF: [Surface, string[]][] = [['desk', ['desk']], ['coffee', ['coffee']], ['night', ['nightstand']], ['kitchen', ['table']], ['shelf', ['bookshelf', 'shelf']], ['sideboard', ['sideboard', 'dresser']],
@@ -646,7 +665,7 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
     ['bathtub', ['bathtub']], ['shower', ['shower']], ['basin', ['basin']], ['toilet', ['toilet']], ['washer', ['washer']], ['hamper', ['hamper']],
     ['bed', ['bed']], ['wardrobe', ['wardrobe', 'closet']], ['sofa', ['sofa']], ['armchair', ['armchair']], ['coats', ['coats']]];
   const surfaces: Surf[] = [];
-  for (const [kind, kinds] of SURF) { const f = furn(kinds); if (f) surfaces.push({ kind, ...at(f, bodyT), ...(f.flip ? { flip: true } : {}) }); }
+  for (const [kind, kinds] of SURF) { if (kind === 'sink' && hand.guest === 'washed') continue; const f = furn(kinds); if (f) surfaces.push({ kind, ...at(f, bodyT), ...(f.flip ? { flip: true } : {}) }); }
   surfaces.push({ kind: 'floor', ...g(spare()) });
 
   const papers = suspects.map((s) => ({ ...MOTIVES[s.motive].paper(s.p, V), tags: [{ cat: 'motive' as const, about: s.p.id }] }));
@@ -661,7 +680,7 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
   return {
     n, victim: V, killer: K, suspects, unit: u, b, address: homeAddress(city, u), house: isHouse, stranger,
     tk, dep, arr, leave, back, rough, win, surfaces, call, caller, heard, saw, glimpse, gossip, claim: claimStays, clues,
-    weapon: weapon.name, cause: weapon.cause, body: { x: bodyT.x, y: bodyT.y, side, pose }, papers, phone,
+    weapon: weapon.name, cause: weapon.cause, hand, body: { x: bodyT.x, y: bodyT.y, side, pose }, papers, phone,
   };
 }
 

@@ -50,6 +50,8 @@ export interface CaseRec {
   motive?: string;
   /** Where the convict sits: the route on the board leads to the tier outside it. */
   tier?: { f: number; x: number; y: number };
+  /** Made since the killers' hands were told apart (hand.ts); none: laid out as the old ones were. */
+  hands?: boolean;
   /** How long he got. */
   years?: number;
 }
