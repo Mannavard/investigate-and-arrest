@@ -13,6 +13,7 @@ import { pixelText } from './font';
 import { faceCanvas } from '../render/faceGen';
 import { TOUCH } from './touch';
 import { mouseCanvas, wordCanvas } from './keyhints';
+import type { Mobile } from './order';
 import { SIZE, SURFACES, footprint, isEnvelope, type Bill, type Chat, type Doc, type Ev, type IdCard, type Item, type Mail, type Pc, type PcFile, type ItemArt, type Receipt, type Spot, type Things, type WCard } from './devices';
 
 const ART = import.meta.glob('./closeup/*.png', { eager: true, import: 'default' }) as Record<string, string>;
@@ -90,7 +91,7 @@ type View =
   | { k: 'snap'; item: Item }
   | { k: 'doc'; doc: Doc; name: string }
   | { k: 'wallet'; card: boolean; c?: number | null }
-  | { k: 'phone'; app: 'home' | 'chats' | 'calls' | 'photos'; chat: number | null; photo: number | null }
+  | { k: 'phone'; app: 'home' | 'chats' | 'calls' | 'photos'; chat: number | null; photo: number | null; /** Not the victim's: one of the gang's (order.ts). */ of?: Mobile }
   | { k: 'pc' }
   | { k: 'torn'; item: Item }
   | { k: 'thing'; i: number };
@@ -222,6 +223,7 @@ const CSS = `
 #closeup .ph .sb { display: flex; justify-content: space-between; align-items: center; padding: 6px 18px 4px; font-size: 12px; font-weight: 600; flex: none; }
 #closeup .ph .sb .r { display: flex; gap: 5px; align-items: center; }
 #closeup .ph .hd { padding: 6px 16px 10px; font-size: 22px; font-weight: 700; flex: none; }
+#closeup .ph .nil { flex: 1; display: flex; align-items: center; justify-content: center; color: #7c808c; font-size: 15px; }
 #closeup .ph .srch { margin: 0 14px 8px; background: #1d1f26; border-radius: 10px; padding: 6px 10px; color: #7c808c; font-size: 13px; flex: none; }
 #closeup .ph .list { overflow: auto; flex: 1; }
 #closeup .ph .ci { display: flex; gap: 10px; padding: 8px 14px 0; cursor: pointer; align-items: center; }
@@ -506,9 +508,11 @@ export class Closeup {
   /** A piece of the victim's furniture and what lies on it (`i` — in `t.spots`). `now` — the clock on the screens. */
   spot(t: Things, i: number, now: string, seen: (ev: Ev) => void) { this.start(t, now, seen, { k: 'spot', i }); }
   /** A piece of furniture in a home he was let into (home.ts). */
-  home(s: Pick<Spot, 'surf' | 'name' | 'items' | 'flip'> & { bare: string }, seen: (ev: Ev) => string | void, t: Things | null = null) {
-    this.start(t, this.now, seen, { k: 'home', base: BARE.has(s.surf) ? `${s.surf}-bare` : s.surf, name: s.name, items: s.items, flip: s.flip, bare: s.bare, said: '' });
+  home(s: Pick<Spot, 'surf' | 'name' | 'items' | 'flip'> & { bare: string }, seen: (ev: Ev) => string | void, t: Things | null = null, now = this.now) {
+    this.start(t, now, seen, { k: 'home', base: BARE.has(s.surf) ? `${s.surf}-bare` : s.surf, name: s.name, items: s.items, flip: s.flip, bare: s.bare, said: '' });
   }
+  /** The phone of one who is held: his calls. */
+  phone(of: Mobile, now: string, seen: (ev: Ev) => void) { this.start(null, now, seen, { k: 'phone', app: 'calls', chat: null, photo: null, of }); seen(of.ev); }
   /** The bank's statement of her account, as the department got it. */
   statement(bk: Things['bank'], holder: string) {
     this.start(this.t, this.now, () => {}, { k: 'doc', name: `Выписка · ${bk.name}`, doc: { paper: 'a4', body: '', st: { ...bk, holder } } });
@@ -745,6 +749,7 @@ export class Closeup {
       const again = v.said === d.said;
       v.more = (d.ev && this.seen(d.ev)) || '';
       v.said = d.said ?? '';
+      if (d.mobile) { this.go({ k: 'phone', app: 'calls', chat: null, photo: null, of: d.mobile }); return; }
       if (d.shot) { this.shots = [{ ...d.shot, text: [d.shot.text, v.more].filter(Boolean).join(' ') }]; this.go({ k: 'thing', i: 0 }); return; }
       if (d.open === 'wallet' && this.t?.wallet && again) { this.go({ k: 'wallet', card: false }); return; }
       if (d.faces) { this.go({ k: 'snap', item: d }); return; }
@@ -1051,7 +1056,8 @@ export class Closeup {
   // ---- the phone ----
 
   private drawPhone(v: Extract<View, { k: 'phone' }>) {
-    const t = this.t!.phone!;
+    // One of the gang's is not locked: nobody there has ever thought of it.
+    const t = v.of?.phone ?? this.t!.phone!, on = this.phoneOpen || !!v.of;
     const im = IMG.phone;
     const w = im.naturalWidth || 86, h = im.naturalHeight || 182;
     const s = this.scale(w, h, 90);
@@ -1062,10 +1068,10 @@ export class Closeup {
     // The screen is laid out as a real phone's (~320 px wide) and zoomed to the picture.
     const z = ((r - l) * s) / 320;
     Object.assign(ph.style, { left: `${(l * s) / z}px`, top: `${(tp * s) / z}px`, width: '320px', height: `${((b - tp) * s) / z}px`, borderRadius: `${(5 * s) / z}px`, zoom: String(z) });
-    ph.append(div('sb', `<span>${this.phoneOpen ? esc(this.now) : ''}</span><span class="r">${SVG.signal}<span>LTE</span>${SVG.batt(t.battery)}<span>${t.battery}%</span></span>`));
+    ph.append(div('sb', `<span>${on ? esc(this.now) : ''}</span><span class="r">${SVG.signal}<span>LTE</span>${SVG.batt(t.battery)}<span>${t.battery}%</span></span>`));
     const unread = t.chats.filter((c) => c.ev && !this.read.has(c.name)).length;
     const missed = t.calls.filter((c) => c.missed).length;
-    if (!this.phoneOpen) {
+    if (!on) {
       // Locked: the time, what came in, and the fingerprint pad — the hand is right here.
       const lock = div('lk', `<div class="clk">${esc(this.now)}</div><div class="dt">пятница</div>`);
       const last = t.chats.filter((c) => !c.msgs[c.msgs.length - 1].out).slice(0, 3);
@@ -1094,6 +1100,7 @@ export class Closeup {
         row.addEventListener('click', () => this.openChat(i));
         list.append(row);
       });
+      if (!t.chats.length) list.append(div('nil', 'Сообщений нет'));
       ph.append(list);
     } else if (v.app === 'chats') {
       const c = t.chats[v.chat!];
@@ -1123,7 +1130,7 @@ export class Closeup {
         img.addEventListener('click', () => { this.sfx('ui-click'); v.photo = i; this.render(); });
         grid.append(img);
       });
-      ph.append(grid);
+      ph.append(t.photos.length ? grid : div('nil', 'Снимков нет'));
     } else {
       const big = div('pbig');
       const img = document.createElement('img');
@@ -1131,7 +1138,7 @@ export class Closeup {
       big.append(img);
       ph.append(big);
     }
-    if (this.phoneOpen) {
+    if (on) {
       // The phone's own buttons: back, home, and the bar under them.
       const nav = div('nav');
       const bk = div('', '<span>‹</span>'); bk.firstElementChild!.addEventListener('click', () => this.back());
@@ -1144,6 +1151,7 @@ export class Closeup {
     stage.append(ph);
     this.el.append(stage);
     this.bar();
+    if (v.of && v.app === 'calls') this.el.append(div('cap', esc(v.of.say)));
   }
 
   /** An app's title with the way back to the home screen. */

@@ -223,7 +223,7 @@ export type Place =
   | { k: 'in'; b: number; f: number; x: number; y: number; unit: number; what: string; act?: Act; pose?: 'sit' | 'lie'; side?: Side; /** Lying: length of the bed or sofa, tiles. */ span?: number }
   | { k: 'out'; x: number; y: number; what: string; act?: Act; pose?: 'sit' | 'lie' }
   | { k: 'edge'; x: number; y: number; what: string; act?: undefined; pose?: undefined };
-export interface Stay { place: Place; until: number }
+export interface Stay { place: Place; until: number; /** A piece cut out of a longer stay for a call (order.ts): he does not move for it. */ call?: true }
 export type Seg =
   | { k: 'stay'; place: Place; t0: number; t1: number }
   | { k: 'walk'; path: Int32Array; t0: number; t1: number; /** Arrival at each tile, and when he leaves it (later at a red light). */ at: Float64Array; go: Float64Array }

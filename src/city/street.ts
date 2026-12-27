@@ -17,6 +17,7 @@ import type { Cast, Frame } from './frames';
 import { GD, MW, SPEED, T, T0, type Building, type City, type Person, type Place, type Pt, type Stay } from './gen';
 import { WEAPON } from './hand';
 import { findPath, locate, realize, stayAt } from './move';
+import { onPhone, rang, type Order } from './order';
 import { secretsOf } from './secret';
 import { armed } from './danger';
 import { eyes, onTape } from './tape/passes';
@@ -34,6 +35,8 @@ export interface Street {
   gang: number; of: number;
   /** Those who were there and saw it: they saw nothing. */
   hush: number[];
+  /** The chief's call before he left home (order.ts). None: there is no chief, or he slept. */
+  order?: Order | null;
 }
 
 /** Whoever stands about in front of a gang's place. */
@@ -216,6 +219,10 @@ function nightOf(city: City, rng: Rng, V: Person, K: Person, F: Frame, d: Deal, 
   const cut = (p: Person) => realize(city, p).some((s) => s.k === 'walk' && s.t1 > city.cordon!.from && s.path.some((c, i) => s.at[i] > city.cordon!.from && within(lay.box, c)));
   for (const p of P) if (cut(p)) p.segs = null;
 
+  // His chief rang him before he went. Last of all: it moves nobody, and nothing here is counted by it.
+  const order = rang(city, n, K, dep);
+  if (order) for (const p of [K, P[order.boss]]) move(p, onPhone(city, p, order.at));
+
   const clue = (kind: ClueKind, pos: Pt, name: string, takeable = false): Clue => ({ kind, b: -1, f: 0, x: pos.x, y: pos.y, name, seen: false, taken: false, takeable, sent: false });
   const step = track[Math.min(2, track.length - 2)], names = suspects.map((s) => s.p).sort((a, c) => a.id - c.id);
   const clues: Clue[] = [
@@ -234,7 +241,7 @@ function nightOf(city: City, rng: Rng, V: Person, K: Person, F: Frame, d: Deal, 
     tk, dep, arr, leave, back, rough, win, surfaces: [{ kind: 'snow', x: lay.body.x + (side === 'W' ? 1.1 : -1.1), y: lay.body.y + 0.45 }], call, caller, heard, saw: new Map(), glimpse: new Map(), gossip: new Map(), claim, clues,
     weapon: WEAPON.pistol.name, cause: WEAPON.pistol.cause, hand, body: { ...lay.body, side, pose }, papers: [],
     phone: [{ text: 'Вчера, номер скрыт: «Скажи своим: ещё раз сунетесь — и всё».', tags: [] }], secrets,
-    street: { box: lay.box, door: lay.door, shots: lay.shots, track, glass: lay.glass, gang: R.id, of: G.id, hush },
+    street: { box: lay.box, door: lay.door, shots: lay.shots, track, glass: lay.glass, gang: R.id, of: G.id, hush, order },
   };
 }
 

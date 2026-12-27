@@ -63,6 +63,8 @@ export interface CaseRec {
   years?: number;
   /** Whom the detective gave his word not to touch, for a name (missing.ts). He remembers it. */
   word?: number;
+  /** The gang's chief who rang the shooter up, once the detective has seen the call (order.ts). */
+  order?: import('./order').Kept;
 }
 
 /** `sim`: the days before it have been lived (their events are in the log). */

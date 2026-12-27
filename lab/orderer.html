@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <title>Заказчик: страница блокнота</title>
+  <style>
+    #mock { position: fixed; z-index: 90; left: 0; right: 0; top: 0; display: flex; flex-wrap: wrap; gap: 4px 22px; align-items: center; justify-content: center; padding: 6px 14px; background: #0c0a14; color: #aaa5b4; font: 14px 'Segoe UI', sans-serif; }
+    #mock div { display: flex; gap: 4px; align-items: center; }
+    #mock button { font: inherit; color: #d9d0c4; background: #201c33; border: 1px solid #4a4768; padding: 3px 9px; cursor: pointer; }
+    #mock button[aria-pressed=true] { background: #e0a050; border-color: #e0a050; color: #15121f; }
+    #mock button:focus-visible { outline: 2px solid #fff; }
+    #gusbook, #closeup { padding-top: 34px; box-sizing: border-box; }
+  </style>
+</head>
+<body>
+  <div id="mock"></div>
+  <script type="module" src="./orderer/main.ts"></script>
+</body>
+</html>

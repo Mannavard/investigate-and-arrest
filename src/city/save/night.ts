@@ -55,7 +55,8 @@ export function stampOf(city: City, k: Case | null, doors: number): string {
   mix(city.buildings.length); mix(city.units.length); mix(city.parked.length); mix(doors);
   for (const p of city.people) {
     mix(p.home ?? -1);
-    for (const s of p.stays) { mix(s.until * 8); mix(s.place.x * 64); mix(s.place.y * 64); mix(s.place.k === 'in' ? s.place.b * 16 + s.place.f : -1); }
+    // A call in the middle of a stay moves nobody: nights saved before there were any are the same nights.
+    for (const s of p.stays) if (!s.call) { mix(s.until * 8); mix(s.place.x * 64); mix(s.place.y * 64); mix(s.place.k === 'in' ? s.place.b * 16 + s.place.f : -1); }
   }
   if (k) { for (const n of [k.victim.id, k.killer.id, k.unit.id, k.call, k.tk, k.clues.length]) mix(n); for (const c of k.clues) { mix(c.x * 64); mix(c.y * 64); } }
   return `${city.people.length}.${(h >>> 0).toString(36)}`;

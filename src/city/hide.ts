@@ -13,6 +13,7 @@ import { footprint, placeOn, SURFACES, type Item, type ItemArt, type Take } from
 import type { City, Person } from './gen';
 import { kindIn, type Kind } from './grill';
 import type { HomeSpot } from './home';
+import { phoneOf } from './order';
 import { WEAR } from './wear';
 import { cap, he } from './words';
 
@@ -30,6 +31,8 @@ const AT: Partial<Record<Surface, string>> = {
   bed: 'Лежал под подушкой', sofa: 'Лежал между подушками дивана',
 };
 const OPEN = 'Лежал на виду';
+/** A phone is not hidden: it lies where he left it. */
+const PHONE: Surface[] = ['night', 'coffee', 'desk', 'sideboard', 'kitchen', 'sofa', 'bed'];
 
 /** `guns`: those of the household whose gun is to be compared with the case from the scene. */
 export function hideIn(k: Case, city: City, unit: number, spots: HomeSpot[], guns: Person[]): void {
@@ -83,6 +86,11 @@ export function hideIn(k: Case, city: City, unit: number, spots: HomeSpot[], gun
     // The one thing he could not bring himself to sell.
     if (p === k.killer && k.loot) put(p, 'loot', `${cap(k.loot.worn.name)}. На обороте инициалы: ${k.victim.name.split(' ').map((x) => x[0]).join('. ')}.`);
     if (k.secrets?.some((s) => s.kind === 'found' && s.p === p)) put(p, 'wallet', `Документы ${he(k.victim, 'погибшего', 'погибшей')}. Денег нет.`);
+  }
+  // The phones of the gang, last: the rest lies as it lay before there were any.
+  if (k.street) for (const p of all) if (p.gang === k.street.gang) {
+    const mobile = phoneOf(k, city, p), it: Item = { art: 'phonelie', name: 'Телефон', x: 0, y: 0, k: 1, ev: mobile.ev, mobile };
+    if (!PHONE.some((surf) => { const s = spots.find((x) => x.surf === surf && (!x.of.length || x.of.includes(p.id))); return !!s && small(rng, s, it); })) force(rng, spots, it);
   }
 }
 

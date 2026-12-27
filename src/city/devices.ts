@@ -96,6 +96,8 @@ export interface Item {
   faces?: [Person, Person];
   /** What is in it, seen once it is opened: a box, a pocket. */
   box?: { name: string; items: Item[] };
+  /** Somebody's own phone, looked through on the spot. */
+  mobile?: import('./order').Mobile;
   /** How it lies: its size against the picture's scale (1 = the sprite's own ~3 px/cm), and its turn in degrees. */
   k?: number; rot?: number;
 }

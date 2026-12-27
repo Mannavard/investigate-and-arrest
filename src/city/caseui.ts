@@ -51,7 +51,7 @@ import type { Standing } from './castcard';
 import { Gus } from './gus';
 import { Mentor, type MentorSave } from './mentor';
 import { Farewell } from './farewell';
-import { GusBook, drawShut, type Entry } from './gusbook';
+import { GusBook, drawShut, type Entry, type Web } from './gusbook';
 import { Newspaper } from './newspaper';
 import { Forensics, LATE, waitsAt, type ForensicsSave } from './forensics';
 import { Radio } from './radio';
@@ -72,6 +72,7 @@ import { Truth, type TruthSave } from './truth';
 import { oldLine } from './secret';
 import { stole } from './loot';
 import { Missing, type MissingSave } from './missing';
+import { before, byName, chains, chiefOf, keep as keepOrder, orderAsk, phoneOf, type Mobile } from './order';
 import { pastOf } from './past';
 
 type Ctx = CanvasRenderingContext2D;
@@ -277,7 +278,7 @@ export interface Answer { text: string; tags: Tag[]; who?: Person[]; link?: { a:
   of?: Note['of']; eve?: boolean; check?: string }
 
 /** What is asked first, by the first part of the key: what follows from his last words, the night, the dead, then the rest. */
-const RANK = ['intro', 'name', 'sale', 'sale-number', 'sale-law', 'sale-word', 'tell', 'who-was', 'who-of', 'who-else', 'who-oath', 'offer-station', 'offer-home', 'offer-guard', 'why-mum', 'press', 'dna+', 'wallet', 'own', 'shot', 'word', 'kin', 'guest', 'prints', 'letter', 'like', 'sole', 'why', 'base', 'when', 'alibi', 'call', 'victim', 'photo', 'saw', 'where', 'vjob', 'knew', 'last', 'enemies', 'complaint', 'about', 'in', 'who', 'dna', 'job'];
+const RANK = ['intro', 'name', 'sale', 'sale-number', 'sale-law', 'sale-word', 'tell', 'who-was', 'who-of', 'who-else', 'who-oath', 'offer-station', 'offer-home', 'offer-guard', 'why-mum', 'press', 'dna+', 'wallet', 'own', 'shot', 'word', 'kin', 'guest', 'prints', 'letter', 'like', 'sole', 'why', 'base', 'when', 'alibi', 'call', 'order', 'victim', 'photo', 'saw', 'where', 'vjob', 'knew', 'last', 'enemies', 'complaint', 'about', 'in', 'who', 'dna', 'job'];
 /** Questions of a talk in sight at once. */
 const FRESH = 3;
 
@@ -791,9 +792,16 @@ export class CaseUI {
     const { people } = this.h.city;
     const entries = this.convicts().map((e): Entry => {
       const K = people[e.killer];
-      return { n: e.n, face: this.portrait(K), victim: people[e.victim].name, killer: K.name, sentence: `${he(K, 'Осуждён', 'Осуждена')}${e.years ? `: ${e.years} ${yearsWord(e.years)}` : ''}. Окружная тюрьма.`, first: e.n === 1 };
+      return { n: e.n, face: this.portrait(K), victim: people[e.victim].name, killer: K.name, sentence: `${he(K, 'Осуждён', 'Осуждена')}${e.years ? `: ${e.years} ${yearsWord(e.years)}` : ''}. Окружная тюрьма.`, first: e.n === 1, ...(e.order && { rang: `Перед выстрелом ${he(people[e.order.boss], 'звонил', 'звонила')} ${people[e.order.boss].name}.` }) };
     });
-    this.book.show(entries, !world().book);
+    const webs = chains(world().cases).map(({ boss, calls }): Web => {
+      const B = people[boss], held = this.convicts().some((e) => e.killer === boss);
+      return {
+        face: this.portrait(B), name: B.name, rank: chiefOf(this.h.city, B), foot: B.gone === 'dead' ? 'Спросить уже не с кого.' : held ? 'Сидит, но за другое.' : 'Взять пока не на чем.',
+        calls: calls.map((e) => ({ n: e.n, face: this.portrait(people[e.killer]), by: byName(people[e.killer]), at: hhmm(e.order.at), before: before(e.order.at, e.order.tk), was: e.order.was })),
+      };
+    });
+    this.book.show(entries, !world().book, webs);
   }
 
   private morning() {
@@ -961,7 +969,7 @@ export class CaseUI {
   /** What F has for it that E has not and the case cannot do without, at the moment it is wanted: taught once each. */
   moreOf(t: Target): { id: string; text: string } | null {
     if (t.k !== 'person' || !this.introduced(t.p) || this.closed) return null;
-    if (this.arrested === t.p) return this.sampleOf(t.p) ? null : { id: 'sample', text: 'Взять образец ДНК' };
+    if (this.arrested === t.p) return !this.sampleOf(t.p) ? { id: 'sample', text: 'Взять образец ДНК' } : this.k.street && !this.notes.some((n) => n.key === `calls:${t.p.id}`) ? { id: 'phone', text: 'Посмотреть телефон' } : null;
     return !this.arrested && !this.takedown.busy && enough(this.groundsOf(t.p)) ? { id: 'arrest', text: 'Задержать' } : null;
   }
 
@@ -993,6 +1001,7 @@ export class CaseUI {
         if (this.arrested === p) {
           // In custody a swab needs no consent.
           items.push({ text: 'Взять образец ДНК и отпечатки', ok: !this.sampleOf(p) && !this.chase && !this.standoff && !this.struggle, note: this.sampleOf(p) ? 'взят' : undefined, run: () => this.takeSample(p) });
+          if (this.k.street) items.push({ text: 'Посмотреть телефон', ok: !this.closed && !this.chase && !this.standoff && !this.struggle, run: () => { const m = phoneOf(this.k, this.h.city, p); this.eyeOn.phone(m, hhmm(this.h.now()), () => this.readCalls(p, m)); } });
           items.push({ text: 'Отпустить', ok: !this.closed && !this.wild, run: () => this.release() });
         }
         else items.push({ text: 'Задержать', ok: !this.arrested && !this.closed && !this.takedown.busy, note: this.arrested ? 'уже есть задержанный' : this.takedown.busy ? this.takedown.state : undefined, run: () => this.takedown.ask(p) });
@@ -1164,7 +1173,9 @@ export class CaseUI {
   private lookHome(s: HomeSpot) {
     const P = this.h.city.people, unit = Number(s.id.split(':')[0]), mine = [...this.warrants].map((id) => P[id]).find((p) => p.home === unit);
     this.lookedAt.add(s.id);
-    this.eyeOn.home({ ...s, items: s.items.filter((i) => !i.ev?.take || !this.gone(i.ev.take)) }, (ev) => {
+    this.eyeOn.home({ ...s, items: s.items.filter((i) => (i.mobile ? i.mobile.pid !== this.arrested?.id : !i.ev?.take || !this.gone(i.ev.take))) }, (ev) => {
+      const m = s.items.find((i) => i.ev === ev)?.mobile;
+      if (m) { this.readCalls(P[m.pid], m); return; }
       // Out of the wallet: as if it had lain at the scene.
       if (!/^(look|search):/.test(ev.key)) { this.read(ev); return; }
       const t = ev.take, owner = t ? P[t.pid] : ownerOf(ev.key, P) ?? mine, who = owner?.home === unit && (t?.kind === 'wallet' || t?.kind === 'gun' || t?.kind === 'blade' || t?.kind === 'loot' || this.known.has(owner.id)) ? owner : mine;
@@ -1176,7 +1187,15 @@ export class CaseUI {
       if (n || marked) this.renderBoard();
       const c = t && this.clueOf(t);
       return c?.wait?.unit === unit ? 'Отмечено для криминалистов.' : undefined;
-    }, this.things());
+    }, this.things(), hhmm(this.h.now()));
+  }
+  /** A phone looked through, at home or off one who is held. The chief's call goes into the notebook, whatever comes of this case. */
+  private readCalls(p: Person, m: Mobile) {
+    const { k } = this, { city } = this.h, o = k.street?.order, his = !!o && (p === k.killer || p.id === o.boss);
+    const n = this.note('paper', `Телефон: ${p.name}`, m.ev.text, [], m.ev.key, his ? [p, p === k.killer ? city.people[o!.boss] : k.killer] : [p]);
+    const rec = world().cases.find((e) => e.n === k.n), kept = his && rec && !rec.order && keepOrder(k, city);
+    if (rec && kept) { rec.order = kept; saveWorld(world()); }
+    if (n) this.renderBoard();
   }
   private everyThing = (s: HomeSpot) => s.items.flatMap((i) => [i, ...(i.box?.items ?? [])]).filter((i) => i.torn && i.ev);
   private saveHomes(): HomesSave {
@@ -2301,6 +2320,9 @@ export class CaseUI {
       key: `last${this.truth.excused(p).flat ? '~' : ''}`, text: k.street ? `Бываете ${placeOfIt(k)}?` : 'Когда вы были там в последний раз?', ask: () => ({ text: wordOn(this.askCtx(p), 'flat').say, tags: [] }),
     });
     out.push(...this.truth.asks(p), ...this.missing.asks(p), ...this.silence.asks(p));
+    // Once the call has been seen.
+    const rung = k.street && this.notes.some((n) => n.key === `calls:${k.killer.id}` || n.key === `calls:${k.street!.order?.boss}`) ? orderAsk(k, city, p) : null;
+    if (rung) out.push(rung);
     const claim = this.truth.stays(p);
     // The exact hours are asked about anew, whatever was said of the rough ones.
     const hour = `${this.autopsy.told ? `${a}!` : a}${this.truth.stage(p)}`;

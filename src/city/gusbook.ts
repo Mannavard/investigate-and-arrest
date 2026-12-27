@@ -9,9 +9,11 @@ import { P, pixels, sprite, type Px } from './frame';
 import { hintCap } from './keyhints';
 import { addCss, el, esc } from './ui/dom';
 
-export interface Entry { n: number; face: HTMLCanvasElement | null; victim: string; killer: string; sentence: string; first: boolean }
+export interface Entry { n: number; face: HTMLCanvasElement | null; victim: string; killer: string; sentence: string; first: boolean; /** Who had rung before the shot. */ rang?: string }
+/** One who has shooters rung up: his face, and under it those he rang, case by case (order.ts). */
+export interface Web { face: HTMLCanvasElement; name: string; rank: string; foot: string; calls: { n: number; face: HTMLCanvasElement; by: string; at: string; before: string; was: string }[] }
 /** `art`: a drawing under the words. `slip`: a yellow note stuck over it. */
-interface Leaf { h?: string; text: string[]; art?: 'fish' | 'harris' | 'door' | 'cup'; entry?: Entry; slip?: string; blank?: boolean }
+interface Leaf { h?: string; text: string[]; art?: 'fish' | 'harris' | 'door' | 'cup'; entry?: Entry; web?: Web; /** The words to it, on the page across. */ of?: Web; slip?: string; blank?: boolean }
 
 const LEAVES: Leaf[] = [
   { h: 'Г. Мэллори', text: ['Отдел убийств.', 'Нашедшему: верните. Денег тут нет, а почерк вы всё равно не разберёте.'], art: 'cup' },
@@ -80,6 +82,14 @@ const DRAW: Record<NonNullable<Leaf['art']>, HTMLCanvasElement> = {
     '...xxxxx...xxxx...xxxxx...', '..x.........xx.........x..', '.x..........xx..........x.', '.x.........xxxx.........x.',
   ], { x: PEN })),
 };
+/** A line by hand: a pixel off here and there; an arrow at its end. */
+const arrow = (p: Px, x0: number, y0: number, x1: number, y1: number) => {
+  const m = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0));
+  for (let i = 0; i <= m; i++) { const t = i / m; p(Math.round(x0 + (x1 - x0) * t + Math.sin(t * 3.14) * 1.6), Math.round(y0 + (y1 - y0) * t), 1, 1, PEN); }
+  for (let i = 1; i < 5; i++) { p(x1 - i, y1 - i, 1, 1, PEN); p(x1 + i, y1 - i, 1, 1, PEN); }
+};
+/** Under him, by how many there are: the middle of each picture, where its arrow starts, where the hour is written (of three: under his name). No more than three have room. */
+const HUNG: [x: number, from: number, hour: number][][] = [[[59, 61, 66]], [[27, 52, 4], [91, 70, 90]], [[18, 44, 0], [59, 59, 0], [100, 74, 0]]];
 /** The book shut: what is put into his hands. */
 const cover = () => pixels(58, 74, (p) => {
   p(1, 0, 54, 74, P.ink); p(0, 1, 56, 72, P.ink); p(55, 4, 2, 67, '#d3bf95'); p(57, 5, 1, 66, P.ink);
@@ -105,6 +115,12 @@ addCss(`
 #gusbook .pg .num { position: absolute; bottom: ${U(-1)}; left: 0; right: 0; text-align: center; font-size: ${U(7)}; color: #8b8468; }
 #gusbook .pic { width: max-content; padding: ${U(3)} ${U(3)} ${U(8)}; margin: 0 0 ${U(4)} ${U(1)}; background: #f6f0de; box-shadow: 0 0 0 var(--b) #b7a67c, ${U(2)} ${U(2)} 0 #cbbb90; }
 #gusbook .pic canvas { display: block; width: ${U(48)}; height: ${U(48)}; filter: grayscale(1) sepia(.35) contrast(1.05); }
+#gusbook .pg .was { color: #8a2c30; }
+#gusbook .pic.sm { position: absolute; margin: 0; padding: ${U(2)} ${U(2)} ${U(4)}; } #gusbook .pic.sm canvas { width: ${U(30)}; height: ${U(30)}; }
+#gusbook .pic.top { position: absolute; margin: 0; left: ${U(37)}; top: ${U(18)}; padding: ${U(2)} ${U(2)} ${U(5)}; } #gusbook .pic.top canvas { width: ${U(40)}; height: ${U(40)}; }
+#gusbook .ink { position: absolute; left: 0; top: 0; width: ${U(118)}; height: ${U(168)}; image-rendering: pixelated; }
+#gusbook .at { position: absolute; font-size: ${U(8.6)}; line-height: ${U(9)}; text-align: center; }
+#gusbook .pg .foot { position: absolute; left: 0; right: 0; bottom: ${U(9)}; margin: 0; color: #8a2c30; }
 #gusbook .slip { position: absolute; right: ${U(-4)}; bottom: ${U(12)}; width: ${U(82)}; padding: ${U(5)} ${U(6)} ${U(7)}; background: #f0d468; box-shadow: ${U(2)} ${U(2)} 0 rgba(60,40,20,.35), inset 0 ${U(4)} 0 #e4c450; font-size: ${U(8.6)}; line-height: ${U(9)}; color: #2b2a3c; }
 #gusbook .ft { display: flex; gap: ${U(9)}; color: #aaa5b4; font: ${U(4.2)}/${U(14)} 'Head', monospace; letter-spacing: .5px; }
 #gusbook .ft > div { display: flex; align-items: center; gap: ${U(3)}; cursor: pointer; }
@@ -138,8 +154,11 @@ export class GusBook {
   }
   get open() { return !this.el.hidden; }
   /** `missed`: he went without seeing the detective, and left word on the first page. */
-  show(entries: Entry[], missed: boolean) {
+  show(entries: Entry[], missed: boolean, webs: Web[] = []) {
     this.leaves = [...LEAVES.map((l, i) => (i === 0 && missed ? { ...l, art: undefined, slip: 'Не дождался: поезд, рыба, врач. Всё, что хотел сказать, внутри. Удачи, детектив. Г.' } : l)), ...entries.map((entry) => ({ text: [], entry }))];
+    // Each on two pages that are seen together.
+    if (webs.length && this.leaves.length % 2) this.leaves.push({ text: [], blank: true });
+    for (const w of webs) this.leaves.push({ text: [], web: w }, { text: [], of: w });
     do this.leaves.push({ text: [], blank: true }); while (this.leaves.length % 2);
     this.el.hidden = false;
     this.sfx();
@@ -177,13 +196,44 @@ export class GusBook {
       d.append(el('h3', '', esc(e.victim)));
       if (e.face) { const f = el('div', 'pic'); f.append(e.face); d.append(f); }
       d.append(el('p', '', `Дело ${e.n}. ${esc(e.killer)}.`), el('p', '', esc(e.sentence)));
+      if (e.rang) d.append(el('p', 'was', esc(e.rang)));
       if (e.first) d.append(el('p', '', 'Последнее дело Гаса. Моё первое в этой книжке.'));
     }
+    if (l.web) this.web(d, l.web);
+    if (l.of) this.words(d, l.of);
     for (const t of l.text) d.append(el('p', '', esc(t)));
     if (l.art) { const s = DRAW[l.art], c = document.createElement('canvas'); c.width = s.width; c.height = s.height; c.getContext('2d')!.drawImage(s, 0, 0); c.className = 'draw'; c.style.width = U(s.width); c.style.height = U(s.height); d.append(c); }
     if (l.slip) d.append(el('div', 'slip', esc(l.slip)));
     d.append(el('div', 'num', String(i + 1)));
     return d;
+  }
+  /** Who rang: he at the top, an arrow down to each of those who fired. */
+  private web(d: HTMLElement, w: Web) {
+    const last = w.calls.slice(-3), hung = HUNG[last.length - 1], three = last.length > 2, Y = three ? 106 : 112;
+    const put = (e: HTMLElement, x: number, y: number, wide?: number) => { e.style.left = U(x); e.style.top = U(y); if (wide) e.style.width = U(wide); d.append(e); };
+    const pic = (face: HTMLCanvasElement, cls: string) => { const e = el('div', `pic ${cls}`); e.append(face); return e; };
+    const ink = pixels(118, 168, (p) => { for (const [x, from] of hung) arrow(p, from, 90, x, Y - 3); });
+    ink.className = 'ink';
+    d.append(el('h3', '', 'Кто звонил'), pic(w.face, 'top'), ink);
+    put(el('div', 'at', `${esc(w.name)}<br>${esc(w.rank)}`), 0, 68, 118);
+    last.forEach((c, i) => {
+      const [x, , hour] = hung[i];
+      put(pic(c.face, 'sm'), x - 17, Y);
+      put(el('div', 'at', three ? `${esc(c.by)}<br><span class="was">${c.n}: ${c.at}</span>` : `${esc(c.by)}, дело ${c.n}`), x - (three ? 20 : 30), Y + 38, three ? 40 : 60);
+      if (!three) put(el('div', 'at was', c.at), hour, 95, 24);
+    });
+  }
+  private words(d: HTMLElement, w: Web) {
+    const { calls } = w, n = calls.length, many = n > 2, p = (text: string, cls = '') => el('p', cls, esc(text)), h = el('h3', '', 'Чего нет');
+    d.append(el('h3', '', 'Что есть'));
+    for (const c of calls.slice(-2)) d.append(p(many ? `Дело ${c.n}: ${c.at}, ${c.before}.` : `${c.at}, ${c.before}. ${c.was}`));
+    if (many) d.append(p(`И раньше: ${calls.slice(0, -2).map((c) => `дело ${c.n}`).join(', ')}.`));
+    if (n > 1) d.append(p(n < 5 ? `Дела ${['два', 'три', 'четыре'][n - 2]}, номер один.` : `Дел ${n}, номер один.`, 'was'));
+    h.style.marginTop = U(8);
+    d.append(h, p('О чём говорили. Телефон слов не хранит, стрелок тоже молчит.'));
+    // Of more than one there is no room for it.
+    if (n < 2) d.append(p('Звонить своим не запрещено.'));
+    d.append(p(w.foot, 'foot'));
   }
 }
 /** Shut, on a table, from above. */
