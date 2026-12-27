@@ -29,7 +29,7 @@ const scene = (p: Person, scene = -5) => {
   };
   const ui = {
     squad, police: city.buildings.find((b) => b.kind === 'police')!, dispatcher: {}, cop: {}, k: { unit: { id: scene }, victim: null }, takedown: { holds: () => false },
-    warrants: new Set([p.id]), searched: new Set<number>(), arrested: null as Person | null, jailed: null, talking: null as Person | null, closed: false, wild: false, whereHeld: () => 'в участке', renderBoard() {}, ring: (_: unknown, s: string) => o.rung.push(s),
+    warrants: new Set([p.id]), searched: new Set<number>(), arrested: null as Person | null, jailed: null, talking: null as Person | null, closed: false, wild: false, homeDone: () => ui.searched.has(p.id), roomMissed: () => null, markedIn: () => [], forensics: { atHome: () => null }, endSearch() {}, whereHeld: () => 'в участке', renderBoard() {}, ring: (_: unknown, s: string) => o.rung.push(s),
   };
   const dlg = { show: (ps: { text: string }[]) => o.said.push(ps.map((x) => x.text).join(' ')) };
   const make = () => new Posts(ui as unknown as CaseUI, dlg as unknown as Dialogue, { city, det, now: () => o.t, shutHome: (_: number, s: boolean) => o.shut.push(s) } as unknown as Host);

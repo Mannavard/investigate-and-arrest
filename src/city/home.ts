@@ -31,12 +31,12 @@ export interface HomeSpot extends Pick<Spot, 'surf' | 'items' | 'flip'> {
 
 /** The furniture worth a look, and what of the homes' pieces it is. Wardrobes and nightstands: every room's. */
 const LOOK: [Surface, string[]][] = [['wardrobe', ['wardrobe', 'closet']], ['coats', ['coats']], ['desk', ['desk']], ['night', ['nightstand']], ['sideboard', ['sideboard', 'dresser']],
-  ['kitchen', ['table']], ['coffee', ['coffee']], ['shelf', ['bookshelf']], ['basin', ['basin']], ['bin', ['bin']], ['bed', ['bed']], ['sofa', ['sofa']]];
+  ['kitchen', ['table']], ['coffee', ['coffee']], ['shelf', ['bookshelf']], ['basin', ['basin']], ['bin', ['bin']], ['toilet', ['toilet']], ['washer', ['washer']], ['hamper', ['hamper']], ['bed', ['bed']], ['sofa', ['sofa']]];
 /** In a room with no wardrobe and no table things lie here; with nothing on it there is nothing to look at. */
 const LAST: Surface[] = ['bed', 'sofa'];
 const EACH = new Set<Surface>(['wardrobe', 'night']);
 const BARE: Partial<Record<Surface, string>> = {
-  bin: 'Чистый пакет. Мусор недавно вынесли.', shelf: 'Только книги. Между страниц ничего.', night: 'Лампа и пыль. Ничего личного.',
+  bin: 'Чистый пакет. Мусор недавно вынесли.', shelf: 'Только книги. Между страниц ничего.', night: 'Лампа и пыль. Ничего личного.', toilet: 'Чисто. Крышка бачка снимается.', washer: 'Барабан пуст.', hamper: 'Бельё на стирку. Под ним ничего.',
 };
 
 /** How far a point is from the piece itself. */

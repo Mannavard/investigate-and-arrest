@@ -14,7 +14,7 @@ import { indoorPath, iwalk, locate, walkInto, walkOut } from './move';
 export type Act = 'photo' | 'dust' | 'mark' | 'bag' | 'pack' | 'hand';
 export interface Job { t0: number; t1: number; act: Act; /** What at, in the town's tiles. */ x: number; y: number }
 /** What changes in the case, and when. `found`: a thing the detective has not looked at. */
-export type Deed = { t: number } & ({ do: 'found' | 'bag'; kind: ClueKind } | { do: 'wrap' | 'lift' | 'pick' | 'table' | 'doctor' | 'lab' });
+export type Deed = { t: number } & ({ do: 'found' | 'bag'; kind: ClueKind } | { do: 'wrap' | 'lift' | 'pick' | 'table' | 'doctor' | 'lab' } | { do: 'spotted' | 'packed'; /** Which of the case's clues. */ c: number });
 export interface Hand { /** One of three: the camera, the brush, the case of bags. */ n: number; p: Person; jobs: Job[]; t0: number; t1: number }
 export interface Show { hands: Hand[]; deeds: Deed[]; /** The stretcher, carried by the first two. */ carry: [number, number] | null; end: number }
 
@@ -86,6 +86,17 @@ export function standBy(b: Building, f: number, x: number, y: number, off: numbe
   return null;
 }
 
+/** Who stands where and when: two never on one tile. */
+function keeper(b: Building, mine: (ri: number, f: number) => boolean, others: Pt[] = []) {
+  const held: { n: number; f: number; x: number; y: number; t0: number; t1: number }[] = [];
+  return (w: Walker, f: number, x: number, y: number, off: number, t1: number) => {
+    const free = (tx: number, ty: number) => !held.some((q) => q.n !== w.n && q.f === f && q.x === tx && q.y === ty && q.t0 < t1 && q.t1 > w.t);
+    const s = standBy(b, f, x, y, off, (ri) => mine(ri, f), others, free) ?? { f, x: Math.floor(x - b.x), y: Math.floor(y - b.y) };
+    held.push({ n: w.n, f, x: s.x, y: s.y, t0: w.t, t1 });
+    return s;
+  };
+}
+
 /** `kinds`: what there is to take, in the order it is numbered; `missed`: those of it the detective has not looked at. */
 export interface SceneJob { kinds: ClueKind[]; missed: ClueKind[] }
 
@@ -94,15 +105,8 @@ export function atScene(city: City, k: Case, from: Pt, t0: number, o: SceneJob):
   const clue = (kind: ClueKind) => k.clues.find((c) => c.kind === kind)!;
   const body = clue('body'), others = [byTheBody(k)].filter((s) => s !== null);
   const hands = [0, 1, 2].map((n) => new Walker(city, b, n, from, t0 + n * APART));
-  const [cam, brush, pack] = hands, deeds: Deed[] = [];
-  /** Who stands where and when: two never on one tile. */
-  const held: { n: number; x: number; y: number; t0: number; t1: number }[] = [];
-  const by = (w: Walker, x: number, y: number, off: number, t1: number) => {
-    const free = (tx: number, ty: number) => !held.some((q) => q.n !== w.n && q.x === tx && q.y === ty && q.t0 < t1 && q.t1 > w.t);
-    const s = standBy(b, f, x, y, off, mine, others, free) ?? { f, x: Math.floor(x - b.x), y: Math.floor(y - b.y) };
-    held.push({ n: w.n, x: s.x, y: s.y, t0: w.t, t1 });
-    return s;
-  };
+  const [cam, brush, pack] = hands, deeds: Deed[] = [], places = keeper(b, mine, others);
+  const by = (w: Walker, x: number, y: number, off: number, t1: number) => places(w, f, x, y, off, t1);
   const work = (w: Walker, act: Act, x: number, y: number, off = 1) => { w.go(by(w, x, y, off, w.t + TAKES[act] + WALK)); w.do(act, x, y); };
 
   // What the detective passed by: found, and a card put down by it.
@@ -151,6 +155,26 @@ function stretcher(a: Walker, b: Walker): [number, number] {
 const locateSpot = (w: Walker) => { const s = w.p.segs![w.p.segs!.length - 1], pl = (s as Seg & { k: 'stay' }).place as Place & { k: 'in' }; return { f: pl.f, x: pl.x, y: pl.y }; };
 
 const done = (hands: Walker[], deeds: Deed[], carry: [number, number] | null): Show => ({ hands, deeds: deeds.sort((a, b) => a.t - b.t), carry, end: Math.max(...hands.map((h) => h.t1)) });
+
+/** What is marked in a home (`c`: which clue); `late`: what the detective has passed by. */
+export interface HomeThing { c: number; f: number; x: number; y: number; late: boolean }
+/** A home that has been searched: one takes the pictures, the other packs what is marked, and what is not. */
+export function atHome(city: City, unit: number, from: Pt, t0: number, things: HomeThing[]): Show {
+  const b = city.buildings[city.units[unit].b], by = keeper(b, (ri, f) => b.floors[f].rooms[ri].unit === unit);
+  const cam = new Walker(city, b, 0, from, t0), pack = new Walker(city, b, 2, from, t0 + APART), deeds: Deed[] = [];
+  // Floor by floor, and what lies together at once.
+  const list = things.slice().sort((p, q) => p.f - q.f || p.x + p.y * 64 - q.x - q.y * 64);
+  const shot = list.map((h) => { cam.go(by(cam, h.f, h.x, h.y, 1.2, cam.t + TAKES.photo + WALK)); cam.do('photo', h.x, h.y); return cam.t; });
+  list.forEach((h, i) => {
+    pack.go(by(pack, h.f, h.x, h.y, 1, Math.max(pack.t + WALK, shot[i]) + TAKES.bag));
+    pack.wait(shot[i]);
+    if (h.late) { pack.do('mark', h.x, h.y); deeds.push({ t: pack.t, do: 'spotted', c: h.c }); }
+    pack.do('bag', h.x, h.y);
+    deeds.push({ t: pack.t - 15, do: 'packed', c: h.c });
+  });
+  cam.leave(); pack.leave();
+  return done([cam, pack], deeds, null);
+}
 
 /** Something waits at a place (a swab to be taken, clothes in bags): one man goes in for it. `b` −1: out in the street. */
 export function atPlace(city: City, at: { b: number; f: number; x: number; y: number }, from: Pt, t0: number): Show {

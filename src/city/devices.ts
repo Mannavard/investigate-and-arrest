@@ -15,7 +15,9 @@ import { Rng } from '../core/rng';
 import type { Building, City, Person } from './gen';
 
 /** What reaches the board once it is looked at. The key keeps a thing from being noted twice. */
-export interface Ev { key: string; title: string; text: string; tags: Tag[]; /** The paper itself, when it is one: the board pins it as it is. */ doc?: Doc }
+export interface Ev { key: string; title: string; text: string; tags: Tag[]; /** The paper itself, when it is one: the board pins it as it is. */ doc?: Doc; /** In a home searched: evidence, to be packed by the technicians. */ take?: Take }
+/** What a search is after, and whose it is. */
+export interface Take { kind: 'coat' | 'shoes' | 'gun' | 'blade' | 'wallet'; pid: number }
 
 /** A paper as it is printed or written: its look, its letterhead, the words. */
 export interface Doc {
@@ -59,7 +61,7 @@ export interface WCard { kind: 'bank' | 'gym' | 'shop'; name: string; sub: strin
 export interface Tx { date: string; time: string; what: string; sum: number }
 
 /** The pictures things are drawn with, lying on a surface. */
-export type ItemArt = 'a4' | 'a4stamp' | 'note' | 'sticky' | 'receipt' | 'envelope' | 'envelope2' | 'laptopc' | 'pcset' | 'phonelie' | 'wallet' | 'tuck' | 'torn' | 'stash' | HomeArt;
+export type ItemArt = 'a4' | 'a4stamp' | 'note' | 'sticky' | 'receipt' | 'envelope' | 'envelope2' | 'laptopc' | 'pcset' | 'phonelie' | 'wallet' | 'tuck' | 'torn' | 'stash' | 'pistol' | 'blade' | HomeArt;
 /** What hangs, stands and lies in a home looked through (home.ts): clothes on the rail and on the hooks, shoes, what is on the shelf. */
 export const HOME_SIZE = {
   cards: [61, 42], 'f-blue': [41, 18], 'f-box': [42, 20], 'f-mix': [42, 19], 'h-blue': [15, 83], 'h-cream': [15, 76], 'h-dress': [25, 109],
@@ -74,7 +76,7 @@ export type HomeArt = keyof typeof HOME_SIZE;
 export const SIZE: Record<ItemArt, [number, number]> = {
   a4: [63, 90], a4stamp: [63, 90], note: [32, 53], sticky: [16, 16], receipt: [21, 70], envelope: [62, 34], envelope2: [59, 29],
   ...HOME_SIZE,
-  laptopc: [93, 63], pcset: [130, 59], phonelie: [22, 46], wallet: [27, 25], tuck: [20, 33], torn: [44, 45], stash: [28, 23],
+  laptopc: [93, 63], pcset: [130, 59], phonelie: [22, 46], wallet: [27, 25], tuck: [20, 33], torn: [44, 45], stash: [28, 23], pistol: [121, 74], blade: [151, 20],
 };
 /** A thing on a surface: a paper to read, or a device or the wallet to open. */
 export interface Item {
@@ -87,6 +89,8 @@ export interface Item {
   said?: string;
   /** Grey cloth, dyed this colour. */
   dye?: string;
+  /** Held up big once it is picked up. */
+  shot?: { art: 'pistol' | 'blade'; name: string; text: string };
   /** Who is on the print. */
   faces?: [Person, Person];
   /** What is in it, seen once it is opened: a box, a pocket. */
@@ -367,7 +371,7 @@ export function things(k: Case, city: City): Things {
   ];
   if (rng.chance(V.age < 60 ? 0.7 : 0.35)) cards.push({ kind: 'gym', name: upFirst(F.gym), sub: 'абонемент', no: `№ ${rng.int(1000, 9999)}`, holder, color: '#1e1e22', ink: '#d8ff5a' });
   // A robber who emptied it took the bank card too.
-  const wallet: Wallet = { cash: !robbed, id, cards, bankGone: robbed && !looted && rng.chance(0.7) };
+  const wallet: Wallet = { cash: !robbed && !looted, id, cards, bankGone: robbed && !looted && rng.chance(0.7) };
 
   // ---- the ordinary things ----
   const pw = `${rng.pick(PASSWORDS)}${rng.int(10, 99)}`;
@@ -507,13 +511,13 @@ export function things(k: Case, city: City): Things {
  * Put a thing on a surface's free part, as far as it can from what lies there already (a little
  * overlap is fine: papers lie on papers). False: it does not fit.
  */
-export function placeOn(rng: Rng, sp: Pick<Spot, 'surf' | 'items' | 'flip'>, item: Item): boolean {
+export function placeOn(rng: Rng, sp: Pick<Spot, 'surf' | 'items' | 'flip'>, item: Item, own?: number): boolean {
   const S = SURFACES[sp.surf];
   // A mirrored picture has its free part mirrored too.
   const mx = (b: [number, number, number, number]): [number, number, number, number] => (sp.flip ? [256 - b[2], b[1], 256 - b[0], b[3]] : b);
   const area = mx(S.area), keep = (S.keep ?? []).map(mx);
   // Clothes are drawn to the scale of a wardrobe, and a bed or a sofa is about that already.
-  const worn = /^[hw]-/.test(item.art), k = worn ? 1 : S.k ?? 1;
+  const worn = /^[hw]-/.test(item.art), k = own ?? (worn ? 1 : S.k ?? 1);
   // Things are never laid square: each lies a little turned, its own way.
   item.k = k;
   item.rot = rng.int(-22, 22);

@@ -3,7 +3,7 @@
  * the door, those at home are led out of it (a flat's onto the landing, a house's into its hall), the door is shut
  * and taped. One stays, the other takes the car back. Whoever of the household comes home meanwhile waits by the
  * door too; after an hour they are let go, but not in. The detective is told how it stands by the one at the door,
- * who lets him in. Searched, and the detective out again: the tape comes off, a car fetches him, the people go home.
+ * who lets him in. What is marked fetched by the technicians, and the detective out again: the tape comes off, a car fetches him, the people go home.
  *
  * One post an address, however many are named in the warrants. The search itself is the case's (caseui.ts).
  */
@@ -205,8 +205,7 @@ export class Posts {
     if (q.phase === 'go' && now >= q.at) this.takePost(q, now);
     if (q.phase === 'on') {
       this.watch(q, now);
-      const all = [...ui.warrants].filter((id) => this.city.people[id].home === q.unit);
-      if (ui.closed || (all.every((id) => ui.searched.has(id)) && !this.detIn(q.unit))) this.finish(q, now);
+      if (ui.closed || (ui.homeDone(q.unit) && !this.detIn(q.unit))) this.finish(q, now);
     }
     if (q.phase === 'call' || q.phase === 'leave') for (const o of [...q.out]) if (!this.busy(o.p) && !this.onStairs(o.p, now)) this.rejoin(q, o, now);
     if (q.phase === 'leave' && !q.out.length && q.men.every((m) => now >= m.t1)) this.all = this.all.filter((x) => x !== q);
@@ -287,8 +286,14 @@ export class Posts {
     const q = this.all.find((x) => x.unit === unit), who = this.ui.cop;
     if (!q) return;
     if (q.told) {
-      const all = [...this.ui.warrants].filter((id) => this.city.people[id].home === unit), done = all.every((id) => this.ui.searched.has(id));
-      this.dlg.show([{ who, text: done ? 'Всё забрали? Тогда выходите, и я снимаюсь.' : `Стою, детектив. Мимо меня никто не прошёл.${this.cameLine(q)}` }]);
+      const { ui } = this, F = ui.forensics.atHome(unit), miss = ui.roomMissed(unit), n = ui.markedIn(unit).length;
+      if (ui.homeDone(unit)) { this.dlg.show([{ who, text: 'Всё забрали? Тогда выходите, и я снимаюсь.' }]); return; }
+      const next = F ? `Криминалисты ${F === 'work' ? 'работают' : 'едут'}. Как увезут отмеченное, я снимаюсь.`
+        : miss ? (miss.again ? `В ${miss.room} я бы на вашем месте глянул ещё раз.` : `В ${miss.room} вы, по-моему, ещё не смотрели.`)
+        : n ? 'Вы, похоже, всё обошли. Зовите криминалистов, пусть пакуют.' : 'Брать здесь больше нечего. Скажете, и я снимаюсь.';
+      const text = `Стою, детектив. Мимо меня никто не прошёл.${this.cameLine(q)}`;
+      if (F || miss || n) { this.dlg.show([{ who, text }, { who, text: next }]); return; }
+      this.dlg.choose(who, next, [{ text: 'Снимайтесь.', run: () => { this.dlg.close(); ui.endSearch(unit); } }], () => this.dlg.close(), 'Пока постойте');
       return;
     }
     const pages: Page[] = [{ who, text: this.stands(q) }, { who, text: `${this.cameLine(q).trim() || 'С тех пор к двери никто не подходил.'} Ничего не трогали. Проходите, я побуду здесь.` }];

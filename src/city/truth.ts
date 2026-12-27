@@ -228,6 +228,10 @@ export class Truth {
       key: 'sole', text: `След у порога ${Vgen} от ваших ботинок.`, ask: () => this.give(p, true) ?? { text: this.own.has(p.id) ? `От моих. Я ${he(p, 'рассказал', 'рассказала')}, как было.` : 'Таких ботинок в городе сотня. Мало ли кто там ходил.', tags: [] },
     });
     if (this.wallet(p) && this.noteOf(`search:${p.id}`)) out.push({ key: 'wallet', text: `Откуда у вас дома кошелёк ${Vgen}?`, ask: () => this.give(p, true) ?? { text: `Я же ${he(p, 'сказал', 'сказала')}. ${he(p, 'Взял', 'Взяла')} и ${he(p, 'ушёл', 'ушла')}.`, tags: [] } });
+    // Of his own life, come upon in his home (home.ts): asked of whoever has such a thing.
+    const lies = (what: string) => ui.notes.some((n) => n.key.startsWith('look:') && new RegExp(`:(${what}):${p.id}$`).test(n.key));
+    if (where && lies('letters|letter|photo|guest')) out.push({ key: 'own:love', text: 'У вас дома письма, снимок, чужие вещи. Кто это?', short: 'Чьи письма и вещи у вас дома?', ask: () => this.owned(p, 'affair') });
+    if (where && lies('cards|side')) out.push({ key: 'own:side', text: 'Я кое-что нашёл у вас дома. Чем вы заняты по вечерам?', ask: () => this.owned(p, 'side') });
     if (ui.refused.has(p.id)) out.push({ key: 'why', text: 'Почему отказываетесь?', ask: () => ({ text: whyNot(k, city, p), tags: [] }) });
     const [old] = pastOf(city, p).old;
     if (old && ui.refused.has(p.id)) out.push({
@@ -235,6 +239,11 @@ export class Truth {
       ask: () => (this.part(p)?.s.kind === 'police' && this.give(p)) || { text: 'Это давно закрыто и к вашему делу не относится. Мой ответ тот же.', tags: [] },
     });
     return out;
+  }
+  /** Asked of what lies in his home: it is what he hides of that evening, or it is not. */
+  private owned(p: Person, kind: 'affair' | 'side'): Answer {
+    const l = this.lie(p), mine = l && (l.goer ? l.s.theirs!.kind : l.s.kind) === kind;
+    return (mine && this.give(p)) || { text: mine && this.own.has(p.id) ? `Я уже всё ${he(p, 'рассказал', 'рассказала')}.` : 'Это моя личная жизнь. К вашему делу она не относится.', tags: [] };
   }
   /** Her wallet is at his home: who came in after the killer took it. */
   wallet(p: Person) { return !!this.k.secrets?.some((s) => s.kind === 'found' && s.p === p); }
@@ -328,6 +337,7 @@ export class Truth {
         const goer = l.s.theirs ? l.s.other! : l.s.p;
         if (n.of?.clash && (n.of.p === p.id || n.of.p === goer.id) && Number(n.key.split(':')[1]) !== p.id) out.push('where');
         else if (n.key === `cam:${p.id}` && ui.tapes.subOf(p)?.hits.some((h) => this.under(p, h.t))) out.push('where');
+        else if (new RegExp(`^look:.*:(${(l.s.theirs?.kind ?? kind) === 'affair' ? 'letters|letter|photo|guest' : 'cards|side'}):${goer.id}$`).test(n.key) && kind !== 'found') out.push('where');
         else if (goer !== p && n.key === `cam:${goer.id}` && n.seen?.face) out.push('where');
         else if (this.sights().some((x) => x.goer === goer && n.text.includes(x.proof.text))) out.push('where');
         else if (kind === 'found' && ((n.key === `lab:shoes:${p.id}` && n.tags.length) || n.key === `search:${p.id}`)) out.push('where', 'flat');

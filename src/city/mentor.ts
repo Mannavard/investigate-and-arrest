@@ -241,6 +241,13 @@ export class Mentor {
   /** The case has moved: is there a question he has not had his word on? `told`: those he has. */
   follow(told: Set<string>) {
     if (this.stage !== 'with') return;
+    // The first home he is let into, and the first thing marked there.
+    for (const id of this.ui.warrants) {
+      const u = this.h.city.people[id].home;
+      if (u === null || this.ui.searched.has(id)) continue;
+      if (!told.has('home') && this.ui.posts.lets(u)) { told.add('home'); this.queue.push('home'); }
+      if (!told.has('fetch') && this.ui.markedIn(u).length) { told.add('fetch'); this.queue.push('fetch'); }
+    }
     const key = this.key();
     if (!key || told.has(key)) return;
     told.add(key);
@@ -257,7 +264,7 @@ export class Mentor {
   private say(key: string, then: () => void = () => {}) {
     if (key === 'lock') { this.lock(); return; }
     // The question has been answered while he waited to speak.
-    const lines = key === 'board' || key === this.key() ? this.advice(key) : null;
+    const lines = key === 'board' || key === 'home' || key === 'fetch' || key === this.key() ? this.advice(key) : null;
     if (!lines) { then(); return; }
     this.word = lines;
     this.dlg.show(this.pages(lines), then, then);
@@ -307,6 +314,9 @@ export class Mentor {
       case 'who': return ['Теперь фокус. Перечитай свои записи так, будто их вёл какой-то болван и ты ему не веришь. Кто останется, если вычеркнуть всех, кто не мог?'];
       case 'proof': return ['Чутьё — штука хорошая, но судья с ним не знаком. Попроси образец ДНК у каждого, у кого был повод. Кто-нибудь да откажет.',
         'Отказ — ещё не вина, люди прячут не только трупы. Спроси почему. А обыск Торн подпишет за две причины, а не за одну и честные глаза.'];
+      case 'home': return ['Чужой дом, напарник. Обойди всё, за что берутся рукой: вешалка, шкаф, ванная. Руками не хватай, ты смотришь.',
+        'Люди прячут по характеру. Один сунет в стирку, другой в бачок, а третий почистит и повесит на место. Подумай, кто тут живёт.'];
+      case 'fetch': return ['Вот, уже кое-что. Всё не тащи, твоё дело заметить. Обойди остальное, а потом рация: ребята упакуют и составят опись.'];
       case 'ask': { const p = this.ui.arrested; return [`Сядем вдвоём, как в кино: один орёт, другой носит кофе. Дай ${p ? he(p, 'ему', 'ей') : 'им'} наврать до конца, не перебивай. А карты на стол — потом.`]; }
       case 'court': return ['Торн спросит три вещи: зачем, мог ли и чем докажешь. Прокуроров, по-моему, делают на одном заводе.', 'Ответь сначала себе. Если сам себе не веришь, он и подавно не поверит.'];
       default: return null;

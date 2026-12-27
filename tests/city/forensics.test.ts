@@ -25,7 +25,7 @@ describe('the technicians in a case', () => {
       go: (u: { to: unknown }, to: unknown, t: number) => { u.to = to; drive(u as never, t); },
     };
     const ui = {
-      k, police, squad, dispatcher: {}, h: { city, now: () => o.t, det: { b: -1, f: 0, x: 0, y: 0 } }, labReady: () => null, renderBoard() {}, cleared() {},
+      k, police, squad, dispatcher: {}, h: { city, now: () => o.t, det: { b: -1, f: 0, x: 0, y: 0 } }, labReady: () => null, passedBy() {}, spotted: (c: Clue) => o.rung.push(`нашли ${c.name}`), fetched: (u: number) => o.rung.push(`опись ${u}`), renderBoard() {}, cleared() {},
       ring: (_: unknown, text: string) => o.rung.push(text), found: (c: Clue) => { c.seen = true; }, bodyIn: () => { o.bodyIn = true; }, autopsy: { begin: (t: number) => { o.doctor++; expect(o.bodyIn).toBe(true); expect(t).toBeLessThanOrEqual(o.t); } },
       toLab: (l: Clue[]) => { for (const c of l) { c.sent = true; o.lab.push(c); } },
     } as unknown as CaseUI;
@@ -40,6 +40,33 @@ describe('the technicians in a case', () => {
     for (const c of k.clues) { Object.assign(c, { seen: false, taken: false, sent: false }); delete c.late; }
     return { city, k };
   };
+
+  it('in a home that was searched they pack what is marked and what was passed by, over all its floors, and it goes to the laboratory', () => {
+    const { city, k } = fresh('known');
+    for (const kind of ['house', 'flat'] as const) for (const u of city.units.filter((x) => x.kind === kind && x.residents.length && x.id !== k.unit.id).slice(0, 5)) {
+      const { o, ui, step } = world(city, k), F = new Forensics(ui), b = city.buildings[u.b], n = k.clues.length, pid = u.residents[0];
+      const furn = b.floors.flatMap((fl, f) => fl.furn.filter((q) => fl.rooms[fl.room[q.y * b.w + q.x]]?.unit === u.id).slice(0, 3).map((q) => ({ b: b.id, f, x: b.x + q.x + q.w / 2, y: b.y + q.y + q.h / 2, unit: u.id }))).slice(0, 6);
+      expect(furn.length).toBeGreaterThan(2);
+      const put = (wait: (typeof furn)[number], seen: boolean) => k.clues.push({ kind: 'coat', b: -1, f: 0, x: 0, y: 0, name: `вещь ${k.clues.length}`, seen, taken: false, takeable: false, sent: false, pid, wait, ...(!seen && { late: true }) });
+      furn.forEach((w, i) => put(w, i > 0));
+      const mine = k.clues.slice(n);
+      F.callPicks();
+      expect([F.atHome(u.id), mine.every((c) => F.coming(c))]).toEqual(['drive', true]);
+      for (let i = 0; i < 400 && F.atHome(u.id) !== 'work'; i++) step(F, 5);
+      // Marked once they are at work: that is for another call. Their own list is kept by a save.
+      put(furn[1], true);
+      expect(F.waiting).toEqual([k.clues[k.clues.length - 1]]);
+      const s = JSON.parse(JSON.stringify(F.save()));
+      F.load(s);
+      step(F, 3600);
+      expect(mine.map((c) => [c.seen, c.taken, c.sent])).toEqual(mine.map(() => [true, true, true]));
+      expect(o.rung.filter((x) => /нашли|опись/.test(x))).toEqual([`нашли ${mine[0].name}`, `опись ${u.id}`]);
+      F.callPicks();
+      step(F, 3600);
+      expect(k.clues[k.clues.length - 1].sent).toBe(true);
+      k.clues.length = n;
+    }
+  });
 
   it('with nothing looked at, all of it still gets to the laboratory, marked as late', () => {
     for (const kind of ['known', 'stranger'] as const) {

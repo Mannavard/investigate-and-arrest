@@ -169,8 +169,8 @@ export function questions(ui: CaseUI): Question[] {
     out.push({
       id: 'proof', q: 'Чем это доказать?', a: match ? shortT(match.text, 110) : null,
       hint: samples.some((c) => c.sent && !ui.notes.some((n) => n.key === `lab:${c.kind}:${c.pid}`)) ? 'в лаборатории'
-        : samples.some((c) => !c.sent) ? 'образцы ждут криминалистов'
-        : ui.warrants.size && [...ui.warrants].some((id) => !ui.searched.has(id)) ? 'ордер есть — обыск у него дома'
+        : samples.some((c) => !c.sent) ? 'улики ждут криминалистов'
+        : ui.warrants.size && [...ui.warrants].some((id) => !ui.searched.has(id)) ? 'ордер подписан, жильё ещё не осмотрено'
         : 'образец ДНК или обыск по ордеру',
     });
   }
@@ -601,7 +601,7 @@ function drawCase(ui: CaseUI, col: Col) {
 /** The cell opened on the right; null — the file of the one picked. */
 let cell: 'm' | 'a' | 'look' | null = null;
 interface Cell { st: string; cls: 'ok' | 'warn' | 'bad' | 'dim'; sub: string; note?: Note }
-const KIN: Partial<Record<string, string>> = { sample: 'образец ДНК', coat: 'одежда', shoes: 'обувь' };
+const KIN: Partial<Record<string, string>> = { sample: 'образец ДНК', coat: 'одежда', shoes: 'обувь', gun: 'пистолет', blade: 'нож' };
 const said = (n: Note) => shortT(n.key.startsWith('talk:') ? after(n.text) : n.text.replace(/\n+/g, ' '), 100);
 const from = (n: Note) => (n.kind === 'talk' ? `со слов: ${n.src}` : n.src.toLowerCase());
 const laid = (ui: CaseUI, p: Person, c: 'm' | 'a') => ui.notes.find((n) => n.id === ui.proofs.get(`${p.id}:${c}`));
@@ -632,7 +632,7 @@ function labCell(ui: CaseUI, p: Person): Cell {
   if (hit) return { st: 'совпало', cls: 'ok', sub: KIN[hit.key.split(':')[1]]!, note: hit };
   const out = own.find((c) => ui.labReady(c));
   const held = own.find((c) => !c.sent);
-  if (held) return { st: 'изъято', cls: 'warn', sub: ui.forensics.stateOf(held) };
+  if (held) return { st: held.wait && !held.taken ? 'отмечено' : 'изъято', cls: 'warn', sub: ui.forensics.stateOf(held) };
   if (out) return { st: 'в лаборатории', cls: 'warn', sub: `к ${hhmm(ui.labReady(out)!)}` };
   // His fingers are there, whatever else is not his: he was in the flat, and nobody says when.
   const hand = done.find((n) => n.text.includes('совпадают с узором'));
@@ -750,7 +750,7 @@ function drawFile(ui: CaseUI, p: Person, box: HTMLElement) {
   box.append(el('h3', '', 'Что можно сделать'));
   const can = (what: string, how: string, cls = 'dim') => box.append(el('div', 'pt', `${what}<div class="${cls}">${esc(how)}</div>`));
   const g = ui.grounds(p);
-  if (ui.warrants.has(p.id)) can('Обыскать дом', ui.searched.has(p.id) ? 'обыск проведён' : ui.posts.state(p) || 'ордер подписан', 'ok');
+  if (ui.warrants.has(p.id)) can('Осмотреть жильё', ui.searched.has(p.id) ? 'обыск проведён, опись в записях' : ui.posts.state(p) || 'ордер подписан', 'ok');
   else can('Просить ордер', g.length >= 2 ? `${g.join(', ')}: достаточно` : g.length ? `есть только ${g[0]}, нужно два основания` : 'оснований пока нет', g.length >= 2 ? 'ok' : 'dim');
   if (!ui.sampleOf(p) && !ui.refused.has(p.id) && !ui.freed.has(p.id)) can('Взять образец ДНК', 'попроси при разговоре');
   if (ui.refused.has(p.id) && ui.truth.on && !ui.wasAsked(`${p.id}:why`)) can('Узнать причину отказа', 'спроси при разговоре, почему');

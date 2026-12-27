@@ -90,10 +90,15 @@ type Where = NonNullable<Task['where']>;
 /** What will stand in court: a sample, or the things out of his home by a warrant. */
 function proof(ui: CaseUI, homeOf: (pid: number) => Where | undefined): Task {
   const own = ui.k.clues.filter((c) => c.kind === 'sample' || c.kind === 'coat' || c.kind === 'shoes' || c.kind === 'gun' || c.kind === 'blade');
+  const open = [...ui.warrants].find((id) => !ui.searched.has(id)), unit = open === undefined ? null : ui.h.city.people[open].home;
+  if (open !== undefined && unit !== null) {
+    const p = ui.h.city.people[open], marked = ui.markedIn(unit).filter((c) => c.seen).length, F = ui.forensics.atHome(unit), title = `Осмотри жильё: ${p.name}`, where = homeOf(open);
+    if (F) return { title: 'Криминалисты забирают улики', why: `${F === 'work' ? 'Пакуют отмеченное' : 'Едут за отмеченным'} и отвезут в лабораторию. Опись будет в записях.`, where };
+    if (marked) return { title, why: `Отмечено вещей: ${marked}. Закончишь осмотр — вызови криминалистов по рации.`, where };
+    return { title, why: `Ордер подписан, ${ui.posts.lack(p) ? 'дверь держит патруль. Поговори с патрульным, он впустит' : 'патрульный впустит'}. Ищи ${ui.sought}: могли и спрятать.`, where };
+  }
   if (ui.forensics.waiting.length) return { title: 'Вызови криминалистов за образцами', why: 'Образцы опечатаны и ждут там, где взяты. Их сравнят со следами с места.' };
   const busy = own.filter((c) => !c.sent || ui.labReady(c));
-  const open = [...ui.warrants].find((id) => !ui.searched.has(id));
-  if (open !== undefined) return { title: `Обыщи дом: ${ui.h.city.people[open].name}`, why: `Ордер подписан, ${ui.posts.lack(ui.h.city.people[open]) ? 'дверь держит патруль. Поговори с патрульным, он впустит' : 'патрульный впустит'}. Ищи ${ui.sought}.`, where: homeOf(open) };
   const at = busy.map((c) => ui.labReady(c)).filter((x): x is number => x !== null).sort((a, b) => a - b)[0];
   if (busy.length) return { title: 'Добудь улику для суда', why: `Образцы в лаборатории${at ? `, позвонят к ${ui.clock(at)}` : ''}. Пока возьми образец у кого-нибудь ещё.`, tab: { text: 'подозреваемые', to: 'people' } };
   return { title: 'Добудь улику для суда', why: 'Попроси у подозреваемого образец ДНК. Откажется — спроси почему: это ещё не вина. Для обыска прокурору нужны два основания.', tab: { text: 'подозреваемые', to: 'people' } };

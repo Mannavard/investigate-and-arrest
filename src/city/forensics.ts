@@ -5,7 +5,7 @@
  */
 import type { CaseUI } from './caseui';
 import type { Clue, ClueKind } from './case';
-import { atPlace, atScene, atStation, handAt, table, type Deed, type SceneJob, type Show } from './crew';
+import { atHome, atPlace, atScene, atStation, handAt, table, type Deed, type HomeThing, type SceneJob, type Show } from './crew';
 import { CRIME_VAN } from './core/models';
 import type { Spot as Kerb } from './core/roads';
 import type { Unit } from './game/squad';
@@ -14,9 +14,9 @@ import { drawPerson, type Look } from './paint';
 import { cap, hhmm } from './words';
 
 type Ctx = CanvasRenderingContext2D;
-type Stop = { k: 'scene' } | { k: 'pick'; b: number; f: number; x: number; y: number };
+type Stop = { k: 'scene' } | { k: 'pick'; b: number; f: number; x: number; y: number } | { k: 'home'; unit: number };
 /** `drive`: to the first of the stops; `work`: there; `home`: back to the station; `unload`: at it. */
-interface Run { unit: Unit; phase: 'drive' | 'work' | 'home' | 'unload'; stops: Stop[]; body: boolean; from: Pt; t0: number; job: SceneJob | null; done: number }
+interface Run { unit: Unit; phase: 'drive' | 'work' | 'home' | 'unload'; stops: Stop[]; body: boolean; from: Pt; t0: number; job: SceneJob | null; /** At a home: what is to be packed there. */ bags?: HomeThing[]; done: number }
 export interface ForensicsSave { run: (Omit<Run, 'unit'> & { unit: number }) | null; later: Stop[]; wrapped: boolean; table: boolean }
 
 /** From the call to the van's leaving, game s. */
@@ -54,7 +54,15 @@ export class Forensics {
   get sceneDue() { return !this.cleared && !this.atScene; }
   /** What waits for them somewhere, with nobody sent for it yet. */
   get waiting(): Clue[] { return this.ui.k.clues.filter((c) => c.wait && !c.taken && !this.coming(c)); }
-  coming(c: Clue) { return !!c.wait && this.stops().some((s) => s.k === 'pick' && same(s, c.wait!)); }
+  coming(c: Clue) {
+    const { wait } = c;
+    if (!wait) return false;
+    // A home they are at already: what is not on their list waits for another call.
+    if (wait.unit !== undefined) { const { bags, stops } = this.run ?? {}, here = stops?.[0], i = this.ui.k.clues.indexOf(c); return this.stops().some((s) => s.k === 'home' && s.unit === wait.unit && !(bags && s === here && !bags.some((q) => q.c === i))); }
+    return this.stops().some((s) => s.k === 'pick' && same(s, wait));
+  }
+  /** On their way to a home that is searched, or at work in it. */
+  atHome(unit: number): 'drive' | 'work' | null { return !this.stops().some((s) => s.k === 'home' && s.unit === unit) ? null : this.run?.bags && this.run.stops[0].k === 'home' && this.run.stops[0].unit === unit ? 'work' : 'drive'; }
   /** Worth calling: there is something for them, and he knows of it. */
   get wanted() { return (this.sceneDue && this.ui.k.clues.some((c) => c.seen && (c.kind === 'patrol' || c.kind === 'body' || c.takeable))) || this.waiting.length > 0; }
 
@@ -64,21 +72,21 @@ export class Forensics {
     if (at) return this.ui.h.now() >= at ? 'готово, Картер ждёт' : `в лаборатории, к ${hhmm(at)}`;
     if (c.sent) return 'исследовано';
     if (c.taken) return 'везут в лабораторию';
-    if (c.wait ? this.coming(c) : this.atScene) return c.wait || this.atScene === 'drive' ? 'криминалисты едут' : 'криминалисты работают';
+    if (c.wait ? this.coming(c) : this.atScene) return c.wait?.unit !== undefined ? (this.atHome(c.wait.unit) === 'work' ? 'криминалисты работают' : 'криминалисты едут') : c.wait || this.atScene === 'drive' ? 'криминалисты едут' : 'криминалисты работают';
     return 'ждёт криминалистов';
   }
 
   // ---- the call ----
 
   callScene() { this.ask({ k: 'scene' }); }
-  callPicks() { for (const c of this.waiting) if (!this.coming(c)) this.ask({ k: 'pick', ...c.wait! }); }
+  callPicks() { for (const c of this.waiting) if (!this.coming(c)) this.ask(c.wait!.unit !== undefined ? { k: 'home', unit: c.wait!.unit } : { k: 'pick', ...c.wait! }); }
   private ask(s: Stop) {
     if (this.run && (this.run.phase === 'drive' || this.run.phase === 'work')) this.run.stops.push(s);
     else { this.later.push(s); if (!this.run) this.start(this.ui.h.now() + PACK_UP); }
   }
 
   private kerb(s: Stop): Kerb | null {
-    const { squad, h, k } = this.ui, b = s.k === 'scene' ? k.b.id : s.b;
+    const { squad, h, k } = this.ui, b = s.k === 'scene' ? k.b.id : s.k === 'home' ? h.city.units[s.unit].b : s.b;
     return b >= 0 ? squad.doorSpot(h.city.buildings[b]) : s.k === 'pick' ? squad.spotNear(s.x, s.y) : null;
   }
   private start(t: number) {
@@ -91,6 +99,7 @@ export class Forensics {
   private atOnce(stops: Stop[], t: number) {
     for (const s of stops) {
       if (s.k === 'pick') { this.pick(s); continue; }
+      if (s.k === 'home') { for (const h of this.bagsAt(s.unit)) { if (h.late) this.deed({ t, do: 'spotted', c: h.c }); this.deed({ t, do: 'packed', c: h.c }); } this.ui.fetched(s.unit); continue; }
       const job = this.jobNow();
       for (const kind of job.missed) this.deed({ t, do: 'found', kind });
       for (const kind of job.kinds) this.deed({ t, do: 'bag', kind });
@@ -110,9 +119,14 @@ export class Forensics {
     const things = this.ui.k.clues.filter((c) => c.takeable && !c.taken);
     return { kinds: things.map((c) => c.kind), missed: things.filter((c) => !c.seen).map((c) => c.kind) };
   }
+  /** All that is marked in a home, and what he has passed by. */
+  private bagsAt(unit: number): HomeThing[] {
+    this.ui.passedBy(unit);
+    return this.ui.k.clues.flatMap((c, i) => (c.wait?.unit === unit && !c.taken ? [{ c: i, f: c.wait.f, x: c.wait.x, y: c.wait.y, late: !c.seen }] : []));
+  }
   private arrive(t: number) {
-    const r = this.run!, scene = r.stops[0].k === 'scene';
-    Object.assign(r, { phase: 'work', from: r.unit.walk(), t0: t, done: 0, job: scene ? this.jobNow() : null });
+    const r = this.run!, s = r.stops[0], scene = s.k === 'scene';
+    Object.assign(r, { phase: 'work', from: r.unit.walk(), t0: t, done: 0, job: scene ? this.jobNow() : null, bags: s.k === 'home' ? this.bagsAt(s.unit) : undefined });
     this.lay();
     const d = this.ui.h.det;
     if (scene && d.b !== this.ui.k.b.id) this.ui.ring(this.ui.dispatcher, 'Диспетчер. Криминалисты на месте, разбирают чемоданы. Просили не дышать на улики.');
@@ -127,7 +141,7 @@ export class Forensics {
   /** Their work from here on, minute by minute. */
   private lay() {
     const r = this.run, { h, k, police } = this.ui;
-    if (r?.phase === 'work') { const s = r.stops[0]; this.show = s.k === 'scene' ? atScene(h.city, k, r.from, r.t0, r.job!) : atPlace(h.city, s, r.from, r.t0); }
+    if (r?.phase === 'work') { const s = r.stops[0]; this.show = s.k === 'scene' ? atScene(h.city, k, r.from, r.t0, r.job!) : s.k === 'home' ? atHome(h.city, s.unit, r.from, r.t0, r.bags ?? []) : atPlace(h.city, s, r.from, r.t0); }
     else this.show = r?.phase === 'unload' ? atStation(h.city, police, r.from, r.t0, r.body) : null;
   }
 
@@ -150,7 +164,9 @@ export class Forensics {
       return;
     }
     const was = r.stops.shift()!;
+    r.bags = undefined;
     if (was.k === 'scene') this.left();
+    if (was.k === 'home') this.ui.fetched(was.unit);
     const to = r.stops.length ? this.kerb(r.stops[0]) : null, base = squad.doorSpot(police);
     if (r.stops.length && to) r.phase = 'drive';
     else {
@@ -167,12 +183,14 @@ export class Forensics {
     ui.ring(ui.dispatcher, `Диспетчер. Криминалисты закончили: улики и тело везут в Отдел, доктор Крейн уже моет руки.${late.length ? ` Кстати, нашли то, о чём вы не говорили: ${late.join(', ')}. Ответ по этому будет позже.` : ''}`);
   }
 
-  private pick(s: Stop) { if (s.k === 'pick') for (const c of this.ui.k.clues) if (c.wait && !c.taken && same(s, c.wait)) c.taken = true; }
+  private pick(s: Stop) { if (s.k === 'pick') for (const c of this.ui.k.clues) if (c.wait && c.wait.unit === undefined && !c.taken && same(s, c.wait)) c.taken = true; }
   private deed(d: Deed) {
     const { ui } = this, { clues } = ui.k, of = (kind: ClueKind) => clues.find((c) => c.kind === kind)!;
     switch (d.do) {
       case 'found': { const c = of(d.kind); if (!c.seen) { c.late = true; ui.found(c); } break; }
       case 'bag': of(d.kind).taken = true; break;
+      case 'spotted': { const c = clues[d.c]; c.seen = true; ui.spotted(c); break; }
+      case 'packed': clues[d.c].taken = true; break;
       case 'wrap': this.wrapped = true; break;
       case 'lift': this.body.taken = true; if (this.run) this.run.body = true; ui.cleared(); break;
       case 'pick': if (this.run) this.pick(this.run.stops[0]); break;

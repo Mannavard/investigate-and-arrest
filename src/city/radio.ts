@@ -36,7 +36,7 @@ export class Radio {
 
   open() {
     const { gus } = this, K = this.ui.takedown, F = this.ui.forensics, n = F.waiting.length, rows: Choice[] = [
-      ...(F.wanted ? [{ text: 'Криминалисты', mark: { text: F.sceneDue ? 'Вызвать на место' : `Забрать образцы: ${n}`, cls: 'dim' as const }, run: () => this.crew() }] : []),
+      ...(F.wanted ? [{ text: 'Криминалисты', mark: { text: F.sceneDue ? 'Вызвать на место' : `Забрать улики: ${n}`, cls: 'dim' as const }, run: () => this.crew() }] : []),
       ...(K.wanted ? [{ text: 'Группа задержания', mark: { text: K.due ? cap(K.state) : 'Вызвать', cls: 'dim' as const }, run: () => K.whom(() => this.open()) }] : []),
       ...(this.ui.tapes.wanted ? [{ text: 'Городские камеры', mark: { text: 'Запросить записи', cls: 'dim' as const }, run: () => this.cameras() }] : []),
       ...(gus.away ? [{ text: 'Гас Мэллори', mark: { text: gus.retired ? 'Позвонить на пенсию' : 'Спросить совета', cls: 'dim' as const }, run: () => gus.advise() }] : []),
@@ -62,11 +62,16 @@ export class Radio {
   /** The technicians: to the scene, or for what has been left for them. */
   private crew() {
     const F = this.ui.forensics, n = F.waiting.length, picks = () => { F.callPicks(); this.sent('Отправила. Заберут и отвезут в лабораторию.'); };
-    if (!F.sceneDue) { picks(); return; }
+    if (!F.sceneDue) {
+      // Once they have been, the man at the door goes too.
+      if (F.waiting.some((c) => c.wait?.unit !== undefined)) this.dlg.choose(this.ui.dispatcher, 'Заберут всё, что вы отметили, и пост у двери снимем. Осмотр закончен?', [{ text: 'Закончен. Пусть едут.', run: picks }, { text: 'Ещё посмотрю.', run: () => this.shut() }], () => this.open(), 'Назад', {});
+      else picks();
+      return;
+    }
     if (!n) { this.scene(); return; }
     this.dlg.choose(this.ui.dispatcher, 'Криминалисты свободны. Куда их?', [
       { text: 'На место преступления.', run: () => this.scene() },
-      { text: `Забрать образцы: ${n}.`, run: picks },
+      { text: `Забрать улики: ${n}.`, run: picks },
       { text: 'И туда, и туда.', run: () => this.scene(() => F.callPicks()) },
     ], () => this.open(), 'Назад', {});
   }

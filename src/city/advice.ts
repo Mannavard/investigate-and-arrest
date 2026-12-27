@@ -31,6 +31,18 @@ export function adviceOf(ui: CaseUI): Advice {
   /** On to a sample, a search, the lab: what will stand in court. */
   const proof = (): Advice | null => {
     const own = k.clues.filter((c) => c.kind === 'sample' || c.kind === 'coat' || c.kind === 'shoes' || c.kind === 'gun' || c.kind === 'blade');
+    const open = [...ui.warrants].find((id) => !ui.searched.has(id)), unit = open === undefined ? null : people[open].home;
+    if (open !== undefined && unit !== null && !F.atHome(unit)) {
+      const miss = ui.posts.lets(unit) ? ui.roomMissed(unit) : null;
+      if (ui.markedIn(unit).length && !miss) return { id: 'proof:marked', steps: [
+        'Насмотрелся? Чужие шкафы затягивают, я понимаю.',
+        'Отмеченное само в лабораторию не дойдёт. А пока стоит пост, никто ничего не вынесет.',
+        'Возьми рацию и вызови криминалистов. Упакуют, составят опись и увезут.'] };
+      return { id: `search:${open}`, way: `p${open}`, steps: [
+        'Бумага подписана. Чего ждём, хорошей погоды?',
+        'Напуганный суёт в стирку. Хитрый лезет в бачок и за книги. А спокойный чистит и вешает на место. Кто у нас этот?',
+        `${at(open)}. ${miss ? `Загляни${miss.again ? ' ещё раз' : ''}: вещи прячут там, где живут. Начни с того, что в ${miss.room}.` : `Поговори с патрульным, он впустит. Ищи ${ui.sought}, а везут пусть криминалисты.`}`] };
+    }
     if (F.waiting.length) return { id: 'proof:held', steps: [
       'Ты ничего не забыл, напарник? Я серьёзно.',
       'Образец взят и опечатан, а сравнивают его в лаборатории. Сам он не дойдёт, я проверял.',
@@ -38,11 +50,6 @@ export function adviceOf(ui: CaseUI): Advice {
     if (own.some((c) => !c.sent)) return wait(null);
     const out = own.filter((c) => ui.labReady(c) !== null);
     if (out.length) return wait(ready(out));
-    const open = [...ui.warrants].find((id) => !ui.searched.has(id));
-    if (open !== undefined) return { id: `search:${open}`, way: `p${open}`, steps: [
-      'Бумага подписана. Чего ждём, хорошей погоды?',
-      'Патруль уже у двери, вещи никуда не денутся. А парень там стоит на ногах, так что я бы не тянул.',
-      `${at(open)}. Поговори с патрульным, он впустит. Обыщи жильё, опечатай ${ui.sought}, а везут пусть криминалисты.`] };
     const refused = [...ui.refused].filter((id) => !ui.warrants.has(id) && !own.some((c) => c.pid === id));
     const why = ui.truth?.on ? refused.find((id) => !ui.wasAsked(`${id}:why`)) : undefined;
     if (why !== undefined) return { id: `why:${why}`, way: `p${why}`, steps: [

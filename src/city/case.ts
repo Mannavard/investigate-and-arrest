@@ -40,7 +40,7 @@ export interface Note { /** Off a camera: who, and whether his face shows. */ se
  */
 export type ClueKind = 'patrol' | 'body' | 'door' | 'weapon' | 'phone' | 'papers' | 'cups' | 'print' | 'nails' | 'sample' | 'coat' | 'shoes' | 'prints' | 'spot'
   // By the killer's hand (hand.ts): a case on the floor, a thing torn off him, a washed cup, a knife block with none missing; seized: his gun, his knife.
-  | 'casing' | 'torn' | 'washed' | 'block' | 'gun' | 'blade'
+  | 'casing' | 'torn' | 'washed' | 'block' | 'gun' | 'blade' | 'wallet'
   // The sole of someone who came after the killer (secret.ts).
   | 'print2';
 /** A piece of the victim's furniture things can lie on, looked at close (devices.ts says what lies there). */
@@ -57,7 +57,7 @@ export interface Clue {
   /** Found by the technicians, not by the detective: the answer comes later. */
   late?: boolean;
   /** Not from the scene: where it waits for them (the town's tiles; `b` −1: in the street). */
-  wait?: { b: number; f: number; x: number; y: number };
+  wait?: { b: number; f: number; x: number; y: number; /** A home that is searched: all marked in it is fetched at once. */ unit?: number };
   lab?: { text: string; tags: Tag[] };
   /** A sample: whose. */
   pid?: number;

@@ -1,5 +1,6 @@
 /**
  * Lab: a suspect's home, let into at once. ?who=62 Ида Делакруа (a family's house), ?who=106 Адам Вейл (a flat, alone);
+ * ?seed=4&case=3&who=killer (a knife), &who=found (the dead one's wallet), ?seed=3&case=2&who=killer (a gun).
  * ?at=room or a piece of furniture (wardrobe, coats, night, basin…). Only the warrant and the patrol's drive are staged;
  * the rest is the game's own. The player's own game is put back.
  */
@@ -8,9 +9,11 @@ import { Ending } from '../../src/city/ending';
 import { FT } from '../../src/city/gen';
 import type { HomeSpot } from '../../src/city/home';
 
-const url = new URL(location.href), q = url.searchParams, SEED = '7';
-const who = Number(q.get('who') ?? 62), at = q.get('at') ?? 'room';
-q.set('seed', SEED); q.set('intro', '0'); q.set('kind', 'known'); q.set('case', '2'); q.set('start', 'police');
+const url = new URL(location.href), q = url.searchParams, SEED = q.get('seed') ?? '7', CASE = q.get('case') ?? '2';
+const whose = q.get('who') ?? '62';
+let who = Number(whose);
+const at = q.get('at') ?? 'room';
+q.set('seed', SEED); q.set('intro', '0'); if (SEED === '7') q.set('kind', 'known'); q.set('case', CASE); q.set('start', 'police');
 // `at` is the game's own word for a tile.
 q.delete('at');
 history.replaceState(null, '', url);
@@ -20,15 +23,15 @@ addEventListener('pagehide', () => KEEP.forEach((k, i) => { const v = kept[i]; i
 localStorage.removeItem(`city.world.${SEED}`);
 
 const bar = document.getElementById('mock')!;
-const go = (o: Record<string, string>) => { const u = new URL(location.pathname, location.origin); for (const [k, v] of Object.entries({ who: String(who), at, ...o })) u.searchParams.set(k, v); location.href = u.href; };
-const group = (label: string, key: string, opts: [string, string][], now: string) => {
+const go = (o: Record<string, string>) => { const u = new URL(location.pathname, location.origin); for (const [k, v] of Object.entries({ seed: SEED, case: CASE, who: whose, at, ...o })) u.searchParams.set(k, v); location.href = u.href; };
+const group = (label: string, key: string, opts: [string, string][], now: string, also: Record<string, string> = {}) => {
   const d = document.createElement('div');
   d.append(label);
-  for (const [v, text] of opts) { const b = document.createElement('button'); b.textContent = text; b.setAttribute('aria-pressed', String(v === now)); b.addEventListener('click', () => go({ [key]: v })); d.append(b); }
+  for (const [v, text] of opts) { const b = document.createElement('button'); b.textContent = text; b.setAttribute('aria-pressed', String(v === now)); b.addEventListener('click', () => go({ ...also, [key]: v })); d.append(b); }
   bar.append(d);
 };
-group('Чьё жильё', 'who', [['62', 'Ида Делакруа: дом, семья'], ['106', 'Адам Вейл: квартира, один']], String(who));
-group('Показать', 'at', [['room', 'Комната'], ['wardrobe', 'Шкаф'], ['coats', 'Вешалка'], ['night', 'Тумбочка'], ['sideboard', 'Комод'], ['kitchen', 'Стол'], ['basin', 'Раковина'], ['bin', 'Мусор']], at);
+group('Чьё жильё', 'who', [['62', 'Ида Делакруа: дом, семья'], ['106', 'Адам Вейл: квартира, один']], whose, { seed: '7', case: '2' });
+group('Показать', 'at', [['room', 'Комната'], ['wardrobe', 'Шкаф'], ['coats', 'Вешалка'], ['night', 'Тумбочка'], ['sideboard', 'Комод'], ['kitchen', 'Стол'], ['basin', 'Раковина'], ['bin', 'Мусор'], ['toilet', 'Унитаз'], ['washer', 'Стиральная машина']], at);
 
 let frames = 0;
 const was = Ending.prototype.tick;
@@ -39,6 +42,8 @@ Ending.prototype.tick = function () {
 await import('../../src/city/main');
 
 async function setUp(ui: CaseUI) {
+  if (whose === 'killer') who = ui.k.killer.id;
+  if (whose === 'found') who = ui.k.secrets!.find((s) => s.kind === 'found')!.p.id;
   const { h } = ui, { city, det } = h, p = city.people[who], u = city.units[p.home!], b = city.buildings[u.b];
   const inside = ui as unknown as { calls: unknown[]; dlg: { close(): void }; homeOf(unit: number): HomeSpot[]; lookHome(s: HomeSpot): void };
   const quiet = () => { inside.calls.length = 0; inside.dlg.close(); };

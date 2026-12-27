@@ -81,7 +81,7 @@ const SLOTS: [number, number, number, number][] = [[134, 66, 200, 79], [135, 80,
 type View =
   | { k: 'spot'; i: number }
   /** In a home looked through: a piece of its furniture, or what was in a box or a pocket. */
-  | { k: 'home'; base: string; name: string; items: Item[]; flip?: boolean; bare: string; said: string }
+  | { k: 'home'; base: string; name: string; items: Item[]; flip?: boolean; bare: string; said: string; /** What the case makes of the thing just picked up. */ more?: string; /** The lid is off. */ off?: boolean }
   | { k: 'snap'; item: Item }
   | { k: 'doc'; doc: Doc; name: string }
   | { k: 'wallet'; card: boolean; c?: number | null }
@@ -437,7 +437,7 @@ export class Closeup {
   private stack: View[] = [];
   private t: Things | null = null;
   private shots: ThingShot[] = [];
-  private seen: (ev: Ev) => void = () => {};
+  private seen: (ev: Ev) => string | void = () => {};
   private now = '';
   private hover = -1;
   /** Chats opened at least once: the blue dot goes. */
@@ -501,8 +501,8 @@ export class Closeup {
   /** A piece of the victim's furniture and what lies on it (`i` — in `t.spots`). `now` — the clock on the screens. */
   spot(t: Things, i: number, now: string, seen: (ev: Ev) => void) { this.start(t, now, seen, { k: 'spot', i }); }
   /** A piece of furniture in a home he was let into (home.ts). */
-  home(s: Pick<Spot, 'surf' | 'name' | 'items' | 'flip'> & { bare: string }, seen: (ev: Ev) => void) {
-    this.start(null, this.now, seen, { k: 'home', base: BARE.has(s.surf) ? `${s.surf}-bare` : s.surf, name: s.name, items: s.items, flip: s.flip, bare: s.bare, said: '' });
+  home(s: Pick<Spot, 'surf' | 'name' | 'items' | 'flip'> & { bare: string }, seen: (ev: Ev) => string | void, t: Things | null = null) {
+    this.start(t, this.now, seen, { k: 'home', base: BARE.has(s.surf) ? `${s.surf}-bare` : s.surf, name: s.name, items: s.items, flip: s.flip, bare: s.bare, said: '' });
   }
   /** The bank's statement of her account, as the department got it. */
   statement(bk: Things['bank'], holder: string) {
@@ -513,7 +513,7 @@ export class Closeup {
   /** Things at the scene, one after another (E goes on). */
   look(shots: ThingShot[]) { this.shots = shots; this.start(null, this.now, () => {}, { k: 'thing', i: 0 }); }
 
-  private start(t: Things | null, now: string, seen: (ev: Ev) => void, v: View) {
+  private start(t: Things | null, now: string, seen: (ev: Ev) => string | void, v: View) {
     // Another case: its own laptop, locked again, and its own unread chats.
     if (t && t !== this.t) { this.t = t; this.pc = { open: false, tries: 0, wins: [], z: [] }; this.read.clear(); this.phoneOpen = false; this.lids.clear(); }
     this.now = now;
@@ -693,17 +693,21 @@ export class Closeup {
   private drawHome(v: Extract<View, { k: 'home' }>) {
     const s = this.scale(W, H, 170);
     const { stage, cv, g } = this.canvas(W, H, s);
-    const tip = div('tip'), cap = div('cap look'), flat = !/^(shelf|bin)/.test(v.base);
+    const tip = div('tip'), cap = div('cap look'), flat = !/^(shelf|bin|washer|hamper)/.test(v.base), lid = SURFACES[v.base as Spot['surf']]?.lid;
+    // Under the lid only once it is off.
+    const shown = () => v.items.filter((d) => !d.inside || v.off);
     tip.hidden = true;
     stage.append(tip);
-    cap.textContent = v.said || (v.items.length ? v.name : v.bare);
+    const words = () => { cap.textContent = v.said ? [v.said, v.more].filter(Boolean).join(' ') : v.off && v.items.some((d) => d.inside) ? 'В бачке что-то лежит.' : shown().length ? v.name : v.off ? 'Вода и поплавок. Больше ничего.' : v.bare; };
+    words();
     let hot = -1;
     const paint = () => {
       g.clearRect(0, 0, W, H);
-      if (v.flip) { g.save(); g.translate(W, 0); g.scale(-1, 1); g.drawImage(IMG[v.base], 0, 0); g.restore(); } else g.drawImage(IMG[v.base], 0, 0);
-      v.items.forEach((d, i) => {
+      if (v.flip) { g.save(); g.translate(W, 0); g.scale(-1, 1); g.drawImage(IMG[v.base], 0, 0); g.restore(); } else g.drawImage(IMG[lid && v.off ? `${v.base}-open` : v.base], 0, 0);
+      if (hot === -2 && lid && !v.off) { g.save(); g.beginPath(); g.rect(lid[0], lid[1], lid[2] - lid[0], lid[3] - lid[1]); g.clip(); g.filter = 'brightness(1.3)'; g.drawImage(IMG[v.base], 0, 0); g.restore(); }
+      shown().forEach((d, i) => {
         const im = skin(d);
-        if (flat) { g.globalAlpha = 0.35; g.filter = 'brightness(0)'; g.drawImage(im, d.x + 2, d.y + 2); g.globalAlpha = 1; }
+        if (flat && !d.inside) { g.globalAlpha = 0.35; g.filter = 'brightness(0)'; g.drawImage(im, d.x + 2, d.y + 2); g.globalAlpha = 1; }
         g.filter = i === hot ? 'brightness(1.4)' : 'none';
         g.drawImage(im, d.x, d.y);
         g.filter = 'none';
@@ -711,33 +715,37 @@ export class Closeup {
     };
     const hit = (e: MouseEvent) => {
       const r = cv.getBoundingClientRect(), x = Math.floor((e.clientX - r.left) / s), y = Math.floor((e.clientY - r.top) / s);
-      for (let i = v.items.length - 1; i >= 0; i--) {
-        const d = v.items[i], a = alphaFor(d);
+      const items = shown();
+      for (let i = items.length - 1; i >= 0; i--) {
+        const d = items[i], a = alphaFor(d);
         if (a && x >= d.x && y >= d.y && x < d.x + a.width && y < d.y + a.height && a.data[((y - d.y) * a.width + (x - d.x)) * 4 + 3] > 20) return i;
       }
-      return -1;
+      return lid && x >= lid[0] && y >= lid[1] && x < lid[2] && y < lid[3] ? -2 : -1;
     };
     cv.addEventListener('mousemove', (e) => {
       const i = hit(e), r = cv.getBoundingClientRect();
       if (i !== hot) { hot = i; paint(); }
-      cv.style.cursor = i < 0 ? 'default' : 'pointer';
-      tip.hidden = i < 0;
-      if (i < 0) return;
-      tip.textContent = v.items[i].name;
+      cv.style.cursor = i === -1 ? 'default' : 'pointer';
+      tip.hidden = i === -1;
+      if (i === -1) return;
+      tip.textContent = i === -2 ? (v.off ? 'Вернуть крышку' : 'Крышка бачка') : shown()[i].name;
       tip.style.left = `${e.clientX - r.left}px`; tip.style.top = `${e.clientY - r.top}px`;
     });
     cv.addEventListener('mouseleave', () => { hot = -1; tip.hidden = true; paint(); });
     cv.addEventListener('click', (e) => {
-      const d = v.items[hit(e)];
+      const i = hit(e), d = shown()[i];
+      if (i === -2) { v.off = !v.off; v.said = ''; this.sfx('ui-click'); hot = -1; tip.hidden = true; paint(); words(); return; }
       if (!d) return;
       if (d.doc) { this.pick(d); return; }
-      if (d.ev) this.seen(d.ev);
       const again = v.said === d.said;
+      v.more = (d.ev && this.seen(d.ev)) || '';
       v.said = d.said ?? '';
+      if (d.shot) { this.shots = [{ ...d.shot, text: [d.shot.text, v.more].filter(Boolean).join(' ') }]; this.go({ k: 'thing', i: 0 }); return; }
+      if (d.open === 'wallet' && this.t?.wallet && again) { this.go({ k: 'wallet', card: false }); return; }
       if (d.faces) { this.go({ k: 'snap', item: d }); return; }
       if (d.box && again) { this.go({ k: 'home', base: 'table', name: d.box.name, items: d.box.items, bare: '', said: '' }); return; }
       this.sfx('ui-click');
-      cap.textContent = v.said;
+      words();
     });
     paint();
     this.el.append(stage, cap);
