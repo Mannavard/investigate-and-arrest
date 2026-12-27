@@ -168,7 +168,7 @@ export function table(notes: Note[], p: Person, c?: Ctx): Note[] {
   const open = (n: Note) => n.kind === 'cam' || n.tags.some((t) => t.cat === 'opp') || (n.kind === 'lab' && n.key.split(':').length === 2);
   // Whom somebody went to, or whom he covers for: that names another, but it is about his own words.
   const his = (n: Note) => !!c?.hid?.breaks(n).length || (n.key.startsWith('search:') && n.text.includes('кошелёк'));
-  return notes.filter((n) => !own(n, p) && ((his(n) && (named(n) || !n.key.startsWith('search:'))) || (!/^(warrant|search|roll|confess)/.test(n.key) && (named(n) || (!n.who?.length && open(n))))))
+  return notes.filter((n) => !own(n, p) && ((his(n) && (named(n) || !n.key.startsWith('search:'))) || (!/^(warrant|search|look|roll|confess)/.test(n.key) && (named(n) || (!n.who?.length && open(n))))))
     .sort((a, b) => Number(named(b)) - Number(named(a)) || b.t - a.t);
 }
 

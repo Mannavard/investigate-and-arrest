@@ -37,7 +37,7 @@ function fits(n: Note, cat: Cat, k: Case, p: Person): boolean {
   const lab = n.kind === 'lab' && (n.key.split(':').length === 2 || !!n.who?.includes(p.id));
   if (cat === 'phys') return lab || (n.key === `roll:${p.id}`);
   if (cat === 'opp') return n.kind === 'cam' || n.tags.some((t) => t.cat === 'opp') || (n.kind === 'talk' && k.heard.has(Number(n.key.split(':')[1])) && said(n) === 'saw');
-  return (n.kind === 'paper' || n.kind === 'talk') && !!n.who?.includes(p.id) && !/^(warrant|search)/.test(n.key) && Number(n.key.split(':')[1]) !== p.id;
+  return (n.kind === 'paper' || n.kind === 'talk') && !!n.who?.includes(p.id) && !/^(warrant|search|look)/.test(n.key) && Number(n.key.split(':')[1]) !== p.id;
 }
 /** The few to choose from, in the order they were written down: those that do answer are always among them. */
 export function answers(notes: Note[], cat: Cat, k: Case, p: Person): Note[] {

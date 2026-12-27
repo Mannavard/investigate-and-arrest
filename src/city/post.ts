@@ -74,6 +74,8 @@ export class Posts {
     const fl = b.floors[w.f], ri = fl?.room[Math.floor(w.y - b.y) * b.w + Math.floor(w.x - b.x)] ?? -1;
     return ri >= 0 && fl.rooms[ri].unit === unit;
   }
+  /** He is let in, and the home stands as they left it: it can be looked through. */
+  lets(unit: number) { return this.all.some((q) => q.unit === unit && q.phase === 'on' && q.told); }
   detIn(unit: number) { return this.within(unit, this.h.det); }
 
   // ---- the way there ----

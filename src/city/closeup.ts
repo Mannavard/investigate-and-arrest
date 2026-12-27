@@ -10,9 +10,10 @@
 import { addCss, div, esc } from './ui/dom';
 
 import { pixelText } from './font';
+import { faceCanvas } from '../render/faceGen';
 import { TOUCH } from './touch';
 import { mouseCanvas, wordCanvas } from './keyhints';
-import { SURFACES, footprint, isEnvelope, type Bill, type Chat, type Doc, type Ev, type IdCard, type Item, type Mail, type Pc, type PcFile, type Receipt, type Things, type WCard } from './devices';
+import { SIZE, SURFACES, footprint, isEnvelope, type Bill, type Chat, type Doc, type Ev, type IdCard, type Item, type Mail, type Pc, type PcFile, type ItemArt, type Receipt, type Spot, type Things, type WCard } from './devices';
 
 const ART = import.meta.glob('./closeup/*.png', { eager: true, import: 'default' }) as Record<string, string>;
 const IMG: Record<string, HTMLImageElement> = {};
@@ -54,6 +55,10 @@ const UNDER: Record<ThingShot['art'], 'floor' | 'table' | null> = {
   knifeblock: null, blockfull: null, knife: 'floor', statue: 'floor', hammer: 'floor', bottle: 'floor', cord: 'floor', casing: 'floor', button: 'floor', slider: 'floor', lace: 'floor',
   cups: 'table', blade: 'table', pistol: 'table', washed: null, print: null, door: null,
 };
+/** The furniture drawn empty for a home: what hangs and stands there is laid on it (home.ts). */
+const BARE = new Set(['wardrobe', 'coats', 'basin']);
+/** Where the picture is on a print and in a frame, in its own px. */
+const WINDOW: Partial<Record<ItemArt, [number, number, number, number]>> = { photo: [4, 5, 35, 38], keepsake: [9, 9, 35, 45] };
 /** Where the words go on each paper, in its own px (left, top, right, bottom). */
 const AREA: Record<Doc['paper'], [number, number, number, number]> = {
   a4: [6, 6, 57, 85], a4stamp: [6, 6, 57, 60], note: [8, 3, 28, 51], sticky: [2, 2, 14, 13], receipt: [3, 5, 19, 66],
@@ -75,6 +80,9 @@ const SLOTS: [number, number, number, number][] = [[134, 66, 200, 79], [135, 80,
 
 type View =
   | { k: 'spot'; i: number }
+  /** In a home looked through: a piece of its furniture, or what was in a box or a pocket. */
+  | { k: 'home'; base: string; name: string; items: Item[]; flip?: boolean; bare: string; said: string }
+  | { k: 'snap'; item: Item }
   | { k: 'doc'; doc: Doc; name: string }
   | { k: 'wallet'; card: boolean; c?: number | null }
   | { k: 'phone'; app: 'home' | 'chats' | 'calls' | 'photos'; chat: number | null; photo: number | null }
@@ -104,6 +112,9 @@ const CSS = `
 .lmbh canvas { image-rendering: pixelated; display: block; }
 .lmbh .say { color: #fff1cf; font: 600 18px/1.2 'IBM Plex Mono', monospace; letter-spacing: 1px; white-space: nowrap; background: rgba(10,9,22,.78); padding: 5px 12px 5px 10px; border-left: 3px solid #ffc848; text-shadow: 0 1px 0 #000; }
 .lmbh .word { margin-right: -4px; }
+#closeup .cap.look { min-height: 3em; font-size: 16px; }
+#closeup .snap { position: absolute; overflow: hidden; background: #2a2440; }
+#closeup .snap canvas { position: absolute; }
 #closeup .cnt { color: #8a86a0; font-size: 12px; }
 #closeup .ib { font: inherit; color: #e8e6ef; background: transparent; border: 1px solid #3a3850; width: 30px; height: 26px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; padding: 0; }
 #closeup .ib:hover { background: #24223a; }
@@ -413,6 +424,8 @@ const SVG = {
 
 interface Win { id: string; kind: 'files' | 'mail' | 'view' | 'web'; x: number; y: number; w: number; h: number; file?: PcFile; folder?: string; box?: Mail['box']; open?: Mail | null }
 
+/** Where each scrap of a torn paper lies: offset, turn, whether it is in place. */
+export type Scraps = [x: number, y: number, a: number, ok: number][];
 /** What has been opened, unlocked and pieced together of the victim's things; items by [spot, item]. */
 export interface CloseupSave {
   read: string[]; pc: boolean; tries: number; phone: boolean; lids: number[];
@@ -477,12 +490,20 @@ export class Closeup {
     for (const [i, j, st] of s.tears) this.tears.set(t.spots[i].items[j], st.map(([x, y, a, ok]) => ({ x, y, a, ok: !!ok })));
   }
 
+  /** The scraps of a home's torn paper, for its save (caseui.ts). */
+  scraps(d: Item): Scraps | null { return this.tears.get(d)?.map((q) => [Math.round(q.x), Math.round(q.y), q.a, q.ok ? 1 : 0]) ?? null; }
+  layScraps(d: Item, st: Scraps) { this.tears.set(d, st.map(([x, y, a, ok]) => ({ x, y, a, ok: !!ok }))); }
+
   get open() { return !this.el.hidden; }
   /** Open on a picture with prints to scan, the scanner not yet in hand: Q is worth showing. */
   get scannable() { return this.open && !!this.uvToggle && !this.scan?.on; }
 
   /** A piece of the victim's furniture and what lies on it (`i` — in `t.spots`). `now` — the clock on the screens. */
   spot(t: Things, i: number, now: string, seen: (ev: Ev) => void) { this.start(t, now, seen, { k: 'spot', i }); }
+  /** A piece of furniture in a home he was let into (home.ts). */
+  home(s: Pick<Spot, 'surf' | 'name' | 'items' | 'flip'> & { bare: string }, seen: (ev: Ev) => void) {
+    this.start(null, this.now, seen, { k: 'home', base: BARE.has(s.surf) ? `${s.surf}-bare` : s.surf, name: s.name, items: s.items, flip: s.flip, bare: s.bare, said: '' });
+  }
   /** The bank's statement of her account, as the department got it. */
   statement(bk: Things['bank'], holder: string) {
     this.start(this.t, this.now, () => {}, { k: 'doc', name: `Выписка · ${bk.name}`, doc: { paper: 'a4', body: '', st: { ...bk, holder } } });
@@ -546,7 +567,7 @@ export class Closeup {
       if ((on || code === 'ArrowRight' || code === 'KeyD') && v.i < this.shots.length - 1) { v.i++; this.render(); }
       else if (on) this.close();
       else if ((code === 'ArrowLeft' || code === 'KeyA') && v.i > 0) { v.i--; this.render(); }
-    } else if (v.k === 'doc' && on) this.back();
+    } else if ((v.k === 'doc' || v.k === 'home' || v.k === 'snap') && on) this.back();
     return true;
   }
 
@@ -563,6 +584,8 @@ export class Closeup {
     this.uvToggle = null;
     mouseHint(null, false);
     if (v.k === 'spot') this.drawSpot(v);
+    else if (v.k === 'home') this.drawHome(v);
+    else if (v.k === 'snap') this.drawSnap(v);
     else if (v.k === 'doc') this.drawDoc(v);
     else if (v.k === 'wallet') this.drawWallet(v);
     else if (v.k === 'phone') this.drawPhone(v);
@@ -663,6 +686,79 @@ export class Closeup {
     });
     paint();
     this.el.append(stage);
+    this.bar();
+  }
+
+  /** A home's furniture: what lies there lights up under the cursor; a click says what it is, a second one opens it. */
+  private drawHome(v: Extract<View, { k: 'home' }>) {
+    const s = this.scale(W, H, 170);
+    const { stage, cv, g } = this.canvas(W, H, s);
+    const tip = div('tip'), cap = div('cap look'), flat = !/^(shelf|bin)/.test(v.base);
+    tip.hidden = true;
+    stage.append(tip);
+    cap.textContent = v.said || (v.items.length ? v.name : v.bare);
+    let hot = -1;
+    const paint = () => {
+      g.clearRect(0, 0, W, H);
+      if (v.flip) { g.save(); g.translate(W, 0); g.scale(-1, 1); g.drawImage(IMG[v.base], 0, 0); g.restore(); } else g.drawImage(IMG[v.base], 0, 0);
+      v.items.forEach((d, i) => {
+        const im = skin(d);
+        if (flat) { g.globalAlpha = 0.35; g.filter = 'brightness(0)'; g.drawImage(im, d.x + 2, d.y + 2); g.globalAlpha = 1; }
+        g.filter = i === hot ? 'brightness(1.4)' : 'none';
+        g.drawImage(im, d.x, d.y);
+        g.filter = 'none';
+      });
+    };
+    const hit = (e: MouseEvent) => {
+      const r = cv.getBoundingClientRect(), x = Math.floor((e.clientX - r.left) / s), y = Math.floor((e.clientY - r.top) / s);
+      for (let i = v.items.length - 1; i >= 0; i--) {
+        const d = v.items[i], a = alphaFor(d);
+        if (a && x >= d.x && y >= d.y && x < d.x + a.width && y < d.y + a.height && a.data[((y - d.y) * a.width + (x - d.x)) * 4 + 3] > 20) return i;
+      }
+      return -1;
+    };
+    cv.addEventListener('mousemove', (e) => {
+      const i = hit(e), r = cv.getBoundingClientRect();
+      if (i !== hot) { hot = i; paint(); }
+      cv.style.cursor = i < 0 ? 'default' : 'pointer';
+      tip.hidden = i < 0;
+      if (i < 0) return;
+      tip.textContent = v.items[i].name;
+      tip.style.left = `${e.clientX - r.left}px`; tip.style.top = `${e.clientY - r.top}px`;
+    });
+    cv.addEventListener('mouseleave', () => { hot = -1; tip.hidden = true; paint(); });
+    cv.addEventListener('click', (e) => {
+      const d = v.items[hit(e)];
+      if (!d) return;
+      if (d.doc) { this.pick(d); return; }
+      if (d.ev) this.seen(d.ev);
+      const again = v.said === d.said;
+      v.said = d.said ?? '';
+      if (d.faces) { this.go({ k: 'snap', item: d }); return; }
+      if (d.box && again) { this.go({ k: 'home', base: 'table', name: d.box.name, items: d.box.items, bare: '', said: '' }); return; }
+      this.sfx('ui-click');
+      cap.textContent = v.said;
+    });
+    paint();
+    this.el.append(stage, cap);
+    this.bar();
+  }
+
+  /** A photograph taken up: the two on it. */
+  private drawSnap(v: Extract<View, { k: 'snap' }>) {
+    const [w, h] = SIZE[v.item.art], s = this.scale(w + 8, h + 4, 170);
+    const { stage, g } = this.canvas(w, h, s), win = div('snap'), [x0, y0, x1, y1] = WINDOW[v.item.art]!, tall = (x1 - x0) * 0.8;
+    g.drawImage(IMG[v.item.art], 0, 0);
+    Object.assign(win.style, { left: `${x0 * s}px`, top: `${y0 * s}px`, width: `${(x1 - x0) * s}px`, height: `${(y1 - y0) * s}px` });
+    v.item.faces!.forEach((p, i) => {
+      const f = faceCanvas(p.genome, undefined, true);
+      Object.assign(f.style, { width: `${tall * s}px`, height: `${tall * s}px`, left: `${(i ? x1 - x0 - tall * 0.92 : -tall * 0.1) * s}px`, bottom: `${i ? 0 : -s}px` });
+      win.append(f);
+    });
+    stage.append(win);
+    const cap = div('cap look');
+    cap.textContent = v.item.said ?? '';
+    this.el.append(stage, cap);
     this.bar();
   }
 
@@ -2005,13 +2101,38 @@ function tearLines(seedOf: Item, w: number, h: number, cols: number, rows: numbe
   return out;
 }
 
+/** A garment in its owner's colour and in the light of where it hangs; a print with the two of them on it. */
+function dressed(d: Item, im: CanvasImageSource): HTMLCanvasElement {
+  const c = document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true })!;
+  [c.width, c.height] = SIZE[d.art];
+  g.drawImage(im, 0, 0);
+  if (d.faces) {
+    const [x0, y0, x1, y1] = WINDOW[d.art]!, w = x1 - x0, tall = Math.round(w * 0.8);
+    g.beginPath(); g.rect(x0, y0, w, y1 - y0); g.clip();
+    g.fillStyle = '#2a2440'; g.fillRect(x0, y0, w, y1 - y0);
+    d.faces.forEach((p, i) => g.drawImage(faceCanvas(p.genome, undefined, true), i ? x1 - Math.round(tall * 0.92) : x0 - Math.round(tall * 0.1), y1 - tall + (i ? 0 : 1), tall, tall));
+    return c;
+  }
+  const a = g.getImageData(0, 0, c.width, c.height), px = a.data, onHook = d.art.startsWith('w-') && d.y < 30;
+  const n = d.dye ? parseInt(d.dye.slice(1), 16) : 0, rgb = [n >> 16, (n >> 8) & 255, n & 255];
+  for (let i = 0; i < px.length; i += 4) {
+    if (d.dye) { const lum = (px[i] * 0.3 + px[i + 1] * 0.59 + px[i + 2] * 0.11) / (d.art.startsWith('h-') ? 80 : 118); for (let k = 0; k < 3; k++) px[i + k] = Math.min(255, rgb[k] * lum); }
+    else if (/^s-(heels|sneakers)|^h-(suit|trousers|overalls)/.test(d.art)) for (let k = 0; k < 3; k++) px[i + k] *= [0.72, 0.64, 0.6][k];
+    // On the rack the lamp is on the right, the night on the left.
+    if (onHook) { const t = Math.min(1, Math.max(0, (d.x + ((i / 4) % c.width) - 60) / 110)); for (let k = 0; k < 3; k++) px[i + k] = Math.min(255, px[i + k] * ([0.82, 0.92, 1.12][k] * (1 - t) + [1.3, 0.96, 0.68][k] * t)); }
+  }
+  g.putImageData(a, 0, 0);
+  return c;
+}
+
 /** The picture a thing is drawn with on its furniture, at the furniture's scale and turned as it lies. A till receipt is drawn from its own print. */
 const SKINS = new WeakMap<Item, { c: HTMLCanvasElement; a: ImageData }>();
 function skinOf(d: Item) {
   let got = SKINS.get(d);
   if (got) return got;
-  const base: HTMLCanvasElement | HTMLImageElement = d.art === 'receipt' && d.doc?.rc ? receiptSprite(d.doc.rc) : IMG[d.art];
-  if (base instanceof HTMLImageElement && !(base.complete && base.naturalWidth)) return null;
+  const raw: HTMLCanvasElement | HTMLImageElement = d.art === 'receipt' && d.doc?.rc ? receiptSprite(d.doc.rc) : IMG[d.art];
+  if (raw instanceof HTMLImageElement && !(raw.complete && raw.naturalWidth)) return null;
+  const base = d.dye || d.faces || /^[hsw]-/.test(d.art) ? dressed(d, raw) : raw;
   const k = d.k ?? 1, rot = d.rot ?? 0;
   const [w, h] = footprint(d.art, k, rot);
   const c = document.createElement('canvas');

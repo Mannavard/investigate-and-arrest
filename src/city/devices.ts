@@ -59,10 +59,21 @@ export interface WCard { kind: 'bank' | 'gym' | 'shop'; name: string; sub: strin
 export interface Tx { date: string; time: string; what: string; sum: number }
 
 /** The pictures things are drawn with, lying on a surface. */
-export type ItemArt = 'a4' | 'a4stamp' | 'note' | 'sticky' | 'receipt' | 'envelope' | 'envelope2' | 'laptopc' | 'pcset' | 'phonelie' | 'wallet' | 'tuck' | 'torn' | 'stash';
+export type ItemArt = 'a4' | 'a4stamp' | 'note' | 'sticky' | 'receipt' | 'envelope' | 'envelope2' | 'laptopc' | 'pcset' | 'phonelie' | 'wallet' | 'tuck' | 'torn' | 'stash' | HomeArt;
+/** What hangs, stands and lies in a home looked through (home.ts): clothes on the rail and on the hooks, shoes, what is on the shelf. */
+export const HOME_SIZE = {
+  cards: [61, 42], 'f-blue': [41, 18], 'f-box': [42, 20], 'f-mix': [42, 19], 'h-blue': [15, 83], 'h-cream': [15, 76], 'h-dress': [25, 109],
+  'h-navy': [22, 109], 'h-olive': [17, 86], 'h-overalls': [14, 92], 'h-rust': [17, 97], 'h-suit': [18, 89], 'h-trousers': [14, 86], 'h-white': [9, 67],
+  photo: [39, 49], 'r-boots': [27, 31], 'r-scarf': [18, 76], 'r-shoes': [28, 17], 'r-umbrella': [23, 96], 's-boots': [27, 25], 's-brogues': [25, 17],
+  's-flats': [24, 16], 's-heels': [23, 20], 's-sneakers': [27, 18], shoebox: [76, 62], 'w-bomber': [42, 69], 'w-cardigan': [44, 63], 'w-coat': [37, 83],
+  'w-denim': [44, 70], 'w-flannel': [42, 70], 'w-hoodie': [39, 70], 'w-parka': [43, 85], 'w-puffer': [43, 63], 'w-zip': [43, 68], brush1: [27, 57],
+  brush2: [35, 56], brush3: [33, 56], keepsake: [44, 54],
+} satisfies Record<string, [number, number]>;
+export type HomeArt = keyof typeof HOME_SIZE;
 /** Their size in art px (the cropped PNGs in closeup/): one scale for all, about 3 px to the cm. */
 export const SIZE: Record<ItemArt, [number, number]> = {
   a4: [63, 90], a4stamp: [63, 90], note: [32, 53], sticky: [16, 16], receipt: [21, 70], envelope: [62, 34], envelope2: [59, 29],
+  ...HOME_SIZE,
   laptopc: [93, 63], pcset: [130, 59], phonelie: [22, 46], wallet: [27, 25], tuck: [20, 33], torn: [44, 45], stash: [28, 23],
 };
 /** A thing on a surface: a paper to read, or a device or the wallet to open. */
@@ -72,6 +83,14 @@ export interface Item {
   torn?: boolean; solved?: boolean;
   /** Hidden inside the furniture (the cistern): seen only once its lid is off. */
   inside?: boolean;
+  /** What the eye makes of it, said under the picture. */
+  said?: string;
+  /** Grey cloth, dyed this colour. */
+  dye?: string;
+  /** Who is on the print. */
+  faces?: [Person, Person];
+  /** What is in it, seen once it is opened: a box, a pocket. */
+  box?: { name: string; items: Item[] };
   /** How it lies: its size against the picture's scale (1 = the sprite's own ~3 px/cm), and its turn in degrees. */
   k?: number; rot?: number;
 }
@@ -488,14 +507,18 @@ export function things(k: Case, city: City): Things {
  * Put a thing on a surface's free part, as far as it can from what lies there already (a little
  * overlap is fine: papers lie on papers). False: it does not fit.
  */
-function placeOn(rng: Rng, sp: Spot, item: Item): boolean {
+export function placeOn(rng: Rng, sp: Pick<Spot, 'surf' | 'items' | 'flip'>, item: Item): boolean {
   const S = SURFACES[sp.surf];
   // A mirrored picture has its free part mirrored too.
   const mx = (b: [number, number, number, number]): [number, number, number, number] => (sp.flip ? [256 - b[2], b[1], 256 - b[0], b[3]] : b);
-  const area = mx(S.area), keep = (S.keep ?? []).map(mx), k = S.k ?? 1;
+  const area = mx(S.area), keep = (S.keep ?? []).map(mx);
+  // Clothes are drawn to the scale of a wardrobe, and a bed or a sofa is about that already.
+  const worn = /^[hw]-/.test(item.art), k = worn ? 1 : S.k ?? 1;
   // Things are never laid square: each lies a little turned, its own way.
   item.k = k;
   item.rot = rng.int(-22, 22);
+  // Along the sofa, where it is too long to lie across.
+  if (worn && sp.surf === 'sofa') item.rot = 90 + Math.round(item.rot / 3);
   const [w, h] = footprint(item.art, k, item.rot);
   const [x0, y0, x1, y1] = area;
   if (x1 - x0 < w || y1 - y0 < h) return false;
@@ -510,7 +533,8 @@ function placeOn(rng: Rng, sp: Spot, item: Item): boolean {
     if (cost < bestCost) { bestCost = cost; best = [x, y]; }
     if (cost === 0) break;
   }
-  if (!best || bestCost > w * h * 0.35) return false;
+  // What was taken off lies in a heap.
+  if (!best || bestCost > w * h * (worn ? 0.75 : 0.35)) return false;
   [item.x, item.y] = best;
   sp.items.push(item);
   // Bigger things underneath, small ones on top.

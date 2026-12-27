@@ -18,7 +18,8 @@ import { backdrop, onWall, unknownFace } from '../render/portrait/backdrop';
 import { FACT_CSS, litHtml, spansOf, type Fact, type Span } from './facts';
 import { onPlate, unit, wayButton } from './frame';
 import { Dialogue, type Choice, type Page, type Speaker } from './dialogue';
-import { Closeup, type CloseupSave, type ThingShot } from './closeup';
+import { Closeup, type CloseupSave, type Scraps, type ThingShot } from './closeup';
+import { farFrom, homeSpots, type HomeSpot } from './home';
 import { SURFACES, things, type Ev, type Things } from './devices';
 import { fingersOf, latents, PRINTED, type Latent } from './prints';
 import { USES, type StationUse } from './precinct';
@@ -106,6 +107,8 @@ export type Target = { k: 'clue'; c: Clue; d: number } | { k: 'person'; p: Perso
   | { k: 'post'; unit: number; d: number; x: number; y: number }
   /** His partner, in the first case. */
   | { k: 'gus'; d: number; x: number; y: number }
+  /** The furniture of a home he was let into (home.ts). */
+  | { k: 'look'; s: HomeSpot; d: number; x: number; y: number }
   /** Something of a gun lying about in someone's home. */
   | { k: 'arm'; p: Person; d: number; x: number; y: number }
   /** Gus by his desk, his things packed. */
@@ -176,6 +179,8 @@ type Role = 'harris' | 'dispatcher' | 'cop' | 'labMan';
  * The case in a save: the player's work on it, and what is under way. People by id, clues, prints and cars
  * by their numbers; times with no end are null. The case itself (who, where, what lies in the flat) is made again.
  */
+/** Homes looked through: the furniture he has seen, the torn papers put together and those begun. */
+interface HomesSave { seen: string[]; solved: string[]; scraps: [string, Scraps][] }
 export interface CaseSave {
   notes: Note[]; nid: number; known: number[]; marks: [number, { m: number; a: number }][]; proofs: [string, number][];
   signs: Signs; locked: SignId[]; colourWord: string | null; sel: number | null;
@@ -205,7 +210,7 @@ export interface CaseSave {
   /** What the cameras have shown. A list: a save from when each recording was a list of its own. */
   tapes: TapesSave | { cam: number }[];
   prints: { lifted: number[]; letters: [number, string][]; rolled: number[] } | null; scanner: boolean;
-  things: CloseupSave | null; identified: boolean;
+  things: CloseupSave | null; /** None: a save from before homes were looked through. */ homes?: HomesSave; identified: boolean;
   arrested: number | null; aside: SegSave[] | null;
   convoys: { p: number; unit: number; dest: Place & { k: 'in' }; phase: Convoy['phase']; toB: number }[];
   chase: { p: number; t1: number; hide: number } | null; pickup: { p: number; t: number; hide: number } | null;
@@ -468,7 +473,7 @@ export class CaseUI {
       lab: this.lab.map((j) => ({ c: k.clues.indexOf(j.c), ready: j.ready })),
       tapes: this.tapes.save(),
       prints: this.fp ? { lifted: this.fp.l.flatMap((l, i) => (l.lifted ? [i] : [])), letters: [...this.letters], rolled: [...this.rolled] } : null, scanner: this.scanner,
-      things: this.eyeOn.save(), identified: this.identified,
+      things: this.eyeOn.save(), homes: this.saveHomes(), identified: this.identified,
       arrested: a?.id ?? null, aside: a && saveAside(a, this.savedSegs, carId),
       convoys: [...this.convoys].filter(([, c]) => c.phase !== 'done').map(([p, c]) => ({ p: p.id, unit: carId(c.unit), dest: c.dest, phase: c.phase, toB: c.toB })),
       chase: this.chase && { ...this.chase, p: this.chase.p.id, hide: this.chase.hide.id },
@@ -537,6 +542,7 @@ export class CaseUI {
     for (const id of s.truth?.own ?? []) this.refused.delete(id);
     this.takedown.load(s.takedown);
     if (s.things) this.eyeOn.load(this.things(), s.things);
+    this.loadHomes(s.homes);
     if (s.arrested !== null) {
       this.arrested = people[s.arrested];
       this.savedSegs = loadAside(this.h.city, this.arrested, s.aside, (i) => units[i]);
@@ -832,6 +838,10 @@ export class CaseUI {
       const dist = Math.hypot(a.x - d.x, a.y - d.y);
       if (!d.half && dist < 1.5 && this.known.has(a.p.id) && !this.closed && clear(a.x, a.y)) out.push({ v: { k: 'arm', p: a.p, d: dist, x: a.x, y: a.y }, x: a.x, y: a.y, hw: 0.3, hh: 0.3, bias: this.knows(a.p, 'home') ? 0.4 : 0 });
     }
+    if (!d.half) for (const s of this.homeHere()) {
+      const dist = farFrom(s, d.x, d.y);
+      if (s.f === d.f && dist < s.near && clear(s.x, s.y)) out.push({ v: { k: 'look', s, d: dist, x: s.x, y: s.y }, x: s.x, y: s.y, hw: s.hw, hh: s.hh, bias: this.lookedAt.has(s.id) ? 0.15 : 0 });
+    }
     const wall = this.fallenAt;
     if (wall && d.b === this.police.id && d.f === 0 && !d.half && d.y > wall.y) {
       const dist = Math.hypot(wall.x - d.x, wall.y - d.y);
@@ -901,13 +911,14 @@ export class CaseUI {
     if (t.k === 'use') return t.use === 'desk' ? 'Сесть за свой стол' : t.use === 'board' ? 'Доска расследования' : 'Посмотреть улики';
     if (t.k === 'bye') return 'Попрощаться';
     if (t.k === 'book') return 'Открыть блокнот';
-    return t.k === 'clue' || t.k === 'arm' ? 'Осмотреть' : t.k === 'fallen' ? 'Посмотреть' : 'Поговорить';
+    return t.k === 'clue' || t.k === 'arm' || t.k === 'look' ? 'Осмотреть' : t.k === 'fallen' ? 'Посмотреть' : 'Поговорить';
   }
 
   /** The plate over it: what it is, as far as he can tell, and what E does. */
   signOf(t: Target): { name: string; act: string; done?: boolean } {
     if (t.k === 'use') return t.use === 'desk' ? { name: 'Ваш стол', act: 'сесть' } : t.use === 'board' ? { name: 'Доска расследования', act: 'открыть' } : { name: 'Хранилище улик', act: 'посмотреть' };
     if (t.k === 'arm') { const done = this.knows(t.p, 'home'); return { name: this.armOf(t.p).includes('кобура') ? 'Кобура' : 'Коробка', act: done ? 'осмотрено' : 'осмотреть', done }; }
+    if (t.k === 'look') { const done = this.lookedAt.has(t.s.id); return { name: SURFACES[t.s.surf].name, act: done ? 'осмотрено' : 'осмотреть', done }; }
     if (t.k === 'fallen') return { name: 'Фотографии на стене', act: 'посмотреть' };
     if (t.k === 'pros' || t.k === 'gus' || t.k === 'medic' || t.k === 'lab') return { name: CAST[t.k].name, act: 'поговорить' };
     if (t.k === 'post') return { name: 'Патрульный', act: 'поговорить' };
@@ -941,6 +952,7 @@ export class CaseUI {
     else if (t.k === 'lab') this.expert.talk();
     else if (t.k === 'post') this.posts.report(t.unit);
     else if (t.k === 'arm') this.lookArm(t.p);
+    else if (t.k === 'look') this.lookHome(t.s);
     else if (t.k === 'fallen') this.dlg.show(fallenPages(world().fallen ?? []));
     else this.examine(t.c);
   }
@@ -962,6 +974,8 @@ export class CaseUI {
       }
       return items;
     }
+    // The search by warrant stays at hand wherever he stands in there.
+    if (t.k === 'look') return [{ text: 'Осмотреть', ok: true, run: () => this.act(t) }, ...this.placeMenu()];
     if (t.k === 'arm' || t.k === 'fallen' || t.k === 'bye' || t.k === 'book') return [{ text: this.eText(t), ok: true, run: () => this.act(t) }];
     if (t.k === 'post') return [{ text: 'Поговорить', ok: true, run: () => this.posts.report(t.unit) }];
     if (t.k === 'lab') return [{ text: 'Поговорить', ok: true, run: () => this.expert.talk() }];
@@ -1050,6 +1064,50 @@ export class CaseUI {
       this.eyeOn.face = faceCanvas(faceAt(k.victim, this.h.now()), '#c9d1dc', true);
     }
     return this.stuff.t;
+  }
+
+  // ---- a home he was let into (home.ts) ----
+
+  private homes = new Map<number, HomeSpot[]>();
+  /** Furniture he has looked at in homes. */
+  private lookedAt = new Set<string>();
+  private homeOf(unit: number): HomeSpot[] {
+    let s = this.homes.get(unit);
+    if (!s) { s = homeSpots(this.h.city, unit, this.k.victim).map((x) => ({ ...x, id: `${unit}:${x.id}` })); this.homes.set(unit, s); }
+    return s;
+  }
+  /** What there is to look at where he stands: only with a warrant for one who lives here, and let in by the patrolman. */
+  private homeHere(): HomeSpot[] {
+    if (this.closed) return [];
+    for (const id of this.warrants) {
+      const { home } = this.h.city.people[id];
+      if (home !== null && home !== this.k.unit.id && this.posts.lets(home) && this.posts.detIn(home)) return this.homeOf(home);
+    }
+    return [];
+  }
+  /** Nothing is taken: what he looks at becomes a note. */
+  private lookHome(s: HomeSpot) {
+    const P = this.h.city.people, unit = Number(s.id.split(':')[0]), mine = [...this.warrants].map((id) => P[id]).find((p) => p.home === unit);
+    this.lookedAt.add(s.id);
+    this.eyeOn.home(s, (ev) => {
+      const n = this.note(ev.doc ? 'paper' : 'scene', mine ? `Жильё: ${mine.name}` : ev.title, ev.text, [], ev.key, mine ? [mine] : []);
+      if (n && ev.doc) n.doc = ev.doc;
+      if (n) this.renderBoard();
+    });
+  }
+  private everyThing = (s: HomeSpot) => s.items.flatMap((i) => [i, ...(i.box?.items ?? [])]).filter((i) => i.torn && i.ev);
+  private saveHomes(): HomesSave {
+    const torn = [...this.homes.values()].flat().flatMap(this.everyThing);
+    return { seen: [...this.lookedAt], solved: torn.filter((i) => i.solved).map((i) => i.ev!.key), scraps: torn.flatMap((i) => { const st = i.solved ? null : this.eyeOn.scraps(i); return st ? [[i.ev!.key, st] as [string, Scraps]] : []; }) };
+  }
+  private loadHomes(s: HomesSave | undefined) {
+    this.homes.clear();
+    this.lookedAt = new Set(s?.seen);
+    for (const unit of new Set([...(s?.solved ?? []), ...(s?.scraps ?? []).map(([k]) => k)].map((k) => Number(k.split(':')[1])))) for (const i of this.homeOf(unit).flatMap(this.everyThing)) {
+      if (s!.solved.includes(i.ev!.key)) i.solved = true;
+      const st = s!.scraps.find(([k]) => k === i.ev!.key);
+      if (st) this.eyeOn.layScraps(i, st[1]);
+    }
   }
 
   /** A paper with a reason in it still lies about unread. Not those in the computer: it may keep its password. */
@@ -2752,6 +2810,7 @@ export class CaseUI {
       if (this.armOf(a.p).includes('кобура')) { r('#1c120c', -4, -3, 8, 6); r('#6a4428', -3, -2, 6, 2); r('#8a5c38', -3, -2, 5, 1); r('#6a4428', -3, 0, 3, 2); r('#c8b070', 1, -1, 1, 1); }
       else { r('#1a1410', -4, -3, 8, 6); r('#a03a2a', -3, -2, 6, 4); r('#e8d8a0', -3, -1, 6, 1); r('#d8a840', 0, -2, 1, 1); r('#d8a840', 2, -2, 1, 1); }
     }
+    for (const s of this.homeHere()) if (s.b === b && s.f === f && this.lookedAt.has(s.id)) tick(S, Math.round(s.x * T - vx), Math.round(s.y * T - vy));
     const lost = b === this.police.id && f === 0 ? this.fallenAt : null;
     if (lost) drawFallen(S, (lost.x - 0.5) * T - vx, (lost.y - 0.9) * T - vy, world().fallen!.length);
     this.mentor?.draw(S, vx, vy, b, f);
@@ -2765,7 +2824,7 @@ export class CaseUI {
       if (c.kind === 'patrol') { if (this.h.now() >= this.k.call + 480) drawPerson(c.x * T - vx, c.y * T - vy, 'cop'); continue; }
       if (!c.taken) drawThing(S, c, px, py, this.k.weapon);
       // Read already: a small tick; evidence has its own card (forensics.ts).
-      if (c.seen && c.kind === 'spot') { S.fillStyle = '#e8c040'; S.fillRect(px + 4, py - 6, 3, 3); S.fillStyle = '#7a5a10'; S.fillRect(px + 4, py - 4, 3, 1); }
+      if (c.seen && c.kind === 'spot') tick(S, px, py);
     }
   }
 
@@ -2879,6 +2938,8 @@ function prosSpot(b: Building): { b: number; f: number; x: number; y: number } {
 }
 
 
+/** Looked at already. */
+function tick(S: Ctx, px: number, py: number) { S.fillStyle = '#e8c040'; S.fillRect(px + 4, py - 6, 3, 3); S.fillStyle = '#7a5a10'; S.fillRect(px + 4, py - 4, 3, 1); }
 function drawThing(S: Ctx, c: Clue, px: number, py: number, weapon: string) {
   const r = (col: string, x: number, y: number, w: number, h: number) => { S.fillStyle = col; S.fillRect(px + x, py + y, w, h); };
   switch (c.kind) {

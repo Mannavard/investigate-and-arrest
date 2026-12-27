@@ -27,10 +27,10 @@ export const FELL: Partial<Record<Why, string>> = {
 export const LENT: Partial<Record<Why, string>> = { cards: 'на карточный долг', rent: 'на аренду', doctor: 'на лечение', shop: 'на мастерскую', car: 'на машину', repair: 'на ремонт', drugs: 'на что, не говорит' };
 export const ENDED: Partial<Record<Why, string>> = { affair: 'из-за измены', drink: 'из-за выпивки', cards: 'из-за карт', temper: 'из-за скандалов', apart: 'стали чужими' };
 const SIDE: Record<SideKind, string> = { cards: 'играет в карты в задней комнате', loader: 'грузит по ночам', dishes: 'моет посуду по вечерам', cleaner: 'моет полы после закрытия', ironing: 'гладит бельё по вечерам' };
-const OLD: Record<Old['what'], string> = {
+export const OLD: Record<Old['what'], string> = {
   fight: 'драка', theft: 'кража', fraud: 'мошенничество', drugs: 'наркотики', robbery: 'ограбление', murder: 'убийство', mistake: 'задержание по ошибке: искали другого',
 };
-const END: Record<Old['end'], string> = { cleared: 'невиновность доказана', dropped: 'до суда не дошло', fine: 'штраф', probation: 'условный срок', term: 'срок' };
+export const END: Record<Old['end'], string> = { cleared: 'невиновность доказана', dropped: 'до суда не дошло', fine: 'штраф', probation: 'условный срок', term: 'срок' };
 export const NEED: Record<NeedWhy, string> = {
   jobless: 'нет работы', cards: 'проигрывает в карты', debt: 'надо отдавать долг', shop: 'мастерская в кредитах', divorce: 'недавний развод', creditors: 'приходят кредиторы', habit: 'деньги уходят на наркотики', means: 'живёт не по средствам',
 };

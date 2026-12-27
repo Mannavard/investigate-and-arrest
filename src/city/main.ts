@@ -385,7 +385,7 @@ type OnE = Aim | { k: 'taxi' };
 let aim: Aim | null = null;
 /** Everything in reach this frame: an open menu stays while its thing is among these. */
 let near: Cand<Aim>[] = [];
-const sameTarget = (a: Target, z: Target) => a.k === z.k && (a.k === 'clue' ? a.c === (z as typeof a).c : a.k === 'person' ? a.p === (z as typeof a).p : a.k === 'use' || a.k === 'arm' ? a.p === (z as typeof a).p : true);
+const sameTarget = (a: Target, z: Target) => a.k === z.k && (a.k === 'clue' ? a.c === (z as typeof a).c : a.k === 'person' ? a.p === (z as typeof a).p : a.k === 'look' ? a.s === (z as typeof a).s : a.k === 'use' || a.k === 'arm' ? a.p === (z as typeof a).p : true);
 const sameAim = (a: OnE, z: OnE) => a.k === z.k && (a.k === 'animal' ? a.a === (z as typeof a).a : a.k === 'case' ? sameTarget(a.t, (z as typeof a).t) : a.k === 'door' ? a.d === (z as typeof a).d : true);
 /** Walls, windows and shut doors: nobody is spoken to, nothing picked up through them. */
 function opaque(tx: number, ty: number): boolean {

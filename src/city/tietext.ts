@@ -22,7 +22,8 @@ const TERMS = [120, 90, 60, 30, 14, 7];
 const MONTHS = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
 const longDate = (day: number) => { const [d, m, y] = calDate(day, 0, true).split('.').map(Number); return `${d} ${MONTHS[m - 1]} ${y}`; };
 
-function loanOf(city: City, s: Person, V: Person, day: number, why: Why): Loan {
+/** The loan between two, the same whichever of them is asked and wherever it is written. */
+export function loanOf(city: City, s: Person, V: Person, day: number, why: Why): Loan {
   const r = new Rng(`loan ${city.seed} ${Math.min(s.id, V.id)}-${Math.max(s.id, V.id)} ${day}`), gone = city.day - day;
   const n = r.int(...(COST[why] ?? [20, 80])) * 100, term = TERMS.find((x) => x < gone * 0.8) ?? 30;
   return { sum: String(n).replace(/(\d)(\d{3})$/, '$1 $2'), n, date: calDate(day), due: longDate(day + term), over: term < gone };

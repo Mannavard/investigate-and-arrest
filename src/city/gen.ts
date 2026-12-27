@@ -3219,6 +3219,12 @@ function bedsOf(city: City, unitId: number): Map<number, number> {
   return out;
 }
 
+/** Where each of a home sleeps (the house's own tiles, `f`: the floor): whose room it is. */
+export function bedAt(city: City, unitId: number): Map<number, { f: number; x: number; y: number }> {
+  const all = homeSleep(city, unitId).flatMap((q) => q.spots);
+  return new Map([...bedsOf(city, unitId)].map(([id, i]) => [id, { f: all[i].f!, x: Math.floor(all[i].x), y: Math.floor(all[i].y) }]));
+}
+
 /** A guest's place in someone's home: before the television, as friends sit. */
 export function guestPlace(city: City, unit: number, what: string): Place & { k: 'in' } {
   const u = city.units[unit], s = unitSpots(city, unit).tv, q: Spot = s[s.length > 1 ? 1 : 0] ?? { x: 1, y: 1 };
