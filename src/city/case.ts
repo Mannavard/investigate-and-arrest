@@ -30,6 +30,7 @@ import { MOTIVE_CARDS, placesOf, type Place4 } from './cards';
 import { DECK, faults, framesFor, handsBy, levelOf, lure, nearOf, placed, type Deal, type Played } from './deck';
 import { FRAMES, frameOf, type Casting, type Frame } from './frames';
 import { buildStreet, shooters, type Street } from './street';
+import { STEPS, roundOf, stage, type Staged } from './staged';
 import { buyers, itch, lootOf, placeOf, type Loot } from './loot';
 
 export type Motive = 'debt' | 'work' | 'ex' | 'heir' | 'partner' | 'grudge' | 'jealous' | 'gang';
@@ -51,7 +52,9 @@ export type ClueKind = 'patrol' | 'body' | 'door' | 'weapon' | 'phone' | 'papers
   // A burglary (loot.ts): what he turned out, the clean patch where a thing stood; what the buyer gave up; what was kept, from his home.
   | 'mess' | 'dust' | 'sold' | 'loot'
   // Out in the street (street.ts): the window the shot that missed went into.
-  | 'glass';
+  | 'glass'
+  // Laid out as a suicide (staged.ts): her keys, and a leaf in his own hand, from a home.
+  | 'keys' | 'script';
 /** A piece of the victim's furniture things can lie on, looked at close (devices.ts says what lies there). */
 export type Surface = 'desk' | 'coffee' | 'night' | 'kitchen' | 'shelf' | 'sideboard' | 'floor'
   | 'stove' | 'sink' | 'fridge' | 'bin' | 'bathtub' | 'shower' | 'basin' | 'toilet' | 'washer' | 'hamper'
@@ -122,6 +125,8 @@ export interface Case {
   loot?: Loot;
   /** Out in the street: then `b` is the house it happened in front of, `unit` the victim's home, and the clues lie outside (`b` −1). */
   street?: Street;
+  /** Laid out as a suicide: what does not fit. */
+  staged?: Staged;
 }
 
 // ---- small words -------------------------------------------------------------------------------------
@@ -481,7 +486,8 @@ function cast(city: City, n: number, rng: Rng, F: Frame, how: Old | Deal, ok: (k
       continue;
     }
     for (const dep of rng.shuffle(Array.from({ length: 14 }, (_, i) => 21 * 3600 + 10 * 60 + i * 600))) {
-      const dur = rng.int(12, 22) * 60;
+      // He has the scene to lay out before he goes.
+      const dur = rng.int(12, 22) * 60 + (F.id === 'staged' ? 900 : 0);
       if (!during(dep - 300, dep + 2 * W + dur + 600, (t) => homeAt(city, K, t, t <= dep))) continue;
       if (!during(dep + W - 300, dep + W + dur + 300, (t) => homeAt(city, V, t))) continue;
       const made = build(city, rng, V, K, u, b, door, tiles, dep, dur, W, n, F, m, how);
@@ -538,7 +544,8 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
   const leave = segs[vi].t1;
   const back = segs[home].t0;
   if (rob ? arr > rob.comes - 240 : !during(arr - 120, leave, (t) => homeAt(city, V, t))) return undo();
-  const tk = rob ? rob.tk : leave - rng.int(2, 5) * 60;
+  const sham = F.id === 'staged';
+  const tk = rob ? rob.tk : leave - (sham ? rng.int(14, 18) : rng.int(2, 5)) * 60;
   if (!rob && tk < arr + 240) return undo();
 
   // The victim: from then on, on the floor.
@@ -574,12 +581,12 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
       continue;
     }
     // Rounded as people say it; never at the same five minutes as the bell before it.
-    const heardAt = r5(Math.max(tk + (rng.chance(0.5) ? 0 : rng.pick([-300, 300])), awakeAtDoor ? arr + 300 : 0));
+    const heardAt = r5(Math.max(tk + (sham || rng.chance(0.5) ? 0 : rng.pick([-300, 300])), awakeAtDoor ? arr + 300 : 0));
     if (isHouse) {
       const qb = city.buildings[city.units[q.home!].b];
       const back = qb.front !== b.front && Math.abs(qb.x - b.x) < 6;
       const from = back ? 'из-за забора, от соседей' : 'с улицы, со стороны дома напротив';
-      const steps = homeAt(city, q, leave + 60) ? ` Минут через пять хлопнула входная дверь, кто-то быстро ушёл по дорожке к улице${he(K, '', '; по шагам — женщина')}.` : '';
+      const steps = homeAt(city, q, leave + 60) ? sham ? STEPS : ` Минут через пять хлопнула входная дверь, кто-то быстро ушёл по дорожке к улице${he(K, '', '; по шагам — женщина')}.` : '';
       // Across the road the porch light shows someone at the door, no more than a shape, dark or light.
       const porch = awakeAtDoor && !back ? `Около ${r5(arr)} видел${he(q, '', 'а')} в окно: у ${he(V, 'его', 'её')} двери под фонарём кто-то стоял — ${wearAfar(K)}, ${headWear(K)}. Потом ${he(V, 'он', 'она')} ${he(K, 'его', 'её')} впустил${he(V, '', 'а')}. ` : '';
       heard.set(q.id, `${porch}Около ${heardAt} ${from} — ${NOISE}${steps}`);
@@ -587,7 +594,7 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
     }
     const df = city.units[q.home!].floor - u.floor;
     const from = df === 0 ? 'за стеной' : df === 1 ? 'снизу, прямо под нами' : df > 1 ? 'откуда-то снизу' : df === -1 ? 'сверху' : 'откуда-то сверху';
-    const steps = homeAt(city, q, leave + 60) ? ` Минут через пять хлопнула дверь, кто-то быстро спустился по лестнице${he(K, '', '; по шагам — женщина')}.` : '';
+    const steps = homeAt(city, q, leave + 60) ? sham ? STEPS : ` Минут через пять хлопнула дверь, кто-то быстро спустился по лестнице${he(K, '', '; по шагам — женщина')}.` : '';
     // Through the wall on the same landing: the bell next door, a voice, what it said.
     const bell = awakeAtDoor && df === 0 ? `Около ${r5(arr)} к ${he(V, 'нему', 'ней')} позвонили. ${he(K, 'Мужской', 'Женский')} голос: «${pretext}». ${he(V, 'Он', 'Она')} открыл${he(V, '', 'а')}. ` : '';
     heard.set(q.id, `${bell}Около ${heardAt} ${from} — ${NOISE}${steps}`);
@@ -595,7 +602,7 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
   if (!heard.size) return undo();
   const callers = [...heard.keys()].map((id) => P[id]).sort((a, c) => isHouse ? gap(a) - gap(c) : Math.abs(city.units[a.home!].floor - u.floor) - Math.abs(city.units[c.home!].floor - u.floor));
   const caller = callers[0];
-  let call = tk + rng.int(7, 15) * 60;
+  let call = (sham ? leave : tk) + rng.int(7, 15) * 60;
 
   // Who met him on the way, out on the street.
   const saw = new Map<number, Fact>();
@@ -629,6 +636,8 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
   if (stranger ? camHits < 1 || camHits + saw.size < 2 : !camHits && !saw.size) return undo();
 
   const glimpse = glimpses(city, n, K, [...heard.keys()].map((id) => P[id]).filter((q) => homeAt(city, q, leave + 60)), u, leave, deal?.level.window);
+  // A calm one goes down quietly: seen well, or not at all.
+  if (sham) for (const [id, g] of glimpse) if (!g.tags.length) glimpse.delete(id);
   if (rob) for (const [id, g] of glimpse) if (g.tags.length) glimpse.set(id, { ...g, text: `${g.text} На плече сумка.` });
   // Not enough to place him there: no use in making the rest.
   if (deal && !placed(stranger, nearOf(city, { killer: K, b, tk, dep, call, saw, glimpse }))) return undo();
@@ -648,7 +657,7 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
   const isNear = nearScene(city, b, tk);
   const byScene = (p: Person) => { let v = nearC.get(p.id); if (v === undefined) nearC.set(p.id, v = isNear(p)); return v; };
   const km: Motive = forced ?? motiveOf(city, K, V) ?? (['debt', 'grudge', 'ex'] as Motive[]).find((m) => can(m, K)) ?? 'debt';
-  const apartBy = (hand: Hand) => (q: Person) => tellsApart(city, K, q, { near: byScene, saw: saw.size > 0, stranger, hand }).length > 0;
+  const apartBy = (hand: Hand) => (q: Person) => sham || tellsApart(city, K, q, { near: byScene, saw: saw.size > 0, stranger, hand }).length > 0;
   // How he did it: the likeliest for him. A stranger is found from the street: no more than a couple of people in the
   // district may fit what is known of him, so of his ways one that leaves enough.
   const hand = (deal ? handsBy(city, K, km, F, deal) : plain ? [plainHand(kindOf(K, stranger ? 'stranger' : km), 'knife', stranger)] : handsOf(city, K, n, stranger ? 'stranger' : km, stranger))
@@ -656,6 +665,11 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
   if (!hand) return undo();
   const apart = apartBy(hand);
   for (const [id, text] of heard) heard.set(id, text.replace(NOISE, rob ? `${he(V, 'его', 'её')} голос: «Вы кто?» — и ${noiseOf({ ...hand, kind: 'cold' })}` : noiseOf(hand)));
+  // What of his work does not fit. By dice of its own.
+  const pals = V.links.filter((l) => /друг|подруга|сестра|брат|мать|отец|сын|дочь/.test(l.kind)).map((l) => P[l.to]).filter((q) => q && q !== K && !q.gone);
+  const staged = sham ? stage(new Rng(`staged ${city.seed} ${n}`), V, { tk, heard, seen: [...glimpse.keys()], friend: pals[0] ?? null }) : undefined;
+  for (const [id, text] of heard) if (text.includes(STEPS)) heard.set(id, text.replace(STEPS, staged!.walk.includes(id) ? ` Минут через ${leave - tk > 960 ? 'двадцать' : 'пятнадцать'} тихо закрылась дверь, и кто-то ${isHouse ? 'ушёл по дорожке к улице' : 'спустился по лестнице'}.` : ''));
+  if (staged?.signs.includes('cup')) hand.guest = 'washed';
   // A stranger's case: three people with a grudge, every one of them innocent; he is not among them.
   const suspects: Suspect[] = stranger ? [] : [{ p: K, motive: km, killer: true }];
   // There are fewer drawn faces than people: nobody in one case may share a face with another.
@@ -771,7 +785,7 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
     clue('body', g(bodyT), V.name),
     clue('door', g({ x: door.x, y: door.y }), isHouse ? 'Входная дверь' : 'Дверь квартиры'),
     // His own he took with him: of a gun there is the case on the floor, of a knife nothing.
-    ...(hand.way === 'gun' ? [clue('casing', g(spare()), 'гильза', true)] : hand.way === 'blade' ? [] : [clue('weapon', g(spare()), weapon.name, true)]),
+    ...(staged ? [clue('weapon', g(standT), weapon.name, true)] : hand.way === 'gun' ? [clue('casing', g(spare()), 'гильза', true)] : hand.way === 'blade' ? [] : [clue('weapon', g(spare()), weapon.name, true)]),
   ];
   // Someone she knew sat down for a cup; a stranger was never asked in that far — he left a wet print.
   const byDoor = () => { const t = tiles.filter((q) => !taken.has(`${q.x},${q.y}`)).sort((a, c) => Math.hypot(a.x - door.ix, a.y - door.iy) - Math.hypot(c.x - door.ix, c.y - door.iy))[0] ?? spare(); if (!plain) taken.add(`${t.x},${t.y}`); return t; };
@@ -789,6 +803,7 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
   const lab = (kind: ClueKind, text: string) => { const c = clues.find((x) => x.kind === kind); if (c) c.lab = { text, tags: [] }; };
   const threads = `${fibreColour(K)}, ${FIBRES[clothOf(K)].of} — как ${FIBRES[clothOf(K)].from}`;
   lab('weapon', `${cap(weapon.name)}: отпечатков нет — вытерт${hand.weapon === 'statue' || hand.weapon === 'bottle' ? 'а' : ''}. Волокна ${threads}. Для сравнения нужна его одежда.`);
+  if (staged) lab('weapon', roundOf(V));
   lab('cups', `Вторая чашка: следы слюны. ДНК — ${he(K, 'мужчина', 'женщина')}, в базе не числится. Пригодна для сравнения с образцом.`);
   lab('print', `След подошвы: ${he(K, 'мужской', 'женский')} ботинок, размер ${shoeSize(K)}, протектор «ёлочкой», стёрт с внешней стороны пятки. Песок и соль с тротуара. Для сравнения нужна его обувь.`);
   lab('casing', 'Гильза девятого калибра, отпечатков нет. След бойка чёткий, у каждого пистолета он свой. Для сравнения нужен сам пистолет.');
@@ -807,7 +822,7 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
   const phone = rng.shuffle(suspects.filter((s) => shows(s, 'phone')).map((s) => ({ text: words(s).phone(s.p, V), tags: [{ cat: 'motive' as const, about: s.p.id }] })));
 
   // What the innocent did that evening, or on another day, and will not say. By dice of its own.
-  const secrets = past ? secretsOf({ city, n, V, K, b, u, tk, leave, call, caller, heard, saw, suspects, hand, stranger, spot: standT, first: n === 1, ...(deal && { want: deal.level.secrets }) }) : undefined;
+  const secrets = past ? secretsOf({ city, n, V, K, b, u, tk, leave, call, caller, heard, saw, suspects, hand, stranger, spot: standT, first: n === 1, ...(staged && { shut: true as const }), ...(deal && { want: deal.level.secrets }) }) : undefined;
   for (const s of secrets ?? []) {
     if (s.call) call = s.call;
     if (s.message) phone.push({ text: s.message.text, tags: [] });
@@ -825,7 +840,7 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
   return {
     n, victim: V, killer: K, suspects, unit: u, b, address: homeAddress(city, u), house: isHouse, stranger,
     tk, dep, arr, leave, back, rough, win, surfaces, call, caller, heard, saw, glimpse, gossip, claim: claimStays, clues,
-    weapon: weapon.name, cause: weapon.cause, hand, body: { x: bodyT.x, y: bodyT.y, side, pose }, papers, phone, ...(secrets && { secrets }), ...(deal && { frame: F.id }), ...(loot && { loot }),
+    weapon: weapon.name, cause: weapon.cause, hand, body: { x: bodyT.x, y: bodyT.y, side, pose }, papers, phone, ...(secrets && { secrets }), ...(deal && { frame: F.id }), ...(loot && { loot }), ...(staged && { staged }),
   };
 }
 

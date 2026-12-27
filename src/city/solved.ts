@@ -52,6 +52,8 @@ body.solved-open #hud, body.solved-open #bannerWrap, body.solved-open #keys, bod
 
 export interface Solved {
   face: HTMLElement; name: string; sub: string; title: string;
+  /** None: «РАСКРЫТО». */
+  stamp?: string;
   facts: [string, string][];
   rows: [string, number][];
   /** The department's points before these; the next thing they can buy. */
@@ -82,7 +84,7 @@ export class SolvedWindow {
     this.data = d;
     const late = <T extends HTMLElement>(n: T) => { n.classList.add('late'); return n; };
     const win = el('div', 'win'), left = el('div', 'col'), mid = el('div', 'col'), right = el('div', 'col last'), ft = el('div', 'ft');
-    const photo = el('div', 'photo'), stamp = el('div', 'stampit', 'РАСКРЫТО');
+    const photo = el('div', 'photo'), stamp = el('div', 'stampit', d.stamp ?? 'РАСКРЫТО');
     photo.append(d.face);
     left.append(photo, el('div', 'plq', esc(d.name)), el('div', 'dim', esc(d.sub)), stamp);
     const head = late(el('div', 'head', esc(d.title)));

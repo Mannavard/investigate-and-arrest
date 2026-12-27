@@ -87,7 +87,7 @@ export class Takedown {
   /** Those there is enough against, the detective not having taken anyone yet. */
   get ripe(): Person[] {
     const { ui } = this;
-    if (ui.arrested || ui.closed) return [];
+    if (ui.arrested || ui.closed || ui.ruling.open) return [];
     return [...ui.known].map((id) => this.h.city.people[id]).filter((p) => p !== ui.k.victim && !p.gone && enough(ui.groundsOf(p)));
   }
   /** On their way to him, or waiting: they can still be called off. */
@@ -130,6 +130,7 @@ export class Takedown {
   /** Him: is there enough, is there a paper if it is his home, and whom to send. */
   ask(p: Person) {
     const { ui } = this, D = ui.dispatcher, g = ui.groundsOf(p), shut = () => this.dlg.close();
+    if (ui.ruling.open) { this.dlg.show([{ who: D, text: 'Кого и за что? Полковник пока считает, что убийства не было. Поговорите с ним.' }]); return; }
     if (!enough(g)) { this.dlg.show([{ who: D, text: `${p.name}? Не могу послать людей. ${lackOf(g, !!this.ui.k.street)}` }]); return; }
     const here = this.sees(p), home = here ? this.atHome(p) : true;
     if (!here && p.home === null) { this.dlg.show([{ who: D, text: `Адреса у нас нет. Найдите ${he(p, 'его', 'её')} сами и вызывайте с места.` }]); return; }

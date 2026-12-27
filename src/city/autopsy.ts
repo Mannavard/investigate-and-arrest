@@ -89,7 +89,7 @@ export class Autopsy {
       { who, src, text: `Пришли сами, это правильно. Время теперь точнее: смерть наступила ${this.exact}.` },
       { who, src, text: `${k.cause}. От этого и ${he(V, 'умер', 'умерла')}, быстро. Других причин я искала и не нашла.` },
     );
-    const wound = woundOf(k.hand, !!k.street);
+    const wound = woundOf(k.hand, !!k.street, !!k.staged);
     if (wound) { ui.note('scene', src, wound, [], 'wound'); pages.push({ who, src, text: wound }); }
     if (!k.hand.nails) {
       ui.note('scene', src, `Под ногтями чисто: ${he(V, 'он', 'она')} не ${he(V, 'сопротивлялся', 'сопротивлялась')}.`, [], 'nails');

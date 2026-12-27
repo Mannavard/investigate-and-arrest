@@ -12,18 +12,21 @@ import { he, hhmm } from './words';
 
 import { type Case, type Motive, type Surface, type Tag } from './case';
 import type { Loot } from './loot';
+import { mugOf, writerOf, type Staged } from './staged';
 import { Rng } from '../core/rng';
 import { homeAddress, type Building, type City, type Person } from './gen';
 
 /** What reaches the board once it is looked at. The key keeps a thing from being noted twice. */
 export interface Ev { key: string; title: string; text: string; tags: Tag[]; /** The paper itself, when it is one: the board pins it as it is. */ doc?: Doc; /** In a home searched: evidence, to be packed by the technicians. */ take?: Take }
 /** What a search is after, and whose it is. */
-export interface Take { kind: 'coat' | 'shoes' | 'gun' | 'blade' | 'wallet' | 'loot'; pid: number }
+export interface Take { kind: 'coat' | 'shoes' | 'gun' | 'blade' | 'wallet' | 'loot' | 'keys' | 'script'; pid: number }
 
 /** A paper as it is printed or written: its look, its letterhead, the words. */
 export interface Doc {
   paper: 'a4' | 'a4stamp' | 'note' | 'sticky' | 'receipt';
   hand?: boolean;
+  /** Whose hand, where it matters (staged.ts, writerOf); none: the one hand everybody writes in. */
+  writer?: number;
   caps?: boolean;
   /** A letterhead: the firm's name, a line under it, its colour and a mark (one or two letters). */
   head?: { name: string; sub: string; color: string; mark: string };
@@ -62,7 +65,7 @@ export interface WCard { kind: 'bank' | 'gym' | 'shop'; name: string; sub: strin
 export interface Tx { date: string; time: string; what: string; sum: number }
 
 /** The pictures things are drawn with, lying on a surface. */
-export type ItemArt = 'a4' | 'a4stamp' | 'note' | 'sticky' | 'receipt' | 'envelope' | 'envelope2' | 'laptopc' | 'pcset' | 'phonelie' | 'wallet' | 'tuck' | 'torn' | 'stash' | 'pistol' | 'blade' | 'gearbox' | 'snapshot' | 'watch' | 'ring' | HomeArt;
+export type ItemArt = 'a4' | 'a4stamp' | 'note' | 'sticky' | 'receipt' | 'envelope' | 'envelope2' | 'laptopc' | 'pcset' | 'phonelie' | 'wallet' | 'tuck' | 'torn' | 'stash' | 'pistol' | 'blade' | 'gearbox' | 'snapshot' | 'watch' | 'ring' | 'keys' | 'mug' | 'mug-r' | HomeArt;
 /** What hangs, stands and lies in a home looked through (home.ts): clothes on the rail and on the hooks, shoes, what is on the shelf. */
 export const HOME_SIZE = {
   cards: [61, 42], 'f-blue': [41, 18], 'f-box': [42, 20], 'f-mix': [42, 19], 'h-blue': [15, 83], 'h-cream': [15, 76], 'h-dress': [25, 109],
@@ -77,7 +80,7 @@ export type HomeArt = keyof typeof HOME_SIZE;
 export const SIZE: Record<ItemArt, [number, number]> = {
   a4: [63, 90], a4stamp: [63, 90], note: [32, 53], sticky: [16, 16], receipt: [21, 70], envelope: [62, 34], envelope2: [59, 29],
   ...HOME_SIZE,
-  laptopc: [93, 63], pcset: [130, 59], phonelie: [22, 46], wallet: [27, 25], tuck: [20, 33], torn: [44, 45], stash: [28, 23], pistol: [121, 74], blade: [151, 20], gearbox: [72, 80], snapshot: [38, 48], watch: [119, 33], ring: [53, 62],
+  laptopc: [93, 63], pcset: [130, 59], phonelie: [22, 46], wallet: [27, 25], tuck: [20, 33], torn: [44, 45], stash: [28, 23], pistol: [121, 74], blade: [151, 20], gearbox: [72, 80], snapshot: [38, 48], watch: [119, 33], ring: [53, 62], keys: [71, 57], mug: [69, 57], 'mug-r': [69, 57],
 };
 /** A thing on a surface: a paper to read, or a device or the wallet to open. */
 export interface Item {
@@ -91,7 +94,7 @@ export interface Item {
   /** Grey cloth, dyed this colour. */
   dye?: string;
   /** Held up big once it is picked up. */
-  shot?: { art: 'pistol' | 'blade' | 'gearbox' | 'watch' | 'ring' | 'snap-watch' | 'snap-ring'; name: string; text: string };
+  shot?: { art: 'keys' | 'mug' | 'mug-r' | 'pistol' | 'blade' | 'gearbox' | 'watch' | 'ring' | 'snap-watch' | 'snap-ring'; name: string; text: string };
   /** Who is on the print. */
   faces?: [Person, Person];
   /** What is in it, seen once it is opened: a box, a pocket. */
@@ -290,7 +293,7 @@ export function things(k: Case, city: City): Things {
     const quote = (text.match(/«(.+)»/)?.[1] ?? text).replace(/([^.!?…])$/, '$1.');
     const m: Motive = s.motive;
     if (m === 'debt') {
-      const iou: Doc = { paper: 'note', hand: true, title: 'Расписка',
+      const iou: Doc = { paper: 'note', hand: true, ...(k.staged && { writer: writerOf(k, p) }), title: 'Расписка',
         body: `Я, ${p.name}, ${he(p, 'получил', 'получила')} в долг ${s.loan?.sum ?? '9 000'} долларов. Обязуюсь вернуть до ${s.loan?.due ?? '1 ноября'}.`, sign: last(p) };
       // Afraid of the one who owes her, she may have hidden it with her cash in a bag in the cistern.
       if (!hide({ art: 'stash', name: 'Пакет в бачке', ev, doc: iou, inside: true }, 'toilet', 0.5))
@@ -515,6 +518,7 @@ export function things(k: Case, city: City): Things {
   }
 
   if (k.loot) leavings(k, k.loot, spots, city);
+  if (k.staged) laidOut(k, k.staged, spots, phone, city);
 
   // What the statement says against somebody, in a case made of cards: there it is one of the two places.
   const shown: Tag[] = k.suspects.filter((x) => x.seen?.includes('bank')).map((x) => ({ cat: 'motive', about: x.p.id }));
@@ -522,22 +526,44 @@ export function things(k: Case, city: City): Things {
   return { spots: spots.filter((s) => s.items.length || SURFACES[s.surf].lid), pc, phone, wallet, ident, bank: { name: F.bank, mark: F.bankMark, color: '#1f5f7b', last4, statement, balance, ...(shown.length && { tags: shown }) } };
 }
 
-/** What the stolen things have left behind: the box of one, the papers of another, a photograph of the third. Dice of its own. */
-function leavings(k: Case, l: Loot, spots: Spot[], city: City) {
-  const V = k.victim, rng = new Rng(`leavings ${city.seed} ${k.n}`), dead = he(V, 'погибшего', 'погибшей');
-  const lay = (it: Omit<Item, 'x' | 'y'>, where: Surface[], own: (s: Surface) => number) => {
+/** Lays a thing where it fits; where nothing does, on top of what lies there. */
+const layer = (rng: Rng, spots: Spot[]) => (it: Omit<Item, 'x' | 'y'>, where: Surface[], own: (s: Surface) => number) => {
     const at = [...rng.shuffle(where), 'floor' as Surface].map((s) => spots.find((x) => x.surf === s)).filter((x) => !!x);
     for (const sp of at) if (placeOn(rng, sp, { ...it, x: 0, y: 0 }, own(sp.surf))) return;
     // Everything is full: on top of what lies there.
     const sp = at[at.length - 1], a = SURFACES[sp.surf].area;
     sp.items.push({ ...it, x: rng.int(a[0], a[2] - 40), y: rng.int(a[1], a[3] - 50), k: 0.6, rot: 0 });
-  };
+};
+/** What the stolen things have left behind: the box of one, the papers of another, a photograph of the third. Dice of its own. */
+function leavings(k: Case, l: Loot, spots: Spot[], city: City) {
+  const V = k.victim, rng = new Rng(`leavings ${city.seed} ${k.n}`), dead = he(V, 'погибшего', 'погибшей'), lay = layer(rng, spots);
   const box = `Пустая коробка: ${l.device.name}. На наклейке серийный номер ${l.device.no}. Самой вещи нет.`;
   lay({ art: 'gearbox', name: 'Пустая коробка', ev: { key: 'loot:device', title: 'Пустая коробка', text: box, tags: [] }, shot: { art: 'gearbox', name: 'Пустая коробка', text: box } }, ['desk', 'coffee', 'bed', 'sofa', 'sideboard'], (s) => 0.75 * (SURFACES[s].k ?? 1));
   const snap = `Снимок. ${he(V, 'Рука', 'Рука')} ${dead}, ${l.worn.on}.`;
   lay({ art: 'snapshot', name: 'Снимок', ev: { key: 'loot:worn', title: 'Снимок', text: snap, tags: [] }, shot: { art: `snap-${l.worn.art}`, name: 'Снимок', text: snap } }, ['night', 'sideboard', 'desk', 'coffee', 'kitchen'], (s) => SURFACES[s].k ?? 1);
   const doc: Doc = { paper: 'a4stamp', title: 'Гарантийный талон', meta: [`№ ${rng.int(1000, 9999)}`], body: `Изделие: ${l.shelf.name}\nСерийный номер: ${l.shelf.no}\nРазмер: 30 × 15 см\n\nПокупатель: ${V.name}\nГарантия: 24 месяца` };
   lay({ art: 'a4stamp', name: 'Гарантийный талон', ev: { key: 'loot:shelf', title: 'Гарантийный талон', text: `${upFirst(l.shelf.name)}, 30 × 15 см, серийный номер ${l.shelf.no}. В ${k.house ? 'доме' : 'квартире'} её нет.`, tags: [] }, doc }, ['desk', 'sideboard', 'kitchen', 'night', 'coffee'], (s) => SURFACES[s].k ?? 1);
+}
+
+/**
+ * Of a killing laid out as a suicide: the note, and her own things, which say something else. All of them lie there in
+ * every such case, so that none tells by being there. Dice of its own.
+ */
+function laidOut(k: Case, s: Staged, spots: Spot[], phone: Phone | null, city: City) {
+  const V = k.victim, rng = new Rng(`laid out ${city.seed} ${k.n}`), lay = layer(rng, spots), own = (x: Surface) => SURFACES[x].k ?? 1, line = (t: string) => t.replace(/\n/g, ' ');
+  const paper = (key: string, name: string, art: ItemArt, doc: Doc, text: string, where: Surface[]) => lay({ art, name, ev: { key: `paper:${key}`, title: name, text, tags: [] }, doc }, where, own);
+  paper('farewell', 'Записка', 'note', { paper: 'note', hand: true, writer: s.signs.includes('script') ? 1 : 0, body: s.note }, `«${line(s.note)}» От руки, без подписи.`, ['kitchen', 'coffee', 'desk']);
+  const list = rng.shuffle(GOODS.map(([n]) => n[0].toLowerCase() + n.slice(1).replace(/ \d.*$/, ''))).slice(0, 4);
+  paper('shopping', 'Список покупок', 'note', { paper: 'note', hand: true, writer: 0, title: 'Купить', body: list.join('\n') }, `Купить: ${list.join(', ')}. От руки.`, ['kitchen', 'sideboard', 'desk', 'coffee', 'night']);
+  const art = s.left ? 'mug' : 'mug-r', text = mugOf(s);
+  lay({ art, name: 'Кружка', ev: { key: 'paper:mug', title: 'Кружка', text, tags: [] }, shot: { art, name: 'Кружка', text } }, ['kitchen', 'coffee', 'desk'], (x) => 0.75 * own(x));
+  if (s.signs.includes('plan')) paper('plan', 'Памятка', 'sticky', { paper: 'sticky', hand: true, writer: 0, body: `${calDate(city.day, -1)} ${s.plan.at}\n${s.plan.what}` }, `«Завтра, ${s.plan.at}: ${s.plan.what}».`, ['sideboard', 'night', 'desk', 'kitchen', 'coffee', 'fridge']);
+  if (!s.bye || !phone) return;
+  const to = city.people[s.bye.to], time = hhmm(s.bye.at), ev: Ev = { key: 'phone:bye', title: 'Телефон', text: `Сегодня, ${time}, ${V.name} → ${to.name}: «${s.bye.text}»`, tags: [] };
+  const had = phone.chats.find((c) => c.name === to.name), c: Chat = had ?? { name: to.name, color: '#8064a2', msgs: [], ev: [] };
+  c.msgs.push({ out: true, day: 'Сегодня', time, text: s.bye.text });
+  (c.ev ??= []).push(ev);
+  phone.chats = [c, ...phone.chats.filter((x) => x !== c)];
 }
 
 /**

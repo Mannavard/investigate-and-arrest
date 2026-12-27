@@ -25,7 +25,7 @@ describe('the technicians in a case', () => {
       go: (u: { to: unknown }, to: unknown, t: number) => { u.to = to; drive(u as never, t); },
     };
     const ui = {
-      k, police, squad, dispatcher: {}, h: { city, now: () => o.t, det: { b: -1, f: 0, x: 0, y: 0 } }, labReady: () => null, passedBy() {}, spotted: (c: Clue) => o.rung.push(`нашли ${c.name}`), fetched: (u: number) => o.rung.push(`опись ${u}`), renderBoard() {}, cleared() {},
+      ruling: { open: false, quiet: false, wanted: false, suicide: false }, k, police, squad, dispatcher: {}, h: { city, now: () => o.t, det: { b: -1, f: 0, x: 0, y: 0 } }, labReady: () => null, passedBy() {}, spotted: (c: Clue) => o.rung.push(`нашли ${c.name}`), fetched: (u: number) => o.rung.push(`опись ${u}`), renderBoard() {}, cleared() {},
       ring: (_: unknown, text: string) => o.rung.push(text), found: (c: Clue) => { c.seen = true; }, bodyIn: () => { o.bodyIn = true; }, autopsy: { begin: (t: number) => { o.doctor++; expect(o.bodyIn).toBe(true); expect(t).toBeLessThanOrEqual(o.t); } },
       toLab: (l: Clue[]) => { for (const c of l) { c.sent = true; o.lab.push(c); } },
     } as unknown as CaseUI;

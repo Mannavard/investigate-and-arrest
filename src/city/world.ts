@@ -17,7 +17,7 @@ export const GEN = 7;
 
 /** Something that happened in the city: from the day after `day` on, it holds. */
 export type Ev =
-  | { day: number; k: 'dead'; p: number; why: 'murder' | 'age' | 'gang' }
+  | { day: number; k: 'dead'; p: number; why: 'murder' | 'age' | 'gang' | /** Not settled, or put down as her own doing (ruling.ts). */ 'unclear' }
   /** Sent down: in the county jail, at the cot `cell`. */
   | { day: number; k: 'jail'; p: number; cell: { f: number; x: number; y: number }; until?: number }
   /** Out of jail, home again (or out of town if he has none). */
@@ -59,6 +59,8 @@ export interface CaseRec {
   hands?: boolean;
   /** Made by the people's history (secret.ts); none: without it. */
   past?: boolean;
+  /** Put down as a suicide, right or wrong (ruling.ts): nobody has told the detective which. */
+  ruled?: 'suicide';
   /** How long he got. */
   years?: number;
   /** Whom the detective gave his word not to touch, for a name (missing.ts). He remembers it. */

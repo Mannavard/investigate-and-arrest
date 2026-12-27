@@ -44,6 +44,10 @@ const CSS = `
 #dlg { --rw: min(calc(var(--u) * 250), calc(100vw - var(--u) * 98)); --rx: calc((100vw - var(--rw) - var(--u) * 86) / 2); }
 #dlg .bub.radio { left: calc(var(--rx) + var(--u) * 86); width: var(--rw); bottom: calc(var(--u) * 7); height: calc(var(--u) * 88 + var(--keys)); padding: 0; display: grid; grid-template: minmax(0, 1fr) calc(var(--keys) + var(--u)) / minmax(0, 1fr) 0; }
 #dlg .radio .talk { display: flex; flex-direction: column; min-height: 0; margin: 0; padding: calc(var(--u) * 6) calc(var(--u) * 7) 0; border: 0; }
+/* Whole notes are read here, three lines of them over the rows. */
+#dlg .bub.radio.long { height: calc(var(--u) * 110 + var(--keys)); }
+/* As high for a short one, so that the rows stay where they are. */
+#dlg .long .extra { height: calc(var(--u) * 22.5); overflow-y: auto; scrollbar-width: none; }
 #dlg .radio .from { flex: none; padding: 0 calc(var(--u) * 4); }
 #dlg .radio .say { flex: 0 1 auto; height: auto; min-height: 0; }
 #dlg .radio .bars { flex: none; margin-top: calc(var(--u) * 3); padding-top: calc(var(--u) * 3); }
@@ -388,7 +392,7 @@ export class Dialogue {
     if (p.text) say.append(this.txt);
     this.more = this.extra = null;
     if (this.choices) {
-      if (this.choices.some((c) => c.more)) say.append((this.extra = div('extra')));
+      if (this.choices.some((c) => c.more)) { say.append((this.extra = div('extra'))); col.classList.add('long'); }
       this.list = div('bars');
       right.append(this.list);
       this.fill();

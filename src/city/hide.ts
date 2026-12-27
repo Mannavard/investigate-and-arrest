@@ -14,12 +14,13 @@ import type { City, Person } from './gen';
 import { kindIn, type Kind } from './grill';
 import type { HomeSpot } from './home';
 import { phoneOf } from './order';
+import { writerOf } from './staged';
 import { WEAR } from './wear';
 import { cap, he } from './words';
 
-type Small = 'gun' | 'blade' | 'wallet' | 'loot';
+type Small = 'gun' | 'blade' | 'wallet' | 'loot' | 'keys';
 /** Their pictures are drawn large, to be held up; lying about they are to the scale of the rest. */
-const PIC: Record<Small, { art: ItemArt; k: number; name: string }> = { gun: { art: 'pistol', k: 0.45, name: 'Пистолет' }, blade: { art: 'blade', k: 0.42, name: 'Складной нож' }, wallet: { art: 'wallet', k: 1, name: 'Кошелёк' }, loot: { art: 'watch', k: 0.36, name: 'Часы' } };
+const PIC: Record<Small, { art: ItemArt; k: number; name: string }> = { gun: { art: 'pistol', k: 0.45, name: 'Пистолет' }, blade: { art: 'blade', k: 0.42, name: 'Складной нож' }, wallet: { art: 'wallet', k: 1, name: 'Кошелёк' }, loot: { art: 'watch', k: 0.36, name: 'Часы' }, keys: { art: 'keys', k: 0.42, name: 'Ключи' } };
 /** The first of these the home has; the rest of its furniture after them. */
 const WHERE: Record<Kind, Surface[]> = {
   soft: ['washer', 'hamper', 'bin', 'bed', 'sofa'], sly: ['toilet', 'shelf'], cold: ['sideboard', 'night', 'desk', 'coffee'],
@@ -31,6 +32,8 @@ const AT: Partial<Record<Surface, string>> = {
   bed: 'Лежал под подушкой', sofa: 'Лежал между подушками дивана',
 };
 const OPEN = 'Лежал на виду';
+/** What people write down for themselves. */
+const LEAVES = ['оплатить счета\nпозвонить в сервис\nкупить лампочки', 'масло поменять\nсвечи\nспросить про шины', 'отдать книгу\nкупить соль\nпочта до шести'];
 /** A phone is not hidden: it lies where he left it. */
 const PHONE: Surface[] = ['night', 'coffee', 'desk', 'sideboard', 'kitchen', 'sofa', 'bed'];
 
@@ -74,10 +77,11 @@ export function hideIn(k: Case, city: City, unit: number, spots: HomeSpot[], gun
     at ??= force(rng, spots, it);
     let where = at.surf in AT && !(kind === 'cold' && at.surf === 'bed') ? AT[at.surf]! : OPEN;
     if (what === 'loot') where = where.replace(/^Лежал/, k.loot!.worn.art === 'watch' ? 'Лежали' : 'Лежало').replace(/^Стоял/, k.loot!.worn.art === 'watch' ? 'Лежали' : 'Лежало');
+    if (what === 'keys') where = where.replace(/^Лежал/, 'Лежали').replace(/^Стоял/, 'Лежали');
     it.said = `${text} ${where}.`;
     it.ev!.text = `${what === 'wallet' ? `${p.name}: дома кошелёк с документами ${he(k.victim, 'погибшего', 'погибшей')}.` : what === 'loot' ? text : `${pic.name}: ${p.name}. ${text}`} ${where}.`;
     if (what === 'wallet') it.open = 'wallet';
-    else it.shot = { art: pic.art as 'pistol' | 'blade' | 'watch' | 'ring', name: pic.name, text: `${it.said}` };
+    else it.shot = { art: pic.art as 'pistol' | 'blade' | 'watch' | 'ring' | 'keys', name: pic.name, text: `${it.said}` };
   };
   for (const p of all) {
     const cold = kindIn(k, p) === 'cold';
@@ -85,7 +89,15 @@ export function hideIn(k: Case, city: City, unit: number, spots: HomeSpot[], gun
     if (p === k.killer && k.hand.way === 'blade') put(p, 'blade', `Клинок узкий, у острия зазубрина. ${cold ? 'Вычищен и сложен.' : 'Вымыт наспех.'}`);
     // The one thing he could not bring himself to sell.
     if (p === k.killer && k.loot) put(p, 'loot', `${cap(k.loot.worn.name)}. На обороте инициалы: ${k.victim.name.split(' ').map((x) => x[0]).join('. ')}.`);
+    // He locked up after himself, and has not got rid of them yet.
+    if (p === k.killer && k.staged) put(p, 'keys', `Связка: два ключа и кожаный брелок. Дома ${he(p, 'у него', 'у неё')} замки другие.`);
     if (k.secrets?.some((s) => s.kind === 'found' && s.p === p)) put(p, 'wallet', `Документы ${he(k.victim, 'погибшего', 'погибшей')}. Денег нет.`);
+  }
+  // Everybody has something written by hand at home: with whose the note is to be compared.
+  if (k.staged) for (const p of all) if (k.suspects.some((s) => s.p === p)) {
+    const body = rng.pick(LEAVES), name = 'Листок, исписанный от руки', text = `${p.name}, от руки: «${body.replace(/\n/g, ', ')}».`;
+    const it: Item = { art: 'note', name, x: 0, y: 0, doc: { paper: 'note', hand: true, writer: writerOf(k, p), body }, ev: { key: `look:${unit}:script:${p.id}`, title: 'Осмотр жилья', text, tags: [], take: { kind: 'script', pid: p.id } } };
+    if (!PHONE.some((surf) => { const s = spots.find((x) => x.surf === surf && (!x.of.length || x.of.includes(p.id))); return !!s && small(rng, s, it); })) force(rng, spots, it);
   }
   // The phones of the gang, last: the rest lies as it lay before there were any.
   if (k.street) for (const p of all) if (p.gang === k.street.gang) {

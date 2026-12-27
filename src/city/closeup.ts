@@ -50,7 +50,9 @@ export interface Scanner { readonly on: boolean; toggle(): void; marks(view: str
 export interface ThingShot { art: 'knife' | 'knifeblock' | 'blockfull' | 'statue' | 'hammer' | 'bottle' | 'cord' | 'cups' | 'washed' | 'print' | 'door' | 'casing' | 'button' | 'slider' | 'lace' | 'blade' | 'pistol'
   // Out in the street (street.ts), a burglary (loot.ts).
   | 'casings' | 'tracks' | 'glass'
-  | 'doorbroken' | 'drawer' | 'dust' | 'gearbox' | 'camera' | 'tablet' | 'speaker' | 'watch' | 'ring' | 'snap-watch' | 'snap-ring'; name: string; text: string }
+  // Laid out as a suicide (staged.ts).
+  | 'doorshut' | 'keys' | 'mug' | 'mug-r'
+  | 'doorbroken' | 'drawer' | 'dust' | 'gearbox' | 'camera' | 'tablet' | 'speaker' | 'watch' | 'ring' | 'snap-watch' | 'snap-ring'; name: string; text: string; /** What it lies on, if not on what its like does. */ on?: 'floor' | 'table' }
 
 /** The stage of every close-up, in art px. */
 const W = 256, H = 192;
@@ -59,6 +61,7 @@ const UNDER: Record<ThingShot['art'], 'floor' | 'table' | null> = {
   knifeblock: null, blockfull: null, knife: 'floor', statue: 'floor', hammer: 'floor', bottle: 'floor', cord: 'floor', casing: 'floor', button: 'floor', slider: 'floor', lace: 'floor',
   cups: 'table', blade: 'table', pistol: 'table', washed: null, print: null, door: null,
   casings: null, tracks: null, glass: null,
+  doorshut: null, keys: 'table', mug: 'table', 'mug-r': 'table',
   doorbroken: null, drawer: null, dust: null, 'snap-watch': null, 'snap-ring': null, gearbox: 'table', camera: 'table', tablet: 'table', speaker: 'table', watch: 'table', ring: 'table',
 };
 /** The furniture drawn empty for a home: what hangs and stands there is laid on it (home.ts). */
@@ -1509,7 +1512,7 @@ export class Closeup {
     const s = this.scale(W, H, 140);
     const { stage, cv, g } = this.canvas(W, H, s);
     stage.classList.add('framed');
-    const under = UNDER[shot.art];
+    const under = shot.on ?? UNDER[shot.art];
     const im = IMG[shot.art];
     const uv = this.uv(shot.art, stage, cv, s, () => paint());
     const paint = () => {
@@ -1645,6 +1648,7 @@ function docEl(d: Doc, box: [number, number, number, number], s: number): HTMLEl
     html += `<div class="b">${esc(d.body)}</div>`;
     if (d.sign) html += `<div class="sg">${esc(d.sign)}</div>`;
   }
+  if (d.hand && d.writer) { const w = SCRIPTS[d.writer], px = parseFloat(el.style.fontSize) * w.size; Object.assign(el.style, { fontFamily: w.font, fontWeight: String(w.weight), fontSize: `${Math.round(px)}px`, transform: `skewX(${w.slant}deg)` }); }
   // On a ruled page the hand keeps to the lines (5 art px apart); it is fitted by size, not spacing.
   if (d.paper === 'note' && d.hand) el.style.lineHeight = `${5 * s}px`;
   el.innerHTML = html;
@@ -1908,6 +1912,14 @@ const RULED: Record<'note' | 'a4', { first: number; step: number; left: number; 
   note: { first: 28, step: 9, left: 14, right: 101, bottom: 166 },
   a4: { first: 20, step: 9, left: 9, right: 95, bottom: 150 },
 };
+/** The hands papers are written in, by `writer`: the usual one, and those told from it at a glance (staged.ts). */
+const PLAIN = "'Segoe Print', 'Ink Free', 'Bradley Hand', cursive";
+const SCRIPTS = [
+  { font: PLAIN, weight: 400, size: 1, slant: 0 },
+  { font: `Caveat, ${PLAIN}`, weight: 700, size: 1.25, slant: -14 },
+  { font: `Caveat, ${PLAIN}`, weight: 700, size: 1.1, slant: 10 },
+  { font: PLAIN, weight: 700, size: 0.85, slant: -8 },
+];
 const INKED = new WeakMap<Doc, HTMLCanvasElement>();
 /** The whole sheet as it was before it was torn: Pixellab's paper, and the words written on it in pen. */
 function inkedSheet(doc: Doc): HTMLCanvasElement {
@@ -1929,7 +1941,8 @@ function inkedSheet(doc: Doc): HTMLCanvasElement {
   ink.width = c.width; ink.height = c.height;
   const k = ink.getContext('2d')!;
   const px = Math.round(R.step * INK * (doc.caps ? 0.78 : 1.05));
-  const face = (scale = 1) => doc.caps ? `700 ${Math.round(px * scale)}px 'Segoe UI', Arial, sans-serif` : `${Math.round(px * scale)}px 'Segoe Print', 'Ink Free', 'Bradley Hand', cursive`;
+  const own = SCRIPTS[doc.writer ?? 0];
+  const face = (scale = 1) => doc.caps ? `700 ${Math.round(px * scale)}px 'Segoe UI', Arial, sans-serif` : `${own.weight} ${Math.round(px * scale * own.size)}px ${own.font}`;
   k.fillStyle = '#000';
   k.textBaseline = 'alphabetic';
   const L = R.left * INK, Rt = R.right * INK;

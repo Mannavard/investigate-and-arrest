@@ -63,6 +63,8 @@ export interface Night {
   want?: [number, number];
   /** It was out in the street: nobody has been in there before, or after. */
   street?: true;
+  /** She lies behind a locked door: nobody has come in after. */
+  shut?: true;
 }
 
 const COME: Partial<Record<Motive, number>> = { debt: 1, ex: 0.9, partner: 1, heir: 1, work: 0.5, grudge: 0.5, jealous: 0.6, gang: 0.3 };
@@ -135,7 +137,7 @@ function wishes(k: Night, s: Suspect): { w: number; kind: SecretKind; make: (t: 
   if (sd) out.push({ w: sd.kind === 'cards' ? 2 + (t.vice === 'gamble' ? 0.8 : 0) : 2 * (0.7 + t.greed), kind: 'side', make: (x) => x.side(sd) });
   if (old) out.push({ w: old.what === 'mistake' ? 3 : 1.6 * (1.3 - t.nerve), kind: 'police', make: (x) => x.police(old) });
   // In need, or of those who take what lies there; and with something to come to her for.
-  if (!k.street && (h.need.level || t.greed > 0.55)) out.push({ w: come * (0.5 + 0.6 * h.need.level) * (0.5 + t.greed) * (1.4 - t.loyal), kind: 'found', make: (x) => x.found(h) });
+  if (!k.street && !k.shut && (h.need.level || t.greed > 0.55)) out.push({ w: come * (0.5 + 0.6 * h.need.level) * (0.5 + t.greed) * (1.4 - t.loyal), kind: 'found', make: (x) => x.found(h) });
   for (const l of p.links) {
     const q = city.people[l.to];
     if (!q || q.gone || q.home !== p.home || !['spouse', 'child'].includes(sortOf(l.kind))) continue;

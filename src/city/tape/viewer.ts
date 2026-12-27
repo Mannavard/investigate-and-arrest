@@ -914,7 +914,7 @@ export function makeViewer(tapes: Tapes, ui: CaseUI, h: Host, booth: Booth): Vie
       if (w.b.hidden) continue;
       if (w.b.dataset.i !== `${here}:${i}${lit && lost!.k}`) {
         w.b.dataset.i = `${here}:${i}${lit && lost!.k}`; w.b.classList.toggle('lit', lit);
-        w.b.replaceChildren(arrowCap(w.dx, w.dy), ...(lit ? [wentText()] : toScene(w.dx, w.dy, i) ? ['к месту убийства'] : []));
+        w.b.replaceChildren(arrowCap(w.dx, w.dy), ...(lit ? [wentText()] : toScene(w.dx, w.dy, i) ? [ui.ruling.quiet ? 'к месту' : 'к месту убийства'] : []));
         w.b.style.display = 'flex'; w.b.style.alignItems = 'center'; w.b.style.gap = 'calc(var(--u) * 2)'; w.b.style.height = 'calc(var(--u) * 11)';
         w.plate();
       }
@@ -1077,7 +1077,7 @@ export function makeViewer(tapes: Tapes, ui: CaseUI, h: Host, booth: Booth): Vie
     tip.hidden = !s && !over && !hover && !hour && !scene && when < 0;
     if (hour || scene) {
       const r = rule.getBoundingClientRect(), x = hour ? overRule : mapMouse.x;
-      says(tip, hour ? hour.text : `Место убийства · ${ui.k.b.address}`, plateTip);
+      says(tip, hour ? hour.text : `${ui.ruling.quiet ? 'Место' : 'Место убийства'} · ${ui.k.b.address}`, plateTip);
       tip.style.left = `${Math.round(Math.max(4, Math.min(innerWidth - tip.offsetWidth - 4, x - tip.offsetWidth / 2)))}px`; tip.style.top = `${Math.round(hour ? r.top - 9 * u() : mapMouse.y + 9 * u())}px`;
     } else if (over) {
       const r = overWay >= 0 && overMap < 0 ? ways[overWay].b.getBoundingClientRect() : { left: mapMouse.x, bottom: mapMouse.y + 6 * u(), width: 0 };

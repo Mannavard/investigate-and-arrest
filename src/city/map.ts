@@ -222,7 +222,7 @@ export class CityMap {
     if (!k) return [];
     const out: Pin[] = [], { city } = this.h;
     const pin = (b: Building, id: MarkId, label: string) => out.push({ x: b.x + b.w / 2, y: b.y + b.h / 2, b, id, label });
-    if (!k.closed) pin(k.k.b, 'crime', 'Убийство');
+    if (!k.closed) pin(k.k.b, 'crime', k.ruling.open ? 'Смерть' : 'Убийство');
     if (k.home) pin(k.home.b, 'home', 'Дом');
     const his = k.convicts(), jail = his.length ? city.buildings.find((b) => b.kind === 'prison') : null;
     if (jail) pin(jail, 'jail', his.length > 1 ? `Осуждённых: ${his.length}` : city.people[his[0].killer].name);

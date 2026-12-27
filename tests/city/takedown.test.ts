@@ -23,7 +23,7 @@ const scene = () => {
     send: (_: unknown, to: { b: { door: Pt; front: string } }, t: number) => { const u = { onThere: null, state: 'drive', since: 0, to, walk() { return kerb(this.to.b); } }; units.push(u); o.due.push({ u, t: t + 300 }); return u; },
   };
   const ui = {
-    squad, police: city.buildings.find((b) => b.kind === 'police')!, dispatcher: {}, warrants: new Set<number>([sleeper.id]), shooting: false, wild: false, renderBoard() {},
+    ruling: { open: false, quiet: false, wanted: false, suicide: false }, squad, police: city.buildings.find((b) => b.kind === 'police')!, dispatcher: {}, warrants: new Set<number>([sleeper.id]), shooting: false, wild: false, renderBoard() {},
     ring: (_: unknown, text: string) => o.rung.push(text), taken: (p: Person, f: Force, u: unknown) => o.took.push([p, f, u]),
     pin: (p: Person, t: number) => { const place = { ...locate(city, p, t).place! }; p.segs = [...cutAt(p.segs ?? [], t), { k: 'stay', place, t0: t, t1: Infinity }]; return place; },
   };

@@ -15,7 +15,9 @@ export type Place4 = 'paper' | 'phone' | 'talk' | 'bank';
 /** What shows he was near: a passer-by, a neighbour at the window or the spyhole, a camera, his own at home («he was out»). */
 export type Near = 'street' | 'window' | 'camera' | 'kin';
 /** What shows his touch: the same words as `touches` in hand.ts, and his fingers. */
-export type Touch = 'fibres' | 'nails' | 'cups' | 'print' | 'torn' | 'gun' | 'blade' | 'fingers';
+export type Touch = 'fibres' | 'nails' | 'cups' | 'print' | 'torn' | 'gun' | 'blade' | 'fingers'
+  // Of a staged suicide (staged.ts): the victim's keys at his home, his finger on a round, his hand in the note.
+  | 'keys' | 'round' | 'script';
 export type Sign = Place4 | Near | Touch;
 export const NEAR: Near[] = ['street', 'window', 'camera', 'kin'];
 

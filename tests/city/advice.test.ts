@@ -28,7 +28,7 @@ const at = (over: Partial<UI> = {}) => ({
   identified: false, known: new Set<number>(), warrants: new Set<number>(), searched: new Set<number>(), refused: new Set<number>(), charge: {}, labReady: () => null,
   forensics: { sceneDue: true, atScene: null, cleared: false, waiting: [] },
   win: k.rough, autopsy: { ready: null, told: null, waits: false, alibi: () => ({ note: null, stale: false, covers: false }) },
-  ending: { asked: () => null, hint: () => '', trial: null, done: null }, police: city.buildings[0], freed: new Set<number>(), takedown: { state: '', ripe: [], busy: false, due: null }, ...over,
+  ruling: { open: false, quiet: false, wanted: false, suicide: false }, ending: { asked: () => null, hint: () => '', trial: null, done: null }, police: city.buildings[0], freed: new Set<number>(), takedown: { state: '', ripe: [], busy: false, due: null }, ...over,
 }) as unknown as UI;
 const see = (...kinds: string[]) => k.clues.forEach((c) => { c.seen = kinds.includes(c.kind); });
 const patrol = { key: 'patrol', kind: 'talk', tags: [], text: '', src: '', id: 1 } as unknown as UI['notes'][number];

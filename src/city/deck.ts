@@ -18,12 +18,13 @@ import { kindOf, type Kind } from './grill';
 import { HOUSE, tornOf, touches, type Hand, type Way } from './hand';
 import { stole } from './loot';
 import { latents } from './prints';
+import { shownIn } from './staged';
 import { refuses } from './swab';
 import { eyes, onTape } from './tape/passes';
 import type { CaseRec } from './world';
 
-/** How cases are made now. 0: before the killers' hands were told apart; 1: by the hand; 2: by the people's history; 3: of cards; 4: with a robbery among the frames; 5: with a gang's shooting in the street. */
-export const DECK = 5;
+/** How cases are made now. 0: before the killers' hands were told apart; 1: by the hand; 2: by the people's history; 3: of cards; 4: with a robbery among the frames; 5: with a gang's shooting in the street; 6: with a killing laid out as a suicide. */
+export const DECK = 6;
 /** By which of them this one was made. */
 export const madeBy = (r: Pick<CaseRec, 'made' | 'hands' | 'past'>): number => r.made ?? (r.past ? 2 : r.hands ? 1 : 0);
 
@@ -73,6 +74,9 @@ export function handsBy(city: City, K: Person, motive: string, F: Frame, d: Deal
   const ways = (Object.entries(nature.ways) as [Way, number][]).filter(([w]) => (w !== 'gun' || gun) && WAY_CARDS[w].since <= d.made)
     .map(([w, x]) => ({ w, x: rng.next() ** (1 / x) })).sort((a, b) => b.x - a.x).map((x) => x.w);
   const out: Hand[] = [];
+  // It has to look like her own doing: one way only, and a pistol that leads to nobody, so he need not own one.
+  if (F.id === 'staged') return (kind === 'sly' || kind === 'cold') && (d.slack > 1 || !lately.some((p) => p.kind === kind && p.way === 'gun'))
+    ? [{ kind, way: 'gun', weapon: 'pistol', guest: 'print', print: false, fibres: false, nails: false, torn: null, wiped: kind === 'sly', gloves: kind === 'cold', clean: true, phoneGone: false, staged: true }] : [];
   for (const way of ways) {
     if (d.slack < 2 && lately.some((p) => p.kind === kind && p.way === way)) continue;
     for (let i = 0; i < 4; i++) {
@@ -134,6 +138,7 @@ export function weigh(city: City, k: Case): Weight {
   const { killer: K, hand } = k, has = (kind: string) => k.clues.some((c) => c.kind === kind);
   const { near, faces } = nearOf(city, k);
   const touch = ([['fibres', hand.fibres && has('weapon')], ['nails', hand.nails], ['cups', has('cups')], ['print', has('print')], ['torn', has('torn')], ['gun', has('casing')], ['blade', hand.way === 'blade'],
+    ['keys', !!k.staged], ['round', !!k.staged], ['script', !!k.staged?.signs.includes('script')],
     ['fingers', latents(k, city).some((l) => l.pid === K.id)]] as [Touch, boolean][]).filter(([, x]) => x).map(([t]) => t);
   // The pistol's history, and not his own: it is the whole gang's reason.
   const why = k.stranger || k.street ? [] : seenAt(k, city, K);
@@ -155,6 +160,7 @@ export function faults(city: City, k: Case, w = weigh(city, k), d?: Deal): strin
   need(w.touch.some((t) => t !== 'fingers' && t !== 'print'), 'касался: одного следа мало для суда');
   need(k.suspects.length === 3, 'подозреваемых меньше трёх');
   need(!!(k.secrets?.length || k.street) && k.secrets!.every((s) => s.proofs.filter((x) => x.clears).length >= 2 && s.proofs.every((x) => !x.clears || SECRET_CARDS[s.kind].clears.includes(x.by))), 'тайну нечем снять');
+  need(!k.staged || (k.staged.signs.length >= 3 && shownIn(k, things(k, city))), 'самоубийство: меньше трёх нестыковок, или их не увидеть');
   need(!d || d.slack > 0 || !!k.street || (k.secrets?.length ?? 0) >= d.level.secrets[0], 'тайн меньше, чем положено');
   return out;
 }

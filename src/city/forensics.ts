@@ -65,7 +65,7 @@ export class Forensics {
   /** On their way to a home that is searched, or at work in it. */
   atHome(unit: number): 'drive' | 'work' | null { return !this.stops().some((s) => s.k === 'home' && s.unit === unit) ? null : this.run?.bags && this.run.stops[0].k === 'home' && this.run.stops[0].unit === unit ? 'work' : 'drive'; }
   /** Worth calling: there is something for them, and he knows of it. */
-  get wanted() { return (this.sceneDue && this.ui.k.clues.some((c) => c.seen && (c.kind === 'patrol' || c.kind === 'body' || c.takeable))) || this.waiting.length > 0; }
+  get wanted() { return !this.ui.ruling.quiet && ((this.sceneDue && this.ui.k.clues.some((c) => c.seen && (c.kind === 'patrol' || c.kind === 'body' || c.takeable))) || this.waiting.length > 0); }
 
   /** How it stands with a piece of evidence, in a few words. */
   stateOf(c: Clue): string {
@@ -74,7 +74,7 @@ export class Forensics {
     if (c.sent) return 'исследовано';
     if (c.taken) return 'везут в лабораторию';
     if (c.wait ? this.coming(c) : this.atScene) return c.wait?.unit !== undefined ? (this.atHome(c.wait.unit) === 'work' ? 'криминалисты работают' : 'криминалисты едут') : c.wait || this.atScene === 'drive' ? 'криминалисты едут' : 'криминалисты работают';
-    return 'ждёт криминалистов';
+    return this.ui.ruling.quiet ? 'лежит на месте' : 'ждёт криминалистов';
   }
 
   // ---- the call ----

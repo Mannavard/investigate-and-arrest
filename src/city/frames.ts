@@ -9,6 +9,7 @@ import type { Rng } from '../core/rng';
 import type { Card } from './cards';
 import type { Motive } from './case';
 import type { City, Person } from './gen';
+import { kindOf } from './grill';
 
 /** Whom a frame may choose from tonight. The lists are made when they are first asked for. */
 export interface Casting {
@@ -56,6 +57,17 @@ const gang: Frame = {
   cast: (o) => o.shooters(),
 };
 
-export const FRAMES: Frame[] = [quarrel, stranger, robbery, gang];
+/** A calm one of her own laid it out as a suicide, and it is called in as one: what does not fit is for the detective to see (staged.ts). */
+const staged: Frame = {
+  id: 'staged', name: 'Подстроенное самоубийство', stranger: false, gives: { phone: 1, keys: 1, round: 1 }, takes: { cups: 1, fibres: 1, nails: 1, torn: 1, print: 1, gun: 1, fingers: 1 }, weight: 1, since: 6,
+  *cast(o) {
+    const calm = (K: Person, m: Motive) => ['sly', 'cold'].includes(kindOf(K, m));
+    for (const c of o.feuds()) if (c.m && calm(c.K, c.m)) yield c;
+    // Few towns have such a pair tonight: then an old debt nobody knew of.
+    for (const c of o.callers(false)) if (calm(c.K, 'debt') && c.K.traits.greed > 0.45 && !c.V.links.some((l) => l.to === c.K.id)) yield { ...c, m: 'debt' };
+  },
+};
+
+export const FRAMES: Frame[] = [quarrel, stranger, robbery, gang, staged];
 /** By its own name, or the lab's word for the first of them. */
 export const frameOf = (id: string): Frame | undefined => FRAMES.find((f) => f.id === (id === 'known' ? 'quarrel' : id));

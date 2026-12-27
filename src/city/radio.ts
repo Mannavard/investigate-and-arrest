@@ -7,7 +7,7 @@
 import type { CaseUI } from './caseui';
 import type { Choice, Dialogue, Speaker } from './dialogue';
 import { Gus } from './gus';
-import { cap, hhmm } from './words';
+import { cap, he, hhmm } from './words';
 
 /** What the night has been like, a new one each time she is asked. */
 const NIGHT = [
@@ -24,18 +24,19 @@ export class Radio {
   constructor(private ui: CaseUI, private dlg: Dialogue, readonly gus: Gus) {}
 
   /** There is someone to call, and something to call about. */
-  get ready() { return !this.ui.closed && (this.gus.away || this.ui.forensics.wanted || this.ui.takedown.wanted || this.ui.tapes.wanted || this.ui.missing.wanted); }
+  get ready() { return !this.ui.closed && (this.gus.away || this.ui.forensics.wanted || this.ui.takedown.wanted || this.ui.tapes.wanted || this.ui.missing.wanted || this.ui.ruling.wanted); }
   /** Out in his hand, at the list of whom to call. */
   get out() { return this.dlg.speaker === this.idle; }
 
   /** The call that begins every case. */
   opening(): string {
-    const { k } = this.ui, what = `Диспетчер. ${k.street ? `Стрельба на улице, есть убитый: ${k.address}, у входа` : `Убийство: ${k.address}`}, звонок в ${hhmm(k.call)}. На месте патрульный.`;
+    const { k } = this.ui, what = `Диспетчер. ${k.street ? `Стрельба на улице, есть убитый: ${k.address}, у входа` : k.staged ? `Соседи слышали хлопок, дверь заперта, внутри ${he(k.victim, 'мёртвый мужчина', 'мёртвая женщина')}. Похоже, ${he(k.victim, 'сам', 'сама')}. ${k.address}` : `Убийство: ${k.address}`}, звонок в ${hhmm(k.call)}. На месте патрульный.`;
     return `${what} ${k.n === 1 ? 'Мэллори ждёт вас у входа. Уже два раза спросил, есть ли у вас часы.' : ['Кофе советую взять с собой.', 'Соседи не спят, так что будить никого не придётся.', 'Вечер был слишком тихий, я так и знала.'][k.n % 3]}`;
   }
 
   open() {
     const { gus } = this, K = this.ui.takedown, F = this.ui.forensics, n = F.waiting.length, rows: Choice[] = [
+      ...(this.ui.ruling.wanted ? [{ text: this.ui.harris.name, mark: { text: 'Доложить, что это было', cls: 'dim' as const }, run: () => this.ui.ruling.ask() }] : []),
       ...(F.wanted ? [{ text: 'Криминалисты', mark: { text: F.sceneDue ? 'Вызвать на место' : `Забрать улики: ${n}`, cls: 'dim' as const }, run: () => this.crew() }] : []),
       ...(K.wanted ? [{ text: 'Группа задержания', mark: { text: K.due ? cap(K.state) : 'Вызвать', cls: 'dim' as const }, run: () => K.whom(() => this.open()) }] : []),
       ...(this.ui.tapes.wanted ? [{ text: 'Городские камеры', mark: { text: 'Запросить записи', cls: 'dim' as const }, run: () => this.cameras() }] : []),

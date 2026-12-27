@@ -41,11 +41,15 @@ export function taskOf(ui: CaseUI, q: Question): Task {
     case 'what': return ui.forensics.cleared && !k.clues.find((c) => c.kind === 'body')!.seen ? { title: 'Поговори с доктором Крейн', why: 'Тело увезли до осмотра. Она скажет, как и когда это случилось.', where: her } : { title: 'Осмотри тело', why: 'Узнай, как это случилось и давно ли.', where: scene };
     case 'name': if (k.street) return { title: `Узнай, кто ${he(k.victim, 'погибший', 'погибшая')}`, why: `Осмотри вещи из карманов. Имя знает и ${he(k.victim, 'его', 'её')} компания у входа.`, where: scene };
       return { title: `Узнай, кто ${he(k.victim, 'погибший', 'погибшая')}`, why: 'Поищи документы или загляни в компьютер. Имя могут знать и соседи.', where: scene };
-    case 'weapon': if (k.hand.way === 'gun') return { title: 'Найди, чем убили', why: k.street ? 'Осмотри снег дальше по тротуару: стреляли оттуда.' : 'Осмотри пол рядом с телом.', where: scene };
+    case 'farewell': return { title: 'Прочитай записку', why: 'Патрульный сказал, она где-то рядом. Посмотри на столах.', where: scene };
+    case 'ruling': return { title: 'Реши, что это было', why: 'Сверь записи между собой. Потом вызови Харриса по рации: самоубийство или убийство.' };
+    case 'weapon': if (k.staged) return { title: 'Осмотри пистолет', why: 'Он лежит рядом с телом.', where: scene };
+      if (k.hand.way === 'gun') return { title: 'Найди, чем убили', why: k.street ? 'Осмотри снег дальше по тротуару: стреляли оттуда.' : 'Осмотри пол рядом с телом.', where: scene };
       return { title: 'Осмотри орудие убийства', why: 'Оно должно быть рядом с телом.', where: scene };
     case 'guest': if (k.street) return { title: 'Узнай, куда ушёл стрелок', why: 'От гильз по снегу идут следы. Посмотри, куда они ведут.', where: scene };
       return { title: 'Найди, что оставил гость', why: 'Посмотри на посуду и на пол у порога.', where: scene };
-    case 'door': return { title: 'Осмотри входную дверь', why: 'Узнай, как убийца попал внутрь.', where: scene };
+    case 'door': if (k.staged) return { title: 'Осмотри входную дверь', why: 'Она была заперта. Посмотри, как она закрывается.', where: scene };
+      return { title: 'Осмотри входную дверь', why: 'Узнай, как убийца попал внутрь.', where: scene };
     case 'missing': return { title: 'Составь список пропавшего', why: 'Ищи, что осталось от вещей: след в пыли, пустую коробку, талон, снимок.', where: scene };
     case 'sale': return ui.missing.waits ? { title: 'Дождись ответа о вещах', why: 'Список у оператора и у патрулей. Они позвонят, а пока займись остальным.' } : { title: 'Передай список пропавшего', why: 'Вызови диспетчера по рации: телефон поищет оператор, остальное патрули.' };
     case 'buyer': { const q = ui.missing.buyer!; return { title: `Поговори со скупщиком: ${q.name}`, why: 'Он знает, кто принёс вещи. Номер с коробки, прокурор или твоё слово развяжут ему язык.', where: homeOf(q.id) }; }
@@ -101,7 +105,7 @@ export function doneTitle(ui: CaseUI, q: Question): string {
 type Where = NonNullable<Task['where']>;
 /** What will stand in court: a sample, or the things out of his home by a warrant. */
 function proof(ui: CaseUI, homeOf: (pid: number) => Where | undefined): Task {
-  const own = ui.k.clues.filter((c) => c.kind === 'sample' || c.kind === 'coat' || c.kind === 'shoes' || c.kind === 'gun' || c.kind === 'blade');
+  const own = ui.k.clues.filter((c) => c.kind === 'sample' || c.kind === 'coat' || c.kind === 'shoes' || c.kind === 'gun' || c.kind === 'blade' || c.kind === 'keys' || c.kind === 'script');
   const open = [...ui.warrants].find((id) => !ui.searched.has(id)), unit = open === undefined ? null : ui.h.city.people[open].home;
   if (open !== undefined && unit !== null) {
     const p = ui.h.city.people[open], marked = ui.markedIn(unit).filter((c) => c.seen).length, F = ui.forensics.atHome(unit), title = `Осмотри жильё: ${p.name}`, where = homeOf(open);

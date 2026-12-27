@@ -148,5 +148,7 @@
    `edit_image_pro_flash`; `dust`, снимки `snap-watch` и `snap-ring`, все вещи (`gearbox`, `camera`, `tablet`, `speaker`, `watch`, `ring`, `snapshot`) — `create_image_pro_flash`, `dust` и `snap-ring` потом поправлены.
    Кроп стиля не больше холста: для `watch` вместо `pistol` взят `shoebox`.
 6. Набор улицы (27.12): `casings`, `tracks`, `glass` и пустой `snow` под вещи из карманов, 256×192.
+7. Набор подстроенного самоубийства (27.12): `doorshut` — инпейнт нашей `door`, ключ убран из замка; `keys` и `mug` — вещи
+   на прозрачном; `mug-r` — отражённая `mug`, ручка справа.
 
 Первые два набора (тёплый «бархатный» и ретро) в игру не пошли.

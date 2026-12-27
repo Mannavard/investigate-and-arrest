@@ -28,6 +28,8 @@ function open(city: City, k: NonNullable<ReturnType<typeof dealCase>>): Open {
   // Neither the board nor the box is looked at here.
   Object.assign(ui, { renderBoard: () => {}, talkMenu: () => {}, speakerOf: () => ({ name: '' }) });
   k.clues.find((c) => c.kind === 'body')!.seen = true;
+  // He has told Harris already that it was a murder.
+  if (k.staged) (ui as unknown as UI).ruling.ruled = 'murder';
   ui.identified = true;
   ui.known.add(k.victim.id);
   return ui;
@@ -109,7 +111,7 @@ function innocent(city: City, k: Open['k'], s: NonNullable<Open['k']['secrets']>
   } else {
     // Off a camera, or, where there is none, by a neighbour's word.
     const cam = s.proofs.find((x) => x.seen?.p === goer.id && x.seen.face)?.seen;
-    if (s.kind === 'covers') { const lied = about(ui, p, goer); expect(lied.text, say).toContain(s.lie); expect(lied.text, `${say}: where she is now`).not.toMatch(/подработк|в баре|на складе|в прачечной/); expect(lied.of, say).toMatchObject({ p: goer.id, clash: false }); }
+    if (s.kind === 'covers') { const lied = about(ui, p, goer); expect(lied.text, say).toContain(s.lie); if (!abroad(city, goer, s.theirs!.claim, k.call + 7200)) expect(lied.text, `${say}: where she is now`).not.toMatch(/подработк|в баре|на складе|в прачечной/); expect(lied.of, say).toMatchObject({ p: goer.id, clash: false }); }
     if (cam) film(ui, goer, cam.t, cam.cam);
     else { const w = s.proofs.find((x) => x.saw)!, q = P[w.who!]; meet(ui, q); expect(put(ui, q, 'saw').text, say).toContain(w.text); }
     const key = cam ? 'shot:' : 'like:';
@@ -148,6 +150,8 @@ function innocent(city: City, k: Open['k'], s: NonNullable<Open['k']['secrets']>
   expect(again.truth.stays(p), say).toBeUndefined();
 }
 
+/** Out at that time by the evening he tells, with nothing to hide in it: that is said as it is. */
+const abroad = (city: City, p: Person, claim: Person['stays'], t: number) => realize(city, { ...p, stays: claim, segs: null }).some((g) => g.k === 'stay' && g.t0 <= t && t < g.t1 && !(g.place.k === 'in' && g.place.unit === p.home));
 /** By the evening he tells he was in at that time. */
 const stayed = (city: City, k: Open['k'], t: number) => { const segs = realize(city, { ...k.killer, stays: k.claim, segs: null }); return [t - 60, t, t + 60].every((x) => segs.some((g) => g.t0 <= x && x < g.t1 && (g.k === 'iwalk' || (g.k === 'stay' && g.place.k === 'in')))); };
 /** The same across the table: his word on record, and the note laid against it. */

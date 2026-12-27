@@ -32,7 +32,9 @@ describe('what a search is for lies in the home', () => {
         expect([has('coat').length, has('shoes').length], at).toEqual([1, 1]);
         const found = !!k.secrets?.some((s) => s.kind === 'found' && s.p === p), blade = p === k.killer && k.hand.way === 'blade', gun = k.hand.way === 'gun' && armed(city, p, k.n);
         expect([has('wallet').length, has('blade').length, has('gun').length], at).toEqual([Number(found), Number(blade), Number(gun)]);
-        if (p === k.killer && k.hand.way === 'gun') expect(gun, at).toBe(true);
+        // The pistol of a killing laid out as a suicide lies by the body; at his home there are the keys.
+        expect(has('keys').length, at).toBe(Number(p === k.killer && !!k.staged));
+        if (p === k.killer && k.hand.way === 'gun' && !k.staged) expect(gun, at).toBe(true);
         for (const { s, i, t } of all) {
           const [w, h] = footprint(i.art, i.k, i.rot);
           expect(i.x >= 0 && i.y >= 0 && i.x + w <= 256 && i.y + h <= 192, `${at} ${t.kind} at ${s.id}: ${i.x},${i.y} ${w}x${h}`).toBe(true);

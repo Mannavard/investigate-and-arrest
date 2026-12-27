@@ -17,7 +17,7 @@ import { latents } from './prints';
 import { he } from './words';
 
 /** What of him there is at the scene that a sample would be matched by: skin, a cup, his fingers. */
-export const traced = (k: Case, city: City) => !!k.street || k.hand.nails || k.hand.guest === 'cups' || latents(k, city).some((l) => l.pid === k.killer.id);
+export const traced = (k: Case, city: City) => !!k.street || !!k.staged || k.hand.nails || k.hand.guest === 'cups' || latents(k, city).some((l) => l.pid === k.killer.id);
 
 /** On a sample that was laid beside nothing but fingers, and matched none: it clears nobody. */
 export const NO_DNA = 'ДНК с места для сравнения нет.';

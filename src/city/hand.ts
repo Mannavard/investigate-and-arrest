@@ -39,6 +39,8 @@ export interface Hand {
   phoneGone: boolean;
   /** Nothing of his fingers is left (deck.ts); none: a case from before the cards, where it was left to chance. */
   clean?: boolean;
+  /** Laid out as a suicide (staged.ts): the pistol lies there, and what gives him away is her keys and a round he loaded. */
+  staged?: true;
 }
 
 interface Weapon {
@@ -81,6 +83,7 @@ export const TORN: Record<Torn, { name: string; what: string; gone: string }> = 
 
 /** The things that show his touch: to each there is something of his to lay beside it. */
 export function touches(h: Hand): string[] {
+  if (h.staged) return ['keys', 'round'];
   return [h.fibres && 'fibres', h.nails && 'nails', h.guest === 'cups' && 'cups', h.print && 'print', h.torn && 'torn', h.way === 'gun' && 'gun', h.way === 'blade' && 'blade'].filter((x): x is string => !!x);
 }
 
@@ -131,5 +134,5 @@ export function noiseOf(h: Hand): string {
 export const goneWeapon = (h: Hand, street = false): string | null => (street ? 'Пистолет: на снегу три гильзы. Самого пистолета нет.' : h.way === 'gun' ? 'Пистолет: на полу гильза. Самого пистолета нет.' : h.way === 'blade' ? 'Нож. Его здесь нет: убийца унёс его с собой.' : null);
 
 /** What the autopsy adds of the weapon that is not there. */
-export const woundOf = (h: Hand, street = false): string | null => (street ? 'Пуля девятого калибра, я её достала. Стреляли шагов с пяти, от гильз. Найдёте пистолет, лаборатория скажет, тот ли.' : h.way === 'gun' ? 'Пуля девятого калибра, я её достала. Стреляли с пары шагов. Найдёте пистолет, лаборатория скажет, тот ли.'
+export const woundOf = (h: Hand, street = false, staged = false): string | null => (staged ? 'Пуля из того пистолета, что лежал рядом. А на руках следов выстрела нет. Стрелял кто-то другой.' : street ? 'Пуля девятого калибра, я её достала. Стреляли шагов с пяти, от гильз. Найдёте пистолет, лаборатория скажет, тот ли.' : h.way === 'gun' ? 'Пуля девятого калибра, я её достала. Стреляли с пары шагов. Найдёте пистолет, лаборатория скажет, тот ли.'
   : h.way === 'blade' ? 'Клинок узкий, сантиметров десять, у острия зазубрина. Это не кухонный нож. Такие носят в кармане.' : null);
