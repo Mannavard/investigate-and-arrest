@@ -146,6 +146,9 @@ export function questions(ui: CaseUI): Question[] {
   }
   const heard = neighbourSaid(ui);
   later({ id: 'heard', q: 'Что слышали соседи?', a: heard ? `${heard.src}: ${shortT(after(heard.text), 110)}` : null });
+  // Those who stood there: only while one of them waits to be heard, and once one has been.
+  if (k.street) for (const { p, at } of ui.silence.waits) if (at !== 'way') out.push({ id: `mum:${p.id}`, q: `Что расскажет ${p.name}?`, a: null, hint: at === 'station' ? 'ждёт в Отделе' : 'у двери патрульный' });
+  if (k.street && ui.silence.spoke.length) out.push({ id: 'mum', q: 'Кто видел стрелка?', a: `${ui.silence.spoke.map((p) => p.name).join(', ')}.` });
   // The city's recordings; who was about on them; where the one he follows went to, and who lives there.
   const tapes = ui.tapes;
   later({ id: 'cams', q: 'Что видели камеры?', a: tapes.town ? 'Записи городских камер получены.' : null });

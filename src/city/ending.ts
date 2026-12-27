@@ -80,6 +80,9 @@ export class Ending {
     return (this.room = null);
   }
 
+  /** The chair across the table: a witness waits in it too (silence.ts). */
+  get chair(): Seat | null { return this.seats()?.suspect ?? null; }
+
   private whatOf(p: Person) { return locate(this.h.city, p, this.h.now()).place?.what ?? ''; }
   /** In the station and in his place there: a cell, or the chair. */
   private kept(p: Person) { const w = locate(this.h.city, p, this.h.now()); return this.ui.arrested === p && w.b === this.ui.police.id && !!w.place && !w.car; }
@@ -104,6 +107,7 @@ export class Ending {
     const s = this.seats(), gus = this.gusChair();
     this.ui.closeTalk();
     if (!s) { this.begin(p); return; }
+    this.ui.silence.vacate();
     if (gus) this.ui.mentor?.come(gus);
     this.walk(p, { k: 'in', b: s.suspect.b, f: s.suspect.f, x: s.suspect.x, y: s.suspect.y, unit: -1, what: ASKING, pose: 'sit', side: s.suspect.side });
     this.wayUp();

@@ -703,6 +703,9 @@ const pickFor = <T,>(p: Person, salt: number, xs: T[]): T => xs[Math.abs((p.id *
 function doorHello(p: Person): string | null {
   const a = answer;
   if (!a || a.p !== p) return null;
+  // He was told to expect him: no need to say who he is.
+  const waited = kase?.silence.hello(p);
+  if (waited) { a.intro = true; return waited; }
   if (a.intro) return pickFor(p, 1, ['Да? Вы ко мне?', 'Да? Это вы меня спрашивали?']);
   return lateHour() ? pickFor(p, 2, ['Кто там? Вы время видели?', 'Да?.. Что случилось, ночь же.']) : pickFor(p, 3, ['Да? Вы к кому?', 'Здравствуйте. Вы к кому?']);
 }

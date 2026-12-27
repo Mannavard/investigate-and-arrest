@@ -121,6 +121,34 @@ describe('the patrol at the door of a home to be searched', () => {
     expect(s.o.said[0]).not.toContain('отпустили');
     s.done();
   });
+  it('stands by a frightened witness till the morning: nobody is led out, nothing taped; a warrant for that home finds him there', () => {
+    const [p] = homes('flat', allIn), s = scene(p);
+    let P = s.make();
+    P.guard(p); P.guard(p);
+    expect([s.o.due.length, P.guards(p.home!), P.guards(p.home!, true)]).toEqual([1, false, true]);
+    s.step(P, 900);
+    const kept = JSON.parse(JSON.stringify(P.save()));
+    P = s.make(); P.load(kept);
+    expect([P.guards(p.home!), P.walkers(s.o.t).length, s.o.shut, P.lets(p.home!)]).toEqual([true, 1, [], false]);
+    expect(P.taped({ b: unitOf(p).b, kind: 'unit', unit: p.home! })).toBe(false);
+    for (const q of family(p)) expect(isIn(q, s.o.t)).toBe(true);
+    const seven = P.save()[0].guard!;
+    expect(seven % (24 * 3600)).toBe(7 * 3600);
+    P.report(p.home!);
+    expect(s.o.said[0]).toContain('07:00');
+    s.step(P, seven - s.o.t + 3000);
+    expect([P.guards(p.home!, true), P.walkers(s.o.t).length, P.save().length]).toEqual([false, 0, 0]);
+    s.done();
+
+    const w = scene(p), W = w.make();
+    W.guard(p);
+    w.step(W, 900);
+    W.send(p);
+    w.step(W, 600);
+    expect([W.guards(p.home!), w.o.shut, w.o.due.length]).toEqual([false, [true], 0]);
+    for (const q of family(p)) expect(isIn(q, w.o.t)).toBe(false);
+    w.done();
+  });
   it('goes on from a save made at any point of it', () => {
     const [p] = homes('flat', allIn), s = scene(p);
     let P = s.make();

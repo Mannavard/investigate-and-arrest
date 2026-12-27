@@ -5,6 +5,8 @@
  * door too; after an hour they are let go, but not in. The detective is told how it stands by the one at the door,
  * who lets him in. What is marked fetched by the technicians, and the detective out again: the tape comes off, a car fetches him, the people go home.
  *
+ * Or a witness is afraid (silence.ts): then one man stands by his door till the morning, nobody is led out and nothing taped.
+ *
  * One post an address, however many are named in the warrants. The search itself is the case's (caseui.ts).
  */
 import type { CaseUI, Host } from './caseui';
@@ -26,6 +28,7 @@ interface Out { p: Person; plan: Seg[]; since: number; came: boolean; far: boole
 interface Post {
   unit: number; phase: 'drive' | 'go' | 'on' | 'call' | 'leave'; car: Unit | null; men: Man[]; at: number;
   out: Out[]; /** The door shut and taped; the detective told, and let in. */ taped: boolean; told: boolean;
+  /** Only to stand by the door, till this hour. */ guard?: number;
   /** Who was at home when they came, and who came to the door after: for what he reports. */ home: number[]; came: { p: number; t: number }[];
 }
 type OutSave = Omit<Out, 'p' | 'plan'> & { p: number; plan: SegSave[] };
@@ -45,7 +48,9 @@ export class Posts {
 
   // ---- how it stands ----
 
-  private of(p: Person): Post | undefined { return this.all.find((q) => q.unit === p.home); }
+  private of(p: Person): Post | undefined { return this.all.find((q) => q.unit === p.home && !(q.guard && (q.phase === 'call' || q.phase === 'leave'))); }
+  /** A man stands there for a witness; `sent`: or is on his way. */
+  guards(unit: number, sent = false) { return this.all.some((q) => q.unit === unit && !!q.guard && (q.phase === 'on' || (sent && (q.phase === 'drive' || q.phase === 'go')))); }
   /** The scene itself has had its patrolman from the start. */
   private isScene(p: Person) { return p.home === this.ui.k.unit.id; }
   /** What keeps the detective from searching his home, in a word; null — nothing does. */
@@ -75,17 +80,33 @@ export class Posts {
     return ri >= 0 && fl.rooms[ri].unit === unit;
   }
   /** He is let in, and the home stands as they left it: it can be looked through. */
-  lets(unit: number) { return this.all.some((q) => q.unit === unit && q.phase === 'on' && q.told); }
+  lets(unit: number) { return this.all.some((q) => q.unit === unit && q.phase === 'on' && q.told && !q.guard); }
   detIn(unit: number) { return this.within(unit, this.h.det); }
 
   // ---- the way there ----
 
   /** Torn has signed: a car goes at once. */
   send(p: Person) {
+    const had = this.of(p);
+    // The one who stood there for a witness has it to hold now.
+    if (had?.guard) {
+      had.guard = undefined;
+      if (had.phase === 'on') this.hold(had, this.h.now());
+      return;
+    }
+    if (p.home === null || had || this.isScene(p)) return;
+    this.go(p.home);
+  }
+  /** For a witness who is afraid: till seven in the morning. */
+  guard(p: Person) {
     if (p.home === null || this.of(p) || this.isScene(p)) return;
-    const { squad, police } = this.ui, { city } = this.h, now = this.h.now(), b = city.buildings[city.units[p.home].b];
+    const now = this.h.now(), DAY = 24 * 3600, seven = Math.floor(now / DAY) * DAY + 7 * 3600;
+    this.go(p.home, seven > now + 2 * 3600 ? seven : seven + DAY);
+  }
+  private go(unit: number, guard?: number) {
+    const { squad, police } = this.ui, { city } = this.h, now = this.h.now(), b = city.buildings[city.units[unit].b];
     const base = squad.doorSpot(police), to = squad.doorSpot(b);
-    const q: Post = { unit: p.home, phase: 'drive', car: base && to ? squad.send(base, to, now + OFF) : null, men: [], at: 0, out: [], taped: false, told: false, home: [], came: [] };
+    const q: Post = { unit, ...(guard && { guard }), phase: 'drive', car: base && to ? squad.send(base, to, now + OFF) : null, men: [], at: 0, out: [], taped: false, told: false, home: [], came: [] };
     this.all.push(q);
     // No street a car can come by: they are simply there.
     if (q.car) this.meet(q); else this.arrive(q, now);
@@ -203,7 +224,8 @@ export class Posts {
     // Whoever has been taken in is not theirs any more.
     q.out = q.out.filter((o) => o.p !== ui.arrested && o.p !== ui.jailed?.p);
     if (q.phase === 'go' && now >= q.at) this.takePost(q, now);
-    if (q.phase === 'on') {
+    if (q.phase === 'on' && q.guard) { if (ui.closed || now >= q.guard) this.finish(q, now); }
+    else if (q.phase === 'on') {
       this.watch(q, now);
       if (ui.closed || (ui.homeDone(q.unit) && !this.detIn(q.unit))) this.finish(q, now);
     }
@@ -213,13 +235,9 @@ export class Posts {
   private takePost(q: Post, now: number) {
     const { ui } = this;
     q.phase = 'on';
-    this.watch(q, now, true);
-    // The detective already in there is not shut in: he has seen them come, and needs no telling.
-    q.told = this.detIn(q.unit);
-    q.taped = !q.told;
-    this.h.shutHome?.(q.unit, q.taped);
+    if (!q.guard) this.hold(q, now);
     const address = homeAddress(this.city, this.city.units[q.unit]);
-    ui.ring(ui.dispatcher, `Диспетчер. Патруль на месте: ${address}. ${q.home.length ? 'Жильцов вывели, один наш у двери.' : 'Дома никого. Дверь опечатали, один наш у двери.'}`);
+    ui.ring(ui.dispatcher, `Диспетчер. Патруль на месте: ${address}. ${q.guard ? `Один наш остаётся у двери до ${hhmm(q.guard)}. Жильцам передали.` : q.home.length ? 'Жильцов вывели, один наш у двери.' : 'Дома никого. Дверь опечатали, один наш у двери.'}`);
     const car = q.car, second = q.men[1];
     if (car && second) {
       const t = now + HELPS, w = walkOut(this.city, second.p, t, car.walk());
@@ -229,6 +247,14 @@ export class Posts {
       q.car = null;
     } else q.men.splice(1);
     ui.renderBoard();
+  }
+  /** The home is held: out with them, and the tape on. */
+  private hold(q: Post, now: number) {
+    this.watch(q, now, true);
+    // The detective already in there is not shut in: he has seen them come, and needs no telling.
+    q.told = this.detIn(q.unit);
+    q.taped = !q.told;
+    this.h.shutHome?.(q.unit, q.taped);
   }
   /** Those inside out, those who come home kept by the door, and after an hour let go. */
   private watch(q: Post, now: number, first = false) {
@@ -283,8 +309,9 @@ export class Posts {
   }
   /** What he has to say; heard out, he takes the tape off. */
   report(unit: number) {
-    const q = this.all.find((x) => x.unit === unit), who = this.ui.cop;
+    const q = this.all.find((x) => x.unit === unit && x.phase === 'on'), who = this.ui.cop;
     if (!q) return;
+    if (q.guard) { this.dlg.show([{ who, text: `Тихо, детектив. Никто не подходил. Стою до ${hhmm(q.guard)}, как велено.` }]); return; }
     if (q.told) {
       const { ui } = this, F = ui.forensics.atHome(unit), miss = ui.roomMissed(unit), n = ui.markedIn(unit).length;
       if (ui.homeDone(unit)) { this.dlg.show([{ who, text: 'Всё забрали? Тогда выходите, и я снимаюсь.' }]); return; }

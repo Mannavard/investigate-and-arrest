@@ -65,6 +65,7 @@ import { Ending, type EndingSave } from './ending';
 import { CATS, NO_MOTIVE, gist, killedAt, question, yearsWord } from './prosecutor';
 import { SolvedWindow } from './solved';
 import { NO_DNA, refusal, refuses } from './swab';
+import { Silence, type SilenceSave } from './silence';
 import { atSceneOf, feudOf, fingerSays, hushed, placeOfIt, trackWay } from './street';
 import { casingsOf, groundOf, tapeOf } from './cordon';
 import { Truth, type TruthSave } from './truth';
@@ -203,6 +204,8 @@ export interface CaseSave {
   posts?: PostsSave;
   /** None: nothing was stolen, or a save from before robberies. */
   missing?: MissingSave;
+  /** Those who saw a shooting in the street. None: it was not one, or a save from before they could be got to talk. */
+  silence?: SilenceSave;
   /** Who was let go. */
   freed?: number[];
   /** Whose secrets are out, and what excuses were given. None: a save from before anybody but the killer lied. */
@@ -274,7 +277,7 @@ export interface Answer { text: string; tags: Tag[]; who?: Person[]; link?: { a:
   of?: Note['of']; eve?: boolean; check?: string }
 
 /** What is asked first, by the first part of the key: what follows from his last words, the night, the dead, then the rest. */
-const RANK = ['intro', 'name', 'sale', 'sale-number', 'sale-law', 'sale-word', 'press', 'dna+', 'wallet', 'own', 'shot', 'word', 'kin', 'guest', 'prints', 'letter', 'like', 'sole', 'why', 'base', 'when', 'alibi', 'call', 'victim', 'photo', 'saw', 'where', 'vjob', 'knew', 'last', 'enemies', 'complaint', 'about', 'in', 'who', 'dna', 'job'];
+const RANK = ['intro', 'name', 'sale', 'sale-number', 'sale-law', 'sale-word', 'tell', 'who-was', 'who-of', 'who-else', 'who-oath', 'offer-station', 'offer-home', 'offer-guard', 'why-mum', 'press', 'dna+', 'wallet', 'own', 'shot', 'word', 'kin', 'guest', 'prints', 'letter', 'like', 'sole', 'why', 'base', 'when', 'alibi', 'call', 'victim', 'photo', 'saw', 'where', 'vjob', 'knew', 'last', 'enemies', 'complaint', 'about', 'in', 'who', 'dna', 'job'];
 /** Questions of a talk in sight at once. */
 const FRESH = 3;
 
@@ -327,6 +330,7 @@ export class CaseUI {
   readonly posts: Posts;
   /** What was stolen, and the search for it. */
   readonly missing = new Missing(this);
+  readonly silence = new Silence(this);
   /** Who hides what of that evening, and what has come out. */
   readonly truth = new Truth(this);
   /** Whom he has taken and let go: they have nothing more to say to him. */
@@ -499,7 +503,7 @@ export class CaseUI {
       route: r && { ...r, path: r.path && packRuns(r.path), inner: r.inner && packRuns(r.inner) },
       asked: [...this.asked], tab: this.tab, focusQ: this.focusQ, inSight: [...this.inSight], putAway: [...this.putAway], fresh: [...this.fresh], small: this.banner.classList.contains('small'),
       calls: this.calls.flatMap((c) => { const who = roles.find((x) => this[x] === c.who); return who ? [{ ...c, who }] : []; }),
-      closed: this.closed, ending: this.ending.save(), forensics: this.forensics.save(), autopsy: this.autopsy.save(), takedown: this.takedown.save(), posts: this.posts.save(), ...(k.loot && { missing: this.missing.save() }), freed: [...this.freed], truth: this.truth.save(),
+      closed: this.closed, ending: this.ending.save(), forensics: this.forensics.save(), autopsy: this.autopsy.save(), takedown: this.takedown.save(), posts: this.posts.save(), ...(k.loot && { missing: this.missing.save() }), ...(k.street && { silence: this.silence.save() }), freed: [...this.freed], truth: this.truth.save(),
     };
   }
 
@@ -554,6 +558,7 @@ export class CaseUI {
     this.freed = new Set(s.freed);
     this.truth.load(s.truth);
     this.missing.load(s.missing);
+    this.silence.load(s.silence);
     for (const id of s.truth?.own ?? []) this.refused.delete(id);
     this.takedown.load(s.takedown);
     if (s.things) this.eyeOn.load(this.things(), s.things);
@@ -701,6 +706,7 @@ export class CaseUI {
     this.takedown.tick(now);
     this.posts.tick(now);
     this.missing.tick(now);
+    if (this.k.street) this.silence.tick(now);
     this.ending.tick();
     this.forensics.tick(now);
     this.autopsy.tick();
@@ -2098,7 +2104,7 @@ export class CaseUI {
     this.talking = p;
     // He stops for the talk; the rest of his evening waits.
     hold(p, this.h.now());
-    this.talkMenu(p, this.h.doorHello?.(p) ?? 'Да?');
+    this.talkMenu(p, this.h.doorHello?.(p) ?? this.silence.hello(p) ?? 'Да?');
   }
   closeTalk() {
     if (this.talking) letGo(this.h.city, this.talking, this.h.now());
@@ -2294,7 +2300,7 @@ export class CaseUI {
     if (this.truth.on && this.known.has(V.id) && p !== V && (sus || tied)) out.push({
       key: `last${this.truth.excused(p).flat ? '~' : ''}`, text: k.street ? `Бываете ${placeOfIt(k)}?` : 'Когда вы были там в последний раз?', ask: () => ({ text: wordOn(this.askCtx(p), 'flat').say, tags: [] }),
     });
-    out.push(...this.truth.asks(p), ...this.missing.asks(p));
+    out.push(...this.truth.asks(p), ...this.missing.asks(p), ...this.silence.asks(p));
     const claim = this.truth.stays(p);
     // The exact hours are asked about anew, whatever was said of the rough ones.
     const hour = `${this.autopsy.told ? `${a}!` : a}${this.truth.stage(p)}`;
@@ -2341,7 +2347,7 @@ export class CaseUI {
           if (q === p) return { text: `Ну да, это я. А что, по улице ходить уже нельзя?`, tags: [], who: [p] };
           const link = p.links.find((x) => x.to === q.id), home = q.home !== null && p.home !== null && city.units[q.home].b === city.units[p.home].b, job = !!q.job && !!p.job && q.job.b !== null && q.job.b === p.job.b;
           const r = new Rng(city.seed * 23 + p.id * 41 + q.id).next();
-          if (link || job || (home && r < 0.75)) return { text: `${he(q, 'Знаю', 'Знаю')}. Это ${q.name}${q.home === null ? '' : `, ${homeAddress(city, city.units[q.home])}`}.`, tags: [], who: [q] };
+          if (link || job || this.silence.names(p, q) || (home && r < 0.75)) return { text: `${he(q, 'Знаю', 'Знаю')}. Это ${q.name}${q.home === null ? '' : `, ${homeAddress(city, city.units[q.home])}`}.`, tags: [], who: [q] };
           return { text: home ? `Лицо знакомое, живёт где-то здесь. А имени не знаю.` : 'Впервые вижу.', tags: [] };
         },
       });
@@ -2389,6 +2395,7 @@ export class CaseUI {
     const g = (k.gossip.get(p.id) ?? []).filter((f) => f.about === s.id);
     for (const f of g) { parts.push(f.text); tags.push(...f.tags); told.push({ about: s, text: f.text }); }
     if (seen) { parts.push(seen.text); tags.push(...seen.tags); told.push({ about: s, text: seen.text }); }
+    if (this.silence.names(p, s)) { const w = `${he(s, 'Он стрелял', 'Она стреляла')}. Я уже сказал${he(p, '', 'а')}.`; parts.push(w); tags.push({ cat: 'opp', about: s.id }); }
     const gun = wordOf(city, p, s, k.n);
     if (gun) { parts.push(gun); this.learnArm(s, 'word', p.name); }
     const nw = nowOf(city, p, s, now, this.truth.away(p, s, now));
