@@ -16,19 +16,20 @@ import { FRAMES, type Frame } from './frames';
 import type { City, Person } from './gen';
 import { kindOf, type Kind } from './grill';
 import { HOUSE, tornOf, touches, type Hand, type Way } from './hand';
+import { stole } from './loot';
 import { latents } from './prints';
 import { refuses } from './swab';
 import { eyes, onTape } from './tape/passes';
 import type { CaseRec } from './world';
 
-/** How cases are made now. 0: before the killers' hands were told apart; 1: by the hand; 2: by the people's history; 3: of cards. */
-export const DECK = 3;
+/** How cases are made now. 0: before the killers' hands were told apart; 1: by the hand; 2: by the people's history; 3: of cards; 4: with a robbery among the frames. */
+export const DECK = 4;
 /** By which of them this one was made. */
 export const madeBy = (r: Pick<CaseRec, 'made' | 'hands' | 'past'>): number => r.made ?? (r.past ? 2 : r.hands ? 1 : 0);
 
 /** What a case was made of, kept with it: the next ones are to be different. */
-export interface Played { frame: string; motive?: Motive; kind?: Kind; way?: Way; touch?: string[] }
-export const playedOf = (k: Case): Played => ({ frame: k.frame ?? (k.stranger ? 'stranger' : 'quarrel'), motive: k.suspects.find((s) => s.killer)?.motive, kind: k.hand.kind, way: k.hand.way, touch: touches(k.hand) });
+export interface Played { frame: string; motive?: Motive; kind?: Kind; way?: Way; touch?: string[]; /** Who bought what was stolen. */ buyer?: number }
+export const playedOf = (k: Case): Played => ({ frame: k.frame ?? (k.stranger ? 'stranger' : 'quarrel'), motive: k.suspects.find((s) => s.killer)?.motive, kind: k.hand.kind, way: k.hand.way, touch: touches(k.hand), ...(k.loot && { buyer: k.loot.buyer.id }) });
 /** Of a case from before that was kept: no more than whether a stranger did it, and why. */
 export const played = (r: CaseRec): Played => r.cards ?? { frame: r.motive === 'stranger' ? 'stranger' : 'quarrel', ...(r.motive && r.motive !== 'stranger' && { motive: r.motive as Motive }) };
 
@@ -67,7 +68,7 @@ export function lure(d: Deal, K: Person, m: Motive): number {
 
 /** The ways he might have done it that the rules let through, the likeliest for him first. */
 export function handsBy(city: City, K: Person, motive: string, F: Frame, d: Deal): Hand[] {
-  const rng = new Rng(city.seed * 6151 + d.n * 3571 + K.id * 17 + 3), kind = kindOf(K, F.stranger ? 'stranger' : motive), nature = NATURES[kind], gun = armed(city, K, d.n);
+  const rng = new Rng(city.seed * 6151 + d.n * 3571 + K.id * 17 + 3), kind = kindOf(K, F.id === 'robbery' ? 'robbery' : F.stranger ? 'stranger' : motive), nature = NATURES[kind], gun = armed(city, K, d.n);
   const lately = d.last.slice(1 - APART.hand), last = d.last[d.last.length - 1]?.touch;
   const ways = (Object.entries(nature.ways) as [Way, number][]).filter(([w]) => (w !== 'gun' || gun) && WAY_CARDS[w].since <= d.made)
     .map(([w, x]) => ({ w, x: rng.next() ** (1 / x) })).sort((a, b) => b.x - a.x).map((x) => x.w);
@@ -92,6 +93,8 @@ function handBy(rng: Rng, K: Person, kind: Kind, way: Way, F: Frame, d: Deal): H
     fibres: got.has('fibres'), nails: got.has('nails'), torn: got.has('torn') ? tornOf(K) : null,
     wiped: kind === 'sly', gloves: kind === 'cold' && !F.stranger && !got.has('fingers'), clean: !got.has('fingers'), phoneGone: !got.has('phone'),
   };
+  // Nobody sat down with a burglar: there is no cup for him to wash.
+  if (F.id === 'robbery') Object.assign(h, { guest: 'print', print: true, phoneGone: true });
   // Later on less is left: first what was torn off, then the skin under her nails.
   const spare = () => touches(h).length;
   if (h.torn && spare() > 2 && (spare() > d.level.touch || rng.chance(d.level.thin))) h.torn = null;
@@ -139,11 +142,12 @@ export function weigh(city: City, k: Case): Weight {
 export function faults(city: City, k: Case, w = weigh(city, k), d?: Deal): string[] {
   const out: string[] = [];
   const need = (ok: boolean, what: string) => { if (!ok) out.push(what); };
-  need(w.who >= 2, 'кто он: меньше двух источников');
+  need(w.who + (k.loot ? 1 : 0) >= 2, 'кто он: меньше двух источников');
   need(k.stranger || w.why.length === 2, `зачем: видно в ${w.why.length} местах, а не в двух`);
   need(placed(k.stranger, w), 'был рядом: меньше двух улик, или никто не назовёт его');
   // Two grounds, and his home is searched: the rest lies there. As the prosecutor counts them (grounds in caseui.ts): of what places him there only a camera is one.
-  need([w.why.length > 0, w.near.includes('camera'), refuses(k, city, k.killer)].filter(Boolean).length >= 2, 'ордер не на чем получить');
+  // A burglar is to be reached by the street alone, whatever comes of the things he sold.
+  need([w.why.length > 0, w.near.includes('camera'), refuses(k, city, k.killer) || (!!k.loot && stole(city, k.killer))].filter(Boolean).length >= 2, 'ордер не на чем получить');
   need(w.touch.filter((t) => t !== 'fingers').length >= 2, 'касался: меньше двух улик');
   need(w.touch.some((t) => t !== 'fingers' && t !== 'print'), 'касался: одного следа мало для суда');
   need(k.suspects.length === 3, 'подозреваемых меньше трёх');

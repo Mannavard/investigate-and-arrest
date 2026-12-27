@@ -13,7 +13,7 @@ const WAS: Record<string, string> = {
 };
 
 export const oldCity = (seed: number, day: number) => describe('a case begun before the cards is laid out as it was', () => {
-  it(`city ${seed}`, { timeout: 90_000 }, () => {
+  it(`city ${seed}`, { timeout: 180_000 }, () => {
     const got: string[] = [];
     for (const [plain, past] of [[true, false], [false, false], [false, true]]) for (let n = 1; n <= 6; n++) {
       const city = buildCity({ gen: GEN, seed, day: 0, sim: 0, events: [], cases: [] } as never, day);

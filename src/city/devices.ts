@@ -11,13 +11,14 @@
 import { he, hhmm } from './words';
 
 import { type Case, type Motive, type Surface, type Tag } from './case';
+import type { Loot } from './loot';
 import { Rng } from '../core/rng';
 import type { Building, City, Person } from './gen';
 
 /** What reaches the board once it is looked at. The key keeps a thing from being noted twice. */
 export interface Ev { key: string; title: string; text: string; tags: Tag[]; /** The paper itself, when it is one: the board pins it as it is. */ doc?: Doc; /** In a home searched: evidence, to be packed by the technicians. */ take?: Take }
 /** What a search is after, and whose it is. */
-export interface Take { kind: 'coat' | 'shoes' | 'gun' | 'blade' | 'wallet'; pid: number }
+export interface Take { kind: 'coat' | 'shoes' | 'gun' | 'blade' | 'wallet' | 'loot'; pid: number }
 
 /** A paper as it is printed or written: its look, its letterhead, the words. */
 export interface Doc {
@@ -61,7 +62,7 @@ export interface WCard { kind: 'bank' | 'gym' | 'shop'; name: string; sub: strin
 export interface Tx { date: string; time: string; what: string; sum: number }
 
 /** The pictures things are drawn with, lying on a surface. */
-export type ItemArt = 'a4' | 'a4stamp' | 'note' | 'sticky' | 'receipt' | 'envelope' | 'envelope2' | 'laptopc' | 'pcset' | 'phonelie' | 'wallet' | 'tuck' | 'torn' | 'stash' | 'pistol' | 'blade' | HomeArt;
+export type ItemArt = 'a4' | 'a4stamp' | 'note' | 'sticky' | 'receipt' | 'envelope' | 'envelope2' | 'laptopc' | 'pcset' | 'phonelie' | 'wallet' | 'tuck' | 'torn' | 'stash' | 'pistol' | 'blade' | 'gearbox' | 'snapshot' | 'watch' | 'ring' | HomeArt;
 /** What hangs, stands and lies in a home looked through (home.ts): clothes on the rail and on the hooks, shoes, what is on the shelf. */
 export const HOME_SIZE = {
   cards: [61, 42], 'f-blue': [41, 18], 'f-box': [42, 20], 'f-mix': [42, 19], 'h-blue': [15, 83], 'h-cream': [15, 76], 'h-dress': [25, 109],
@@ -76,7 +77,7 @@ export type HomeArt = keyof typeof HOME_SIZE;
 export const SIZE: Record<ItemArt, [number, number]> = {
   a4: [63, 90], a4stamp: [63, 90], note: [32, 53], sticky: [16, 16], receipt: [21, 70], envelope: [62, 34], envelope2: [59, 29],
   ...HOME_SIZE,
-  laptopc: [93, 63], pcset: [130, 59], phonelie: [22, 46], wallet: [27, 25], tuck: [20, 33], torn: [44, 45], stash: [28, 23], pistol: [121, 74], blade: [151, 20],
+  laptopc: [93, 63], pcset: [130, 59], phonelie: [22, 46], wallet: [27, 25], tuck: [20, 33], torn: [44, 45], stash: [28, 23], pistol: [121, 74], blade: [151, 20], gearbox: [72, 80], snapshot: [38, 48], watch: [119, 33], ring: [53, 62],
 };
 /** A thing on a surface: a paper to read, or a device or the wallet to open. */
 export interface Item {
@@ -90,7 +91,7 @@ export interface Item {
   /** Grey cloth, dyed this colour. */
   dye?: string;
   /** Held up big once it is picked up. */
-  shot?: { art: 'pistol' | 'blade'; name: string; text: string };
+  shot?: { art: 'pistol' | 'blade' | 'gearbox' | 'watch' | 'ring' | 'snap-watch' | 'snap-ring'; name: string; text: string };
   /** Who is on the print. */
   faces?: [Person, Person];
   /** What is in it, seen once it is opened: a box, a pocket. */
@@ -373,6 +374,7 @@ export function things(k: Case, city: City): Things {
   if (rng.chance(V.age < 60 ? 0.7 : 0.35)) cards.push({ kind: 'gym', name: upFirst(F.gym), sub: 'абонемент', no: `№ ${rng.int(1000, 9999)}`, holder, color: '#1e1e22', ink: '#d8ff5a' });
   // A robber who emptied it took the bank card too.
   const wallet: Wallet = { cash: !robbed && !looted, id, cards, bankGone: robbed && !looted && rng.chance(0.7) };
+  if (k.loot) wallet.bankGone = !looted && k.loot.atm !== undefined;
 
   // ---- the ordinary things ----
   const pw = `${rng.pick(PASSWORDS)}${rng.int(10, 99)}`;
@@ -430,7 +432,9 @@ export function things(k: Case, city: City): Things {
     if (x.motive === 'ex') statement.push({ date: day(8), time: '11:00', what: 'Оплата · адвокатское бюро', sum: -rng.int(3, 8) * 100 });
   }
   // The robber with her card: tried it the same night (the bank sees the attempt, the till does not).
-  if (wallet.bankGone) statement.push({ date: day(0), time: hhmm(k.leave + rng.int(6, 20) * 60), what: 'Снятие наличных · банкомат — отклонено: неверный ПИН', sum: 0 });
+  // Thrown only where the card is gone: the dice of cases already begun stay as they fell.
+  const tried = k.loot ? k.loot.atm : wallet.bankGone ? k.leave + rng.int(6, 20) * 60 : undefined;
+  if (tried !== undefined) statement.push({ date: day(0), time: hhmm(tried), what: 'Снятие наличных · банкомат — отклонено: неверный ПИН', sum: 0 });
   const ord = (t: Tx) => { const [d, m] = t.date.split('.').map(Number); return m * 100000 + d * 2000 + parseInt(t.time) * 60 + parseInt(t.time.slice(3)); };
   statement.sort((a, b) => ord(b) - ord(a));
   const balance = poor ? rng.int(2, 60) + rng.int(0, 99) / 100 : rng.int(400, 6000) + rng.int(0, 99) / 100;
@@ -505,10 +509,30 @@ export function things(k: Case, city: City): Things {
     phone = { chats, calls, photos: rng.shuffle(PHOTOS.slice()).slice(0, rng.int(4, 6)), battery: rng.int(9, 64) };
   }
 
+  if (k.loot) leavings(k, k.loot, spots, city);
+
   // What the statement says against somebody, in a case made of cards: there it is one of the two places.
   const shown: Tag[] = k.suspects.filter((x) => x.seen?.includes('bank')).map((x) => ({ cat: 'motive', about: x.p.id }));
   const ident: Ev = { key: 'ident', title: 'Личность', text: `${V.name}, ${V.age}. ${k.address}.`, tags: [] };
   return { spots: spots.filter((s) => s.items.length || SURFACES[s.surf].lid), pc, phone, wallet, ident, bank: { name: F.bank, mark: F.bankMark, color: '#1f5f7b', last4, statement, balance, ...(shown.length && { tags: shown }) } };
+}
+
+/** What the stolen things have left behind: the box of one, the papers of another, a photograph of the third. Dice of its own. */
+function leavings(k: Case, l: Loot, spots: Spot[], city: City) {
+  const V = k.victim, rng = new Rng(`leavings ${city.seed} ${k.n}`), dead = he(V, 'погибшего', 'погибшей');
+  const lay = (it: Omit<Item, 'x' | 'y'>, where: Surface[], own: (s: Surface) => number) => {
+    const at = [...rng.shuffle(where), 'floor' as Surface].map((s) => spots.find((x) => x.surf === s)).filter((x) => !!x);
+    for (const sp of at) if (placeOn(rng, sp, { ...it, x: 0, y: 0 }, own(sp.surf))) return;
+    // Everything is full: on top of what lies there.
+    const sp = at[at.length - 1], a = SURFACES[sp.surf].area;
+    sp.items.push({ ...it, x: rng.int(a[0], a[2] - 40), y: rng.int(a[1], a[3] - 50), k: 0.6, rot: 0 });
+  };
+  const box = `Пустая коробка: ${l.device.name}. На наклейке серийный номер ${l.device.no}. Самой вещи нет.`;
+  lay({ art: 'gearbox', name: 'Пустая коробка', ev: { key: 'loot:device', title: 'Пустая коробка', text: box, tags: [] }, shot: { art: 'gearbox', name: 'Пустая коробка', text: box } }, ['desk', 'coffee', 'bed', 'sofa', 'sideboard'], (s) => 0.75 * (SURFACES[s].k ?? 1));
+  const snap = `Снимок. ${he(V, 'Рука', 'Рука')} ${dead}, ${l.worn.on}.`;
+  lay({ art: 'snapshot', name: 'Снимок', ev: { key: 'loot:worn', title: 'Снимок', text: snap, tags: [] }, shot: { art: `snap-${l.worn.art}`, name: 'Снимок', text: snap } }, ['night', 'sideboard', 'desk', 'coffee', 'kitchen'], (s) => SURFACES[s].k ?? 1);
+  const doc: Doc = { paper: 'a4stamp', title: 'Гарантийный талон', meta: [`№ ${rng.int(1000, 9999)}`], body: `Изделие: ${l.shelf.name}\nСерийный номер: ${l.shelf.no}\nРазмер: 30 × 15 см\n\nПокупатель: ${V.name}\nГарантия: 24 месяца` };
+  lay({ art: 'a4stamp', name: 'Гарантийный талон', ev: { key: 'loot:shelf', title: 'Гарантийный талон', text: `${upFirst(l.shelf.name)}, 30 × 15 см, серийный номер ${l.shelf.no}. В ${k.house ? 'доме' : 'квартире'} её нет.`, tags: [] }, doc }, ['desk', 'sideboard', 'kitchen', 'night', 'coffee'], (s) => SURFACES[s].k ?? 1);
 }
 
 /**

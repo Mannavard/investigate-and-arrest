@@ -12,6 +12,7 @@ import { describe } from '../../render/faceGen';
 import type { Tag } from '../case';
 import { eyes, headOf, passes, type Eye, type Pass } from './passes';
 import { makeViewer, type Viewer } from './viewer';
+import { loaded } from '../loot';
 
 /** `cam`: its number among the eyes; `t`: the moment he is shown at. */
 export interface Hit { cam: number; t: number }
@@ -130,7 +131,7 @@ export class Tapes {
     const all = s.hits.map((q) => {
       const r = this.passOf(p, q), b = (n: number) => this.h.city.buildings[n].address;
       const act = r?.into != null ? `${he(p, 'вошёл', 'вошла')}, ${b(r.into)}` : r?.from != null ? `${he(p, 'вышел', 'вышла')}, ${b(r.from)}` : this.eyes[q.cam].short;
-      return { text: `${hhmm(q.t)} ${act}`, keep: r?.into != null || r?.from != null || this.nearScene(q) };
+      return { text: `${hhmm(q.t)} ${act}${loaded(this.ui.k, p, q.t) ? ' с сумкой' : ''}`, keep: r?.into != null || r?.from != null || this.nearScene(q) };
     });
     // A long way is told by what matters of it: the doors and what is near the scene.
     const list = all.filter((x, i) => x.text !== all[i - 1]?.text && (all.length <= 6 || x.keep));

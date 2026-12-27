@@ -17,9 +17,11 @@ export interface Casting {
   feuds(): Iterable<Cast>;
   /** Those who live alone, and with each a few who could have come; `unknown`: only people she has nothing to do with. */
   callers(unknown: boolean): Iterable<Cast>;
+  /** Those who live alone and come home late, and with each a few in need of money who have nothing to do with her. */
+  burglars(): Iterable<Cast>;
 }
-/** `m`: his reason, or null: none known, or none at all. */
-export interface Cast { V: Person; K: Person; m: Motive | null }
+/** `m`: his reason, or null: none known, or none at all. `comes`: when she comes home, and he is there already. */
+export interface Cast { V: Person; K: Person; m: Motive | null; comes?: number }
 
 export interface Frame extends Card {
   /** They had nothing to do with each other: he is not among those with a reason, and all of those are innocent. */
@@ -38,6 +40,12 @@ const stranger: Frame = {
   cast: (o) => o.callers(true),
 };
 
-export const FRAMES: Frame[] = [quarrel, stranger];
+/** A thief took the flat for empty, and she came home: nobody had a reason. The things he took lead to him, and so do the cameras (loot.ts). */
+const robbery: Frame = {
+  id: 'robbery', name: 'Ограбление пошло не так', stranger: true, gives: { print: 1 }, takes: { cups: 1, phone: 1 }, weight: 1, since: 4,
+  cast: (o) => o.burglars(),
+};
+
+export const FRAMES: Frame[] = [quarrel, stranger, robbery];
 /** By its own name, or the lab's word for the first of them. */
 export const frameOf = (id: string): Frame | undefined => FRAMES.find((f) => f.id === (id === 'known' ? 'quarrel' : id));

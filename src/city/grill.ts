@@ -45,7 +45,7 @@ export function kindOf(p: Person, motive?: string): Kind {
   return 'soft';
 }
 const motiveIn = (k: Case, p: Person) => k.suspects.find((s) => s.p === p)?.motive;
-export const kindIn = (k: Case, p: Person): Kind => kindOf(p, p === k.killer && k.stranger ? 'stranger' : motiveIn(k, p));
+export const kindIn = (k: Case, p: Person): Kind => kindOf(p, p === k.killer && k.stranger ? (k.loot ? 'robbery' : 'stranger') : motiveIn(k, p));
 
 export const FULL: Record<Kind, { guard: number; patience: number }> = {
   soft: { guard: 7, patience: 5 }, hot: { guard: 7, patience: 5 }, sly: { guard: 6, patience: 5 }, cold: { guard: 8, patience: 7 }, gang: { guard: 8, patience: 4 },
@@ -127,7 +127,7 @@ export function word(c: Ctx, t: Topic): Word {
     const knew = motiveIn(k, p) || p.links.some((l) => l.to === V.id);
     return {
       ask, say: knew ? 'Давно. Месяца три назад, а то и больше.' : 'Никогда. Я даже не знаю, где это.', claim: knew ? `Три месяца не ${was} у ${Vgen}` : `Никогда не ${was} у ${Vgen}`,
-      caught: c.hid?.flat ?? (k.stranger ? `${he(p, 'Ошибся', 'Ошиблась')} дверью. Бывает.` : `Да, я заходил${a}. Мы поговорили, и я ${he(p, 'ушёл', 'ушла')}. ${he(V, 'Он был жив', 'Она была жива')}!`),
+      caught: c.hid?.flat ?? (k.loot ? 'Там никого не должно было быть…' : k.stranger ? `${he(p, 'Ошибся', 'Ошиблась')} дверью. Бывает.` : `Да, я заходил${a}. Мы поговорили, и я ${he(p, 'ушёл', 'ушла')}. ${he(V, 'Он был жив', 'Она была жива')}!`),
       early: c.hid?.flat ?? (knew ? `Так я там бывал${a}. Конечно, что-то осталось.` : `Может, и заходил${a} когда-то. Не помню.`),
     };
   }
@@ -156,6 +156,8 @@ export function breaks(n: Note, c: Ctx): Topic[] {
   if (has('motive') && motiveIn(k, p)) out.push('tie');
   if (p !== k.killer) return [...out, ...(c.hid?.breaks(n) ?? [])];
   if (has('opp')) { out.push('where'); if (n.text.includes(p.coatName) || n.text.includes(inWear(p))) out.push('dress'); }
+  // A thing out of her flat: he was in it.
+  if (k.loot && (n.key.startsWith('lab:loot') || (has('motive') && n.key.includes(':sale')))) { out.push('flat'); if (n.key.includes(':sale')) out.push('where'); return out; }
   if (has('phys')) { out.push('flat'); if (n.key.startsWith('lab:coat')) out.push('dress'); }
   return out;
 }
@@ -304,6 +306,7 @@ export function finish(s: AskState, kind: Kind, c: Ctx): string {
   }
   s.end = 'confess';
   const how = WEAPON[k.hand.weapon].told(p), wiped = k.hand.way === 'house' || k.hand.way === 'cord' ? ` Потом вытер${he(p, '', 'ла')} и ${he(p, 'ушёл', 'ушла')}.` : ` Потом ${he(p, 'ушёл', 'ушла')}.`;
+  if (k.loot) return `Там никого не должно было быть. Свет не горел, я ${he(p, 'звонил', 'звонила')} в дверь, тишина. Я уже ${he(p, 'уходил', 'уходила')}, а ${Vhe} ${he(V, 'вошёл', 'вошла')}. ${how} Я ${he(p, 'пришёл', 'пришла')} за вещами. Только за вещами.`;
   if (k.stranger) return `${cap(Vhe)} сам${he(V, '', 'а')} открыл${he(V, '', 'а')} дверь. Люди всегда открывают. ${how}${wiped} Вот и всё.`;
   const m = motiveIn(k, p) ?? 'debt';
   const why: Record<Motive, string> = {

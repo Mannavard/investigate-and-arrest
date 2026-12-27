@@ -46,7 +46,9 @@ export interface ScanMark {
 export interface Scanner { readonly on: boolean; toggle(): void; marks(view: string): ScanMark[] | null; lift(m: ScanMark): void }
 
 /** A thing or a spot looked at closely, and what the eye makes of it. */
-export interface ThingShot { art: 'knife' | 'knifeblock' | 'blockfull' | 'statue' | 'hammer' | 'bottle' | 'cord' | 'cups' | 'washed' | 'print' | 'door' | 'casing' | 'button' | 'slider' | 'lace' | 'blade' | 'pistol'; name: string; text: string }
+export interface ThingShot { art: 'knife' | 'knifeblock' | 'blockfull' | 'statue' | 'hammer' | 'bottle' | 'cord' | 'cups' | 'washed' | 'print' | 'door' | 'casing' | 'button' | 'slider' | 'lace' | 'blade' | 'pistol'
+  // A burglary (loot.ts).
+  | 'doorbroken' | 'drawer' | 'dust' | 'gearbox' | 'camera' | 'tablet' | 'speaker' | 'watch' | 'ring' | 'snap-watch' | 'snap-ring'; name: string; text: string }
 
 /** The stage of every close-up, in art px. */
 const W = 256, H = 192;
@@ -54,6 +56,7 @@ const W = 256, H = 192;
 const UNDER: Record<ThingShot['art'], 'floor' | 'table' | null> = {
   knifeblock: null, blockfull: null, knife: 'floor', statue: 'floor', hammer: 'floor', bottle: 'floor', cord: 'floor', casing: 'floor', button: 'floor', slider: 'floor', lace: 'floor',
   cups: 'table', blade: 'table', pistol: 'table', washed: null, print: null, door: null,
+  doorbroken: null, drawer: null, dust: null, 'snap-watch': null, 'snap-ring': null, gearbox: 'table', camera: 'table', tablet: 'table', speaker: 'table', watch: 'table', ring: 'table',
 };
 /** The furniture drawn empty for a home: what hangs and stands there is laid on it (home.ts). */
 const BARE = new Set(['wardrobe', 'coats', 'basin']);
@@ -774,6 +777,7 @@ export class Closeup {
     if (d.open === 'laptop' || d.open === 'pc') { this.go({ k: 'pc' }); return; }
     if (d.open === 'phone') { this.go({ k: 'phone', app: 'home', chat: null, photo: null }); return; }
     if (d.open === 'wallet') { this.go({ k: 'wallet', card: false }); return; }
+    if (d.shot) { if (d.ev) this.seen(d.ev); this.shots = [d.shot]; this.go({ k: 'thing', i: 0 }); return; }
     if (!d.doc) return;
     if (d.torn) { this.go({ k: 'torn', item: d }); return; }
     this.seen(d.ev ? { ...d.ev, doc: d.doc } : { key: `doc:${d.art}:${d.name}`, title: d.name, text: docText(d.doc), tags: [], doc: d.doc });

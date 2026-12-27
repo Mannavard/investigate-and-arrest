@@ -43,7 +43,18 @@ export function secretsIn(from: number, to: number) {
       }
     });
     it('a refusal does not give the killer away: he alone refuses in a third of the cases at most', () => { if (TALK) console.log(`alone: ${swabs.only} of ${swabs.all}`); expect(swabs.only / swabs.all, `${swabs.only} of ${swabs.all}`).toBeLessThanOrEqual(1 / 3); });
-    it('all six of them are met', () => expect([...met].sort()).toEqual([...KINDS].sort()));
+    // The rarest comes once in eight cases, and goes by families: one that these few cities do not have is looked for in ten more.
+    it('all six of them are met', { timeout: 120_000 }, () => {
+      for (let seed = to + 40; seed < to + 50 && met.size < KINDS.length; seed++) {
+        const city = buildCity({ gen: GEN, seed, day: 0, sim: 0, events: [], cases: [] } as never, 0);
+        for (let n = 2; n <= 5; n++) {
+          const was = city.people.map((q) => [q.stays, q.segs, q.links] as const);
+          for (const s of dealCase(city, n)!.secrets!) met.add(s.kind);
+          city.people.forEach((q, i) => { [q.stays, q.segs, q.links] = was[i]; });
+        }
+      }
+      expect([...met].sort()).toEqual([...KINDS].sort());
+    });
   });
 }
 

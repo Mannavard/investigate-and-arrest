@@ -98,7 +98,7 @@ const shortT = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + '�
 const deathAt = (ui: CaseUI) => `Смерть ${ui.autopsy.told === null ? 'примерно ' : ''}между ${hhmm(ui.win[0])} и ${hhmm(ui.win[1])}`;
 
 /** What is done at the scene before anyone else is sent for, in the order of a real inspection. */
-const SCENE = ['patrol', 'what', 'name', 'weapon', 'guest', 'door', 'prints', 'motive', 'crew'];
+const SCENE = ['patrol', 'what', 'name', 'weapon', 'guest', 'door', 'missing', 'prints', 'motive', 'crew'];
 /** What a neighbour awake at the time has told of it. */
 export const neighbourSaid = (ui: CaseUI) => ui.notes.find((n) => n.kind === 'talk' && ui.k.heard.has(talkOf(n).pid) && talkOf(n).key === 'saw');
 
@@ -125,7 +125,8 @@ export function questions(ui: CaseUI): Question[] {
   const theirs = F.sceneDue ? null : 'Этим занялись криминалисты.';
   out.push({ id: 'weapon', q: 'Чем убили?', a: seen('weapon') ? `${k.weapon[0].toUpperCase()}${k.weapon.slice(1)}.` : seen(k.hand.way === 'gun' ? 'casing' : 'body') ? goneWeapon(k.hand) ?? theirs : theirs });
   out.push({ id: 'guest', q: 'Что оставил гость?', a: seen('cups') ? 'Две чашки: гостя угощали.' : seen('washed') ? 'Вымытую чашку: гость убрал за собой.' : seen('print') ? 'След ботинка у порога.' : theirs });
-  out.push({ id: 'door', q: 'Как убийца попал внутрь?', a: seen('door') ? 'Без взлома: дверь открыли сами.' : null });
+  out.push({ id: 'door', q: 'Как убийца попал внутрь?', a: seen('door') ? k.loot ? `Выломал замок. ${he(k.victim, 'Хозяина', 'Хозяйки')} дома не было.` : 'Без взлома: дверь открыли сами.' : null });
+  if (k.loot && (seen('door') || seen('mess') || seen('dust'))) { const { list, any } = ui.missing; out.push({ id: 'missing', q: 'Что пропало?', a: any || list.length === 4 ? `${list.map((r) => r.text).join('; ')}.` : theirs && list.length ? `${list.map((r) => r.text).join('; ')}.` : null, hint: list.length ? `в списке: ${list.length}` : undefined }); }
   out.push({ id: 'prints', q: 'Чьи здесь отпечатки?', a: ui.notes.some((n) => n.key.startsWith('fp:')) ? 'Отпечатки с места сняты.' : theirs });
   // Who had a reason: whoever a note names with one.
   const motiveIds = [...new Set(ui.notes.flatMap((n) => n.tags.filter((t) => t.cat === 'motive').map((t) => t.about)))].filter((id) => id !== k.victim.id);
@@ -135,6 +136,11 @@ export function questions(ui: CaseUI): Question[] {
   if (!F.sceneDue || out.every((q) => q.a !== null)) out.push({ id: 'crew', q: 'Кто заберёт улики?', a: theirs && 'Криминалисты вызваны.' });
   /** From here on: once the scene is in good hands, or if it is answered already. */
   const later = (q: Question) => { if (!F.sceneDue || q.a !== null) out.push(q); };
+  if (k.loot) {
+    const M = ui.missing, q = M.buyer;
+    if (M.list.length) later({ id: 'sale', q: 'Где краденое?', a: q ? `У скупщика: ${q.name}.` : null, hint: M.waits ? 'список передан, ждём ответа' : 'передать список по рации' });
+    if (q) later({ id: 'buyer', q: `Кто принёс вещи: ${q.name}?`, a: M.named ? `${k.killer.name}.` : null });
+  }
   const heard = neighbourSaid(ui);
   later({ id: 'heard', q: 'Что слышали соседи?', a: heard ? `${heard.src}: ${shortT(after(heard.text), 110)}` : null });
   // The city's recordings; who was about on them; where the one he follows went to, and who lives there.
@@ -576,7 +582,7 @@ function drawCase(ui: CaseUI, col: Col) {
   const put = (a: string, b: string | null, cls = '') => kv.append(el('span', '', a), b ? el('span', cls, esc(b)) : el('span', 'dim', 'неизвестно'));
   put('Причина', seen ? k.cause : null);
   put('Время', seen ? `${ui.autopsy.told === null ? 'примерно ' : ''}${hhmm(ui.win[0])}–${hhmm(ui.win[1])}` : null, 't');
-  put('Вход', door ? 'без взлома, дверь открыли сами' : null);
+  put('Вход', door ? k.loot ? 'выломан замок' : 'без взлома, дверь открыли сами' : null);
   info.append(kv);
   he0.append(ph, info);
   right.append(he0);

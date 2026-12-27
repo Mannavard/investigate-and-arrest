@@ -6,7 +6,7 @@ import { digest } from './digest';
 
 const { GEN, applyEvent, buildCity } = await import('../../../src/city/world');
 const { dealCase } = await import('../../../src/city/case');
-const { faults, framesFor, handsBy, levelOf, playedOf, seenAt, weigh } = await import('../../../src/city/deck');
+const { DECK, faults, framesFor, handsBy, levelOf, playedOf, seenAt, weigh } = await import('../../../src/city/deck');
 const { FRAMES } = await import('../../../src/city/frames');
 const { MOTIVE_CARDS, NATURES, SECRET_CARDS, WAY_CARDS } = await import('../../../src/city/cards');
 const { kindOf } = await import('../../../src/city/grill');
@@ -54,7 +54,7 @@ export function dealtIn(from: number, to: number) {
       expect(mean(late.map((x) => x.touch))).toBeLessThan(mean(early.map((x) => x.touch)));
       expect(mean(late.map((x) => x.secrets))).toBeGreaterThan(mean(early.map((x) => x.secrets)));
     });
-    it('both frames, and many sets of evidence', () => {
+    it('all frames, and many sets of evidence', () => {
       if (TALK) console.log(`sets: ${new Set(all.map((x) => touches(x.k.hand).join())).size}; kinds: ${JSON.stringify(Object.fromEntries(Object.keys(NATURES).map((id) => [id, all.filter((x) => x.k.hand.kind === id).length])))}; strangers ${all.filter((x) => x.k.stranger).length} of ${all.length}; sly ${JSON.stringify(sly)}`);
       expect(new Set(all.map((x) => x.k.frame)).size).toBe(FRAMES.length);
       expect(new Set(all.map((x) => touches(x.k.hand).join())).size).toBeGreaterThanOrEqual(6);
@@ -81,14 +81,14 @@ function dealt(city: City, k: Case, at: string) {
 
 function different(row: Played[], at: string) {
   const p = row[row.length - 1], one = row[row.length - 2];
-  if (p.frame !== 'quarrel') expect(one.frame, `${at}: the same frame twice`).not.toBe(p.frame);
+  expect(one.frame, `${at}: the same frame twice`).not.toBe(p.frame);
   expect(row.slice(-4, -1).some((x) => x.kind === p.kind && x.way === p.way), `${at}: ${p.kind} with ${p.way} again`).toBe(false);
   expect([...p.touch!].sort(), `${at}: the same proof as last time`).not.toEqual([...one.touch!].sort());
 }
 
 /** A frame the game does not have: written here, and nothing else touched. */
 const TEST: Frame = {
-  id: 'test', name: 'Проба', stranger: true, gives: { print: 1 }, takes: { phone: 1, cups: 1, fingers: 1 }, weight: 5, since: 4,
+  id: 'test', name: 'Проба', stranger: true, gives: { print: 1 }, takes: { phone: 1, cups: 1, fingers: 1 }, weight: 5, since: DECK + 1,
   *cast(o) { for (const c of o.callers(true)) if (c.V.age >= 40) yield c; },
 };
 
@@ -102,7 +102,7 @@ export function deckRules() {
   it('a new frame is one more card: it is dealt, it can be solved, and no frame comes twice', { timeout: 90_000 }, () => {
     const city = town(5), last: Played[] = [], deck = [...FRAMES, TEST];
     for (let n = 2; n <= 7; n++) {
-      const back = keep(city), k = dealCase(city, n, { made: 4, last, deck })!;
+      const back = keep(city), k = dealCase(city, n, { made: DECK + 1, last, deck })!;
       expect(k.frame).not.toBe(last[last.length - 1]?.frame);
       expect(faults(city, k), `${n} ${k.frame}`).toEqual([]);
       if (k.frame === 'test') { expect(k.victim.age).toBeGreaterThanOrEqual(40); expect(k.hand.phoneGone).toBe(true); }
@@ -111,14 +111,14 @@ export function deckRules() {
     }
     expect(last.some((p) => p.frame === 'test')).toBe(true);
     // One begun before it came is not dealt it.
-    const d = { made: 3, n: 5, level: levelOf(5), last: [], slack: 0 };
+    const d = { made: DECK, n: 5, level: levelOf(5), last: [], slack: 0 };
     for (let i = 0; i < 20; i++) expect(framesFor(d, new Rng(i), deck).map((f) => f.id)).not.toContain('test');
   });
   it('a begun case comes out the same when it is opened again by what is kept of it', { timeout: 90_000 }, () => {
     for (const seed of [2, 9]) {
       const last: Played[] = [{ frame: 'quarrel', kind: 'hot', way: 'house', touch: ['fibres', 'nails', 'print'] }];
       for (const n of [2, 3, 8]) {
-        const A = town(seed), a = dealCase(A, n, { last })!, B = town(seed), b = dealCase(B, n, { made: 3, last: JSON.parse(JSON.stringify(last)), frame: a.frame })!;
+        const A = town(seed), a = dealCase(A, n, { last })!, B = town(seed), b = dealCase(B, n, { made: DECK, last: JSON.parse(JSON.stringify(last)), frame: a.frame })!;
         expect(digest(B, b), `${seed}/${n}`).toBe(digest(A, a));
         last.push(playedOf(a));
       }

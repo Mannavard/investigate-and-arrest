@@ -29,6 +29,7 @@ import { tieWords, type Loan } from './tietext';
 import { MOTIVE_CARDS, placesOf, type Place4 } from './cards';
 import { DECK, faults, framesFor, handsBy, levelOf, lure, nearOf, placed, type Deal, type Played } from './deck';
 import { FRAMES, frameOf, type Casting, type Frame } from './frames';
+import { buyers, itch, lootOf, placeOf, type Loot } from './loot';
 
 export type Motive = 'debt' | 'work' | 'ex' | 'heir' | 'partner' | 'grudge' | 'jealous' | 'gang';
 export type Cat = 'motive' | 'opp' | 'phys';
@@ -45,7 +46,9 @@ export type ClueKind = 'patrol' | 'body' | 'door' | 'weapon' | 'phone' | 'papers
   // By the killer's hand (hand.ts): a case on the floor, a thing torn off him, a washed cup, a knife block with none missing; seized: his gun, his knife.
   | 'casing' | 'torn' | 'washed' | 'block' | 'gun' | 'blade' | 'wallet'
   // The sole of someone who came after the killer (secret.ts).
-  | 'print2';
+  | 'print2'
+  // A burglary (loot.ts): what he turned out, the clean patch where a thing stood; what the buyer gave up; what was kept, from his home.
+  | 'mess' | 'dust' | 'sold' | 'loot';
 /** A piece of the victim's furniture things can lie on, looked at close (devices.ts says what lies there). */
 export type Surface = 'desk' | 'coffee' | 'night' | 'kitchen' | 'shelf' | 'sideboard' | 'floor'
   | 'stove' | 'sink' | 'fridge' | 'bin' | 'bathtub' | 'shower' | 'basin' | 'toilet' | 'washer' | 'hamper'
@@ -110,6 +113,8 @@ export interface Case {
   phone: { text: string; tags: Tag[] }[];
   /** What the innocent hide of that evening, out of their own lives. None: the case was made without the people's history. */
   secrets?: Secret[];
+  /** A burglary: what was taken, and who bought it. */
+  loot?: Loot;
 }
 
 // ---- small words -------------------------------------------------------------------------------------
@@ -439,14 +444,32 @@ function cast(city: City, n: number, rng: Rng, F: Frame, how: Old | Deal, ok: (k
         for (const K of killers.slice(0, 30)) yield { V, K, m: null };
       }
     },
+    *burglars() {
+      const thieves = adults.filter((K) => K.age <= 60 && itch(city, K) >= 1).map((K) => ({ K, w: itch(city, K) * (0.6 + 0.8 * rng.next()) })).sort((a, b) => b.w - a.w).map((x) => x.K);
+      for (const V of victims) {
+        const comes = homecoming(city, V);
+        if (comes === null || visitsUnit(V.home!, [V]) || !sceneOf(V)) continue;
+        for (const K of thieves.filter((q) => q !== V && city.units[q.home!].b !== city.units[V.home!].b && !V.links.some((l) => l.to === q.id)).slice(0, 14)) yield { V, K, m: null, comes };
+      }
+    },
   };
-  for (const { V, K, m } of F.cast(casting)) {
+  for (const { V, K, m, comes } of F.cast(casting)) {
     const at = sceneOf(V);
     if (!at) continue;
     // No way of his that the rules let through: no use in trying the hours.
     if (deal && (F.stranger || m) && !handsBy(city, K, m ?? '', F, deal).length) continue;
     const { u, b, door, tiles } = at, kb = city.buildings[city.units[K.home!].b];
     const W = findPath(city, kb.door, b.door).length / SPEED + 90;
+    if (comes !== undefined) {
+      // He is in by the time she is at the door, and home again after the buyer.
+      for (const gap of rng.shuffle([7, 9, 11, 13, 15])) {
+        const dep = comes - W - gap * 60;
+        if (dep < T0 + 300 || !during(dep - 300, comes + W + 1800, (t) => homeAt(city, K, t, t <= dep))) continue;
+        const made = build(city, rng, V, K, u, b, door, tiles, dep, 0, W, n, F, m, how, comes);
+        if (made && ok(made)) return made;
+      }
+      continue;
+    }
     for (const dep of rng.shuffle(Array.from({ length: 14 }, (_, i) => 21 * 3600 + 10 * 60 + i * 600))) {
       const dur = rng.int(12, 22) * 60;
       if (!during(dep - 300, dep + 2 * W + dur + 600, (t) => homeAt(city, K, t, t <= dep))) continue;
@@ -458,8 +481,19 @@ function cast(city: City, n: number, rng: Rng, F: Frame, how: Old | Deal, ok: (k
   return null;
 }
 
+/** When she comes in from the street that evening, having been out for a good while; null: not at an hour that will do. */
+function homecoming(city: City, V: Person): number | null {
+  const segs = realize(city, V);
+  for (let i = 1; i < segs.length; i++) {
+    const s = segs[i];
+    if (s.k !== 'stay' || s.t0 < 21 * 3600 || s.t0 > 24.5 * 3600 || s.place.k !== 'in' || s.place.unit !== V.home || s.t1 < s.t0 + 1200 || segs[i - 1].k === 'stay') continue;
+    if (during(s.t0 - 3000, s.t0 - 300, (t) => !homeAt(city, V, t, false))) return s.t0;
+  }
+  return null;
+}
+
 function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building, door: NonNullable<ReturnType<typeof unitDoor>>,
-  tiles: { x: number; y: number; type: string }[], dep: number, dur: number, W: number, n: number, F: Frame, forced: Motive | null, how: Old | Deal): Case | null {
+  tiles: { x: number; y: number; type: string }[], dep: number, dur: number, W: number, n: number, F: Frame, forced: Motive | null, how: Old | Deal, comes?: number): Case | null {
   const { stranger } = F, deal = isDeal(how) ? how : null, plain = !isDeal(how) && how.plain, past = isDeal(how) || how.past;
   const P = city.people;
   const saved = { k: K.stays, v: V.stays };
@@ -481,18 +515,21 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
   if (j < 0) return undo();
   const st = K.stays[j];
   const visit: Place = { k: 'in', b: b.id, f: u.floor, x: standT.x, y: standT.y, unit: u.id, what: `у ${V.name}` };
-  K.stays = [...K.stays.slice(0, j), { place: st.place, until: dep }, { place: visit, until: dep + W + dur }, { place: st.place, until: st.until }, ...K.stays.slice(j + 1)];
+  // A burglary: she walks in on him, and has not taken her coat off yet.
+  const rob = comes === undefined ? null : caught(city, rng, V, K, b, { ...visit, x: bodyT.x, y: bodyT.y, what: 'дома' }, comes, deal?.last.flatMap((p) => p.buyer ?? []) ?? []);
+  if (comes !== undefined && !rob) return undo();
+  K.stays = [...K.stays.slice(0, j), { place: st.place, until: dep }, { place: visit, until: rob ? rob.leave : dep + W + dur }, ...(rob?.stops ?? []), { place: st.place, until: st.until }, ...K.stays.slice(j + 1)];
   K.segs = null;
   const segs = realize(city, K);
   const vi = segs.findIndex((s) => s.k === 'stay' && s.place === visit);
-  const home = segs.findIndex((s, i) => i > vi && s.k === 'stay');
+  const home = segs.findIndex((s, i) => i > vi && s.k === 'stay' && (!rob || s.place === st.place));
   if (vi < 1 || home < 0) return undo();
   const arr = segs[vi].t0;
   const leave = segs[vi].t1;
   const back = segs[home].t0;
-  if (!during(arr - 120, leave, (t) => homeAt(city, V, t))) return undo();
-  const tk = leave - rng.int(2, 5) * 60;
-  if (tk < arr + 240) return undo();
+  if (rob ? arr > rob.comes - 240 : !during(arr - 120, leave, (t) => homeAt(city, V, t))) return undo();
+  const tk = rob ? rob.tk : leave - rng.int(2, 5) * 60;
+  if (!rob && tk < arr + 240) return undo();
 
   // The victim: from then on, on the floor.
   const { side, pose } = fit(bodyT, (xs) => rng.pick(xs)) ?? { side: rng.pick(['W', 'E'] as const), pose: 'curled' as const };
@@ -500,6 +537,8 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
   if (vj < 0) return undo();
   const dead: Place = { k: 'in', b: b.id, f: u.floor, x: bodyT.x, y: bodyT.y, unit: u.id, what: 'мёртв', pose: 'lie', side };
   V.stays = [...V.stays.slice(0, vj), { place: V.stays[vj].place, until: tk }, { place: dead, until: Infinity }];
+  const loot = rob && soldTo(segs, rob, lootOf(`${city.seed} ${n}`));
+  if (rob && !loot) return undo();
   V.segs = null;
 
   // Who heard it: neighbours awake at home — through the wall in a block of flats; in the suburb, the
@@ -517,6 +556,13 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
     const pl = stayAt(city, q, tk);
     if (!pl || pl.k !== 'in' || pl.b !== city.units[q.home!].b || pl.act === 'sleep') continue;
     const awakeAtDoor = stranger && homeAt(city, q, arr);
+    if (rob) {
+      const df = isHouse ? 0 : city.units[q.home!].floor - u.floor, from = isHouse ? 'с той стороны, от соседнего дома' : df === 0 ? 'с нашей площадки' : df > 0 ? 'снизу' : 'сверху';
+      const crack = awakeAtDoor ? `Около ${r5(arr)} ${from} — треск, будто дерево ломают. Я ${he(q, 'решил', 'решила')}, ремонт. ` : '';
+      const steps = homeAt(city, q, leave + 60) ? ` Минуты через ${leave - tk > 150 ? 'три' : 'две'} кто-то быстро ${isHouse ? 'ушёл по дорожке к улице' : 'спустился по лестнице'}${he(K, '', '; по шагам — женщина')}.` : '';
+      heard.set(q.id, `${crack}Около ${r5(tk)} ${he(V, 'он пришёл', 'она пришла')} домой: ${isHouse ? 'калитка' : 'шаги на лестнице, ключи'}. И почти сразу — ${NOISE}${steps}`);
+      continue;
+    }
     // Rounded as people say it; never at the same five minutes as the bell before it.
     const heardAt = r5(Math.max(tk + (rng.chance(0.5) ? 0 : rng.pick([-300, 300])), awakeAtDoor ? arr + 300 : 0));
     if (isHouse) {
@@ -562,7 +608,8 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
         const subj = close ? (f ? 'женщина' : 'мужчина') : 'человек';
         // Under the lamps a colour reads only close by; further off, just dark or light.
         const coat = close ? inWear(K) : wearAfar(K);
-        const text = `Около ${r5(t)}, ${streetLabel(streetAt(city, x, y))}: мимо ${f ? 'прошла' : 'прошёл'} ${subj} — ${tallWord(K.height, f)}, ${coat}, ${headWear(K)}. ${f ? 'Шла' : 'Шёл'} ${way((nx % MW) + 0.5 - x, Math.floor(nx / MW) + 0.5 - y)}, быстро.`;
+        const bag = rob && s.t0 >= leave - 1 ? ' На плече сумка, набитая доверху.' : '';
+        const text = `Около ${r5(t)}, ${streetLabel(streetAt(city, x, y))}: мимо ${f ? 'прошла' : 'прошёл'} ${subj} — ${tallWord(K.height, f)}, ${coat}, ${headWear(K)}. ${f ? 'Шла' : 'Шёл'} ${way((nx % MW) + 0.5 - x, Math.floor(nx / MW) + 0.5 - y)}, быстро.${bag}`;
         saw.set(q.id, { about: K.id, text, tags: [{ cat: 'opp', about: K.id }] });
       }
     }
@@ -572,12 +619,13 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
   if (stranger ? camHits < 1 || camHits + saw.size < 2 : !camHits && !saw.size) return undo();
 
   const glimpse = glimpses(city, n, K, [...heard.keys()].map((id) => P[id]).filter((q) => homeAt(city, q, leave + 60)), u, leave, deal?.level.window);
+  if (rob) for (const [id, g] of glimpse) if (g.tags.length) glimpse.set(id, { ...g, text: `${g.text} На плече сумка.` });
   // Not enough to place him there: no use in making the rest.
   if (deal && !placed(stranger, nearOf(city, { killer: K, b, tk, dep, call, saw, glimpse }))) return undo();
 
   HOME = isHouse ? HOUSE_WORDS : FLAT_WORDS;
   // The motives: his, and two more people's.
-  const used = new Set<number>([V.id, K.id, ...house.map((q) => q.id), ...(city.units[V.home!].residents)]);
+  const used = new Set<number>([V.id, K.id, ...(loot ? [loot.buyer.id] : []), ...house.map((q) => q.id), ...(city.units[V.home!].residents)]);
   const can = (m: Motive, s: Person) => {
     // Made up for the night only where it costs the city nothing: a loan, a divorce, a quarrel.
     // By their history there was no such marriage: only where neither has had another.
@@ -597,7 +645,7 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
     .find((h) => !stranger || P.slice(0, city.base).filter((q) => q !== K && q.resident && !q.gone && q.age >= 18 && !apartBy(h)(q)).length <= 2);
   if (!hand) return undo();
   const apart = apartBy(hand);
-  for (const [id, text] of heard) heard.set(id, text.replace(NOISE, noiseOf(hand)));
+  for (const [id, text] of heard) heard.set(id, text.replace(NOISE, rob ? `${he(V, 'его', 'её')} голос: «Вы кто?» — и ${noiseOf({ ...hand, kind: 'cold' })}` : noiseOf(hand)));
   // A stranger's case: three people with a grudge, every one of them innocent; he is not among them.
   const suspects: Suspect[] = stranger ? [] : [{ p: K, motive: km, killer: true }];
   // There are fewer drawn faces than people: nobody in one case may share a face with another.
@@ -721,6 +769,9 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
   if (hand.guest === 'washed') clues.push(clue('washed', at(furn(['sink', 'counter', 'table']), tiles[tiles.length - 1]), 'Сушилка для посуды'));
   if (hand.print) clues.push(clue('print', g(byDoor()), 'След ботинка', true));
   if (hand.torn) clues.push(clue('torn', g(spare()), TORN[hand.torn].name, true));
+  // A thing stood there for years, and the dust round it: the furniture itself is looked at for that alone.
+  const dusty = rob && (furn(['bookshelf', 'shelf']) ?? furn(['sideboard', 'dresser']) ?? furn(['coffee', 'desk', 'table']));
+  if (rob) clues.push(clue('mess', g(spare()), 'Вывернутый ящик'), clue('dust', at(dusty || undefined, spare()), 'След в пыли'));
   // None of the kitchen's knives is missing: he came with one.
   const sunk = clues.find((c) => c.kind === 'washed');
   const block = hand.way === 'blade' && fl.furn.find((f) => f.kind === 'counter' && mine(f.x, f.y) && !(sunk && Math.hypot(at(f, bodyT).x - sunk.x, at(f, bodyT).y - sunk.y) < 1));
@@ -739,7 +790,7 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
     ['bathtub', ['bathtub']], ['shower', ['shower']], ['basin', ['basin']], ['toilet', ['toilet']], ['washer', ['washer']], ['hamper', ['hamper']],
     ['bed', ['bed']], ['wardrobe', ['wardrobe', 'closet']], ['sofa', ['sofa']], ['armchair', ['armchair']], ['coats', ['coats']]];
   const surfaces: Surf[] = [];
-  for (const [kind, kinds] of SURF) { if (kind === 'sink' && hand.guest === 'washed') continue; const f = furn(kinds); if (f) surfaces.push({ kind, ...at(f, bodyT), ...(f.flip ? { flip: true } : {}) }); }
+  for (const [kind, kinds] of SURF) { if (kind === 'sink' && hand.guest === 'washed') continue; const f = furn(kinds); if (f && f !== dusty) surfaces.push({ kind, ...at(f, bodyT), ...(f.flip ? { flip: true } : {}) }); }
   surfaces.push({ kind: 'floor', ...g(spare()) });
 
   const papers = suspects.map((s) => ({ ...words(s).paper(s.p, V), tags: [{ cat: 'motive' as const, about: s.p.id }] }));
@@ -764,8 +815,41 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
   return {
     n, victim: V, killer: K, suspects, unit: u, b, address: homeAddress(city, u), house: isHouse, stranger,
     tk, dep, arr, leave, back, rough, win, surfaces, call, caller, heard, saw, glimpse, gossip, claim: claimStays, clues,
-    weapon: weapon.name, cause: weapon.cause, hand, body: { x: bodyT.x, y: bodyT.y, side, pose }, papers, phone, ...(secrets && { secrets }), ...(deal && { frame: F.id }),
+    weapon: weapon.name, cause: weapon.cause, hand, body: { x: bodyT.x, y: bodyT.y, side, pose }, papers, phone, ...(secrets && { secrets }), ...(deal && { frame: F.id }), ...(loot && { loot }),
   };
+}
+
+interface Caught { comes: number; tk: number; leave: number; stops: Stay[]; buyer: Person; at: Place; home: boolean; bank: Place | null }
+/** She comes in while he is there. V's evening ends at the spot where it happens; his goes on to the buyer, and past the bank if it lies on the way. */
+function caught(city: City, rng: Rng, V: Person, K: Person, b: Building, hall: Place, comes: number, again: number[]): Caught | null {
+  const vj = stayIndex(city, V, comes + 1);
+  if (vj < 0) return null;
+  V.stays = [...V.stays.slice(0, vj), { place: hall, until: Infinity }];
+  V.segs = null;
+  const seg = realize(city, V).find((s) => s.k === 'stay' && s.place === hall);
+  if (!seg) return null;
+  const tk = seg.t0 + rng.int(60, 150), leave = tk + rng.int(2, 4) * 60;
+  V.stays[vj] = { place: hall, until: Infinity };
+  const far = (p: { x: number; y: number }, q: { x: number; y: number }) => findPath(city, p, q).length / SPEED;
+  const bank = city.buildings.find((x) => x.kind === 'bank');
+  for (const q of buyers(city, [V, K], again).filter((x) => city.units[x.home!].b !== b.id).slice(0, 8)) {
+    const to = placeOf(city, q, leave + 600);
+    if (!to) continue;
+    const door = city.buildings[to.place.b].door, straight = far(b.door, door);
+    if (straight > 1500) continue;
+    const side = bank ? far(b.door, bank.door) + far(bank.door, door) : Infinity, by = side < straight + 420 && rng.chance(0.6);
+    const out = bank && { x: bank.door.x, y: bank.door.y + (bank.front === 'S' ? 1 : -1) };
+    const cash: Place | null = by && out ? { k: 'out', x: out.x, y: out.y, what: 'у банкомата' } : null;
+    const t = leave + (cash ? far(b.door, bank!.door) + 180 : 0);
+    const end = (cash ? t + far(bank!.door, door) : leave + straight) + 90 + rng.int(6, 10) * 60;
+    return { comes: seg.t0, tk, leave, stops: [...(cash ? [{ place: cash, until: t }] : []), { place: to.place, until: end }], buyer: q, at: to.place, home: to.home, bank: cash };
+  }
+  return null;
+}
+/** When he was where, by the way he really went. */
+function soldTo(segs: Seg[], r: Caught, l: Pick<Loot, 'device' | 'shelf' | 'worn'>): Loot | null {
+  const s = segs.find((x) => x.k === 'stay' && x.place === r.at), m = r.bank && segs.find((x) => x.k === 'stay' && x.place === r.bank);
+  return s ? { ...l, buyer: r.buyer, sold: s.t0, home: r.home, ...(m && { atm: m.t0 + 40 }) } : null;
 }
 
 /**

@@ -16,9 +16,9 @@ import type { HomeSpot } from './home';
 import { WEAR } from './wear';
 import { cap, he } from './words';
 
-type Small = 'gun' | 'blade' | 'wallet';
+type Small = 'gun' | 'blade' | 'wallet' | 'loot';
 /** Their pictures are drawn large, to be held up; lying about they are to the scale of the rest. */
-const PIC: Record<Small, { art: ItemArt; k: number; name: string }> = { gun: { art: 'pistol', k: 0.45, name: 'Пистолет' }, blade: { art: 'blade', k: 0.42, name: 'Складной нож' }, wallet: { art: 'wallet', k: 1, name: 'Кошелёк' } };
+const PIC: Record<Small, { art: ItemArt; k: number; name: string }> = { gun: { art: 'pistol', k: 0.45, name: 'Пистолет' }, blade: { art: 'blade', k: 0.42, name: 'Складной нож' }, wallet: { art: 'wallet', k: 1, name: 'Кошелёк' }, loot: { art: 'watch', k: 0.36, name: 'Часы' } };
 /** The first of these the home has; the rest of its furniture after them. */
 const WHERE: Record<Kind, Surface[]> = {
   soft: ['washer', 'hamper', 'bin', 'bed', 'sofa'], sly: ['toilet', 'shelf'], cold: ['sideboard', 'night', 'desk', 'coffee'],
@@ -64,21 +64,24 @@ export function hideIn(k: Case, city: City, unit: number, spots: HomeSpot[], gun
   }
 
   const put = (p: Person, what: Small, text: string) => {
-    const kind = kindIn(k, p), pic = PIC[what], likely = kind === 'sly' ? rng.shuffle(WHERE.sly.slice()) : WHERE[kind];
+    const kind = kindIn(k, p), pic = what === 'loot' && k.loot!.worn.art === 'ring' ? { art: 'ring' as ItemArt, k: 0.36, name: 'Кольцо' } : PIC[what], likely = kind === 'sly' ? rng.shuffle(WHERE.sly.slice()) : WHERE[kind];
     const it: Item = { art: pic.art, name: pic.name, x: 0, y: 0, k: pic.k, ev: { key: what === 'wallet' ? `search:${p.id}` : `look:${unit}:${what}:${p.id}`, title: 'Осмотр жилья', text: '', tags: [], take: { kind: what, pid: p.id } } };
     let at: HomeSpot | undefined;
     for (const surf of [...likely, ...REST]) { at = spots.find((s) => s.surf === surf && (!s.of.length || s.of.includes(p.id)) && small(rng, s, it)); if (at) break; }
     at ??= force(rng, spots, it);
-    const where = at.surf in AT && !(kind === 'cold' && at.surf === 'bed') ? AT[at.surf]! : OPEN;
+    let where = at.surf in AT && !(kind === 'cold' && at.surf === 'bed') ? AT[at.surf]! : OPEN;
+    if (what === 'loot') where = where.replace(/^Лежал/, k.loot!.worn.art === 'watch' ? 'Лежали' : 'Лежало').replace(/^Стоял/, k.loot!.worn.art === 'watch' ? 'Лежали' : 'Лежало');
     it.said = `${text} ${where}.`;
-    it.ev!.text = `${what === 'wallet' ? `${p.name}: дома кошелёк с документами ${he(k.victim, 'погибшего', 'погибшей')}.` : `${pic.name}: ${p.name}. ${text}`} ${where}.`;
+    it.ev!.text = `${what === 'wallet' ? `${p.name}: дома кошелёк с документами ${he(k.victim, 'погибшего', 'погибшей')}.` : what === 'loot' ? text : `${pic.name}: ${p.name}. ${text}`} ${where}.`;
     if (what === 'wallet') it.open = 'wallet';
-    else it.shot = { art: pic.art as 'pistol' | 'blade', name: pic.name, text: `${it.said}` };
+    else it.shot = { art: pic.art as 'pistol' | 'blade' | 'watch' | 'ring', name: pic.name, text: `${it.said}` };
   };
   for (const p of all) {
     const cold = kindIn(k, p) === 'cold';
     if (guns.includes(p)) put(p, 'gun', `Девятый калибр, как у гильзы с места. ${cold ? 'Вычищен и смазан.' : 'Стреляли из него недавно или нет, по виду не скажешь.'}`);
     if (p === k.killer && k.hand.way === 'blade') put(p, 'blade', `Клинок узкий, у острия зазубрина. ${cold ? 'Вычищен и сложен.' : 'Вымыт наспех.'}`);
+    // The one thing he could not bring himself to sell.
+    if (p === k.killer && k.loot) put(p, 'loot', `${cap(k.loot.worn.name)}. На обороте инициалы: ${k.victim.name.split(' ').map((x) => x[0]).join('. ')}.`);
     if (k.secrets?.some((s) => s.kind === 'found' && s.p === p)) put(p, 'wallet', `Документы ${he(k.victim, 'погибшего', 'погибшей')}. Денег нет.`);
   }
 }

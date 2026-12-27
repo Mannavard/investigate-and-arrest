@@ -61,6 +61,8 @@ export interface CaseRec {
   past?: boolean;
   /** How long he got. */
   years?: number;
+  /** Whom the detective gave his word not to touch, for a name (missing.ts). He remembers it. */
+  word?: number;
 }
 
 /** `sim`: the days before it have been lived (their events are in the log). */

@@ -24,7 +24,7 @@ export class Radio {
   constructor(private ui: CaseUI, private dlg: Dialogue, readonly gus: Gus) {}
 
   /** There is someone to call, and something to call about. */
-  get ready() { return !this.ui.closed && (this.gus.away || this.ui.forensics.wanted || this.ui.takedown.wanted || this.ui.tapes.wanted); }
+  get ready() { return !this.ui.closed && (this.gus.away || this.ui.forensics.wanted || this.ui.takedown.wanted || this.ui.tapes.wanted || this.ui.missing.wanted); }
   /** Out in his hand, at the list of whom to call. */
   get out() { return this.dlg.speaker === this.idle; }
 
@@ -39,6 +39,7 @@ export class Radio {
       ...(F.wanted ? [{ text: 'Криминалисты', mark: { text: F.sceneDue ? 'Вызвать на место' : `Забрать улики: ${n}`, cls: 'dim' as const }, run: () => this.crew() }] : []),
       ...(K.wanted ? [{ text: 'Группа задержания', mark: { text: K.due ? cap(K.state) : 'Вызвать', cls: 'dim' as const }, run: () => K.whom(() => this.open()) }] : []),
       ...(this.ui.tapes.wanted ? [{ text: 'Городские камеры', mark: { text: 'Запросить записи', cls: 'dim' as const }, run: () => this.cameras() }] : []),
+      ...(this.ui.missing.wanted ? [{ text: 'Список пропавшего', mark: { text: this.ui.missing.any ? 'Дополнить' : `Передать: ${this.ui.missing.list.length}`, cls: 'dim' as const }, run: () => this.sent(this.ui.missing.send()) }] : []),
       ...(gus.away ? [{ text: 'Гас Мэллори', mark: { text: gus.retired ? 'Позвонить на пенсию' : 'Спросить совета', cls: 'dim' as const }, run: () => gus.advise() }] : []),
       { text: 'Диспетчер', mark: { text: 'Уточнить вызов', cls: 'dim' }, run: () => this.dispatch('Диспетчер. Слушаю вас, детектив.') },
     ];

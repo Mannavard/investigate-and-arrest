@@ -144,4 +144,8 @@
 4. Фильтр содержимого есть только у `create_image_pro_flash`: пистолет он не рисует. `create_image_pro` с нашим
    `blade` в `style_image` рисует, и в стиле.
 
+5. Набор ограбления (27.12): `doorbroken` и `drawer` — правка наших сцен через
+   `edit_image_pro_flash`; `dust`, снимки `snap-watch` и `snap-ring`, все вещи (`gearbox`, `camera`, `tablet`, `speaker`, `watch`, `ring`, `snapshot`) — `create_image_pro_flash`, `dust` и `snap-ring` потом поправлены.
+   Кроп стиля не больше холста: для `watch` вместо `pistol` взят `shoebox`.
+
 Первые два набора (тёплый «бархатный» и ретро) в игру не пошли.

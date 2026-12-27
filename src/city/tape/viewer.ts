@@ -5,6 +5,7 @@
  * by signs, sent to the notes, or followed from camera to camera. Upgrades do the dull part: `auto` takes everyone the
  * tape runs over, `trace` finds the next camera.
  */
+import { drawBag, loaded } from '../loot';
 import type { CaseUI, Host } from '../caseui';
 import { camLook, inCone } from '../cams';
 import { Traffic } from '../core/traffic';
@@ -114,6 +115,7 @@ export function makeViewer(tapes: Tapes, ui: CaseUI, h: Host, booth: Booth): Vie
         // Whoever has been put aside is no more than a shade.
         if (faint) g.globalAlpha *= 0.3;
         if (p.dog) { const n = Math.hypot(dx, dy) || 1; drawDog(g, x - (dx / n) * 10 + 5, y - (dy / n) * 10 + 4, dx, dy, ph); }
+        if (loaded(ui.k, p, at)) drawBag(g, x, y, dx, dy);
         drawPerson(g, x, y, look, dx, dy, ph, w.moving);
         g.restore();
       });

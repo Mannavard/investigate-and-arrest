@@ -37,6 +37,7 @@ function fits(n: Note, cat: Cat, k: Case, p: Person): boolean {
   const lab = n.kind === 'lab' && (n.key.split(':').length === 2 || !!n.who?.includes(p.id));
   if (cat === 'phys') return lab || (n.key === `roll:${p.id}`);
   if (cat === 'opp') return n.kind === 'cam' || n.tags.some((t) => t.cat === 'opp') || (n.kind === 'talk' && k.heard.has(Number(n.key.split(':')[1])) && said(n) === 'saw');
+  if (cat === 'motive' && n.key.startsWith('lab:loot')) return true;
   return (n.kind === 'paper' || n.kind === 'talk') && !!n.who?.includes(p.id) && !/^(warrant|search|look|late|list)/.test(n.key) && Number(n.key.split(':')[1]) !== p.id;
 }
 /** The few to choose from, in the order they were written down: those that do answer are always among them. */
@@ -53,6 +54,8 @@ export function grade(n: Note, cat: Cat, notes: Note[], _k: Case, p: Person): Gr
   // Only a confession that names the weapon ties him to the blow.
   if (own) return cat === 'motive' ? 2 : said(n) === 'confess' ? (cat === 'opp' ? 2 : 1) : cat === 'opp' ? 1 : 0;
   if (!about(n, cat, p)) return 0;
+  // Hers, and in his home: what he came for, and that he had been there that night.
+  if (n.key.startsWith('lab:loot') && cat !== 'phys') return 2;
   const others = notes.some((x) => x !== n && about(x, cat, p) && x.src !== n.src);
   if (cat === 'motive') return n.kind === 'paper' || others ? 2 : 1;
   if (cat === 'opp') return n.kind === 'cam' || said(n).startsWith('lie-') || others ? 2 : 1;
@@ -65,6 +68,8 @@ export const gradeNone = (opp: Grade, phys: Grade): Grade => (opp === 2 && phys 
 export function remark(n: Note, cat: Cat, g: Grade, p: Person): string {
   if (said(n) === 'false') return `Признание, в котором ${he(p, 'он не знает', 'она не знает')}, чем ${he(p, 'убил', 'убила')}? Это крик о помощи, а не признание. Уберите.`;
   if (confessed(n)) return g === 2 ? 'Собственные слова, под запись. Лучше не бывает.' : g === 1 ? 'Слова есть. Но от слов отказываются. Лучше бы след.' : `${he(p, 'Он сознался', 'Она созналась')}, но о самом ударе ни слова. Мне нужен след.`;
+  if (n.key.startsWith('lab:loot') && g) return cat === 'motive' ? `${he(p, 'Пришёл', 'Пришла')} за вещами, а не за человеком. Присяжные это поймут.` : 'Вещь сняли в ту ночь, а нашли в чужом доме. Значит, был там. Крепко.';
+  if (n.key.includes(':sale') && g && cat === 'motive') return g === 2 ? 'Скупщик и вещи говорят одно и то же. Грабёж, и точка.' : 'Слово скупщика. Защита спросит, чем он лучше вора.';
   if (g === 2) return cat === 'motive' ? (n.kind === 'paper' ? 'На бумаге. С этим не поспоришь.' : 'Два человека говорят одно и то же. Присяжные поверят.')
     : cat === 'opp' ? (n.kind === 'cam' ? 'Время, место, приметы. Хорошо.' : said(n).startsWith('lie-') ? 'Поймали на слове, под запись. Отлично.' : 'Одно подтверждает другое. Годится.')
     : weaponOf(n) === 'gun' ? `Пистолет ${he(p, 'его', 'её')}, гильза с места. С баллистикой не спорят.` : weaponOf(n) === 'blade' ? `Нож ${he(p, 'его', 'её')}, а кровь на нём чужая. Присяжным больше ничего не нужно.` : /ДНК совпадает/.test(n.text) ? 'ДНК. Это уже почти приговор.' : 'След к следу. Крепко.';
