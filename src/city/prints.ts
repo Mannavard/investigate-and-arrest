@@ -56,6 +56,8 @@ const GUEST = ['kitchen', 'coffee', 'basin', 'fridge', 'toilet', 'sink'];
 const VISITS = new Set(['ex', 'partner', 'heir', 'debt', 'jealous', 'work']);
 
 export function latents(k: Case, city: City): Latent[] {
+  // Out in the street there is nothing to take hold of; the cases are the laboratory's.
+  if (k.street) return [];
   const rng = new Rng(city.seed * 7 + k.n * 131 + 17);
   const out: Latent[] = [];
   const V = k.victim.id, K = k.killer.id;

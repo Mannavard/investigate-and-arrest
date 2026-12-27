@@ -39,10 +39,12 @@ export function taskOf(ui: CaseUI, q: Question): Task {
     case 'gus': return { title: 'Поговори с Мэллори', why: 'Он ждёт тебя у входа.', where: { text: k.address, route: 'gus' } };
     case 'patrol': return { title: 'Поговори с патрульным', why: 'Он приехал первым. Узнай, кто вызвал полицию и что он застал.', where: scene };
     case 'what': return ui.forensics.cleared && !k.clues.find((c) => c.kind === 'body')!.seen ? { title: 'Поговори с доктором Крейн', why: 'Тело увезли до осмотра. Она скажет, как и когда это случилось.', where: her } : { title: 'Осмотри тело', why: 'Узнай, как это случилось и давно ли.', where: scene };
-    case 'name': return { title: `Узнай, кто ${he(k.victim, 'погибший', 'погибшая')}`, why: 'Поищи документы или загляни в компьютер. Имя могут знать и соседи.', where: scene };
-    case 'weapon': if (k.hand.way === 'gun') return { title: 'Найди, чем убили', why: 'Осмотри пол рядом с телом.', where: scene };
+    case 'name': if (k.street) return { title: `Узнай, кто ${he(k.victim, 'погибший', 'погибшая')}`, why: `Осмотри вещи из карманов. Имя знает и ${he(k.victim, 'его', 'её')} компания у входа.`, where: scene };
+      return { title: `Узнай, кто ${he(k.victim, 'погибший', 'погибшая')}`, why: 'Поищи документы или загляни в компьютер. Имя могут знать и соседи.', where: scene };
+    case 'weapon': if (k.hand.way === 'gun') return { title: 'Найди, чем убили', why: k.street ? 'Осмотри снег дальше по тротуару: стреляли оттуда.' : 'Осмотри пол рядом с телом.', where: scene };
       return { title: 'Осмотри орудие убийства', why: 'Оно должно быть рядом с телом.', where: scene };
-    case 'guest': return { title: 'Найди, что оставил гость', why: 'Посмотри на посуду и на пол у порога.', where: scene };
+    case 'guest': if (k.street) return { title: 'Узнай, куда ушёл стрелок', why: 'От гильз по снегу идут следы. Посмотри, куда они ведут.', where: scene };
+      return { title: 'Найди, что оставил гость', why: 'Посмотри на посуду и на пол у порога.', where: scene };
     case 'door': return { title: 'Осмотри входную дверь', why: 'Узнай, как убийца попал внутрь.', where: scene };
     case 'missing': return { title: 'Составь список пропавшего', why: 'Ищи, что осталось от вещей: след в пыли, пустую коробку, талон, снимок.', where: scene };
     case 'sale': return ui.missing.waits ? { title: 'Дождись ответа о вещах', why: 'Список у оператора и у патрулей. Они позвонят, а пока займись остальным.' } : { title: 'Передай список пропавшего', why: 'Вызови диспетчера по рации: телефон поищет оператор, остальное патрули.' };
@@ -56,7 +58,7 @@ export function taskOf(ui: CaseUI, q: Question): Task {
     }
     case 'crew': return { title: 'Вызови криминалистов', why: 'Место осмотрено. Вызови их по рации: они заберут улики и тело.' };
     case 'cams': return { title: 'Запроси записи с камер', why: 'Город снимает каждый перекрёсток. Вызови диспетчера по рации: записи за вечер пришлют сразу.' };
-    case 'faces': return { title: 'Найди, кто ходил рядом с домом', why: `${neighbourSaid(ui) ? 'Соседи назвали время, с него и начни.' : `Смерть между ${hhmm(ui.win[0])} и ${hhmm(ui.win[1])}, с этих часов и начни.`} Сними лица тех, кто шёл к дому или от него, и оставь в заметках.`, tab: { text: 'камеры', to: 'cams' } };
+    case 'faces': return { title: k.street ? 'Найди, кто ходил рядом с местом' : 'Найди, кто ходил рядом с домом', why: `${neighbourSaid(ui) ? 'Соседи назвали время, с него и начни.' : `Смерть между ${hhmm(ui.win[0])} и ${hhmm(ui.win[1])}, с этих часов и начни.`} Сними лица тех, кто шёл ${k.street ? 'туда или оттуда' : 'к дому или от него'}, и оставь в заметках.`, tab: { text: 'камеры', to: 'cams' } };
     case 'way': {
       const s = ui.tapes.followed, [door] = ui.tapes.leads.map((b) => ui.h.city.buildings[b]);
       const title = s ? `Проследи, куда ${he(s.p, 'ушёл незнакомец', 'ушла незнакомка')} с записи` : 'Проследи, куда ушёл человек с записи';
@@ -69,7 +71,7 @@ export function taskOf(ui: CaseUI, q: Question): Task {
     }
     case 'lab': return { title: 'Поговори с Майлзом Картером', why: 'Он исследовал улики и покажет, что нашёл.', where: { text: her.text, route: 'lab' } };
     case 'autopsy': return { title: 'Поговори с доктором Крейн', why: 'Вскрытие закончено. Точное время она назовёт только лично.', where: her };
-    case 'look': return { title: 'Узнай, как выглядит убийца', why: 'Кто-то из соседей мог его видеть. Сверь их слова с записями камер и отметь приметы.', tab: { text: 'приметы', to: 'people' } };
+    case 'look': return { title: 'Узнай, как выглядит убийца', why: ui.k.street ? 'Те, кто там стоял, ничего не скажут. Посмотри записи с камер рядом и отметь приметы.' : 'Кто-то из соседей мог его видеть. Сверь их слова с записями камер и отметь приметы.', tab: { text: 'приметы', to: 'people' } };
     case 'where': {
       const p = ui.h.city.people[Number(about)];
       return { title: `Проверь, где в это время ${he(p, 'был', 'была')} ${p.name}`, why: ui.autopsy.alibi(p).stale ? `Время уточнилось: между ${hhmm(ui.win[0])} и ${hhmm(ui.win[1])}. Прежние слова его не покрывают, спроси заново.` : 'Спроси и сверь с камерами. На слово не верь.', where: homeOf(p.id) };
@@ -104,5 +106,5 @@ function proof(ui: CaseUI, homeOf: (pid: number) => Where | undefined): Task {
   const busy = own.filter((c) => !c.sent || ui.labReady(c));
   const at = busy.map((c) => ui.labReady(c)).filter((x): x is number => x !== null).sort((a, b) => a - b)[0];
   if (busy.length) return { title: 'Добудь улику для суда', why: `Образцы в лаборатории${at ? `, позвонят к ${ui.clock(at)}` : ''}. Пока возьми образец у кого-нибудь ещё.`, tab: { text: 'подозреваемые', to: 'people' } };
-  return { title: 'Добудь улику для суда', why: 'Попроси у подозреваемого образец ДНК. Откажется — спроси почему: это ещё не вина. Для обыска прокурору нужны два основания.', tab: { text: 'подозреваемые', to: 'people' } };
+  return { title: 'Добудь улику для суда', why: ui.k.street ? 'Возьми отпечатки пальцев у тех, кого назвала лаборатория. Откажется — это уже основание. Для обыска прокурору нужны два.' : 'Попроси у подозреваемого образец ДНК. Откажется — спроси почему: это ещё не вина. Для обыска прокурору нужны два основания.', tab: { text: 'подозреваемые', to: 'people' } };
 }

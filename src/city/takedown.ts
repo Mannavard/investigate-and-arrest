@@ -130,7 +130,7 @@ export class Takedown {
   /** Him: is there enough, is there a paper if it is his home, and whom to send. */
   ask(p: Person) {
     const { ui } = this, D = ui.dispatcher, g = ui.groundsOf(p), shut = () => this.dlg.close();
-    if (!enough(g)) { this.dlg.show([{ who: D, text: `${p.name}? Не могу послать людей. ${lackOf(g)}` }]); return; }
+    if (!enough(g)) { this.dlg.show([{ who: D, text: `${p.name}? Не могу послать людей. ${lackOf(g, !!this.ui.k.street)}` }]); return; }
     const here = this.sees(p), home = here ? this.atHome(p) : true;
     if (!here && p.home === null) { this.dlg.show([{ who: D, text: `Адреса у нас нет. Найдите ${he(p, 'его', 'её')} сами и вызывайте с места.` }]); return; }
     if (home && !ui.warrants.has(p.id)) {

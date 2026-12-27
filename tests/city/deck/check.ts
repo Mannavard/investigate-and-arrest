@@ -68,7 +68,8 @@ function dealt(city: City, k: Case, at: string) {
   const { hand } = k, F = FRAMES.find((f) => f.id === k.frame)!, cards = [F, NATURES[hand.kind], WAY_CARDS[hand.way]];
   for (const t of touches(hand)) if (t !== 'print') expect(cards.some((c) => c.gives[t as 'nails']), `${at}: ${t}, from none of its cards`).toBeTruthy();
   for (const t of touches(hand)) expect(cards.some((c) => c.takes[t as 'nails'] === 1), `${at}: ${t}, taken away by a card`).toBe(false);
-  for (const s of k.suspects) {
+  // Out in the street nobody shows a reason, and what lies there is the frame's own (street.test.ts).
+  if (!k.street) for (const s of k.suspects) {
     const seen = seenAt(k, city, s.p);
     expect(seen.length, `${at} ${s.motive}: ${seen}`).toBe(2);
     expect([...seen].sort(), `${at} ${s.motive}`).toEqual([...s.seen!].sort());

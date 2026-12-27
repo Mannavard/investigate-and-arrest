@@ -128,8 +128,8 @@ export function noiseOf(h: Hand): string {
 }
 
 /** With what, as far as it can be seen without a weapon there; null — it lies there itself. */
-export const goneWeapon = (h: Hand): string | null => (h.way === 'gun' ? 'Пистолет: на полу гильза. Самого пистолета нет.' : h.way === 'blade' ? 'Нож. Его здесь нет: убийца унёс его с собой.' : null);
+export const goneWeapon = (h: Hand, street = false): string | null => (street ? 'Пистолет: на снегу три гильзы. Самого пистолета нет.' : h.way === 'gun' ? 'Пистолет: на полу гильза. Самого пистолета нет.' : h.way === 'blade' ? 'Нож. Его здесь нет: убийца унёс его с собой.' : null);
 
 /** What the autopsy adds of the weapon that is not there. */
-export const woundOf = (h: Hand): string | null => (h.way === 'gun' ? 'Пуля девятого калибра, я её достала. Стреляли с пары шагов. Найдёте пистолет, лаборатория скажет, тот ли.'
+export const woundOf = (h: Hand, street = false): string | null => (street ? 'Пуля девятого калибра, я её достала. Стреляли шагов с пяти, от гильз. Найдёте пистолет, лаборатория скажет, тот ли.' : h.way === 'gun' ? 'Пуля девятого калибра, я её достала. Стреляли с пары шагов. Найдёте пистолет, лаборатория скажет, тот ли.'
   : h.way === 'blade' ? 'Клинок узкий, сантиметров десять, у острия зазубрина. Это не кухонный нож. Такие носят в кармане.' : null);

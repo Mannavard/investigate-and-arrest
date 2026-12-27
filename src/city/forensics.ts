@@ -11,6 +11,7 @@ import type { Spot as Kerb } from './core/roads';
 import type { Unit } from './game/squad';
 import { homeAddress, T, type Pt } from './gen';
 import { drawPerson, type Look } from './paint';
+import { atSceneOf } from './street';
 import { cap, hhmm } from './words';
 
 type Ctx = CanvasRenderingContext2D;
@@ -129,7 +130,7 @@ export class Forensics {
     Object.assign(r, { phase: 'work', from: r.unit.walk(), t0: t, done: 0, job: scene ? this.jobNow() : null, bags: s.k === 'home' ? this.bagsAt(s.unit) : undefined });
     this.lay();
     const d = this.ui.h.det;
-    if (scene && d.b !== this.ui.k.b.id) this.ui.ring(this.ui.dispatcher, 'Диспетчер. Криминалисты на месте, разбирают чемоданы. Просили не дышать на улики.');
+    if (scene && !(this.ui.k.street ? atSceneOf(this.ui.k, d) : d.b === this.ui.k.b.id)) this.ui.ring(this.ui.dispatcher, 'Диспетчер. Криминалисты на месте, разбирают чемоданы. Просили не дышать на улики.');
     this.ui.renderBoard();
   }
   private unload(t: number) {
@@ -267,17 +268,19 @@ export class Forensics {
     }
   }
 
+  /** The floor it was on; `b` −1: the street. */
+  isScene(b: number, f: number) { const { k } = this.ui; return k.street ? b < 0 : b === k.b.id && f === k.unit.floor; }
   /** On a floor in sight: the body in its bag, where it lay or on the table. */
   drawFloor(g: Ctx, vx: number, vy: number, b: number, f: number) {
     const { k, police } = this.ui;
     if (this.laid && b === police.id) { const t = table(police); if (t && t.f === f) sheet(g, t.x * T - vx, t.y * T - vy); }
-    if (b !== k.b.id || f !== k.unit.floor) return;
+    if (!this.isScene(b, f)) return;
     if (this.wrapped && !this.body.taken) bag(g, k.body.side === 'N' || k.body.side === 'S', this.body.x * T - vx, this.body.y * T - vy);
   }
   /** Cards by the evidence: over the blood, on the side away from the body. */
   drawCards(g: Ctx, vx: number, vy: number, b: number, f: number) {
     const { k } = this.ui;
-    if (b !== k.b.id || f !== k.unit.floor) return;
+    if (!this.isScene(b, f)) return;
     for (const c of k.clues) {
       const n = this.ui.cardNo(c), left = c.x < this.body.x && Math.hypot(c.x - this.body.x, c.y - this.body.y) < 2;
       if (n) card(g, Math.round(c.x * T - vx) + (left ? -9 : 4), Math.round(c.y * T - vy) - 7, n);

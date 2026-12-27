@@ -47,7 +47,8 @@ export interface Scanner { readonly on: boolean; toggle(): void; marks(view: str
 
 /** A thing or a spot looked at closely, and what the eye makes of it. */
 export interface ThingShot { art: 'knife' | 'knifeblock' | 'blockfull' | 'statue' | 'hammer' | 'bottle' | 'cord' | 'cups' | 'washed' | 'print' | 'door' | 'casing' | 'button' | 'slider' | 'lace' | 'blade' | 'pistol'
-  // A burglary (loot.ts).
+  // Out in the street (street.ts), a burglary (loot.ts).
+  | 'casings' | 'tracks' | 'glass'
   | 'doorbroken' | 'drawer' | 'dust' | 'gearbox' | 'camera' | 'tablet' | 'speaker' | 'watch' | 'ring' | 'snap-watch' | 'snap-ring'; name: string; text: string }
 
 /** The stage of every close-up, in art px. */
@@ -56,6 +57,7 @@ const W = 256, H = 192;
 const UNDER: Record<ThingShot['art'], 'floor' | 'table' | null> = {
   knifeblock: null, blockfull: null, knife: 'floor', statue: 'floor', hammer: 'floor', bottle: 'floor', cord: 'floor', casing: 'floor', button: 'floor', slider: 'floor', lace: 'floor',
   cups: 'table', blade: 'table', pistol: 'table', washed: null, print: null, door: null,
+  casings: null, tracks: null, glass: null,
   doorbroken: null, drawer: null, dust: null, 'snap-watch': null, 'snap-ring': null, gearbox: 'table', camera: 'table', tablet: 'table', speaker: 'table', watch: 'table', ring: 'table',
 };
 /** The furniture drawn empty for a home: what hangs and stands there is laid on it (home.ts). */

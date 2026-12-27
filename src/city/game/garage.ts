@@ -167,13 +167,13 @@ export class Garage {
   private bodyOf(e: Parked) { return this.h.world.bodies(Layer.PARKED | Layer.CAR).find((b) => b.owner === e) ?? null; }
 
   /** The patrol at a crime scene: two cars at the kerb by its street door, lights going. */
-  scene(b: Parameters<typeof doorKerb>[1]) {
+  scene(b: Parameters<typeof doorKerb>[1], far = false) {
     const { city } = this.h;
     const first = doorKerb(city, b);
     if (!first) return;
     // Nearest kerb spots first, this side of the street, then across it.
     const tries: [H, number][] = [];
-    for (const h of [first.h, OPP[first.h]]) for (const d of [0, 60, -60, 120, -120, 180, -180]) tries.push([h, first.long + d]);
+    for (const h of [first.h, OPP[first.h]]) for (const d of [0, 60, -60, 120, -120, 180, -180, ...(far ? [240, -240, 300, -300, 360, -360, 420, -420] : [])]) tries.push([h, first.long + d]);
     for (const [h, want] of tries) {
       if (this.patrol.length >= 2) break;
       // Only at the kerb: a car left out in the lane would stand in the traffic's way for good.

@@ -23,7 +23,7 @@ export function meeting(city: City, k: Case): { gus: Spot; det: { x: number; y: 
 }
 
 /** By the body: a step off it. */
-export const byTheBody = (k: Case) => freeSpot(k, 2);
+export const byTheBody = (k: Case) => (k.street ? null : freeSpot(k, 2));
 
 /** In at the door and to his place by the body, not over the dead: in the town's tiles, floor by floor. */
 export function wayIn(k: Case, to: Spot): { x: number; y: number; f: number }[] | null {

@@ -22,6 +22,7 @@ import '../styles/fonts.css';
 import type { Person } from './gen';
 import { type Note } from './case';
 import { goneWeapon } from './hand';
+import { trackWay } from './street';
 import { COLOUR_WORDS, WEAR, WEARS, colourWord, fibreColour, type Wear } from './wear';
 import type { CaseUI } from './caseui';
 import { FACT_NAME, type Fact } from './facts';
@@ -123,16 +124,18 @@ export function questions(ui: CaseUI): Question[] {
   out.push({ id: 'name', q: 'Кто погибший?', a: ui.identified ? `${k.victim.name}, ${k.victim.age}.` : null });
   // What he left undone the technicians do once they are called.
   const theirs = F.sceneDue ? null : 'Этим занялись криминалисты.';
-  out.push({ id: 'weapon', q: 'Чем убили?', a: seen('weapon') ? `${k.weapon[0].toUpperCase()}${k.weapon.slice(1)}.` : seen(k.hand.way === 'gun' ? 'casing' : 'body') ? goneWeapon(k.hand) ?? theirs : theirs });
-  out.push({ id: 'guest', q: 'Что оставил гость?', a: seen('cups') ? 'Две чашки: гостя угощали.' : seen('washed') ? 'Вымытую чашку: гость убрал за собой.' : seen('print') ? 'След ботинка у порога.' : theirs });
-  out.push({ id: 'door', q: 'Как убийца попал внутрь?', a: seen('door') ? k.loot ? `Выломал замок. ${he(k.victim, 'Хозяина', 'Хозяйки')} дома не было.` : 'Без взлома: дверь открыли сами.' : null });
+  out.push({ id: 'weapon', q: 'Чем убили?', a: seen('weapon') ? `${k.weapon[0].toUpperCase()}${k.weapon.slice(1)}.` : seen(k.hand.way === 'gun' ? 'casing' : 'body') ? goneWeapon(k.hand, !!k.street) ?? theirs : theirs });
+  if (k.street) out.push({ id: 'guest', q: 'Куда ушёл стрелок?', a: seen('print') ? trackWay(ui.h.city, k.street) : theirs });
+  else out.push({ id: 'guest', q: 'Что оставил гость?', a: seen('cups') ? 'Две чашки: гостя угощали.' : seen('washed') ? 'Вымытую чашку: гость убрал за собой.' : seen('print') ? 'След ботинка у порога.' : theirs });
+  if (!k.street) out.push({ id: 'door', q: 'Как убийца попал внутрь?', a: seen('door') ? k.loot ? `Выломал замок. ${he(k.victim, 'Хозяина', 'Хозяйки')} дома не было.` : 'Без взлома: дверь открыли сами.' : null });
   if (k.loot && (seen('door') || seen('mess') || seen('dust'))) { const { list, any } = ui.missing; out.push({ id: 'missing', q: 'Что пропало?', a: any || list.length === 4 ? `${list.map((r) => r.text).join('; ')}.` : theirs && list.length ? `${list.map((r) => r.text).join('; ')}.` : null, hint: list.length ? `в списке: ${list.length}` : undefined }); }
-  out.push({ id: 'prints', q: 'Чьи здесь отпечатки?', a: ui.notes.some((n) => n.key.startsWith('fp:')) ? 'Отпечатки с места сняты.' : theirs });
+  if (!k.street) out.push({ id: 'prints', q: 'Чьи здесь отпечатки?', a: ui.notes.some((n) => n.key.startsWith('fp:')) ? 'Отпечатки с места сняты.' : theirs });
   // Who had a reason: whoever a note names with one.
   const motiveIds = [...new Set(ui.notes.flatMap((n) => n.tags.filter((t) => t.cat === 'motive').map((t) => t.about)))].filter((id) => id !== k.victim.id);
   // Led by Gus, he reads all there is before the technicians are called: one name found is not the end of it.
   const more = ui.mentor?.stage === 'with' && F.sceneDue && ui.unread;
-  out.push({ id: 'motive', q: 'У кого был повод?', a: motiveIds.length && !more ? motiveIds.map((id) => P[id].name).join(', ') + '.' : null, hint: motiveIds.length ? 'прочитано ещё не всё' : undefined });
+  // Out in the street nothing there tells of a reason: the laboratory has to speak first.
+  if (!k.street) out.push({ id: 'motive', q: 'У кого был повод?', a: motiveIds.length && !more ? motiveIds.map((id) => P[id].name).join(', ') + '.' : null, hint: motiveIds.length ? 'прочитано ещё не всё' : undefined });
   if (!F.sceneDue || out.every((q) => q.a !== null)) out.push({ id: 'crew', q: 'Кто заберёт улики?', a: theirs && 'Криминалисты вызваны.' });
   /** From here on: once the scene is in good hands, or if it is answered already. */
   const later = (q: Question) => { if (!F.sceneDue || q.a !== null) out.push(q); };
@@ -148,13 +151,14 @@ export function questions(ui: CaseUI): Question[] {
   later({ id: 'cams', q: 'Что видели камеры?', a: tapes.town ? 'Записи городских камер получены.' : null });
   if (tapes.town) {
     const faces = tapes.noted.filter((s) => s.face), on = tapes.followed, home = on && tapes.houseOf(on);
-    later({ id: 'faces', q: 'Кто ходил рядом с домом?', a: faces.length ? `Снято лиц: ${faces.length}.` : null });
+    later({ id: 'faces', q: k.street ? 'Кто ходил рядом с местом?' : 'Кто ходил рядом с домом?', a: faces.length ? `Снято лиц: ${faces.length}.` : null });
     if (on || faces.some((s) => !tapes.named(s.p))) later({ id: 'way', q: `Куда ${on ? he(on.p, 'ушёл незнакомец', 'ушла незнакомка') : 'ушёл человек'} с записи?`, a: home ? `${home.address}.` : null });
     if (on && home) later({ id: 'house', q: `Кто живёт: ${home.address}?`, a: tapes.named(on.p) ? `${on.p.name}.` : null });
   }
   // The experts at the station tell what they have found in person. Till they are done there is nothing to do about it.
   const told = k.clues.flatMap((c) => (c.takeable && !c.late ? ui.notes.filter((n) => n.key === `lab:${c.kind}`) : []));
   if (ui.expert.waits || told.length) out.push({ id: 'lab', q: 'Что скажет лаборатория?', a: ui.expert.waits ? null : told.map((n) => shortT(n.text, 90)).join(' '), hint: 'Картер ждёт в Отделе' });
+  if (k.street && motiveIds.length) out.push({ id: 'motive', q: 'У кого был повод?', a: motiveIds.map((id) => P[id].name).join(', ') + '.' });
   const A = ui.autopsy;
   if (A.waits || A.told) out.push({ id: 'autopsy', q: 'Что покажет вскрытие?', a: A.told ? `${deathAt(ui)}.` : null, hint: 'доктор Крейн ждёт в Отделе' });
   const marked = SIGN_IDS.filter((s) => ui.signs[s] !== null);
@@ -582,7 +586,7 @@ function drawCase(ui: CaseUI, col: Col) {
   const put = (a: string, b: string | null, cls = '') => kv.append(el('span', '', a), b ? el('span', cls, esc(b)) : el('span', 'dim', 'неизвестно'));
   put('Причина', seen ? k.cause : null);
   put('Время', seen ? `${ui.autopsy.told === null ? 'примерно ' : ''}${hhmm(ui.win[0])}–${hhmm(ui.win[1])}` : null, 't');
-  put('Вход', door ? k.loot ? 'выломан замок' : 'без взлома, дверь открыли сами' : null);
+  if (!k.street) put('Вход', door ? k.loot ? 'выломан замок' : 'без взлома, дверь открыли сами' : null);
   info.append(kv);
   he0.append(ph, info);
   right.append(he0);
@@ -763,7 +767,7 @@ function drawFile(ui: CaseUI, p: Person, box: HTMLElement) {
   const lack = cs.filter(([, c]) => c.cls !== 'ok').map(([n]) => ({ Мотив: 'мотива', Возможность: 'возможности', Экспертиза: 'экспертизы' })[n]);
   if (ui.arrested === p) can(he(p, 'Задержан', 'Задержана'), ui.whereHeld(p), 'warn');
   else {
-    const G = ui.groundsOf(p), other = ui.takedown.state || (ui.arrested ? 'уже есть задержанный' : ''), ok = !other && enough(G), way = other || (ok ? 'основания есть, группу вызывают по рации' : lackOf(G));
+    const G = ui.groundsOf(p), other = ui.takedown.state || (ui.arrested ? 'уже есть задержанный' : ''), ok = !other && enough(G), way = other || (ok ? 'основания есть, группу вызывают по рации' : lackOf(G, !!ui.k.street));
     can('Задержать', `${way}${ok && lack.length ? `. Для суда не хватает ${lack.join(', ')}` : ''}`, ok ? 'ok' : 'dim');
   }
 

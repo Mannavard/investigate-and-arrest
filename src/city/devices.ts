@@ -13,7 +13,7 @@ import { he, hhmm } from './words';
 import { type Case, type Motive, type Surface, type Tag } from './case';
 import type { Loot } from './loot';
 import { Rng } from '../core/rng';
-import type { Building, City, Person } from './gen';
+import { homeAddress, type Building, type City, type Person } from './gen';
 
 /** What reaches the board once it is looked at. The key keeps a thing from being noted twice. */
 export interface Ev { key: string; title: string; text: string; tags: Tag[]; /** The paper itself, when it is one: the board pins it as it is. */ doc?: Doc; /** In a home searched: evidence, to be packed by the technicians. */ take?: Take }
@@ -184,6 +184,7 @@ export const SURFACES: Record<Surface, {
   kitchen: { name: 'Обеденный стол', area: [24, 52, 234, 146] },
   sideboard: { name: 'Комод', area: [56, 32, 212, 98] },
   floor: { name: 'Пол у тела', area: [20, 20, 236, 172], k: 0.7 },
+  snow: { name: 'Снег у тела', area: [40, 36, 216, 156], k: 0.9 },
   // Front view: a paper stands in a gap between the books, its foot on the shelf board.
   shelf: { name: 'Книжный шкаф', area: [0, 0, 256, 192] },
   // Kitchen: things lie on the counter round the hob or the sink, or inside.
@@ -228,7 +229,9 @@ export function things(k: Case, city: City): Things {
   const has = (s: Surface) => spots.some((x) => x.surf === s);
   /** Lay a thing on the first of these surfaces it fits on, the floor if none; null — nowhere. */
   const put = (it: Omit<Item, 'x' | 'y'>, prefs: Surface[]): Spot | null => {
-    for (const s of [...prefs, 'floor' as Surface]) {
+    // Out in the street there is only what was in the pockets.
+    if (k.street && it.open !== 'phone' && it.open !== 'wallet') return null;
+    for (const s of k.street ? ['snow' as Surface] : [...prefs, 'floor' as Surface]) {
       const sp = spots.find((x) => x.surf === s);
       if (!sp) continue;
       const item = { ...it, x: 0, y: 0 } as Item;
@@ -277,7 +280,7 @@ export function things(k: Case, city: City): Things {
   const computer = !!pcAt;
 
   // ---- each suspect's paper, where it would be ----
-  k.suspects.forEach((s, i) => {
+  if (!k.street) k.suspects.forEach((s, i) => {
     if (s.seen && !s.seen.includes('paper')) return;
     const p = s.p;
     const ev = evOf(i);
@@ -354,7 +357,7 @@ export function things(k: Case, city: City): Things {
   const born = `${String(rng.int(1, 28)).padStart(2, '0')}.${String(rng.int(1, 12)).padStart(2, '0')}.${2026 - V.age - (rng.chance(0.5) ? 1 : 0)}`;
   const id: IdCard = {
     last: last(V).toUpperCase(), first: first(V).toUpperCase(), sex: he(V, 'М', 'Ж'), born,
-    address: k.address, no: `${rng.int(10, 99)} ${rng.int(100, 999)} ${rng.int(100000, 999999)}`,
+    address: k.street ? homeAddress(city, k.unit) : k.address, no: `${rng.int(10, 99)} ${rng.int(100, 999)} ${rng.int(100000, 999999)}`,
     issued: `${String(rng.int(1, 28)).padStart(2, '0')}.${String(rng.int(1, 12)).padStart(2, '0')}.${rng.int(2018, 2024)}`, until: '',
   };
   id.until = id.issued.replace(/\d{4}$/, (y) => String(+y + 10));
@@ -513,7 +516,7 @@ export function things(k: Case, city: City): Things {
 
   // What the statement says against somebody, in a case made of cards: there it is one of the two places.
   const shown: Tag[] = k.suspects.filter((x) => x.seen?.includes('bank')).map((x) => ({ cat: 'motive', about: x.p.id }));
-  const ident: Ev = { key: 'ident', title: 'Личность', text: `${V.name}, ${V.age}. ${k.address}.`, tags: [] };
+  const ident: Ev = { key: 'ident', title: 'Личность', text: `${V.name}, ${V.age}. ${k.street ? homeAddress(city, k.unit) : k.address}.`, tags: [] };
   return { spots: spots.filter((s) => s.items.length || SURFACES[s.surf].lid), pc, phone, wallet, ident, bank: { name: F.bank, mark: F.bankMark, color: '#1f5f7b', last4, statement, balance, ...(shown.length && { tags: shown }) } };
 }
 

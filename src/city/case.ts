@@ -29,6 +29,7 @@ import { tieWords, type Loan } from './tietext';
 import { MOTIVE_CARDS, placesOf, type Place4 } from './cards';
 import { DECK, faults, framesFor, handsBy, levelOf, lure, nearOf, placed, type Deal, type Played } from './deck';
 import { FRAMES, frameOf, type Casting, type Frame } from './frames';
+import { buildStreet, shooters, type Street } from './street';
 import { buyers, itch, lootOf, placeOf, type Loot } from './loot';
 
 export type Motive = 'debt' | 'work' | 'ex' | 'heir' | 'partner' | 'grudge' | 'jealous' | 'gang';
@@ -48,11 +49,15 @@ export type ClueKind = 'patrol' | 'body' | 'door' | 'weapon' | 'phone' | 'papers
   // The sole of someone who came after the killer (secret.ts).
   | 'print2'
   // A burglary (loot.ts): what he turned out, the clean patch where a thing stood; what the buyer gave up; what was kept, from his home.
-  | 'mess' | 'dust' | 'sold' | 'loot';
+  | 'mess' | 'dust' | 'sold' | 'loot'
+  // Out in the street (street.ts): the window the shot that missed went into.
+  | 'glass';
 /** A piece of the victim's furniture things can lie on, looked at close (devices.ts says what lies there). */
 export type Surface = 'desk' | 'coffee' | 'night' | 'kitchen' | 'shelf' | 'sideboard' | 'floor'
   | 'stove' | 'sink' | 'fridge' | 'bin' | 'bathtub' | 'shower' | 'basin' | 'toilet' | 'washer' | 'hamper'
-  | 'bed' | 'wardrobe' | 'sofa' | 'armchair' | 'coats';
+  | 'bed' | 'wardrobe' | 'sofa' | 'armchair' | 'coats'
+  // Out in the street: what fell out of the dead one's pockets.
+  | 'snow';
 export interface Surf { kind: Surface; x: number; y: number; /** Its close-up drawn mirrored (a nightstand with the bed on its right). */ flip?: boolean }
 export interface Clue {
   kind: ClueKind; b: number; f: number;
@@ -115,6 +120,8 @@ export interface Case {
   secrets?: Secret[];
   /** A burglary: what was taken, and who bought it. */
   loot?: Loot;
+  /** Out in the street: then `b` is the house it happened in front of, `unit` the victim's home, and the clues lie outside (`b` −1). */
+  street?: Street;
 }
 
 // ---- small words -------------------------------------------------------------------------------------
@@ -365,13 +372,14 @@ export interface Making {
 }
 /** The case number `n` of this city, by the number of the deck it is to be made with. */
 export function dealCase(city: City, n: number, o: Making = {}): Case | null {
+  city.cordon = undefined;
   const made = o.made ?? DECK, last = o.last ?? [], kind = o.frame === 'stranger' ? 'stranger' : o.frame ? 'known' : null;
   const recent = last.slice(-2).map((p) => p.motive).filter((m): m is Motive => !!m);
   // The first is always the same one, and simple: everything lies in sight, one secret.
   if (made < 3 || n === 1) return makeCase(city, n, kind, recent, n === 1 || made < 1, made >= 2);
   const rng = new Rng(city.seed * 9173 + n * 6007 + 71), P = city.people, deck = o.deck ?? FRAMES;
   const was = P.map((p) => ({ stays: p.stays, links: p.links.map((l) => ({ ...l })) }));
-  const undo = () => P.forEach((p, i) => { if (p.stays !== was[i].stays) { p.stays = was[i].stays; p.segs = null; } p.links = was[i].links.map((l) => ({ ...l })); });
+  const undo = () => { const shut = !!city.cordon; city.cordon = undefined; P.forEach((p, i) => { if (shut || p.stays !== was[i].stays) { p.stays = was[i].stays; p.segs = null; } p.links = was[i].links.map((l) => ({ ...l })); }); };
   for (const slack of [0, 1, 2]) {
     const d: Deal = { made, n, level: levelOf(n), last, slack }, forced = o.frame && (deck.find((f) => f.id === o.frame) ?? frameOf(o.frame));
     for (const F of forced ? [forced] : framesFor(d, rng, deck)) {
@@ -452,8 +460,10 @@ function cast(city: City, n: number, rng: Rng, F: Frame, how: Old | Deal, ok: (k
         for (const K of thieves.filter((q) => q !== V && city.units[q.home!].b !== city.units[V.home!].b && !V.links.some((l) => l.to === q.id)).slice(0, 14)) yield { V, K, m: null, comes };
       }
     },
+    shooters: () => shooters(city, rng, n),
   };
   for (const { V, K, m, comes } of F.cast(casting)) {
+    if (F.street) { const made = deal && buildStreet(city, rng, V, K, F, deal); if (made && ok(made)) return made; continue; }
     const at = sceneOf(V);
     if (!at) continue;
     // No way of his that the rules let through: no use in trying the hours.

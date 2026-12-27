@@ -72,7 +72,8 @@ function swab(city: City, k: Case, at: string, count: { all: number; only: numbe
   expect(k.stranger || traced(k, city), at).toBe(false);
   // A reason and his face near the scene make a warrant; at home there is what ties him to it.
   const door = k.b.door;
-  expect(k.papers.some((x) => x.tags.some((t) => t.cat === 'motive' && t.about === k.killer.id)), at).toBe(true);
+  // (For the street it is the piece of a finger on the case, in place of the reason: that one is the whole gang's.)
+  expect(!!k.street || k.papers.some((x) => x.tags.some((t) => t.cat === 'motive' && t.about === k.killer.id)), at).toBe(true);
   expect(onTape(city, eyes(city, k.b.id), k.killer, k.dep, k.call + 1200).some((x) => x.face && Math.hypot(x.eye.x - door.x - 0.5, x.eye.y - door.y - 0.5) < 45 && Math.abs(x.t - k.tk) <= 2700), `${at}: on a camera near the scene`).toBe(true);
   expect(touches(k.hand).some((t) => ['fibres', 'torn', 'gun', 'blade'].includes(t)), at).toBe(true);
 }
@@ -80,7 +81,8 @@ function swab(city: City, k: Case, at: string, count: { all: number; only: numbe
 function sound(city: City, k: Case, at: string) {
   const all = k.secrets!, net = eyes(city, k.b.id), P = city.people;
   const inB = (id: number, t: number, b: number) => { const pl = stayAt(city, P[id], t); return pl?.k === 'in' && pl.b === b; };
-  expect(all.length, at).toBeGreaterThanOrEqual(1);
+  // A shooting in the street is hard enough without: nobody there says a word.
+  expect(all.length, at).toBeGreaterThanOrEqual(k.street ? 0 : 1);
   expect(all.length, at).toBeLessThanOrEqual(k.n === 1 ? 1 : 2);
   if (k.n === 1) expect(all[0].kind, at).toBe('visited');
   expect(new Set(all.map((s) => s.p)).size, at).toBe(all.length);

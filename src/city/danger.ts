@@ -94,10 +94,10 @@ export function reaction(kind: Kind, o: { guilty: boolean; armed: boolean; force
 export interface Grounds { list: string[]; match: boolean; /** Let go once already. */ again: boolean }
 export const enough = (g: Grounds) => g.match || (!g.again && g.list.length >= 2);
 /** Why he cannot be taken yet, said outright. */
-export function lackOf(g: Grounds): string {
+export function lackOf(g: Grounds, street = false): string {
   if (enough(g)) return '';
   if (g.again) return 'Его дело уже проверяли и человека отпустили. Второй раз хватит только совпадения в лаборатории: ДНК, одежда или обувь.';
-  return `${g.list.length ? `Есть только одно: ${g.list[0]}.` : 'Против этого человека пока ничего нет.'} Нужны два основания из трёх: мотив, был рядом в то время, отказ сдать образец. Или одно совпадение в лаборатории.`;
+  return `${g.list.length ? `Есть только одно: ${g.list[0]}.` : 'Против этого человека пока ничего нет.'} Нужны два основания из трёх: ${street ? 'неполный отпечаток на гильзе' : 'мотив'}, был рядом в то время, отказ сдать образец. Или одно совпадение в лаборатории.`;
 }
 
 /** The department's points lost by it. */

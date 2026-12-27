@@ -59,7 +59,7 @@ export function grade(n: Note, cat: Cat, notes: Note[], _k: Case, p: Person): Gr
   const others = notes.some((x) => x !== n && about(x, cat, p) && x.src !== n.src);
   if (cat === 'motive') return n.kind === 'paper' || others ? 2 : 1;
   if (cat === 'opp') return n.kind === 'cam' || said(n).startsWith('lie-') || others ? 2 : 1;
-  return /ДНК совпадает|идентичны/.test(n.text) || weaponOf(n) || others ? 2 : 1;
+  return /ДНК совпадает|идентичны|девять точек из девяти/.test(n.text) || weaponOf(n) || others ? 2 : 1;
 }
 /** No motive at all holds only on the strength of the rest. */
 export const gradeNone = (opp: Grade, phys: Grade): Grade => (opp === 2 && phys === 2 ? 1 : 0);

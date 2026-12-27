@@ -6,9 +6,9 @@
  * Worked out whole and at once from the case, the kerb and the hour: the same again when a save is opened.
  */
 import type { Case, ClueKind } from './case';
-import { FT, SPEED, type Building, type City, type Person, type Place, type Pt, type Seg } from './gen';
+import { FT, GD, MW, SPEED, type Building, type City, type Person, type Place, type Pt, type Seg } from './gen';
 import { byTheBody } from './meeting';
-import { indoorPath, iwalk, locate, walkInto, walkOut } from './move';
+import { findPath, indoorPath, iwalk, locate, walkInto, walkOut, walkTo } from './move';
 
 /** `mark`: a numbered card put down; `bag`: into a bag; `pack`: the body into its own. */
 export type Act = 'photo' | 'dust' | 'mark' | 'bag' | 'pack' | 'hand';
@@ -36,25 +36,34 @@ class Walker implements Hand {
   t1 = Infinity;
   /** Where he is by the end of what is written, and since when. */
   private at: { f: number; x: number; y: number } | null = null;
-  /** `at`: in the house already, standing there. */
-  constructor(private city: City, private b: Building, readonly n: number, private from: Pt, readonly t0: number, at: { f: number; x: number; y: number } | null = null) {
+  /** `at`: in the house already, standing there; `b` null: his work is out in the street, his places are the town's own tiles. */
+  constructor(private city: City, private b: Building | null, readonly n: number, private from: Pt, readonly t0: number, at: { f: number; x: number; y: number } | null = null) {
     this.p = nobody(n); this.t = t0;
     if (at) { this.at = at; this.p.segs!.push({ k: 'stay', place: this.place(at), t0, t1: Infinity }); }
   }
   t: number;
 
-  private place(s: { f: number; x: number; y: number }): Place & { k: 'in' } { return { k: 'in', b: this.b.id, f: s.f, x: s.x, y: s.y, unit: -1, what: 'работает' }; }
+  private place(s: { f: number; x: number; y: number }): Place { return !this.b ? { k: 'out', x: s.x + 0.5, y: s.y + 0.5, what: 'работает' } : { k: 'in', b: this.b.id, f: s.f, x: s.x, y: s.y, unit: -1, what: 'работает' }; }
   /** Stands where he is till t. */
   wait(t: number) { this.t = Math.max(this.t, t); }
-  /** How long the way is, game s (indoors). */
-  far(s: { f: number; x: number; y: number }) { const ip = this.at && indoorPath(this.b, this.at, s); return ip ? (ip.length - 1) / SPEED : 0; }
+  /** How long the way is, game s. */
+  far(s: { f: number; x: number; y: number }) { const ip = this.at && (this.b ? indoorPath(this.b, this.at, s) : findPath(this.city, this.at, s)); return ip ? (ip.length - 1) / SPEED : 0; }
   go(s: { f: number; x: number; y: number }) {
-    const segs = this.p.segs!;
-    if (!this.at) { const w = walkInto(this.city, this.from, this.t, this.place(s)); segs.push(...w.segs); this.t = w.t; this.at = s; return; }
+    const segs = this.p.segs!, { b } = this;
+    if (!b) {
+      const from = this.at ?? this.from;
+      if (this.at && from.x === s.x && from.y === s.y) return;
+      this.cut();
+      if (from.x !== s.x || from.y !== s.y) { const w = walkTo(this.city, from, s, this.t); segs.push(w); this.t = w.t1; }
+      segs.push({ k: 'stay', place: this.place(s), t0: this.t, t1: Infinity });
+      this.at = s;
+      return;
+    }
+    if (!this.at) { const w = walkInto(this.city, this.from, this.t, this.place(s) as Place & { k: 'in' }); segs.push(...w.segs); this.t = w.t; this.at = s; return; }
     if (this.at.f === s.f && this.at.x === s.x && this.at.y === s.y) return;
-    const ip = indoorPath(this.b, this.at, s);
+    const ip = indoorPath(b, this.at, s);
     this.cut();
-    if (ip && ip.length > 1) { const w = iwalk(this.b, ip, this.t); segs.push(w); this.t = w.t1; }
+    if (ip && ip.length > 1) { const w = iwalk(b, ip, this.t); segs.push(w); this.t = w.t1; }
     segs.push({ k: 'stay', place: this.place(s), t0: this.t, t1: Infinity });
     this.at = s;
   }
@@ -86,12 +95,22 @@ export function standBy(b: Building, f: number, x: number, y: number, off: numbe
   return null;
 }
 
-/** Who stands where and when: two never on one tile. */
-function keeper(b: Building, mine: (ri: number, f: number) => boolean, others: Pt[] = []) {
+/** The same out on the pavement: the town's own tile. */
+function standOut(city: City, x: number, y: number, off: number, avoid: Pt[], ok: (x: number, y: number) => boolean): { f: number; x: number; y: number } | null {
+  let best: { f: number; x: number; y: number } | null = null, least = Infinity;
+  for (let ty = Math.floor(y) - 3; ty <= y + 3; ty++) for (let tx = Math.floor(x) - 3; tx <= x + 3; tx++) {
+    const X = tx + 0.5, Y = ty + 0.5, d = Math.hypot(X - x, Y - y), w = Math.abs(d - off) + (avoid.some((a) => Math.hypot(a.x - X, a.y - Y) < 0.9) ? 8 : 0);
+    if (d >= 0.6 && w < least && city.ground[ty * MW + tx] === GD.WALK && ok(tx, ty)) { least = w; best = { f: 0, x: tx, y: ty }; }
+  }
+  return best;
+}
+
+/** Who stands where and when: two never on one tile. `b` null: in the street. */
+function keeper(b: Building | null, mine: (ri: number, f: number) => boolean, others: Pt[] = [], city: City | null = null) {
   const held: { n: number; f: number; x: number; y: number; t0: number; t1: number }[] = [];
   return (w: Walker, f: number, x: number, y: number, off: number, t1: number) => {
     const free = (tx: number, ty: number) => !held.some((q) => q.n !== w.n && q.f === f && q.x === tx && q.y === ty && q.t0 < t1 && q.t1 > w.t);
-    const s = standBy(b, f, x, y, off, (ri) => mine(ri, f), others, free) ?? { f, x: Math.floor(x - b.x), y: Math.floor(y - b.y) };
+    const s = (b ? standBy(b, f, x, y, off, (ri) => mine(ri, f), others, free) : standOut(city!, x, y, off, others, free)) ?? { f, x: Math.floor(x - (b?.x ?? 0)), y: Math.floor(y - (b?.y ?? 0)) };
     held.push({ n: w.n, f, x: s.x, y: s.y, t0: w.t, t1 });
     return s;
   };
@@ -101,11 +120,11 @@ function keeper(b: Building, mine: (ri: number, f: number) => boolean, others: P
 export interface SceneJob { kinds: ClueKind[]; missed: ClueKind[] }
 
 export function atScene(city: City, k: Case, from: Pt, t0: number, o: SceneJob): Show {
-  const { b } = k, f = k.unit.floor, fl = b.floors[f], mine = (ri: number) => fl.rooms[ri].unit === k.unit.id;
+  const { street } = k, b = street ? null : k.b, f = street ? 0 : k.unit.floor, mine = (ri: number) => k.b.floors[f].rooms[ri].unit === k.unit.id;
   const clue = (kind: ClueKind) => k.clues.find((c) => c.kind === kind)!;
-  const body = clue('body'), others = [byTheBody(k)].filter((s) => s !== null);
+  const body = clue('body'), others = street ? [{ x: body.x, y: body.y }, { x: body.x - 1, y: body.y }, { x: body.x + 1, y: body.y }, clue('patrol')] : [byTheBody(k)].filter((s) => s !== null);
   const hands = [0, 1, 2].map((n) => new Walker(city, b, n, from, t0 + n * APART));
-  const [cam, brush, pack] = hands, deeds: Deed[] = [], places = keeper(b, mine, others);
+  const [cam, brush, pack] = hands, deeds: Deed[] = [], places = keeper(b, mine, others, city);
   const by = (w: Walker, x: number, y: number, off: number, t1: number) => places(w, f, x, y, off, t1);
   const work = (w: Walker, act: Act, x: number, y: number, off = 1) => { w.go(by(w, x, y, off, w.t + TAKES[act] + WALK)); w.do(act, x, y); };
 
@@ -113,14 +132,16 @@ export function atScene(city: City, k: Case, from: Pt, t0: number, o: SceneJob):
   for (const kind of o.missed) { const c = clue(kind); work(pack, 'mark', c.x, c.y); deeds.push({ t: pack.t, do: 'found', kind }); }
 
   // Everything photographed as it lies, then once more round the room.
-  const door = clue('door'), things = o.kinds.map(clue);
+  // Out in the street: no door to it, the broken window in its place.
+  const door = clue(street ? 'glass' : 'door'), things = o.kinds.map(clue);
   const views = [body, ...things, door], shot = new Map<ClueKind, number>();
   for (const c of views) { work(cam, 'photo', c.x, c.y, c === body ? 1.6 : 1.2); shot.set(c.kind, cam.t); }
   for (const c of [door, body]) work(cam, 'photo', c.x, c.y, c === body ? 1.6 : 1.2);
 
   // Prints: the door, and what stands nearest to the body.
   const near = k.surfaces.filter((s) => s.kind !== 'floor').sort((p, q) => Math.hypot(p.x - body.x, p.y - body.y) - Math.hypot(q.x - body.x, q.y - body.y)).slice(0, 4);
-  for (const s of [door, ...near]) work(brush, 'dust', s.x, s.y);
+  // In the snow: the tracks, one after another, poured with plaster.
+  for (const s of street ? street.track.slice(1, 5) : [door, ...near]) work(brush, 'dust', s.x, s.y);
 
   // Into bags, each only once it has been photographed.
   for (const kind of o.kinds) {
@@ -152,7 +173,7 @@ function stretcher(a: Walker, b: Walker): [number, number] {
   a.leave(); b.leave();
   return [go, a.t];
 }
-const locateSpot = (w: Walker) => { const s = w.p.segs![w.p.segs!.length - 1], pl = (s as Seg & { k: 'stay' }).place as Place & { k: 'in' }; return { f: pl.f, x: pl.x, y: pl.y }; };
+const locateSpot = (w: Walker) => { const s = w.p.segs![w.p.segs!.length - 1], pl = (s as Seg & { k: 'stay' }).place; return pl.k === 'in' ? { f: pl.f, x: pl.x, y: pl.y } : { f: 0, x: Math.floor(pl.x), y: Math.floor(pl.y) }; };
 
 const done = (hands: Walker[], deeds: Deed[], carry: [number, number] | null): Show => ({ hands, deeds: deeds.sort((a, b) => a.t - b.t), carry, end: Math.max(...hands.map((h) => h.t1)) });
 

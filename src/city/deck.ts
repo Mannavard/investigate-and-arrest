@@ -22,8 +22,8 @@ import { refuses } from './swab';
 import { eyes, onTape } from './tape/passes';
 import type { CaseRec } from './world';
 
-/** How cases are made now. 0: before the killers' hands were told apart; 1: by the hand; 2: by the people's history; 3: of cards; 4: with a robbery among the frames. */
-export const DECK = 4;
+/** How cases are made now. 0: before the killers' hands were told apart; 1: by the hand; 2: by the people's history; 3: of cards; 4: with a robbery among the frames; 5: with a gang's shooting in the street. */
+export const DECK = 5;
 /** By which of them this one was made. */
 export const madeBy = (r: Pick<CaseRec, 'made' | 'hands' | 'past'>): number => r.made ?? (r.past ? 2 : r.hands ? 1 : 0);
 
@@ -126,7 +126,8 @@ export function nearOf(city: City, k: Pick<Case, 'killer' | 'b' | 'tk' | 'dep' |
   return { near, faces: new Set(shots.map((x) => x.eye.id)).size };
 }
 /** Two things at least, and one of them tells who it was: a coat and a hat do not. Nobody at home would be asked about a stranger till a camera has shown him. */
-export const placed = (stranger: boolean, w: { near: Near[] }) => w.near.length >= 2 && (w.near.includes('camera') || (!stranger && w.near.includes('kin')));
+/** Out in the street nobody talks: a camera has to have his face. */
+export const placed = (stranger: boolean, w: { near: Near[] }, street = false) => street ? w.near.includes('camera') : w.near.length >= 2 && (w.near.includes('camera') || (!stranger && w.near.includes('kin')));
 
 /** Counted on the case as it lies there, not by the cards: what of the killer can be found, by the questions it answers. */
 export function weigh(city: City, k: Case): Weight {
@@ -134,7 +135,8 @@ export function weigh(city: City, k: Case): Weight {
   const { near, faces } = nearOf(city, k);
   const touch = ([['fibres', hand.fibres && has('weapon')], ['nails', hand.nails], ['cups', has('cups')], ['print', has('print')], ['torn', has('torn')], ['gun', has('casing')], ['blade', hand.way === 'blade'],
     ['fingers', latents(k, city).some((l) => l.pid === K.id)]] as [Touch, boolean][]).filter(([, x]) => x).map(([t]) => t);
-  const why = k.stranger ? [] : seenAt(k, city, K);
+  // The pistol's history, and not his own: it is the whole gang's reason.
+  const why = k.stranger || k.street ? [] : seenAt(k, city, K);
   return { why, near, touch, faces, who: why.length + Math.min(2, faces) + near.filter((x) => x !== 'camera').length };
 }
 
@@ -142,16 +144,17 @@ export function weigh(city: City, k: Case): Weight {
 export function faults(city: City, k: Case, w = weigh(city, k), d?: Deal): string[] {
   const out: string[] = [];
   const need = (ok: boolean, what: string) => { if (!ok) out.push(what); };
-  need(w.who + (k.loot ? 1 : 0) >= 2, 'кто он: меньше двух источников');
-  need(k.stranger || w.why.length === 2, `зачем: видно в ${w.why.length} местах, а не в двух`);
-  need(placed(k.stranger, w), 'был рядом: меньше двух улик, или никто не назовёт его');
+  need(w.who + (k.loot || k.street ? 1 : 0) >= 2, 'кто он: меньше двух источников');
+  need(k.stranger || !!k.street || w.why.length === 2, `зачем: видно в ${w.why.length} местах, а не в двух`);
+  need(placed(k.stranger, w, !!k.street), 'был рядом: меньше двух улик, или никто не назовёт его');
   // Two grounds, and his home is searched: the rest lies there. As the prosecutor counts them (grounds in caseui.ts): of what places him there only a camera is one.
   // A burglar is to be reached by the street alone, whatever comes of the things he sold.
-  need([w.why.length > 0, w.near.includes('camera'), refuses(k, city, k.killer) || (!!k.loot && stole(city, k.killer))].filter(Boolean).length >= 2, 'ордер не на чем получить');
+  // A piece of a finger on a case is one too, for each of the three it fits.
+  need([w.why.length > 0 || !!k.street, w.near.includes('camera'), refuses(k, city, k.killer) || (!!k.loot && stole(city, k.killer))].filter(Boolean).length >= 2, 'ордер не на чем получить');
   need(w.touch.filter((t) => t !== 'fingers').length >= 2, 'касался: меньше двух улик');
   need(w.touch.some((t) => t !== 'fingers' && t !== 'print'), 'касался: одного следа мало для суда');
   need(k.suspects.length === 3, 'подозреваемых меньше трёх');
-  need(!!k.secrets?.length && k.secrets.every((s) => s.proofs.filter((x) => x.clears).length >= 2 && s.proofs.every((x) => !x.clears || SECRET_CARDS[s.kind].clears.includes(x.by))), 'тайну нечем снять');
-  need(!d || d.slack > 0 || (k.secrets?.length ?? 0) >= d.level.secrets[0], 'тайн меньше, чем положено');
+  need(!!(k.secrets?.length || k.street) && k.secrets!.every((s) => s.proofs.filter((x) => x.clears).length >= 2 && s.proofs.every((x) => !x.clears || SECRET_CARDS[s.kind].clears.includes(x.by))), 'тайну нечем снять');
+  need(!d || d.slack > 0 || !!k.street || (k.secrets?.length ?? 0) >= d.level.secrets[0], 'тайн меньше, чем положено');
   return out;
 }

@@ -92,6 +92,26 @@ export function findPath(city: City, from: Pt, to: Pt): Int32Array {
   return out;
 }
 
+const taped = (city: City, c: number) => { const o = city.cordon!.box, x = (c % MW) + 0.5, y = Math.floor(c / MW) + 0.5; return x > o.x0 && x < o.x1 && y > o.y0 && y < o.y1; };
+/** The way that keeps off the taped piece; if there is none, the way there always is. */
+function roundPath(city: City, from: Pt, to: Pt): Int32Array {
+  const straight = findPath(city, from, to), { x0, y0, x1, y1 } = city.cordon!.box, shut: number[] = [];
+  for (let y = Math.floor(y0); y <= y1; y++) for (let x = Math.floor(x0); x <= x1; x++) { const c = y * MW + x; if (walk[c] && taped(city, c)) { shut.push(c); walk[c] = 0; } }
+  const s = from.y * MW + from.x, e = to.y * MW + to.x, was = shut.map((c) => [c, exits[c]] as const);
+  // No step onto it, nor past its corner.
+  const near = new Map<number, number>();
+  for (const c of shut) for (const k of STEPS) near.set(c + k, exits[c + k]);
+  for (const [i] of near) { let v = exits[i]; for (let k = 0; k < 8; k++) if (shut.includes(i + STEPS[k])) v &= ~(1 << k); exits[i] = v; }
+  const by = treeFrom(s);
+  for (const c of shut) walk[c] = 1;
+  for (const [i, v] of near) exits[i] = v;
+  for (const [i, v] of was) exits[i] = v;
+  if (!by[e]) return straight;
+  const way = [e];
+  for (let i = e; i !== s;) way.push((i -= STEPS[by[i] - 1]));
+  return Int32Array.from(way.reverse());
+}
+
 /** Walking pace, but at the kerb of a crossing with lights he waits for his walk light. */
 function walkTimes(city: City, path: Int32Array, t0: number) {
   const at = new Float64Array(path.length);
@@ -320,8 +340,10 @@ export function realize(city: City, p: Person): Seg[] {
     // Room to room under one roof: through the corridors, not the street.
     if (a.k === 'in' && next.k === 'in' && a.b === next.b) { inside(city.buildings[a.b], a, next); return; }
     if (a.k === 'in') inside(city.buildings[a.b], a, 'door');
-    const path = findPath(city, entryOf(city, a), entryOf(city, next));
-    const { at, go } = walkTimes(city, path, t);
+    let path = findPath(city, entryOf(city, a), entryOf(city, next)), times = walkTimes(city, path, t);
+    // Round a taped piece of the pavement, once it is taped.
+    if (city.cordon && path.some((c, n) => times.at[n] > city.cordon!.from && taped(city, c))) { path = roundPath(city, entryOf(city, a), entryOf(city, next)); times = walkTimes(city, path, t); }
+    const { at, go } = times;
     segs.push({ k: 'walk', path, t0: t, t1: at[at.length - 1], at, go });
     t = at[at.length - 1];
     if (next.k === 'in') inside(city.buildings[next.b], 'door', next);
@@ -552,6 +574,11 @@ export function walkOut(city: City, p: Person, t0: number, to: Pt): { segs: Seg[
   return { segs, t };
 }
 
+/** Along the street from tile to tile, from t0. */
+export function walkTo(city: City, from: Pt, to: Pt, t0: number): Seg & { k: 'walk' } {
+  const path = findPath(city, from, to), { at, go } = walkTimes(city, path, t0);
+  return { k: 'walk', path, t0, t1: at[at.length - 1], at, go };
+}
 /** From the pavement tile `from` at t0 in through `dest`'s building door to it, and there he stays. */
 export function walkInto(city: City, from: Pt, t0: number, dest: Place & { k: 'in' }): { segs: Seg[]; t: number } {
   const db = city.buildings[dest.b];

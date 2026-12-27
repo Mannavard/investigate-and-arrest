@@ -1119,7 +1119,7 @@ const garage = new Garage({
   drawSeller: (g, x, y, dx, dy) => drawPerson(g, x, y, SELLER_LOOK, dx, dy, 0, false),
 }, startB ? { x: (startB.door.x + 0.5) * T, y: (startB.front === 'S' ? startB.door.y + 1.5 : startB.door.y - 0.5) * T } : { x: det.x * T, y: det.y * T }, q.get('cash') ? Number(q.get('cash')) : undefined);
 // The patrol is still at the scene, lights going.
-if (kase) garage.scene(kase.k.b);
+if (kase) garage.scene(kase.k.b, !!kase.k.street);
 /** The case's own cars: they drive in the traffic. */
 if (kase) kase.squad = new Squad({ city, world, traffic, light: lightFor, clock: () => gameT });
 /** Police and ambulance lights this frame (world px), for their glow on the next. */
@@ -1351,7 +1351,7 @@ function beam(x: number, y: number, a0: number, half: number, far: number): { x:
   return pts;
 }
 /** The technicians' camera flashes on his floor now, each a short bright beam. */
-const camFlashes = () => tape ? [] : (kase?.forensics.flashes(gameT) ?? []).filter((f) => f.b >= 0 && det.b === f.b && det.f === f.f).map((f) => ({ ...f, poly: beam(f.x, f.y, f.a, 0.62, 6) }));
+const camFlashes = () => tape ? [] : (kase?.forensics.flashes(gameT) ?? []).filter((f) => det.b === f.b && (f.b < 0 || det.f === f.f)).map((f) => ({ ...f, poly: beam(f.x, f.y, f.a, 0.62, 6) }));
 function fillBeam(g: CanvasRenderingContext2D, x: number, y: number, far: number, poly: { x: number; y: number }[], rgb: string, a: number) {
   const gr = g.createRadialGradient(x * T, y * T, 0, x * T, y * T, far * T);
   gr.addColorStop(0, `rgba(${rgb},${a})`);
@@ -1867,6 +1867,7 @@ function paint(dt: number) {
   }
   if (!tape) {
     taxi.draw(S, vx, vy);
+    kase?.drawStreet(S, vx, vy, realT, (x, y, who) => drawPerson(S, x, y, STAFF_LOOK[who], 0, 1, 0, false));
     kase?.mentor?.draw(S, vx, vy, -1);
     garage.draw(S, vx, vy, sw, sh);
   }
@@ -2023,7 +2024,8 @@ function drawFolk(inside: boolean, extra: ((g: Ctx) => void)[] = []) {
     const fo = kase.forensics, { b: sb, unit } = kase.k;
     const seen = (b: number, f: number) => (det.b === b && det.f === f) || (det.b < 0 && peek === b && f === 0) || (xray && f === 0 && det.b !== b);
     figs.push(...fo.figures(inside, seen, vx, vy, gameT, (g) => g === S), ...kase.takedown.figures(inside, seen, vx, vy, gameT, (g) => g === S), ...kase.posts.figures(inside, seen, vx, vy, gameT));
-    if (inside && seen(sb.id, unit.floor)) bodyOnly.push(() => fo.drawCards(S, vx, vy, sb.id, unit.floor));
+    if (!inside && kase.k.street) bodyOnly.push(() => fo.drawCards(S, vx, vy, -1, 0));
+    else if (inside && !kase.k.street && seen(sb.id, unit.floor)) bodyOnly.push(() => fo.drawCards(S, vx, vy, sb.id, unit.floor));
   }
   figs.push(...extra);
   if (!figs.length && !bodyOnly.length) return;

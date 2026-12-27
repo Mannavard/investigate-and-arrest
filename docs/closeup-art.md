@@ -147,5 +147,6 @@
 5. Набор ограбления (27.12): `doorbroken` и `drawer` — правка наших сцен через
    `edit_image_pro_flash`; `dust`, снимки `snap-watch` и `snap-ring`, все вещи (`gearbox`, `camera`, `tablet`, `speaker`, `watch`, `ring`, `snapshot`) — `create_image_pro_flash`, `dust` и `snap-ring` потом поправлены.
    Кроп стиля не больше холста: для `watch` вместо `pistol` взят `shoebox`.
+6. Набор улицы (27.12): `casings`, `tracks`, `glass` и пустой `snow` под вещи из карманов, 256×192.
 
 Первые два набора (тёплый «бархатный» и ретро) в игру не пошли.

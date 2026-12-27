@@ -378,6 +378,8 @@ export interface City {
   /** The jail's wall and its towers, tiles: drawn as low boxes. */
   walls: (Rect & { tower: boolean })[];
   cams: Cam[];
+  /** A piece of the pavement taped off tonight, and from when (street.ts): people go round it. */
+  cordon?: { box: { x0: number; y0: number; x1: number; y1: number }; from: number };
   people: Person[];
   exits: Pt[];
   streetsH: string[];
@@ -3868,6 +3870,7 @@ export function liveNight(city: City, day: number) {
   postTaken.clear(); deskTaken.clear(); seatCache.clear();
   const rng = new Rng(city.seed * 1_000_003 + day * 7919).fork('night');
   city.day = day;
+  city.cordon = undefined;
   simDay = day;
   const B = city.buildings;
   const people = city.people;
