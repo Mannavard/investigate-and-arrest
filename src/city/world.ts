@@ -10,6 +10,7 @@
 import { generateCity, type City, type Job, type Person, type Place, type Status } from './gen';
 import { Rng } from '../core/rng';
 import { liveDay } from './life';
+import { turnPast } from './past';
 import { arcKey } from './story';
 
 export const GEN = 7;
@@ -163,6 +164,7 @@ function tie(a: Person, b: Person, ab: string, ba: string) {
 export function applyEvent(city: City, e: Ev) {
   const jail = city.buildings.find((b) => b.kind === 'prison');
   if (e.k === 'news') return;
+  turnPast(city, e);
   if (e.k === 'feud') { city.feud[`${e.a}-${e.b}`] = e.level; return; }
   if (e.k === 'step') {
     city.steps.push(e);

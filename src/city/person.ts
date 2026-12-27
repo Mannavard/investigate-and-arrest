@@ -5,6 +5,7 @@ import { row, type Card } from './card';
 import { metSelf, type DosLine } from './dossier';
 import { ACT_TEXT, T0, dressed, faceAt, headName, homeAddress, lookAt, underName, type City, type Person } from './gen';
 import { locate, realize } from './move';
+import { pastLines } from './pasttext';
 import { lifeOf } from './story';
 import { hhmm } from './words';
 import { world as theWorld } from './world';
@@ -90,6 +91,7 @@ export function showPerson(card: Card, city: City, p: Person, gameT: number, deb
     + row('На вид', `рост ${p.height}, ${p.coatName}${dressed(p).umbrella ? `, ${p.umbrellaName}` : ''}${p.dog ? ', собака' : ''}`)
     + (p.habits.length ? row('Дома обычно', p.habits.map((h) => ACT_TEXT[h]).join(', ')) : '')
     + row('Сейчас', nowText)
+    + `<h4>История (отладка)</h4><ul>${pastLines(city, p).map((l) => `<li>${l}</li>`).join('')}</ul>`
     + (links ? `<h4>Связи</h4>${links}` : '')
     + lifeHtml(city, p)
     + `<h4>День</h4><ul>${rows}</ul>` });

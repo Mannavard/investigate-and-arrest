@@ -15,6 +15,7 @@ import { FACE_PALETTES, makeGenome, uniformColour, uniformFor, uniformNoun, type
 import { WEAR, underFor, wearFor, wearName, wearOf, type Wear } from './wear';
 import { giveFace } from '../render/portrait/faces';
 import { likeCast } from './cast';
+import { bornPast, emptyPast, type PastBook } from './past';
 
 export const T = 12;
 export const ROAD = 8;
@@ -366,6 +367,8 @@ export interface City {
   arcs: Record<string, { m: import('./case').Motive; a: number; b: number; n: number }>;
   /** Every step of every story so far, in order (the log's 'step' events). */
   steps: import('./story').Step[];
+  /** Everyone's history: affairs, old matters, where the ties come from. Asked through past.ts only. */
+  past: PastBook;
   puddles: (Pt & { rx: number; ry: number })[];
   /** Low clipped hedges (the avenues' medians), world px rectangles. */
   hedges: { x0: number; y0: number; x1: number; y1: number }[];
@@ -2111,7 +2114,7 @@ export function generateCity(seed: number, day = 0, world?: (city: City) => void
   layGround(ground);
   const city: City = {
     seed, ground, bidx: new Int16Array(MW * MH).fill(-1), buildings: [], units: [], outer: [], lamps: [], trees: [], hedges: [], benches: [],
-    parked: [], stripes: [], dealer: null, puddles: [], decor: [], fences: [], walls: [], cams: [], people: [], base: 0, day: 0, gangs: [], feud: {}, arcs: {}, steps: [], exits: [], streetsH: STREETS_H, streetsV: STREETS_V,
+    parked: [], stripes: [], dealer: null, puddles: [], decor: [], fences: [], walls: [], cams: [], people: [], base: 0, day: 0, gangs: [], feud: {}, arcs: {}, steps: [], past: emptyPast(), exits: [], streetsH: STREETS_H, streetsV: STREETS_V,
   };
 
   // Neighbouring blocks: just roofs.
@@ -2247,6 +2250,7 @@ export function generateCity(seed: number, day = 0, world?: (city: City) => void
   for (let y = 0; y < MH; y++) for (const x of [0, MW - 1]) if (ground[at(x, y)] === GD.WALK) city.exits.push({ x, y });
   addPoliceGarage(city);
   populate(rng.fork('people'), city);
+  bornPast(city);
   world?.(city);
   liveNight(city, day);
   return city;
