@@ -27,10 +27,16 @@ export interface Moved {
   cop: Pt;
   /** The laundry's mark on the collar: its number, and whose laundry. */
   tag: { no: number; b: number };
+  /** The sled is his own (sledge.ts): out of his door with it, and at hers. None: in a case dealt before it was. */
+  sled?: { got: number; there: number };
 }
 
 /** So long he is with her afterwards, till the stairs are quiet, s. */
 export const WAITS = 25 * 60;
+/** The same where he has to go home for the sled first; `W`: the way, s. */
+export const waitsFor = (W: number) => Math.max(WAITS, Math.ceil((2 * W) / 60 + 11) * 60);
+/** Nobody would walk about longer than that. */
+export const TOO_LONG = 45 * 60;
 /** A path worth following is no shorter, tiles; one on foot with a sled no longer. */
 const FAR = [45, 125];
 
@@ -130,7 +136,7 @@ export function nearKilling(k: Pick<Case, 'b' | 'tk' | 'moved'>, e: Pt, t: numbe
 /** The house whose own camera is broken, or the night would be told by one look. Where the body was moved from it works: one has to come to it first, and he with the sled has been seen by then. */
 export const blindOf = (k: { b: Building; moved?: Moved }) => (k.moved ? -1 : k.b.id);
 /** Is he pulling the sled now: with her on it, or empty? */
-export const sledOf = (k: Pick<Case, 'killer' | 'back' | 'moved'>, p: Person, t: number): 'full' | 'empty' | null => (!k.moved || p !== k.killer || t < k.moved.out || t > k.back ? null : t < k.moved.laid ? 'full' : t >= k.moved.off ? 'empty' : null);
+export const sledOf = (k: Pick<Case, 'killer' | 'back' | 'moved'>, p: Person, t: number): 'full' | 'empty' | null => (!k.moved || p !== k.killer || t > k.back ? null : t < k.moved.out ? (k.moved.sled && t >= k.moved.sled.got && t < k.moved.sled.there ? 'empty' : null) : t < k.moved.laid ? 'full' : t >= k.moved.off ? 'empty' : null);
 
 // ---- in words ----
 

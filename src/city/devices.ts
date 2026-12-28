@@ -20,7 +20,7 @@ import { homeAddress, type Building, type City, type Person } from './gen';
 /** What reaches the board once it is looked at. The key keeps a thing from being noted twice. */
 export interface Ev { key: string; title: string; text: string; tags: Tag[]; /** The paper itself, when it is one: the board pins it as it is. */ doc?: Doc; /** In a home searched: evidence, to be packed by the technicians. */ take?: Take }
 /** What a search is after, and whose it is. */
-export interface Take { kind: 'coat' | 'shoes' | 'gun' | 'blade' | 'wallet' | 'loot' | 'keys' | 'script'; pid: number }
+export interface Take { kind: 'coat' | 'shoes' | 'gun' | 'blade' | 'wallet' | 'loot' | 'keys' | 'script' | 'sledge'; pid: number }
 
 /** A paper as it is printed or written: its look, its letterhead, the words. */
 export interface Doc {
@@ -66,7 +66,7 @@ export interface WCard { kind: 'bank' | 'gym' | 'shop'; name: string; sub: strin
 export interface Tx { date: string; time: string; what: string; sum: number }
 
 /** The pictures things are drawn with, lying on a surface. */
-export type ItemArt = 'a4' | 'a4stamp' | 'note' | 'sticky' | 'receipt' | 'envelope' | 'envelope2' | 'laptopc' | 'pcset' | 'phonelie' | 'wallet' | 'tuck' | 'torn' | 'stash' | 'pistol' | 'blade' | 'gearbox' | 'snapshot' | 'watch' | 'ring' | 'keys' | 'mug' | 'mug-r' | HomeArt;
+export type ItemArt = 'sledge' | 'a4' | 'a4stamp' | 'note' | 'sticky' | 'receipt' | 'envelope' | 'envelope2' | 'laptopc' | 'pcset' | 'phonelie' | 'wallet' | 'tuck' | 'torn' | 'stash' | 'pistol' | 'blade' | 'gearbox' | 'snapshot' | 'watch' | 'ring' | 'keys' | 'mug' | 'mug-r' | HomeArt;
 /** What hangs, stands and lies in a home looked through (home.ts): clothes on the rail and on the hooks, shoes, what is on the shelf. */
 export const HOME_SIZE = {
   cards: [61, 42], 'f-blue': [41, 18], 'f-box': [42, 20], 'f-mix': [42, 19], 'h-blue': [15, 83], 'h-cream': [15, 76], 'h-dress': [25, 109],
@@ -80,6 +80,7 @@ export type HomeArt = keyof typeof HOME_SIZE;
 /** Their size in art px (the cropped PNGs in closeup/): one scale for all, about 3 px to the cm. */
 export const SIZE: Record<ItemArt, [number, number]> = {
   a4: [63, 90], a4stamp: [63, 90], note: [32, 53], sticky: [16, 16], receipt: [21, 70], envelope: [62, 34], envelope2: [59, 29],
+  sledge: [58, 134],
   ...HOME_SIZE,
   laptopc: [93, 63], pcset: [130, 59], phonelie: [22, 46], wallet: [27, 25], tuck: [20, 33], torn: [44, 45], stash: [28, 23], pistol: [121, 74], blade: [151, 20], gearbox: [72, 80], snapshot: [38, 48], watch: [119, 33], ring: [53, 62], keys: [71, 57], mug: [69, 57], 'mug-r': [69, 57],
 };
@@ -95,7 +96,7 @@ export interface Item {
   /** Grey cloth, dyed this colour. */
   dye?: string;
   /** Held up big once it is picked up. */
-  shot?: { art: 'keys' | 'mug' | 'mug-r' | 'pistol' | 'blade' | 'gearbox' | 'watch' | 'ring' | 'snap-watch' | 'snap-ring'; name: string; text: string };
+  shot?: { art: 'runner' | 'runnernick' | 'keys' | 'mug' | 'mug-r' | 'pistol' | 'blade' | 'gearbox' | 'watch' | 'ring' | 'snap-watch' | 'snap-ring'; name: string; text: string };
   /** Who is on the print. */
   faces?: [Person, Person];
   /** What is in it, seen once it is opened: a box, a pocket. */
@@ -212,6 +213,7 @@ export const SURFACES: Record<Surface, {
   armchair: { name: 'Кресло', area: [80, 36, 164, 106], k: 0.6 },
   // The hall: what she dropped coming in lies by the shoe rack.
   coats: { name: 'Вешалка в прихожей', area: [40, 148, 216, 190], k: 0.5 },
+  corner: { name: 'Угол', area: [60, 20, 200, 160] },
 };
 /** Where a paper can stand on the bookshelf: gaps between the books (top-left of the tucked sprite). */
 const SHELF_GAPS: [number, number][] = [[112, 27], [189, 27], [124, 89], [142, 149]];

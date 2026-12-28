@@ -13,6 +13,7 @@ import type { Case, Motive, Note } from './case';
 import type { Person } from './gen';
 import { WEAPON } from './hand';
 import { nameIn } from './speech';
+import { sledWord } from './sledge';
 import { placeOfIt } from './street';
 import { cap, he } from './words';
 import type { Hid } from './truth';
@@ -20,7 +21,8 @@ import { inWear } from './wear';
 
 /** soft — gives in to a raised voice; hot — flares up and lets it slip; sly — counts; cold — nothing but proof; gang — silent. */
 export type Kind = 'soft' | 'hot' | 'sly' | 'cold' | 'gang';
-export type Topic = 'where' | 'flat' | 'tie' | 'dress';
+/** `sled`: only where she was taken away on one (sledge.ts). */
+export type Topic = 'where' | 'flat' | 'tie' | 'dress' | 'sled';
 export type Who = 'me' | 'gus';
 export type Side = 'bad' | 'good';
 /** `own`: a gangster's own people; `key`: a deal for the sly, the pride of the cold. */
@@ -32,6 +34,8 @@ export type End = 'confess' | 'false' | 'firm' | 'lawyer';
 export interface AskState { guard: number; patience: number; said: Topic[]; caught: Topic[]; spoilt: Topic[]; used: number[]; duo: Duo; end: End | null }
 
 export const TOPICS: Topic[] = ['where', 'flat', 'tie', 'dress'];
+/** What there is to ask him of in this case. */
+export const topicsOf = (c: Ctx): Topic[] => (c.sled ? [TOPICS[0], 'sled', ...TOPICS.slice(1)] : TOPICS);
 const HOT: Motive[] = ['ex', 'jealous', 'grudge', 'work'], SLY: Motive[] = ['heir', 'partner', 'debt'];
 
 export function kindOf(p: Person, motive?: string): Kind {
@@ -96,13 +100,14 @@ export const LAWYER: Record<Kind, string> = {
  * `evening`: his evening as he tells it; `home`: all of it at home; `visited`: his prints are in the flat from another day.
  * `hid`: what an innocent keeps back (truth.ts); `excused`: what he has owned to already, in the street.
  */
-export interface Ctx { k: Case; p: Person; evening: string; span: string; home: boolean; visited: boolean; hid?: Hid; excused?: { where: boolean; flat: boolean } }
+export interface Ctx { k: Case; p: Person; evening: string; span: string; home: boolean; visited: boolean; hid?: Hid; excused?: { where: boolean; flat: boolean }; /** What he says of having a sled; `owned`: he has had to own to it. */ sled?: { has: string; owned: boolean; kind: Kind; tells: (n: Note) => boolean } }
 /** Asked; said; the same as a line of the record; what he says when it is broken, or when he saw the proof in time. */
 export interface Word { ask: string; say: string; claim: string; caught: string; early: string }
 
 export function word(c: Ctx, t: Topic): Word {
   const { k, p } = c, V = k.victim, guilty = p === k.killer, a = he(p, '', 'а');
   const Vgen = nameIn(V, 'gen'), Vins = nameIn(V, 'ins'), was = he(p, 'был', 'была');
+  if (t === 'sled') return sledWord(c);
   if (t === 'where' && c.hid?.where) return {
     ask: `Где вы были ${c.span}?`, say: c.hid.more ? `${c.evening} ${c.hid.more}` : c.evening, claim: c.hid.more ?? (c.home ? `В тот вечер не выходил${a} из дома` : `Рассказал${a}, где ${was} в тот вечер`),
     caught: c.hid.where, early: c.hid.where,
@@ -162,6 +167,7 @@ export function breaks(n: Note, c: Ctx): Topic[] {
   const { p, k } = c, has = (cat: string) => n.tags.some((t) => t.cat === cat && t.about === p.id), out: Topic[] = [];
   if (has('motive') && motiveIn(k, p)) out.push('tie');
   if (p !== k.killer) return [...out, ...(c.hid?.breaks(n) ?? [])];
+  if (c.sled?.tells(n)) out.push('sled');
   if (has('opp')) { out.push('where'); if (n.text.includes(p.coatName) || n.text.includes(inWear(p))) out.push('dress'); }
   // A thing out of her flat: he was in it.
   if (k.loot && (n.key.startsWith('lab:loot') || (has('motive') && n.key.includes(':sale')))) { out.push('flat'); if (n.key.includes(':sale')) out.push('where'); return out; }
@@ -176,7 +182,7 @@ export function table(notes: Note[], p: Person, c?: Ctx): Note[] {
   const named = (n: Note) => !!n.who?.includes(p.id) || n.tags.some((t) => t.cat === 'motive' && t.about === p.id);
   const open = (n: Note) => n.kind === 'cam' || n.tags.some((t) => t.cat === 'opp') || (n.kind === 'lab' && n.key.split(':').length === 2);
   // Whom somebody went to, or whom he covers for: that names another, but it is about his own words.
-  const his = (n: Note) => !!c?.hid?.breaks(n).length || (n.key.startsWith('search:') && n.text.includes('кошелёк'));
+  const his = (n: Note) => !!c?.hid?.breaks(n).length || !!c?.sled?.tells(n) || (n.key.startsWith('search:') && n.text.includes('кошелёк'));
   return notes.filter((n) => !own(n, p) && ((his(n) && (named(n) || !n.key.startsWith('search:'))) || ((!/^(warrant|search|look|late|list|roll|confess)/.test(n.key) || n.tags.length > 0) && (named(n) || (!n.who?.length && open(n))))))
     .sort((a, b) => Number(named(b)) - Number(named(a)) || b.t - a.t);
 }
@@ -329,6 +335,6 @@ export function finish(s: AskState, kind: Kind, c: Ctx): string {
     gang: `${he(V, 'Его предупреждали', 'Её предупреждали')}. Два раза. Третьего не бывает.`,
   };
   // Moved afterwards (moved.ts): how she came to lie out there.
-  return `${why[m]} ${how}${k.moved ? ` Потом, когда в доме затихло, я ${he(p, 'отвёз', 'отвезла')} ${Vacc} на санках. Подальше оттуда.` : ''}`;
+  return `${why[m]} ${how}${k.moved ? ` Потом${k.moved.sled ? ` ${he(p, 'сходил', 'сходила')} домой за санками. К` : ', к'}огда в доме затихло, я ${he(p, 'отвёз', 'отвезла')} ${Vacc} на санках. Подальше оттуда.` : ''}`;
 }
-export const TOPIC_NAME: Record<Topic, string> = { where: 'где в тот вечер', flat: 'о квартире', tie: 'о ссоре', dress: 'об одежде' };
+export const TOPIC_NAME: Record<Topic, string> = { where: 'где в тот вечер', flat: 'о квартире', tie: 'о ссоре', dress: 'об одежде', sled: 'о санках' };

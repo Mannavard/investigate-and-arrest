@@ -29,8 +29,8 @@ const about = (n: Note, cat: Cat, p: Person) => n.tags.some((t) => t.cat === cat
 const said = (n: Note) => n.key.split(':')[2] ?? '';
 /** What he killed with, his own, and the laboratory has matched it: the blow itself, not a visit. */
 const weaponOf = (n: Note) => (/^lab:(gun|blade):/.exec(n.key)?.[1] ?? null) as 'gun' | 'blade' | null;
-/** Of a killing laid out as a suicide: her door was locked with these, he wrote the note, he loaded the pistol. Each is the deed itself, not a visit. */
-const laidOf = (n: Note) => (n.key.startsWith('lab:keys:') ? 'keys' : n.key.startsWith('lab:script:') ? 'script' : n.kind === 'lab' && n.text.includes('Отпечаток на патроне совпадает') ? 'round' : null);
+/** Of a body that was moved: the sled it was taken on. Of a killing laid out as a suicide: her door was locked with these, he wrote the note, he loaded the pistol. Each is the deed itself, not a visit. */
+const laidOf = (n: Note) => (n.key.startsWith('lab:keys:') ? 'keys' : n.key.startsWith('lab:script:') ? 'script' : n.key.startsWith('lab:sledge:') ? 'sledge' : n.kind === 'lab' && n.text.includes('Отпечаток на патроне совпадает') ? 'round' : null);
 export const confessed = (n: Note) => n.kind === 'talk' && (said(n) === 'confess' || n.key.startsWith('confess:'));
 
 /** What a note looks like it might answer, by what it is, never by whether it does. */
@@ -72,7 +72,7 @@ export function remark(n: Note, cat: Cat, g: Grade, p: Person): string {
   if (said(n) === 'false') return `Признание, в котором ${he(p, 'он не знает', 'она не знает')}, чем ${he(p, 'убил', 'убила')}? Это крик о помощи, а не признание. Уберите.`;
   if (confessed(n)) return g === 2 ? 'Собственные слова, под запись. Лучше не бывает.' : g === 1 ? 'Слова есть. Но от слов отказываются. Лучше бы след.' : `${he(p, 'Он сознался', 'Она созналась')}, но о самом ударе ни слова. Мне нужен след.`;
   if (n.key.startsWith('lab:loot') && g) return cat === 'motive' ? `${he(p, 'Пришёл', 'Пришла')} за вещами, а не за человеком. Присяжные это поймут.` : 'Вещь сняли в ту ночь, а нашли в чужом доме. Значит, был там. Крепко.';
-  if (laidOf(n) && g && cat !== 'motive') return laidOf(n) === 'keys' ? 'Дверь заперли после выстрела, и заперли этими ключами. Крепко.' : laidOf(n) === 'script' ? `Чужую прощальную записку ${he(p, 'написал он', 'написала она')}. Присяжные это запомнят.` : `${he(p, 'Он сам зарядил', 'Она сама зарядила')} этот пистолет. С этим не спорят.`
+  if (laidOf(n) && g && cat !== 'motive') return laidOf(n) === 'keys' ? 'Дверь заперли после выстрела, и заперли этими ключами. Крепко.' : laidOf(n) === 'script' ? `Чужую прощальную записку ${he(p, 'написал он', 'написала она')}. Присяжные это запомнят.` : laidOf(n) === 'sledge' ? `На этих санках ${he(p, 'он вёз', 'она везла')} тело. Полозья, пыль, кровь: всё сходится. Крепко.` : `${he(p, 'Он сам зарядил', 'Она сама зарядила')} этот пистолет. С этим не спорят.`
   if (n.key.includes(':sale') && g && cat === 'motive') return g === 2 ? 'Скупщик и вещи говорят одно и то же. Грабёж, и точка.' : 'Слово скупщика. Защита спросит, чем он лучше вора.';
   if (g === 2) return cat === 'motive' ? (n.kind === 'paper' ? 'На бумаге. С этим не поспоришь.' : 'Два человека говорят одно и то же. Присяжные поверят.')
     : cat === 'opp' ? (n.kind === 'cam' ? 'Время, место, приметы. Хорошо.' : said(n).startsWith('lie-') ? 'Поймали на слове, под запись. Отлично.' : 'Одно подтверждает другое. Годится.')

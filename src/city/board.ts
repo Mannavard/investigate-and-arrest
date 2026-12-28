@@ -201,7 +201,7 @@ export function questions(ui: CaseUI): Question[] {
   });
   // What will stand in court: a sample that matches a trace from the scene.
   const match = ui.notes.find((n) => n.kind === 'lab' && n.tags.some((t) => t.cat === 'phys'));
-  const samples = k.clues.filter((c) => c.kind === 'sample' || c.kind === 'coat' || c.kind === 'shoes' || c.kind === 'gun' || c.kind === 'blade' || c.kind === 'keys' || c.kind === 'script');
+  const samples = k.clues.filter((c) => c.kind === 'sample' || c.kind === 'coat' || c.kind === 'shoes' || c.kind === 'gun' || c.kind === 'blade' || c.kind === 'keys' || c.kind === 'script' || c.kind === 'sledge');
   if (match || samples.length || ui.arrested || k.clues.some((c) => c.kind === 'nails')) {
     out.push({
       id: 'proof', q: 'Чем это доказать?', a: match ? shortT(match.text, 110) : null,

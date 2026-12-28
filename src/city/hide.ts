@@ -14,6 +14,7 @@ import type { City, Person } from './gen';
 import { kindIn, type Kind } from './grill';
 import type { HomeSpot } from './home';
 import { phoneOf } from './order';
+import { sledgeSpot } from './sledge';
 import { writerOf } from './staged';
 import { WEAR } from './wear';
 import { cap, he } from './words';
@@ -104,6 +105,9 @@ export function hideIn(k: Case, city: City, unit: number, spots: HomeSpot[], gun
     const mobile = phoneOf(k, city, p), it: Item = { art: 'phonelie', name: 'Телефон', x: 0, y: 0, k: 1, ev: mobile.ev, mobile };
     if (!PHONE.some((surf) => { const s = spots.find((x) => x.surf === surf && (!x.of.length || x.of.includes(p.id))); return !!s && small(rng, s, it); })) force(rng, spots, it);
   }
+  // A sled, where there is one: whose it is taken for, he who is asked about most of those at home.
+  const by = all.find((p) => p === k.killer) ?? all.find((p) => k.suspects.some((s) => s.p === p)) ?? all[0], sled = by && sledgeSpot(k, city, unit, by);
+  if (sled) spots.push(sled);
 }
 
 const made = (p: Person, art: ItemArt, key: string, name: string, text: string, unit: number): Item => ({ art, name, x: 0, y: 0, ev: { key: `look:${unit}:any:${key}:${p.id}`, title: 'Осмотр жилья', text: `${name}. ${text}`, tags: [] }, said: text });

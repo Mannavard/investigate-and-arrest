@@ -13,6 +13,7 @@ import { waitHere } from './expert';
 import type { Person } from './gen';
 import { woundOf } from './hand';
 import type { Spot } from './meeting';
+import { dustSays } from './sledge';
 import { he, hhmm } from './words';
 
 /** At work on the body so long, game s. */
@@ -96,6 +97,8 @@ export class Autopsy {
       const t = `${he(V, 'Умер', 'Умерла')} не там, где ${he(V, 'его нашли', 'её нашли')}. Крови ${he(V, 'потерял', 'потеряла')} много, а на снегу её нет. Полчаса ${he(V, 'пролежал', 'пролежала')} на ровном полу, потом ${he(V, 'его', 'её')} перевезли.`;
       ui.note('scene', src, t, [], 'moved');
       pages.push({ who, src, text: t });
+      const dust = dustSays(k, ui.h.city);
+      if (dust) { ui.note('scene', src, dust, [], 'dust:back'); pages.push({ who, src, text: dust }); }
     }
     if (!k.hand.nails) {
       ui.note('scene', src, `Под ногтями чисто: ${he(V, 'он', 'она')} не ${he(V, 'сопротивлялся', 'сопротивлялась')}.`, [], 'nails');

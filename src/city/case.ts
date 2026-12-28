@@ -32,7 +32,7 @@ import { FRAMES, frameOf, type Casting, type Frame } from './frames';
 import { buildStreet, shooters, type Street } from './street';
 import { NOTES, PLANS, STEPS, roundOf, stage, type Staged } from './staged';
 import { layOwn } from './own';
-import { PULLS, WAITS, finder, layMoved, parkAddress, sledOf, spotFor, type Moved } from './moved';
+import { PULLS, TOO_LONG, WAITS, finder, layMoved, parkAddress, sledOf, spotFor, waitsFor, type Moved } from './moved';
 import { buyers, itch, lootOf, placeOf, type Loot } from './loot';
 
 export type Motive = 'debt' | 'work' | 'ex' | 'heir' | 'partner' | 'grudge' | 'jealous' | 'gang';
@@ -58,11 +58,15 @@ export type ClueKind = 'patrol' | 'body' | 'door' | 'weapon' | 'phone' | 'papers
   // Laid out as a suicide (staged.ts): her keys, and a leaf in his own hand, from a home.
   | 'keys' | 'script'
   // The body was moved (moved.ts): the runners' tracks where it was found, the blood where she was killed.
-  | 'sled' | 'blood';
+  | 'sled' | 'blood'
+  // The sled itself, from a home (sledge.ts).
+  | 'sledge';
 /** A piece of the victim's furniture things can lie on, looked at close (devices.ts says what lies there). */
 export type Surface = 'desk' | 'coffee' | 'night' | 'kitchen' | 'shelf' | 'sideboard' | 'floor'
   | 'stove' | 'sink' | 'fridge' | 'bin' | 'bathtub' | 'shower' | 'basin' | 'toilet' | 'washer' | 'hamper'
   | 'bed' | 'wardrobe' | 'sofa' | 'armchair' | 'coats'
+  // Not a piece of furniture: where a sled stands (sledge.ts).
+  | 'corner'
   // Out in the street: what fell out of the dead one's pockets.
   | 'snow';
 export interface Surf { kind: Surface; x: number; y: number; /** Its close-up drawn mirrored (a nightstand with the bed on its right). */ flip?: boolean }
@@ -513,9 +517,11 @@ function cast(city: City, n: number, rng: Rng, F: Frame, how: Old | Deal, ok: (k
       if (!spot) continue;
       to = { ...spot, home: findPath(city, spot, kb.door).length };
     }
+    const waits = isDeal(how) && how.made >= 9 ? waitsFor(W) : WAITS;
+    if (F.id === 'moved' && waits > TOO_LONG) continue;
     for (const dep of rng.shuffle(Array.from({ length: 14 }, (_, i) => 21 * 3600 + 10 * 60 + i * 600))) {
       // He has the scene to lay out before he goes.
-      const dur = rng.int(12, 22) * 60 + (F.id === 'staged' ? 900 : F.id === 'moved' ? WAITS : 0);
+      const dur = rng.int(12, 22) * 60 + (F.id === 'staged' ? 900 : F.id === 'moved' ? waits : 0);
       if (!during(dep - 300, dep + 2 * W + dur + 600 + (to ? (to.far + to.home) / SPEED + 300 : 0), (t) => homeAt(city, K, t, t <= dep))) continue;
       if (!during(dep + W - 300, dep + W + dur + 300, (t) => homeAt(city, V, t))) continue;
       const made = build(city, rng, V, K, u, b, door, tiles, dep, dur, W, n, F, m, how, undefined, to);
@@ -566,20 +572,29 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
   const tree: Place | null = to ? { k: 'out', x: to.x + 0.5, y: to.y + 0.5, what: 'в парке' } : null, drop: Stay[] = tree && to ? [{ place: tree, until: dep + W + dur + to.far / SPEED + 240 }] : [];
   // By her own hand: no trip of anybody's; the call comes as late as it would after one.
   const own = F.id === 'own', sham = own || F.id === 'staged';
-  if (!own) K.stays = [...K.stays.slice(0, j), { place: st.place, until: dep }, { place: visit, until: rob ? rob.leave : dep + W + dur }, ...(rob?.stops ?? drop), { place: st.place, until: st.until }, ...K.stays.slice(j + 1)];
+  // It is done, and he goes home for his sled and back: two walks more, for the cameras and those in the street too.
+  const fetch = to && deal && deal.made >= 9 ? { waits: waitsFor(W) + rng.int(1, 3) * 60, off: rng.int(2, 4) * 60, home: { ...st.place } as Place, again: { ...visit } as Place } : null;
+  const gone = fetch ? dep + W + dur - fetch.waits + fetch.off : 0;
+  const trip: Stay[] = fetch ? [{ place: visit, until: gone }, { place: fetch.home, until: gone + W + 150 }, { place: fetch.again, until: dep + W + dur }] : [{ place: visit, until: rob ? rob.leave : dep + W + dur }];
+  if (!own) K.stays = [...K.stays.slice(0, j), { place: st.place, until: dep }, ...trip, ...(rob?.stops ?? drop), { place: st.place, until: st.until }, ...K.stays.slice(j + 1)];
   K.segs = null;
   const segs = realize(city, K);
   const vi = segs.findIndex((s) => s.k === 'stay' && s.place === visit);
   const home = segs.findIndex((s, i) => i > vi && s.k === 'stay' && (!(rob || to) || s.place === st.place));
   if (!own && (vi < 1 || home < 0)) return undo();
   const arr = own ? dep : segs[vi].t0;
-  const leave = own ? dep + rng.int(14, 18) * 60 : segs[vi].t1;
+  const stayed = (pl: Place) => { const s = segs.find((x) => x.k === 'stay' && x.place === pl); return s && s.t1 - s.t0 >= 100 ? s : null; };
+  const got = fetch && stayed(fetch.home), there = fetch && stayed(fetch.again);
+  if (fetch && (!got || !there)) return undo();
+  const leave = own ? dep + rng.int(14, 18) * 60 : there ? there.t1 : segs[vi].t1;
   const back = own ? leave : segs[home].t0;
   if (own ? false : rob ? arr > rob.comes - 240 : !during(arr - 120, leave, (t) => homeAt(city, V, t))) return undo();
-  const tk = own ? dep : rob ? rob.tk : leave - (to ? WAITS / 60 + rng.int(1, 3) : sham ? rng.int(14, 18) : rng.int(2, 5)) * 60;
+  const tk = own ? dep : rob ? rob.tk : fetch ? leave - fetch.waits : leave - (to ? WAITS / 60 + rng.int(1, 3) : sham ? rng.int(14, 18) : rng.int(2, 5)) * 60;
   if (!rob && !own && tk < arr + 240) return undo();
   const moved = tree ? layMoved(city, rng, b, segs, tree) : undefined;
   if (moved === null || (moved && (moved.off < moved.laid + 40 || !sledSeen(city, { b, killer: K, moved })))) return undo();
+
+  if (moved && got && there) moved.sled = { got: got.t1, there: there.t0 };
 
   // The victim: from then on, on the floor.
   const { side, pose } = fit(bodyT, (xs) => rng.pick(xs)) ?? { side: rng.pick(['W', 'E'] as const), pose: 'curled' as const };
@@ -604,6 +619,11 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
   const pretext = rng.pick(PRETEXTS);
   // Nobody rang the police: the night was over before anybody made anything of it.
   const shut = (q: Person) => ` Где-то через полчаса хлопнула дверь ${isHouse ? 'дома' : 'подъезда'}. Звонить ${he(q, 'не стал: решил', 'не стала: решила')}, ругаются.`;
+  // He went for the sled first; and then she was heavy.
+  const dragged = (q: Person) => {
+    const down = isHouse ? 'по крыльцу стащили что-то тяжёлое, ступенька за ступенькой, и поволокли по дорожке' : u.floor ? 'по лестнице тащили вниз что-то тяжёлое, ступенька за ступенькой' : 'по коридору к выходу волокли что-то тяжёлое';
+    return `${homeAt(city, q, gone + 60) ? ' Минут через пять хлопнула дверь, кто-то быстро ушёл.' : ''}${homeAt(city, q, leave + 60) ? ` А около ${r5(leave)} ${down}. ${he(q, 'Решил', 'Решила')}, мебель вывозят. Звонить не ${he(q, 'стал', 'стала')}.` : ''}`;
+  };
   for (const q of house) {
     const pl = stayAt(city, q, tk);
     if (!pl || pl.k !== 'in' || pl.b !== city.units[q.home!].b || pl.act === 'sleep') continue;
@@ -621,7 +641,7 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
       const qb = city.buildings[city.units[q.home!].b];
       const back = qb.front !== b.front && Math.abs(qb.x - b.x) < 6;
       const from = back ? 'из-за забора, от соседей' : 'с улицы, со стороны дома напротив';
-      const steps = homeAt(city, q, leave + 60) ? sham ? STEPS : moved ? shut(q) : ` Минут через пять хлопнула входная дверь, кто-то быстро ушёл по дорожке к улице${he(K, '', '; по шагам — женщина')}.` : '';
+      const steps = fetch ? dragged(q) : homeAt(city, q, leave + 60) ? sham ? STEPS : moved ? shut(q) : ` Минут через пять хлопнула входная дверь, кто-то быстро ушёл по дорожке к улице${he(K, '', '; по шагам — женщина')}.` : '';
       // Across the road the porch light shows someone at the door, no more than a shape, dark or light.
       const porch = awakeAtDoor && !back ? `Около ${r5(arr)} видел${he(q, '', 'а')} в окно: у ${he(V, 'его', 'её')} двери под фонарём кто-то стоял — ${wearAfar(K)}, ${headWear(K)}. Потом ${he(V, 'он', 'она')} ${he(K, 'его', 'её')} впустил${he(V, '', 'а')}. ` : '';
       heard.set(q.id, `${porch}Около ${heardAt} ${from} — ${NOISE}${steps}`);
@@ -629,7 +649,7 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
     }
     const df = city.units[q.home!].floor - u.floor;
     const from = df === 0 ? 'за стеной' : df === 1 ? 'снизу, прямо под нами' : df > 1 ? 'откуда-то снизу' : df === -1 ? 'сверху' : 'откуда-то сверху';
-    const steps = homeAt(city, q, leave + 60) ? sham ? STEPS : moved ? shut(q) : ` Минут через пять хлопнула дверь, кто-то быстро спустился по лестнице${he(K, '', '; по шагам — женщина')}.` : '';
+    const steps = fetch ? dragged(q) : homeAt(city, q, leave + 60) ? sham ? STEPS : moved ? shut(q) : ` Минут через пять хлопнула дверь, кто-то быстро спустился по лестнице${he(K, '', '; по шагам — женщина')}.` : '';
     // Through the wall on the same landing: the bell next door, a voice, what it said.
     const bell = awakeAtDoor && df === 0 ? `Около ${r5(arr)} к ${he(V, 'нему', 'ней')} позвонили. ${he(K, 'Мужской', 'Женский')} голос: «${pretext}». ${he(V, 'Он', 'Она')} открыл${he(V, '', 'а')}. ` : '';
     heard.set(q.id, `${bell}Около ${heardAt} ${from} — ${NOISE}${steps}`);

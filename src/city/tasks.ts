@@ -119,7 +119,7 @@ export function doneTitle(ui: CaseUI, q: Question): string {
 type Where = NonNullable<Task['where']>;
 /** What will stand in court: a sample, or the things out of his home by a warrant. */
 function proof(ui: CaseUI, homeOf: (pid: number) => Where | undefined): Task {
-  const own = ui.k.clues.filter((c) => c.kind === 'sample' || c.kind === 'coat' || c.kind === 'shoes' || c.kind === 'gun' || c.kind === 'blade' || c.kind === 'keys' || c.kind === 'script');
+  const own = ui.k.clues.filter((c) => c.kind === 'sample' || c.kind === 'coat' || c.kind === 'shoes' || c.kind === 'gun' || c.kind === 'blade' || c.kind === 'keys' || c.kind === 'script' || c.kind === 'sledge');
   const open = [...ui.warrants].find((id) => !ui.searched.has(id)), unit = open === undefined ? null : ui.h.city.people[open].home;
   if (open !== undefined && unit !== null) {
     const p = ui.h.city.people[open], marked = ui.markedIn(unit).filter((c) => c.seen).length, F = ui.forensics.atHome(unit), title = `Осмотри жильё: ${p.name}`, where = homeOf(open);

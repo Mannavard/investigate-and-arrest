@@ -53,7 +53,7 @@ export function adviceOf(ui: CaseUI): Advice {
     `${here}. Осмотри тело и прикинь, давно ли. От этого и пляши.`] };
   /** On to a sample, a search, the lab: what will stand in court. */
   const proof = (): Advice | null => {
-    const own = k.clues.filter((c) => c.kind === 'sample' || c.kind === 'coat' || c.kind === 'shoes' || c.kind === 'gun' || c.kind === 'blade' || c.kind === 'keys' || c.kind === 'script');
+    const own = k.clues.filter((c) => c.kind === 'sample' || c.kind === 'coat' || c.kind === 'shoes' || c.kind === 'gun' || c.kind === 'blade' || c.kind === 'keys' || c.kind === 'script' || c.kind === 'sledge');
     const open = [...ui.warrants].find((id) => !ui.searched.has(id)), unit = open === undefined ? null : people[open].home;
     if (open !== undefined && unit !== null && !F.atHome(unit)) {
       const miss = ui.posts.lets(unit) ? ui.roomMissed(unit) : null;

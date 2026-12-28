@@ -11,7 +11,7 @@ import type { Choice, Dialogue, Page, Speaker } from './dialogue';
 import type { Side } from '../core/types';
 import { FT, type Building, type Person, type Place } from './gen';
 import {
-  TOPICS, FULL, HELLO, LAWYER, LOOKS, against, answer, breaks, caughtLine, finish, kindIn, kindOf, make, manner, miss, movesOf, nameOf, newAsk, newDuo, nothing, reopen, reply, saying, show, speaker, table, word,
+  topicsOf, FULL, HELLO, LAWYER, LOOKS, against, answer, breaks, caughtLine, finish, kindIn, kindOf, make, manner, miss, movesOf, nameOf, newAsk, newDuo, nothing, reopen, reply, saying, show, speaker, table, word,
   type AskState, type Ctx, type Kind, type Side as Tone, type Topic, type Who,
 } from './grill';
 import type { Chair } from './mentor';
@@ -184,7 +184,7 @@ export class Ending {
     if (s.end) { this.close(p, s, this.line, was); return; }
     const ch: Choice[] = [], more = manner(s, kind, p);
     if (!s.guard) ch.push({ text: 'Расскажите, как это было.', more, run: () => { const text = finish(s, kind, c); this.menu(p, text, 'Расскажите, как это было.'); } });
-    if (TOPICS.some((x) => !s.said.includes(x))) ch.push({ text: 'Задать вопрос…', more, run: () => this.topics(p) });
+    if (topicsOf(c).some((x) => !s.said.includes(x))) ch.push({ text: 'Задать вопрос…', more, run: () => this.topics(p) });
     if (s.guard) {
       if (this.papers(p, s).length) ch.push({ text: 'Положить на стол улику…', more, run: () => this.evidence(p) });
       for (const side of ['bad', 'good'] as const) if (this.unsaid(s, kind, side).length) ch.push({
@@ -205,7 +205,7 @@ export class Ending {
   }
   private topics(p: Person) {
     const s = this.asks.get(p.id)!, c = this.ctx(p);
-    this.dlg.choose(this.face(p, s), 'О чём спросить?', TOPICS.filter((x) => !s.said.includes(x)).map((t) => {
+    this.dlg.choose(this.face(p, s), 'О чём спросить?', topicsOf(c).filter((x) => !s.said.includes(x)).map((t) => {
       const w = word(c, t);
       return { text: w.ask, run: () => { answer(s, t); s.duo.heat = null; this.ui.note('talk', p.name, `«${w.ask}» — ${w.say}`, [], `talk:${p.id}:ask-${t}`); this.menu(p, w.say, w.ask); } };
     }), () => this.menu(p, null), 'Назад');
@@ -227,7 +227,7 @@ export class Ending {
       if (!against(s, n, t, c)) { this.menu(p, s.end ? LAWYER[kind] : miss(kind), undefined, was); return; }
       const out = this.ui.truth.caught(p, t);
       const line = this.ui.note('talk', p.name, `Поймано на допросе. Говорил${he(p, '', 'а')}: «${w.claim}». Против этого: ${gist(n)} Ответ: «${w.caught}»${out.check ? ` Проверить: ${out.check}.` : ''}`,
-        out.tags ?? (t === 'where' || t === 'flat' ? [{ cat: 'opp', about: p.id }] : t === 'tie' ? [{ cat: 'motive', about: p.id }] : []), `talk:${p.id}:lie-${t}`, [p, ...(out.who ?? []).map((id) => this.h.city.people[id])]);
+        out.tags ?? (t === 'where' || t === 'flat' || t === 'sled' ? [{ cat: 'opp', about: p.id }] : t === 'tie' ? [{ cat: 'motive', about: p.id }] : []), `talk:${p.id}:lie-${t}`, [p, ...(out.who ?? []).map((id) => this.h.city.people[id])]);
       if (line) Object.assign(line, { ...(out.of && { of: out.of }), ...(out.eve && { eve: true }) });
       this.menu(p, caughtLine(c, t, kind), `${src}. А вы говорили другое.`, was);
     } }));

@@ -51,7 +51,7 @@ export interface ThingShot { art: 'knife' | 'knifeblock' | 'blockfull' | 'statue
   // Out in the street (street.ts), a burglary (loot.ts).
   | 'casings' | 'tracks' | 'glass'
   // A body that was moved (moved.ts).
-  | 'runners' | 'tag'
+  | 'runners' | 'tag' | 'runner' | 'runnernick'
   // Laid out as a suicide (staged.ts).
   | 'doorshut' | 'keys' | 'mug' | 'mug-r'
   | 'doorbroken' | 'drawer' | 'dust' | 'gearbox' | 'camera' | 'tablet' | 'speaker' | 'watch' | 'ring' | 'snap-watch' | 'snap-ring'; name: string; text: string; /** What it lies on, if not on what its like does. */ on?: 'floor' | 'table'; /** Written on the laundry's tag. */ mark?: string }
@@ -62,7 +62,7 @@ const W = 256, H = 192;
 const UNDER: Record<ThingShot['art'], 'floor' | 'table' | null> = {
   knifeblock: null, blockfull: null, knife: 'floor', statue: 'floor', hammer: 'floor', bottle: 'floor', cord: 'floor', casing: 'floor', button: 'floor', slider: 'floor', lace: 'floor',
   cups: 'table', blade: 'table', pistol: 'table', washed: null, print: null, door: null,
-  casings: null, tracks: null, glass: null, runners: null, tag: null,
+  casings: null, tracks: null, glass: null, runners: null, tag: null, runner: null, runnernick: null,
   doorshut: null, keys: 'table', mug: 'table', 'mug-r': 'table',
   doorbroken: null, drawer: null, dust: null, 'snap-watch': null, 'snap-ring': null, gearbox: 'table', camera: 'table', tablet: 'table', speaker: 'table', watch: 'table', ring: 'table',
 };
@@ -707,7 +707,7 @@ export class Closeup {
   private drawHome(v: Extract<View, { k: 'home' }>) {
     const s = this.scale(W, H, 170);
     const { stage, cv, g } = this.canvas(W, H, s);
-    const tip = div('tip'), cap = div('cap look'), flat = !/^(shelf|bin|washer|hamper)/.test(v.base), lid = SURFACES[v.base as Spot['surf']]?.lid;
+    const tip = div('tip'), cap = div('cap look'), flat = !/^(shelf|bin|washer|hamper|corner)/.test(v.base), lid = SURFACES[v.base as Spot['surf']]?.lid;
     // Under the lid only once it is off.
     const shown = () => v.items.filter((d) => !d.inside || v.off);
     tip.hidden = true;

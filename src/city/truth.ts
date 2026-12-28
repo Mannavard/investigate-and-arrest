@@ -16,6 +16,7 @@ import { kindIn, type Kind, type Topic } from './grill';
 import { findPath, locate, realize } from './move';
 import { pastOf } from './past';
 import { oldLine, type Proof, type Secret } from './secret';
+import { carpet, hasOne, sledgeOn, tellsOfSled } from './sledge';
 import { nameIn, placeIn } from './speech';
 import { whyNot } from './swab';
 import { he, hhmm } from './words';
@@ -205,6 +206,7 @@ export class Truth {
       });
     }
 
+    if (where && sledgeOn(k)) out.push(...this.sledAsks(p));
     const card = ui.printCard(p.id);
     if (flat && card?.found.length) out.push({
       key: `prints:${card.found.length}`, text: `Ваши отпечатки у ${Vgen}: ${card.found.join(', ')}. Откуда они там?`, short: `Откуда у ${Vgen} ваши отпечатки?`,
@@ -239,6 +241,23 @@ export class Truth {
       ask: () => (this.part(p)?.s.kind === 'police' && this.give(p)) || { text: 'Это давно закрыто и к вашему делу не относится. Мой ответ тот же.', tags: [] },
     });
     return out;
+  }
+  /** Of a sled: whether he has one; then of the recording with it, and of the one found where he said there was none. */
+  private sledAsks(p: Person): Ask[] {
+    const { ui, k, city } = this, out: Ask[] = [], has = hasOne(k, city, p, kindIn(k, p)), mine = this.sorry.has(`${p.id}:sled`);
+    const own = (): Answer => { this.sorry.add(`${p.id}:sled`); return { text: carpet(kindIn(k, p), p), tags: [] }; };
+    out.push({ key: 'sled', text: 'У вас есть санки?', ask: () => ({ text: mine ? `Есть. Я же ${he(p, 'говорил: отвозил', 'говорила: отвозила')} старый ковёр.` : has, tags: [] }) });
+    if (ui.notes.some((n) => n.key === `cam:${p.id}` && n.text.includes('санками'))) out.push({ key: 'sledshot', text: 'На записи вы тянете санки. Что вы на них везли?', ask: own });
+    if (!mine && this.said(p, 'sled') && !/^Есть/.test(has)) {
+      const found = ui.notes.find((n) => tellsOfSled(k, city, n) && n.kind !== 'cam');
+      if (found) out.push({ key: 'sledhome', text: found.kind === 'talk' ? `${found.src} говорит, что санки у вас есть. Почему вы сказали «нет»?` : 'Санки стоят у вас дома. Почему вы сказали «нет»?', short: 'Почему вы сказали, что санок нет?', ask: own });
+    }
+    return out;
+  }
+  /** The same for an interrogation (grill.ts). */
+  sled(p: Person) {
+    const { k, city } = this, kind = kindIn(k, p);
+    return sledgeOn(k) ? { kind, has: hasOne(k, city, p, kind), owned: this.sorry.has(`${p.id}:sled`), tells: (n: Note) => p === k.killer && tellsOfSled(k, city, n) } : undefined;
   }
   /** Asked of what lies in his home: it is what he hides of that evening, or it is not. */
   private owned(p: Person, kind: 'affair' | 'side'): Answer {
