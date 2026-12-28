@@ -131,7 +131,7 @@ export function questions(ui: CaseUI): Question[] {
   if (k.street) out.push({ id: 'guest', q: 'Куда ушёл стрелок?', a: seen('print') ? trackWay(ui.h.city, k.street) : theirs });
   // No guest is known of till it is a murder, and then only by the cup.
   else if (!k.staged || (!open && k.hand.guest === 'washed')) out.push({ id: 'guest', q: 'Что оставил гость?', a: seen('cups') ? 'Две чашки: гостя угощали.' : seen('washed') ? 'Вымытую чашку: гость убрал за собой.' : seen('print') ? 'След ботинка у порога.' : theirs });
-  if (!k.street) out.push({ id: 'door', q: k.staged ? 'Как закрыли дверь?' : 'Как убийца попал внутрь?', a: seen('door') ? k.staged ? 'Ключом. Внутри его нет.' : k.loot ? `Выломал замок. ${he(k.victim, 'Хозяина', 'Хозяйки')} дома не было.` : 'Без взлома: дверь открыли сами.' : null });
+  if (!k.street) out.push({ id: 'door', q: k.staged ? 'Как закрыли дверь?' : 'Как убийца попал внутрь?', a: seen('door') ? k.staged ? k.staged.signs.includes('keys') ? 'Ключом. Внутри его нет.' : 'Изнутри. Ключ в замке.' : k.loot ? `Выломал замок. ${he(k.victim, 'Хозяина', 'Хозяйки')} дома не было.` : 'Без взлома: дверь открыли сами.' : null });
   if (k.loot && (seen('door') || seen('mess') || seen('dust'))) { const { list, any } = ui.missing; out.push({ id: 'missing', q: 'Что пропало?', a: any || list.length === 4 ? `${list.map((r) => r.text).join('; ')}.` : theirs && list.length ? `${list.map((r) => r.text).join('; ')}.` : null, hint: list.length ? `в списке: ${list.length}` : undefined }); }
   if (!k.street && !open) out.push({ id: 'prints', q: 'Чьи здесь отпечатки?', a: ui.notes.some((n) => n.key.startsWith('fp:')) ? 'Отпечатки с места сняты.' : theirs });
   // Who had a reason: whoever a note names with one.
@@ -176,6 +176,7 @@ export function questions(ui: CaseUI): Question[] {
   if (k.street && motiveIds.length) out.push({ id: 'motive', q: 'У кого был повод?', a: motiveIds.map((id) => P[id].name).join(', ') + '.' });
   const A = ui.autopsy;
   if (A.waits || A.told) out.push({ id: 'autopsy', q: 'Что покажет вскрытие?', a: A.told ? `${deathAt(ui)}.` : null, hint: 'доктор Крейн ждёт в Отделе' });
+  if (ui.ruling.again) out.push({ id: 'again', q: 'Всё-таки самоубийство?', a: null, hint: 'решение можно изменить' });
   const marked = SIGN_IDS.filter((s) => ui.signs[s] !== null);
   later({ id: 'look', q: 'Как выглядит убийца?', a: marked.length >= 2 ? lookOf(ui) + '.' : null, hint: marked.length === 1 ? 'одна примета' : undefined });
   for (const id of motiveIds) {
@@ -209,7 +210,7 @@ export function questions(ui: CaseUI): Question[] {
   return out;
 }
 /**
- * What the detective is after now. The experts who wait come first; then the scene, step by step, a skipped step
+ * What the detective is after now. The experts who wait come first, and what they have made of his word (ruling.ts); then the scene, step by step, a skipped step
  * too; after it the first open question past the last one answered (a step skipped there does not pull him back).
  */
 export function currentQ(ui: CaseUI): Question | null {
@@ -217,7 +218,7 @@ export function currentQ(ui: CaseUI): Question | null {
   const open = qs.filter((q) => q.a === null);
   const chosen = open.find((q) => q.id === ui.focusQ);
   if (chosen) return chosen;
-  const expert = open.find((q) => q.id === 'lab' || q.id === 'autopsy');
+  const expert = open.find((q) => q.id === 'lab' || q.id === 'autopsy') ?? open.find((q) => q.id === 'again');
   if (expert) return expert;
   const step = !ui.arrested && !ui.closed && !ui.takedown.due && open.find((q) => q.id === 'gus' || SCENE.includes(q.id));
   if (step) return step;

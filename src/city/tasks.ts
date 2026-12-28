@@ -43,6 +43,7 @@ export function taskOf(ui: CaseUI, q: Question): Task {
       return { title: `Узнай, кто ${he(k.victim, 'погибший', 'погибшая')}`, why: 'Поищи документы или загляни в компьютер. Имя могут знать и соседи.', where: scene };
     case 'farewell': return { title: 'Прочитай записку', why: 'Патрульный сказал, она где-то рядом. Посмотри на столах.', where: scene };
     case 'ruling': return { title: 'Реши, что это было', why: 'Сверь записи между собой. Потом вызови Харриса по рации: самоубийство или убийство.' };
+    case 'again': return { title: 'Проверь своё решение', why: `Чужих следов не нашли. Если ${he(k.victim, 'он всё-таки сам', 'она всё-таки сама')}, вызови Харриса по рации.` };
     case 'weapon': if (k.staged) return { title: 'Осмотри пистолет', why: 'Он лежит рядом с телом.', where: scene };
       if (k.hand.way === 'gun') return { title: 'Найди, чем убили', why: k.street ? 'Осмотри снег дальше по тротуару: стреляли оттуда.' : 'Осмотри пол рядом с телом.', where: scene };
       return { title: 'Осмотри орудие убийства', why: 'Оно должно быть рядом с телом.', where: scene };

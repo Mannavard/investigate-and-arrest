@@ -30,7 +30,8 @@ import { MOTIVE_CARDS, placesOf, type Place4 } from './cards';
 import { DECK, faults, framesFor, handsBy, levelOf, lure, nearOf, placed, type Deal, type Played } from './deck';
 import { FRAMES, frameOf, type Casting, type Frame } from './frames';
 import { buildStreet, shooters, type Street } from './street';
-import { STEPS, roundOf, stage, type Staged } from './staged';
+import { NOTES, PLANS, STEPS, roundOf, stage, type Staged } from './staged';
+import { layOwn } from './own';
 import { buyers, itch, lootOf, placeOf, type Loot } from './loot';
 
 export type Motive = 'debt' | 'work' | 'ex' | 'heir' | 'partner' | 'grudge' | 'jealous' | 'gang';
@@ -457,6 +458,9 @@ function cast(city: City, n: number, rng: Rng, F: Frame, how: Old | Deal, ok: (k
         for (const K of killers.slice(0, 30)) yield { V, K, m: null };
       }
     },
+    *alone() {
+      for (const V of victims.slice(0, 80)) if (!visitsUnit(V.home!, [V]) && sceneOf(V)) yield { V, K: V, m: null };
+    },
     *burglars() {
       const thieves = adults.filter((K) => K.age <= 60 && itch(city, K) >= 1).map((K) => ({ K, w: itch(city, K) * (0.6 + 0.8 * rng.next()) })).sort((a, b) => b.w - a.w).map((x) => x.K);
       for (const V of victims) {
@@ -481,6 +485,15 @@ function cast(city: City, n: number, rng: Rng, F: Frame, how: Old | Deal, ok: (k
         const dep = comes - W - gap * 60;
         if (dep < T0 + 300 || !during(dep - 300, comes + W + 1800, (t) => homeAt(city, K, t, t <= dep))) continue;
         const made = build(city, rng, V, K, u, b, door, tiles, dep, 0, W, n, F, m, how, comes);
+        if (made && ok(made)) return made;
+      }
+      continue;
+    }
+    // Nobody comes: only the hour is to be chosen.
+    if (K === V) {
+      for (const tk of rng.shuffle(Array.from({ length: 14 }, (_, i) => 21 * 3600 + 40 * 60 + i * 600 + rng.int(0, 9) * 60))) {
+        if (!during(tk - 900, tk + 120, (t) => homeAt(city, V, t))) continue;
+        const made = build(city, rng, V, V, u, b, door, tiles, tk, 0, 0, n, F, null, how);
         if (made && ok(made)) return made;
       }
       continue;
@@ -534,19 +547,20 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
   // A burglary: she walks in on him, and has not taken her coat off yet.
   const rob = comes === undefined ? null : caught(city, rng, V, K, b, { ...visit, x: bodyT.x, y: bodyT.y, what: 'дома' }, comes, deal?.last.flatMap((p) => p.buyer ?? []) ?? []);
   if (comes !== undefined && !rob) return undo();
-  K.stays = [...K.stays.slice(0, j), { place: st.place, until: dep }, { place: visit, until: rob ? rob.leave : dep + W + dur }, ...(rob?.stops ?? []), { place: st.place, until: st.until }, ...K.stays.slice(j + 1)];
+  // By her own hand: no trip of anybody's; the call comes as late as it would after one.
+  const own = F.id === 'own', sham = own || F.id === 'staged';
+  if (!own) K.stays = [...K.stays.slice(0, j), { place: st.place, until: dep }, { place: visit, until: rob ? rob.leave : dep + W + dur }, ...(rob?.stops ?? []), { place: st.place, until: st.until }, ...K.stays.slice(j + 1)];
   K.segs = null;
   const segs = realize(city, K);
   const vi = segs.findIndex((s) => s.k === 'stay' && s.place === visit);
   const home = segs.findIndex((s, i) => i > vi && s.k === 'stay' && (!rob || s.place === st.place));
-  if (vi < 1 || home < 0) return undo();
-  const arr = segs[vi].t0;
-  const leave = segs[vi].t1;
-  const back = segs[home].t0;
-  if (rob ? arr > rob.comes - 240 : !during(arr - 120, leave, (t) => homeAt(city, V, t))) return undo();
-  const sham = F.id === 'staged';
-  const tk = rob ? rob.tk : leave - (sham ? rng.int(14, 18) : rng.int(2, 5)) * 60;
-  if (!rob && tk < arr + 240) return undo();
+  if (!own && (vi < 1 || home < 0)) return undo();
+  const arr = own ? dep : segs[vi].t0;
+  const leave = own ? dep + rng.int(14, 18) * 60 : segs[vi].t1;
+  const back = own ? leave : segs[home].t0;
+  if (own ? false : rob ? arr > rob.comes - 240 : !during(arr - 120, leave, (t) => homeAt(city, V, t))) return undo();
+  const tk = own ? dep : rob ? rob.tk : leave - (sham ? rng.int(14, 18) : rng.int(2, 5)) * 60;
+  if (!rob && !own && tk < arr + 240) return undo();
 
   // The victim: from then on, on the floor.
   const { side, pose } = fit(bodyT, (xs) => rng.pick(xs)) ?? { side: rng.pick(['W', 'E'] as const), pose: 'curled' as const };
@@ -606,7 +620,7 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
 
   // Who met him on the way, out on the street.
   const saw = new Map<number, Fact>();
-  for (const s of segs) {
+  if (!own) for (const s of segs) {
     if (s.k !== 'walk' || s.t0 < dep - 1 || s.t1 > back + 1) continue;
     for (let i = 0; i < s.path.length; i += 2) {
       const t = s.at[i];
@@ -633,14 +647,14 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
   }
   const camHits = city.cams.filter((cam) => footage(city, cam, dep, back, [K]).length > 0).length;
   // A stranger leaves nothing at her place that names him: the street must show him at least twice.
-  if (stranger ? camHits < 1 || camHits + saw.size < 2 : !camHits && !saw.size) return undo();
+  if (!own) if (stranger ? camHits < 1 || camHits + saw.size < 2 : !camHits && !saw.size) return undo();
 
-  const glimpse = glimpses(city, n, K, [...heard.keys()].map((id) => P[id]).filter((q) => homeAt(city, q, leave + 60)), u, leave, deal?.level.window);
+  const glimpse: Case['glimpse'] = own ? new Map() : glimpses(city, n, K, [...heard.keys()].map((id) => P[id]).filter((q) => homeAt(city, q, leave + 60)), u, leave, deal?.level.window);
   // A calm one goes down quietly: seen well, or not at all.
   if (sham) for (const [id, g] of glimpse) if (!g.tags.length) glimpse.delete(id);
   if (rob) for (const [id, g] of glimpse) if (g.tags.length) glimpse.set(id, { ...g, text: `${g.text} На плече сумка.` });
   // Not enough to place him there: no use in making the rest.
-  if (deal && !placed(stranger, nearOf(city, { killer: K, b, tk, dep, call, saw, glimpse }))) return undo();
+  if (deal && !own && !placed(stranger, nearOf(city, { killer: K, b, tk, dep, call, saw, glimpse }))) return undo();
 
   HOME = isHouse ? HOUSE_WORDS : FLAT_WORDS;
   // The motives: his, and two more people's.
@@ -667,11 +681,13 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
   for (const [id, text] of heard) heard.set(id, text.replace(NOISE, rob ? `${he(V, 'его', 'её')} голос: «Вы кто?» — и ${noiseOf({ ...hand, kind: 'cold' })}` : noiseOf(hand)));
   // What of his work does not fit. By dice of its own.
   const pals = V.links.filter((l) => /друг|подруга|сестра|брат|мать|отец|сын|дочь/.test(l.kind)).map((l) => P[l.to]).filter((q) => q && q !== K && !q.gone);
-  const staged = sham ? stage(new Rng(`staged ${city.seed} ${n}`), V, { tk, heard, seen: [...glimpse.keys()], friend: pals[0] ?? null }) : undefined;
+  const dice = own && new Rng(`own ${city.seed} ${n}`);
+  const staged = dice ? layOwn(dice, V, { tk, leave, house: isHouse, heard, caller, people: P, home: (q, t) => homeAt(city, q, t), note: dice.pick(NOTES).replace('{а}', he(V, '', 'а')), plan: { what: dice.pick(PLANS), at: `${dice.int(9, 17)}:${dice.pick(['00', '15', '30'])}` } }) : sham ? stage(new Rng(`staged ${city.seed} ${n}`), V, { tk, heard, seen: [...glimpse.keys()], friend: pals[0] ?? null }) : undefined;
+  if (staged === null) return undo();
   for (const [id, text] of heard) if (text.includes(STEPS)) heard.set(id, text.replace(STEPS, staged!.walk.includes(id) ? ` Минут через ${leave - tk > 960 ? 'двадцать' : 'пятнадцать'} тихо закрылась дверь, и кто-то ${isHouse ? 'ушёл по дорожке к улице' : 'спустился по лестнице'}.` : ''));
   if (staged?.signs.includes('cup')) hand.guest = 'washed';
   // A stranger's case: three people with a grudge, every one of them innocent; he is not among them.
-  const suspects: Suspect[] = stranger ? [] : [{ p: K, motive: km, killer: true }];
+  const suspects: Suspect[] = stranger || own ? [] : [{ p: K, motive: km, killer: true }];
   // There are fewer drawn faces than people: nobody in one case may share a face with another.
   const ownFace = (q: Person) => ![V, K, ...suspects.map((s) => s.p)].some((x) => x.genome.face === q.genome.face);
   // First those with a real reason: what they are to her now.
@@ -803,7 +819,7 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
   const lab = (kind: ClueKind, text: string) => { const c = clues.find((x) => x.kind === kind); if (c) c.lab = { text, tags: [] }; };
   const threads = `${fibreColour(K)}, ${FIBRES[clothOf(K)].of} — как ${FIBRES[clothOf(K)].from}`;
   lab('weapon', `${cap(weapon.name)}: отпечатков нет — вытерт${hand.weapon === 'statue' || hand.weapon === 'bottle' ? 'а' : ''}. Волокна ${threads}. Для сравнения нужна его одежда.`);
-  if (staged) lab('weapon', roundOf(V));
+  if (staged) lab('weapon', roundOf(V, own));
   lab('cups', `Вторая чашка: следы слюны. ДНК — ${he(K, 'мужчина', 'женщина')}, в базе не числится. Пригодна для сравнения с образцом.`);
   lab('print', `След подошвы: ${he(K, 'мужской', 'женский')} ботинок, размер ${shoeSize(K)}, протектор «ёлочкой», стёрт с внешней стороны пятки. Песок и соль с тротуара. Для сравнения нужна его обувь.`);
   lab('casing', 'Гильза девятого калибра, отпечатков нет. След бойка чёткий, у каждого пистолета он свой. Для сравнения нужен сам пистолет.');
@@ -822,7 +838,7 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
   const phone = rng.shuffle(suspects.filter((s) => shows(s, 'phone')).map((s) => ({ text: words(s).phone(s.p, V), tags: [{ cat: 'motive' as const, about: s.p.id }] })));
 
   // What the innocent did that evening, or on another day, and will not say. By dice of its own.
-  const secrets = past ? secretsOf({ city, n, V, K, b, u, tk, leave, call, caller, heard, saw, suspects, hand, stranger, spot: standT, first: n === 1, ...(staged && { shut: true as const }), ...(deal && { want: deal.level.secrets }) }) : undefined;
+  const secrets = past ? secretsOf({ city, n, V, K, b, u, tk, leave, call, caller, heard, saw, suspects, hand, stranger, spot: standT, first: n === 1, ...(staged && { shut: true as const }), ...(own && { own: true as const }), ...(deal && { want: deal.level.secrets }) }) : undefined;
   for (const s of secrets ?? []) {
     if (s.call) call = s.call;
     if (s.message) phone.push({ text: s.message.text, tags: [] });

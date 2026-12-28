@@ -61,6 +61,8 @@ export interface CaseRec {
   past?: boolean;
   /** Put down as a suicide, right or wrong (ruling.ts): nobody has told the detective which. */
   ruled?: 'suicide';
+  /** Wrongly: who cannot get over it, and why (own.ts). He rings up in the next case. */
+  doubt?: import('./own').Doubt;
   /** How long he got. */
   years?: number;
   /** Whom the detective gave his word not to touch, for a name (missing.ts). He remembers it. */

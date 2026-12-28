@@ -12,6 +12,7 @@ import type { Rng } from '../core/rng';
 import type { Case } from './case';
 import type { Things } from './devices';
 import type { Person } from './gen';
+import { ownRound, type Reasons } from './own';
 import { he } from './words';
 
 /**
@@ -30,13 +31,15 @@ export interface Staged {
   bye?: { to: number; at: number; text: string };
   /** Who heard the steps, or saw somebody leave. */
   walk: number[];
+  /** It was a suicide after all: who can say why the odd things are so (own.ts). */
+  own?: Reasons;
 }
 
 /** Stands in a neighbour's words for the steps, till it is settled whether he let himself be heard. */
 export const STEPS = '{шаги}';
-const NOTES = ['Простите меня.\nЯ больше не могу.', 'Я устал{а}.\nНикого не вините.', 'Так будет лучше.\nПростите.'];
+export const NOTES = ['Простите меня.\nЯ больше не могу.', 'Я устал{а}.\nНикого не вините.', 'Так будет лучше.\nПростите.'];
 const BYES = ['Прости меня за всё.', 'Прости. Так будет лучше.', 'Не держи на меня зла.'];
-const PLANS = ['стоматолог', 'забрать пальто из химчистки', 'мастер по отоплению', 'обед с сестрой', 'окулист'];
+export const PLANS = ['стоматолог', 'забрать пальто из химчистки', 'мастер по отоплению', 'обед с сестрой', 'окулист'];
 
 /** Three to five of them. The keys always: he had to lock the door. `seen`: somebody looked out as he left, and that cannot be undone. */
 export function signsOf(rng: Rng, o: { steps: boolean; seen: boolean; friend: boolean }): SignId[] {
@@ -103,14 +106,17 @@ export const wristOf = (s: Staged) => ` На ${side(!s.left)} запястье �
 export const mugOf = (s: Staged) => (s.left ? 'Кружка чая, выпита наполовину. Стоит ручкой влево, карандаш лежит слева.' : 'Кружка чая, выпита наполовину. Стоит ручкой вправо, карандаш лежит справа.');
 export const patrolSays = (k: Case, who: string) => `Вызов в {t}. Звонил${he(k.caller, '', 'а')} ${who}: слышал${he(k.caller, '', 'а')} один хлопок. Дверь была заперта, открыл слесарь. Внутри ${he(k.victim, 'мёртвый мужчина', 'мёртвая женщина')}, больше никого. Рядом пистолет, есть записка. Похоже, ${he(k.victim, 'сам', 'сама')}.`;
 export const DOOR = 'Замок цел, следов взлома нет. Защёлки нет: чтобы закрыть, нужен ключ. Крючок для ключей у двери пуст.';
+/** Locked from the inside: nothing odd about it. */
+const INSIDE = 'Замок цел, следов взлома нет. Заперто изнутри, ключ в замке.';
+export const doorOf = (s: Staged) => (s.signs.includes('keys') ? DOOR : INSIDE);
 export const PISTOL = 'Пистолет на полу, у правой руки. Девятый калибр, номер спилен.';
 
 // ---- the laboratory ----
 
-export const roundOf = (V: Person) => `Пистолет: номер спилен, по базам его не найти. На рукоятке пальцы ${he(V, 'погибшего', 'погибшей')}. На патроне в магазине чужой отпечаток, неполный. Для сравнения нужны пальцы того, кто заряжал.`;
-export const roundSays = (k: Case, p: Person) => (p === k.killer ? 'Отпечаток на патроне совпадает: большой палец правой руки. Пистолет заряжал этот человек.' : 'Отпечаток на патроне не совпадает.');
+export const roundOf = (V: Person, own = false) => own ? ownRound(V) : `Пистолет: номер спилен, по базам его не найти. На рукоятке пальцы ${he(V, 'погибшего', 'погибшей')}. На патроне в магазине чужой отпечаток, неполный. Для сравнения нужны пальцы того, кто заряжал.`;
+export const roundSays = (k: Case, p: Person) => (k.staged!.own ? 'Отпечатков этого человека на пистолете и патронах нет.' : p === k.killer ? 'Отпечаток на патроне совпадает: большой палец правой руки. Пистолет заряжал этот человек.' : 'Отпечаток на патроне не совпадает.');
 export function scriptSays(k: Case, p: Person): string {
-  if (!k.staged!.signs.includes('script')) return `Почерк, ${p.name}: записка написана рукой ${he(k.victim, 'погибшего', 'погибшей')}. Похоже, это строки из старого письма.`;
+  if (!k.staged!.signs.includes('script')) return `Почерк, ${p.name}: записка написана рукой ${he(k.victim, 'погибшего', 'погибшей')}.${k.staged!.own ? '' : ' Похоже, это строки из старого письма.'}`;
   return p === k.killer ? `Почерк, ${p.name}: та же рука, что в записке. Те же наклон, нажим и буква «т».` : `Почерк, ${p.name}: записку писал другой человек.`;
 }
 

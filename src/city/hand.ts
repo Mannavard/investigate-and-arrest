@@ -41,6 +41,8 @@ export interface Hand {
   clean?: boolean;
   /** Laid out as a suicide (staged.ts): the pistol lies there, and what gives him away is her keys and a round he loaded. */
   staged?: true;
+  /** Nobody did it but the dead one (own.ts): there is no touch of anybody else's. */
+  own?: true;
 }
 
 interface Weapon {
@@ -83,6 +85,7 @@ export const TORN: Record<Torn, { name: string; what: string; gone: string }> = 
 
 /** The things that show his touch: to each there is something of his to lay beside it. */
 export function touches(h: Hand): string[] {
+  if (h.own) return [];
   if (h.staged) return ['keys', 'round'];
   return [h.fibres && 'fibres', h.nails && 'nails', h.guest === 'cups' && 'cups', h.print && 'print', h.torn && 'torn', h.way === 'gun' && 'gun', h.way === 'blade' && 'blade'].filter((x): x is string => !!x);
 }

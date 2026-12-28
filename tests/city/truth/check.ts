@@ -68,7 +68,7 @@ export function liesIn(from: number, to: number) {
         const k = dealCase(city, n)!;
         setWorld({ gen: GEN, seed, day: 0, sim: 0, events: [], cases: [] });
         for (const s of k.secrets!) { met.add(s.kind); innocent(city, k, s, `${seed}/${n} ${s.kind} ${s.p.name}`); }
-        killer(city, k, `${seed}/${n}`);
+        if (k.killer !== k.victim) killer(city, k, `${seed}/${n}`);
         city.people.forEach((q, i) => { [q.stays, q.segs, q.links] = was[i]; });
       }
     });

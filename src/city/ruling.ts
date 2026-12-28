@@ -3,17 +3,19 @@
  * the papers, the neighbours, the cameras; nobody else is sent for. Then he calls Harris over the radio. For a
  * murder he has to name two of his notes that cannot both be; from there it is a case like any other. If he says she
  * did it herself, the case is closed, and nothing tells him whether he was right: it stays in the city's record.
+ * Where it was a suicide indeed (own.ts), the experts find nobody's hand in it, and he may take his word back.
  *
  * Draft wording.
  */
 import type { CaseUI, Host } from './caseui';
 import type { Choice, Dialogue } from './dialogue';
 import { gist } from './prosecutor';
+import { KNOWN, explained, type Odd } from './own';
 import { AGREED, unfit } from './staged';
 import { cap, he } from './words';
 import type { Note } from './case';
 
-export interface RulingSave { ruled: 'murder' | 'suicide' | null; done?: { at: number; from: number; up: boolean } }
+export interface RulingSave { ruled: 'murder' | 'suicide' | null; done?: { at: number; from: number; up: boolean; again?: true } }
 
 /** So many wrong pairs in one call, and he sends the detective back to look. */
 const GUESSES = 3;
@@ -33,6 +35,8 @@ export class Ruling {
   get suicide() { return this.ruled === 'suicide'; }
   /** He has seen enough to have an opinion. */
   get wanted() { return this.open && !this.ui.closed && this.has('patrol') && this.has('body') && this.has('paper:farewell'); }
+  /** Called a murder, and the examiner or the laboratory has found that nobody else was there. */
+  get again() { return this.ruled === 'murder' && !!this.ui.k.staged?.own && !this.ui.closed && (this.has('wound') || this.has('lab:weapon')); }
   private has(key: string) { return this.ui.notes.some((n) => n.key === key); }
 
   ask() {
@@ -43,6 +47,17 @@ export class Ruling {
       { text: `${he(V, 'Он сам', 'Она сама')}. Дело можно закрывать.`, run: () => this.sure() },
       { text: 'Ещё не знаю.', run: () => this.dlg.show([{ who: this.ui.harris, text: 'Тогда смотри дальше. Звони, когда решишь.' }]) },
     ], shut, 'Убрать рацию');
+  }
+
+  /** He was wrong, and the experts have said so. */
+  reconsider() {
+    const { ui } = this, V = ui.k.victim;
+    // Nobody is on his way to take a man in, or running from it.
+    if (ui.takedown.busy || ui.wild) { this.dlg.show([{ who: ui.harris, text: 'Сначала закончи с задержанием. Потом поговорим.' }]); return; }
+    this.dlg.choose(ui.harris, `Харрис. Мне звонили из лаборатории: чужих следов нет. Значит, всё-таки ${he(V, 'сам', 'сама')}?`, [
+      { text: `Да, ${he(V, 'сам', 'сама')}. Я ошибся.`, run: () => this.sure(true) },
+      { text: 'Нет. Я ещё поработаю.', run: () => this.dlg.show([{ who: ui.harris, text: 'Работай. Но не ищи того, кого нет.' }]) },
+    ], () => this.dlg.close(), 'Убрать рацию');
   }
 
   /** What can be named: what he has seen, read and been told, the latest last. Fingers have a tab of their own. */
@@ -58,6 +73,7 @@ export class Ruling {
       this.dlg.show([{ who: ui.harris, text: 'Хватит гадать. Вернись, посмотри ещё раз и поговори с соседями. Потом позвонишь.' }]);
       return;
     }
+    if (explained(ui.k, sign, ui.notes)) { this.first(KNOWN[sign as Odd]); return; }
     this.ruled = 'murder';
     ui.ruledMurder();
     ui.note('scene', 'Решение', `Это убийство. Не сходится: ${a.src.toLowerCase()} и ${b.src.toLowerCase()}. ${AGREED[sign](V)}`, [], 'ruling');
@@ -68,21 +84,21 @@ export class Ruling {
     ]);
   }
 
-  private sure() {
+  private sure(again = false) {
     const V = this.ui.k.victim;
     if (!this.ui.identified) { this.dlg.show([{ who: this.ui.harris, text: `А как ${he(V, 'его', 'её')} зовут? Без имени не закрою. Узнай и звони.` }]); return; }
     this.dlg.choose(this.ui.harris, `Уверен? Тогда пишу: ${he(V, 'сам', 'сама')}. Дело закроем сегодня же, и назад его не вернуть.`, [
-      { text: 'Уверен. Закрывайте.', run: () => this.close() },
+      { text: 'Уверен. Закрывайте.', run: () => this.close(again) },
       { text: 'Подождите. Я ещё посмотрю.', run: () => this.dlg.close() },
-    ], () => this.ask(), 'Назад', {});
+    ], () => (again ? this.reconsider() : this.ask()), 'Назад', {});
   }
-  private close() {
+  private close(again: boolean) {
     const { ui } = this, V = ui.k.victim;
     this.ruled = 'suicide';
-    this.done = { at: this.h.now(), from: ui.ruledSuicide(POINTS), up: true };
-    ui.note('scene', 'Решение', `${he(V, 'Он сам', 'Она сама')}. Дело закрыто.`, [], 'ruling');
+    this.done = { at: this.h.now(), from: ui.ruledSuicide(POINTS), up: true, ...(again && { again: true as const }) };
+    ui.note('scene', 'Решение', `${again ? 'Решение изменено. ' : ''}${he(V, 'Он сам', 'Она сама')}. Дело закрыто.`, [], again ? 'ruling:again' : 'ruling');
     ui.renderBoard();
-    this.dlg.show([{ who: ui.harris, text: 'Понял. Родным позвоню я. Поезжай домой, детектив.' }], () => { this.dlg.close(); ui.showRuled(); });
+    this.dlg.show([{ who: ui.harris, text: again ? 'Бывает. Хуже, когда не звонят. Родным скажу я.' : 'Понял. Родным позвоню я. Поезжай домой, детектив.' }], () => { this.dlg.close(); ui.showRuled(); });
   }
 
   save(): RulingSave { return { ruled: this.ruled, ...(this.done && { done: this.done }) }; }

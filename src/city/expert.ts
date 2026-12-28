@@ -44,7 +44,7 @@ export class Expert {
     if (ready.length) {
       const pages = ready.map((j) => ui.answer(j));
       ui.renderBoard();
-      this.dlg.show([{ who, text: 'Вот, смотрите сами. Я всё разложил по порядку.' }, ...pages.map((p) => ({ ...p, who })), { who, text: 'По следам я скажу, какой он. А кто он, скажет только образец: принесёте, сравню.' }]);
+      this.dlg.show([{ who, text: 'Вот, смотрите сами. Я всё разложил по порядку.' }, ...pages.map((p) => ({ ...p, who })), { who, text: ui.k.staged?.own ? 'Чужого я здесь не нашёл. Принесёте образец, сравню, но сравнивать почти не с чем.' : 'По следам я скажу, какой он. А кто он, скажет только образец: принесёте, сравню.' }]);
       return;
     }
     if (left !== undefined) { this.dlg.choose(who, `Ещё работаю. Закончу к ${hhmm(left)}. Можете подождать здесь, стул вон там.`, waitHere(this.dlg, this.h, left), () => this.dlg.close()); return; }

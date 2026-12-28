@@ -66,6 +66,7 @@ function swab(city: City, k: Case, at: string, count: { all: number; only: numbe
     // Out with it, he has nothing against it.
     expect(refuses(k, city, s.p, true), at).toBe(false);
   }
+  if (k.killer === k.victim) return;
   if (!k.stranger) { count.all++; if (no.length === 1 && no[0] === k.killer) count.only++; }
   if (refuses(k, city, k.killer)) return;
   // He gives it only where nothing of him would match it.
@@ -97,7 +98,8 @@ function sound(city: City, k: Case, at: string) {
     // One of the suspects, and not the killer; and something still tells him from the killer.
     const sus = k.suspects.find((x) => x.p === s.p);
     expect(sus && !sus.killer, say).toBe(true);
-    expect(tellsApart(city, k.killer, s.p, { near, saw: k.saw.size > 0, stranger: k.stranger, hand: k.hand }).length, say).toBeGreaterThan(0);
+    // (Where she did it herself there is nobody to be told from.)
+    if (k.killer !== k.victim) expect(tellsApart(city, k.killer, s.p, { near, saw: k.saw.size > 0, stranger: k.stranger, hand: k.hand }).length, say).toBeGreaterThan(0);
     // What he says is not the truth; two things at least clear him, and one breaks his word.
     expect(s.lie && s.truth && s.lie !== s.truth, say).toBeTruthy();
     expect(s.proofs.filter((x) => x.clears).length, say).toBeGreaterThanOrEqual(2);

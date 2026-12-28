@@ -23,14 +23,14 @@ import { refuses } from './swab';
 import { eyes, onTape } from './tape/passes';
 import type { CaseRec } from './world';
 
-/** How cases are made now. 0: before the killers' hands were told apart; 1: by the hand; 2: by the people's history; 3: of cards; 4: with a robbery among the frames; 5: with a gang's shooting in the street; 6: with a killing laid out as a suicide. */
-export const DECK = 6;
+/** How cases are made now. 0: before the killers' hands were told apart; 1: by the hand; 2: by the people's history; 3: of cards; 4: with a robbery among the frames; 5: with a gang's shooting in the street; 6: with a killing laid out as a suicide; 7: with a suicide that is one. */
+export const DECK = 7;
 /** By which of them this one was made. */
 export const madeBy = (r: Pick<CaseRec, 'made' | 'hands' | 'past'>): number => r.made ?? (r.past ? 2 : r.hands ? 1 : 0);
 
 /** What a case was made of, kept with it: the next ones are to be different. */
 export interface Played { frame: string; motive?: Motive; kind?: Kind; way?: Way; touch?: string[]; /** Who bought what was stolen. */ buyer?: number }
-export const playedOf = (k: Case): Played => ({ frame: k.frame ?? (k.stranger ? 'stranger' : 'quarrel'), motive: k.suspects.find((s) => s.killer)?.motive, kind: k.hand.kind, way: k.hand.way, touch: touches(k.hand), ...(k.loot && { buyer: k.loot.buyer.id }) });
+export const playedOf = (k: Case): Played => ({ frame: k.frame ?? (k.stranger ? 'stranger' : 'quarrel'), motive: k.suspects.find((s) => s.killer)?.motive, ...(!k.hand.own && { kind: k.hand.kind, way: k.hand.way }), touch: touches(k.hand), ...(k.loot && { buyer: k.loot.buyer.id }) });
 /** Of a case from before that was kept: no more than whether a stranger did it, and why. */
 export const played = (r: CaseRec): Played => r.cards ?? { frame: r.motive === 'stranger' ? 'stranger' : 'quarrel', ...(r.motive && r.motive !== 'stranger' && { motive: r.motive as Motive }) };
 
@@ -55,8 +55,8 @@ const APART = { frame: 2, hand: 4 };
 
 /** The frames to try tonight, the drawn one first. With no more than two in the deck the quarrel may come again: else the player would know the stranger by the number of the case. */
 export function framesFor(d: Deal, rng: Rng, deck: Frame[] = FRAMES): Frame[] {
-  const all = deck.filter((f) => f.since <= d.made), lately = new Set(d.last.slice(1 - APART.frame).map((p) => p.frame));
-  const again = (f: Frame) => lately.has(f.id) && !(all.length < 3 && f.id === 'quarrel');
+  const all = deck.filter((f) => f.since <= d.made), kin = (id: string) => deck.find((f) => f.id === id)?.like ?? id, lately = new Set(d.last.slice(1 - APART.frame).map((p) => kin(p.frame)));
+  const again = (f: Frame) => lately.has(kin(f.id)) && !(all.length < 3 && f.id === 'quarrel');
   const order = all.map((f) => ({ f, w: rng.next() ** (1 / f.weight) })).sort((a, b) => b.w - a.w).map((x) => x.f);
   return [...order.filter((f) => !again(f)), ...(d.slack > 1 ? order.filter(again) : [])];
 }
@@ -75,6 +75,7 @@ export function handsBy(city: City, K: Person, motive: string, F: Frame, d: Deal
     .map(([w, x]) => ({ w, x: rng.next() ** (1 / x) })).sort((a, b) => b.x - a.x).map((x) => x.w);
   const out: Hand[] = [];
   // It has to look like her own doing: one way only, and a pistol that leads to nobody, so he need not own one.
+  if (F.id === 'own') return [{ kind: 'cold', way: 'gun', weapon: 'pistol', guest: 'print', print: false, fibres: false, nails: false, torn: null, wiped: false, gloves: false, clean: true, phoneGone: false, staged: true, own: true }];
   if (F.id === 'staged') return (kind === 'sly' || kind === 'cold') && (d.slack > 1 || !lately.some((p) => p.kind === kind && p.way === 'gun'))
     ? [{ kind, way: 'gun', weapon: 'pistol', guest: 'print', print: false, fibres: false, nails: false, torn: null, wiped: kind === 'sly', gloves: kind === 'cold', clean: true, phoneGone: false, staged: true }] : [];
   for (const way of ways) {
@@ -136,6 +137,8 @@ export const placed = (stranger: boolean, w: { near: Near[] }, street = false) =
 /** Counted on the case as it lies there, not by the cards: what of the killer can be found, by the questions it answers. */
 export function weigh(city: City, k: Case): Weight {
   const { killer: K, hand } = k, has = (kind: string) => k.clues.some((c) => c.kind === kind);
+  // Nobody came and nobody touched anything.
+  if (k.staged?.own) return { why: [], near: [], touch: [], faces: 0, who: 0 };
   const { near, faces } = nearOf(city, k);
   const touch = ([['fibres', hand.fibres && has('weapon')], ['nails', hand.nails], ['cups', has('cups')], ['print', has('print')], ['torn', has('torn')], ['gun', has('casing')], ['blade', hand.way === 'blade'],
     ['keys', !!k.staged], ['round', !!k.staged], ['script', !!k.staged?.signs.includes('script')],
@@ -149,18 +152,23 @@ export function weigh(city: City, k: Case): Weight {
 export function faults(city: City, k: Case, w = weigh(city, k), d?: Deal): string[] {
   const out: string[] = [];
   const need = (ok: boolean, what: string) => { if (!ok) out.push(what); };
-  need(w.who + (k.loot || k.street ? 1 : 0) >= 2, 'кто он: меньше двух источников');
-  need(k.stranger || !!k.street || w.why.length === 2, `зачем: видно в ${w.why.length} местах, а не в двух`);
-  need(placed(k.stranger, w, !!k.street), 'был рядом: меньше двух улик, или никто не назовёт его');
+  const own = k.staged?.own;
+  if (own) {
+    need(k.staged!.signs.length >= 1 && k.staged!.signs.length <= 2 && shownIn(k, things(k, city)), 'самоубийство: странностей не одна и не две, или их не увидеть');
+    need(k.staged!.signs.every((s) => own[s] && k.heard.has(own[s].who)), 'самоубийство: странность некому объяснить');
+  }
+  if (!own) need(w.who + (k.loot || k.street ? 1 : 0) >= 2, 'кто он: меньше двух источников');
+  if (!own) need(k.stranger || !!k.street || w.why.length === 2, `зачем: видно в ${w.why.length} местах, а не в двух`);
+  if (!own) need(placed(k.stranger, w, !!k.street), 'был рядом: меньше двух улик, или никто не назовёт его');
   // Two grounds, and his home is searched: the rest lies there. As the prosecutor counts them (grounds in caseui.ts): of what places him there only a camera is one.
   // A burglar is to be reached by the street alone, whatever comes of the things he sold.
   // A piece of a finger on a case is one too, for each of the three it fits.
-  need([w.why.length > 0 || !!k.street, w.near.includes('camera'), refuses(k, city, k.killer) || (!!k.loot && stole(city, k.killer))].filter(Boolean).length >= 2, 'ордер не на чем получить');
-  need(w.touch.filter((t) => t !== 'fingers').length >= 2, 'касался: меньше двух улик');
-  need(w.touch.some((t) => t !== 'fingers' && t !== 'print'), 'касался: одного следа мало для суда');
+  if (!own) need([w.why.length > 0 || !!k.street, w.near.includes('camera'), refuses(k, city, k.killer) || (!!k.loot && stole(city, k.killer))].filter(Boolean).length >= 2, 'ордер не на чем получить');
+  if (!own) need(w.touch.filter((t) => t !== 'fingers').length >= 2, 'касался: меньше двух улик');
+  if (!own) need(w.touch.some((t) => t !== 'fingers' && t !== 'print'), 'касался: одного следа мало для суда');
   need(k.suspects.length === 3, 'подозреваемых меньше трёх');
   need(!!(k.secrets?.length || k.street) && k.secrets!.every((s) => s.proofs.filter((x) => x.clears).length >= 2 && s.proofs.every((x) => !x.clears || SECRET_CARDS[s.kind].clears.includes(x.by))), 'тайну нечем снять');
-  need(!k.staged || (k.staged.signs.length >= 3 && shownIn(k, things(k, city))), 'самоубийство: меньше трёх нестыковок, или их не увидеть');
+  need(!k.staged || !!own || (k.staged.signs.length >= 3 && shownIn(k, things(k, city))), 'самоубийство: меньше трёх нестыковок, или их не увидеть');
   need(!d || d.slack > 0 || !!k.street || (k.secrets?.length ?? 0) >= d.level.secrets[0], 'тайн меньше, чем положено');
   return out;
 }

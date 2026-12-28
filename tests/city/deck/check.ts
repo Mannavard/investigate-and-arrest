@@ -83,7 +83,8 @@ function dealt(city: City, k: Case, at: string) {
 function different(row: Played[], at: string) {
   const p = row[row.length - 1], one = row[row.length - 2];
   expect(one.frame, `${at}: the same frame twice`).not.toBe(p.frame);
-  expect(row.slice(-4, -1).some((x) => x.kind === p.kind && x.way === p.way), `${at}: ${p.kind} with ${p.way} again`).toBe(false);
+  expect([one.frame, p.frame].sort().join(), `${at}: the same call twice`).not.toBe('own,staged');
+  expect(row.slice(-4, -1).some((x) => !!p.kind && x.kind === p.kind && x.way === p.way), `${at}: ${p.kind} with ${p.way} again`).toBe(false);
   expect([...p.touch!].sort(), `${at}: the same proof as last time`).not.toEqual([...one.touch!].sort());
 }
 

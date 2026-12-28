@@ -4,6 +4,7 @@
  * under the nails — she says only to his face, by her table. Till he has come the case goes by the rough hours
  * (CaseUI.win); an alibi given for those may no longer do.
  */
+import { ownWound } from './own';
 import type { CaseUI, Host } from './caseui';
 import { evening, type Clue, type Note } from './case';
 import { doctorSpot } from './crew';
@@ -89,7 +90,7 @@ export class Autopsy {
       { who, src, text: `Пришли сами, это правильно. Время теперь точнее: смерть наступила ${this.exact}.` },
       { who, src, text: `${k.cause}. От этого и ${he(V, 'умер', 'умерла')}, быстро. Других причин я искала и не нашла.` },
     );
-    const wound = woundOf(k.hand, !!k.street, !!k.staged);
+    const own = !!k.staged?.own, wound = own ? ownWound(V) : woundOf(k.hand, !!k.street, !!k.staged);
     if (wound) { ui.note('scene', src, wound, [], 'wound'); pages.push({ who, src, text: wound }); }
     if (!k.hand.nails) {
       ui.note('scene', src, `Под ногтями чисто: ${he(V, 'он', 'она')} не ${he(V, 'сопротивлялся', 'сопротивлялась')}.`, [], 'nails');
@@ -103,7 +104,7 @@ export class Autopsy {
       ui.note('scene', src, `Под ногтями — чужая кожа: ${fought}. Соскоб отправлен в лабораторию на ДНК.`, [], 'nails');
       pages.push({ who, src, text: `И под ногтями чужая кожа: ${fought}. Соскоб уже в лаборатории. Будет ДНК, а с кем сравнить, это к вам.` });
     }
-    pages.push({ who, src, text: 'Алиби теперь считайте от этого времени. Кому-то станет легче, кому-то нет.' });
+    pages.push({ who, src, text: own ? 'Чужих следов на теле нет. Я напишу как есть, а что с этим делать, решайте с полковником.' : 'Алиби теперь считайте от этого времени. Кому-то станет легче, кому-то нет.' });
     ui.renderBoard();
     this.dlg.show(pages);
   }

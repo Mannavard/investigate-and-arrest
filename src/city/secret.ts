@@ -65,6 +65,8 @@ export interface Night {
   street?: true;
   /** She lies behind a locked door: nobody has come in after. */
   shut?: true;
+  /** Nobody did it: there is no one to be told from. */
+  own?: true;
 }
 
 const COME: Partial<Record<Motive, number>> = { debt: 1, ex: 0.9, partner: 1, heir: 1, work: 0.5, grudge: 0.5, jealous: 0.6, gang: 0.3 };
@@ -445,6 +447,7 @@ class Tries {
 
   /** Whoever moved can still be told from the killer: he may have been led past the scene. */
   apart(): boolean {
+    if (this.k.own) return true;
     const { city, k } = this, near = nearScene(city, k.b, k.tk);
     return [this.p, ...this.was.keys()].every((q) => tellsApart(city, k.K, q, { near, saw: k.saw.size > 0, stranger: k.stranger, hand: k.hand }).length > 0);
   }

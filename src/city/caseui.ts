@@ -67,7 +67,8 @@ import { SolvedWindow } from './solved';
 import { NO_DNA, refusal, refuses } from './swab';
 import { Silence, type SilenceSave } from './silence';
 import { Ruling, POINTS, type RulingSave } from './ruling';
-import { DOOR, PISTOL, patrolSays, roundSays, scriptSays, wristOf } from './staged';
+import { doubtOf, oddAsks, rang } from './own';
+import { PISTOL, doorOf, patrolSays, roundSays, scriptSays, wristOf } from './staged';
 import { atSceneOf, feudOf, fingerSays, hushed, placeOfIt, trackWay } from './street';
 import { casingsOf, groundOf, tapeOf } from './cordon';
 import { Truth, type TruthSave } from './truth';
@@ -282,7 +283,7 @@ export interface Answer { text: string; tags: Tag[]; who?: Person[]; link?: { a:
   of?: Note['of']; eve?: boolean; check?: string }
 
 /** What is asked first, by the first part of the key: what follows from his last words, the night, the dead, then the rest. */
-const RANK = ['intro', 'name', 'sale', 'sale-number', 'sale-law', 'sale-word', 'tell', 'who-was', 'who-of', 'who-else', 'who-oath', 'offer-station', 'offer-home', 'offer-guard', 'why-mum', 'press', 'dna+', 'wallet', 'own', 'shot', 'word', 'kin', 'guest', 'prints', 'letter', 'like', 'sole', 'why', 'base', 'when', 'alibi', 'call', 'order', 'victim', 'photo', 'saw', 'where', 'vjob', 'knew', 'last', 'enemies', 'complaint', 'about', 'in', 'who', 'dna', 'job'];
+const RANK = ['intro', 'name', 'sale', 'sale-number', 'sale-law', 'sale-word', 'tell', 'who-was', 'who-of', 'who-else', 'who-oath', 'offer-station', 'offer-home', 'offer-guard', 'why-mum', 'press', 'dna+', 'wallet', 'own', 'shot', 'word', 'kin', 'guest', 'prints', 'letter', 'like', 'sole', 'why', 'base', 'when', 'alibi', 'call', 'order', 'victim', 'photo', 'saw', 'odd', 'where', 'vjob', 'knew', 'last', 'enemies', 'complaint', 'about', 'in', 'who', 'dna', 'job'];
 /** Questions of a talk in sight at once. */
 const FRESH = 3;
 
@@ -727,7 +728,7 @@ export class CaseUI {
       this.calls.push(this.answer(j));
       this.renderBoard();
     }
-    if (!covered) this.after();
+    if (!covered) { this.after(); this.remember(); }
     // The lab rings when he is free to listen.
     if (this.toSee.length && !this.busy) this.eyeOn.look(this.toSee.splice(0));
     if (this.calls.length && !this.busy) this.dlg.show(this.calls.splice(0));
@@ -781,6 +782,17 @@ export class CaseUI {
     const here = this.h.det.b === this.police.id && this.h.det.f === f.at.f, way = () => { if (this.route?.label !== 'bye') this.toggleWay('bye'); };
     if (here) { way(); return; }
     this.dlg.show([{ who: { ...this.mentor!.who(), radio: true, at: undefined }, text: 'Напарник, я в Отделе, вещи собираю. Загляни, пока я не ушёл. Второй раз я на пенсию не выйду, меня и на первый еле хватило.' }], way, way);
+  }
+  /** Somebody has not got over an earlier case: he rings once the scene of this one is in other hands. */
+  private remember() {
+    if (this.busy || this.calls.length || this.wild || this.h.rushing?.() || this.closed || this.ruling.open || !this.forensics.cleared) return;
+    const { city } = this.h, e = world().cases.find((x) => x.n < this.k.n && x.doubt && x.doubt.told === undefined), who = e && city.people[e.doubt!.who];
+    // Whoever it was may be the dead one now.
+    if (!e || !who || who.gone || who === this.k.victim) return;
+    e.doubt!.told = this.k.n;
+    saveWorld(world());
+    this.ring(this.dispatcher, rang(e.doubt!, city.people[e.victim], city));
+    this.renderBoard();
   }
   private parting(): Farewell {
     const m = this.mentor!, how = () => (m.stage === 'with' ? 'with' : [...this.coached].some((x) => x.startsWith('adv:')) ? 'called' : 'alone');
@@ -1292,8 +1304,8 @@ export class CaseUI {
         break;
       case 'body': pages.push(...this.bodyPages(c)); break;
       case 'door':
-        seen('Дверь', k.loot ? 'Замок выломан, на косяке свежие щепки. Работали ломиком, быстро. Ключом эту дверь не открывали.' : k.staged ? DOOR : 'Замок цел, следов взлома нет. Ключ изнутри, в замке.', 'door');
-        shots.push({ art: k.loot ? 'doorbroken' : k.staged ? 'doorshut' : 'door', name: 'Дверь', text: pages[pages.length - 1].text });
+        seen('Дверь', k.loot ? 'Замок выломан, на косяке свежие щепки. Работали ломиком, быстро. Ключом эту дверь не открывали.' : k.staged ? doorOf(k.staged) : 'Замок цел, следов взлома нет. Ключ изнутри, в замке.', 'door');
+        shots.push({ art: k.loot ? 'doorbroken' : k.staged?.signs.includes('keys') ? 'doorshut' : 'door', name: 'Дверь', text: pages[pages.length - 1].text });
         break;
       case 'weapon': case 'cups': case 'print': case 'print2': case 'casing': case 'torn': case 'washed': case 'block': case 'mess': case 'dust': case 'glass': {
         const e = this.evidence(c);
@@ -2129,11 +2141,15 @@ export class CaseUI {
   /** Put down as a suicide: the case is closed, whoever did it lives on. Returns the points there were before. */
   ruledSuicide(pts: number): number {
     const had = meta.points, rec = world().cases.find((e) => e.n === this.k.n);
+    // Whoever was taken in for it goes home.
+    if (this.arrested) this.letOff(this.arrested);
     meta.points += pts;
     saveMeta();
     this.closed = true;
     this.route = null;
-    if (rec) rec.ruled = 'suicide';
+    const e = world().events.find((x) => x.k === 'dead' && x.p === this.k.victim.id && x.day === this.h.city.day), doubt = doubtOf(this.k, this.h.city);
+    if (e?.k === 'dead') e.why = 'unclear';
+    if (rec) { rec.ruled = 'suicide'; if (doubt) rec.doubt = doubt; }
     this.closeRec('lost', null);
     return had;
   }
@@ -2145,7 +2161,7 @@ export class CaseUI {
       title: `Дело ${this.identified ? nameIn(V, 'gen') : `№ ${this.k.n}`}`, stamp: 'ЗАКРЫТО',
       facts: [['От вызова до решения', `${h ? `${h} ч ` : ''}${m} мин`], ['Опрошено людей', String(new Set(this.notes.filter((n) => n.key.startsWith('talk:')).map((n) => n.key.split(':')[1])).size)], ['Решение', 'самоубийство']],
       rows: [['Дело закрыто', POINTS]], from: d.from, next,
-      harris: 'Тяжёлый вызов. Выспись, завтра будет другой.', when: 'Суда не будет. Дело ушло в архив.',
+      harris: d.again ? 'Передумать вовремя тоже надо уметь. Выспись.' : 'Тяжёлый вызов. Выспись, завтра будет другой.', when: 'Суда не будет. Дело ушло в архив.',
       stay: () => { off(); this.renderBoard(); }, go: () => { off(); this.nextCase(); },
     }, whole);
   }
@@ -2438,6 +2454,7 @@ export class CaseUI {
         return { text: parts.length ? parts.join(' ') : 'Нет. Ничего такого.', tags };
       },
     });
+    out.push(...oddAsks(k, p, (key) => this.notes.some((n) => n.key === key || (key.startsWith('talk:') && n.key.startsWith(`${key}:`)))));
     if (this.known.has(V.id) && (p !== k.killer || k.stranger)) out.push({
       key: 'enemies', text: `Кто мог желать ${he(V, 'ему', 'ей')} зла?`, ask: () => {
         const g = k.gossip.get(p.id);
@@ -2633,7 +2650,7 @@ export class CaseUI {
     const where = k.street ? `на улице, у входа: ${k.b.name}` : k.house ? 'частный дом' : `${k.unit.floor + 1} этаж${k.b.kind !== 'flat' ? ` · здание: ${k.b.name}` : ''}`;
     // At the scene it is known where: the floor and the house go.
     const small = this.banner.classList.contains('small');
-    this.banner.append(el('div', 'what', `<span class="red">${this.ruling.open ? 'Смерть' : 'Убийство'}</span> <span class="dim">· вызов ${hhmm(k.call)}${small ? '' : ` · ${esc(where)}`}</span><div class="addr">${esc(k.address)}</div>`));
+    this.banner.append(el('div', 'what', `<span class="red">${this.ruling.quiet ? 'Смерть' : 'Убийство'}</span> <span class="dim">· вызов ${hhmm(k.call)}${small ? '' : ` · ${esc(where)}`}</span><div class="addr">${esc(k.address)}</div>`));
     this.showQuests();
     // The way to where the quest he is on is done; one with no place of its own — to the scene.
     const q = currentQ(this), to = (q && taskOf(this, q).where?.route) ?? 'scene';
@@ -2867,7 +2884,7 @@ export class CaseUI {
           });
           row.append(r);
           body.append(row);
-        } else body.append(el('div', 'row', `${esc(V0.name)}<span class="dim">${e.ruled ? 'закрыто: самоубийство' : 'отложено'}</span>`));
+        } else body.append(el('div', 'row', `${esc(V0.name)}<span class="dim">${e.ruled ? 'закрыто: самоубийство' : 'отложено'}${e.doubt?.told !== undefined ? `<br>${esc(`${he(city.people[e.doubt.who], 'звонил', 'звонила')} ${city.people[e.doubt.who].name}: ${e.doubt.text}`)}` : ''}</span>`));
       }
     }
     // The bulletin: what the city did since the last case (the week before, on the first).

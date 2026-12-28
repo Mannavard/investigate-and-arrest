@@ -18,6 +18,8 @@ export interface Casting {
   feuds(): Iterable<Cast>;
   /** Those who live alone, and with each a few who could have come; `unknown`: only people she has nothing to do with. */
   callers(unknown: boolean): Iterable<Cast>;
+  /** Those who live alone and see nobody tonight: `K` is the same person. */
+  alone(): Iterable<Cast>;
   /** Those who live alone and come home late, and with each a few in need of money who have nothing to do with her. */
   burglars(): Iterable<Cast>;
   /** Those out in front of their gang's place tonight, and with each a few armed men of the gang they are at war with. */
@@ -31,6 +33,8 @@ export interface Frame extends Card {
   stranger: boolean;
   /** It happens out in the street, not at the victim's home (street.ts). */
   street?: true;
+  /** To the detective it is the same call as this other one: the two never come one after the other. */
+  like?: string;
   cast(o: Casting): Iterable<Cast>;
 }
 
@@ -68,6 +72,12 @@ const staged: Frame = {
   },
 };
 
-export const FRAMES: Frame[] = [quarrel, stranger, robbery, gang, staged];
+/** The same call, and it was a suicide: one in four of them. What is odd about it somebody next door can explain (own.ts). */
+const own: Frame = {
+  id: 'own', name: 'Самоубийство', stranger: false, like: 'staged', gives: {}, takes: {}, weight: 1 / 3, since: 7,
+  cast: (o) => o.alone(),
+};
+
+export const FRAMES: Frame[] = [quarrel, stranger, robbery, gang, staged, own];
 /** By its own name, or the lab's word for the first of them. */
 export const frameOf = (id: string): Frame | undefined => FRAMES.find((f) => f.id === (id === 'known' ? 'quarrel' : id));
