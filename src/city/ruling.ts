@@ -31,7 +31,7 @@ export class Ruling {
   /** Nobody has said yet what it was. */
   get open() { return !!this.ui.k.staged && !this.ruled; }
   /** Not a murder, as far as anybody knows: not said yet, or said to be none. */
-  get quiet() { return this.open || this.suicide; }
+  get quiet() { return this.open || this.suicide || !!this.ui.k.lost; }
   get suicide() { return this.ruled === 'suicide'; }
   /** He has seen enough to have an opinion. */
   get wanted() { return this.open && !this.ui.closed && this.has('patrol') && this.has('body') && this.has('paper:farewell'); }

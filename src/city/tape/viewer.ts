@@ -81,7 +81,7 @@ function playIcon(): { box: HTMLCanvasElement; show(still: boolean): void } {
 }
 
 export function makeViewer(tapes: Tapes, ui: CaseUI, h: Host, booth: Booth): Viewer {
-  const { city } = h, u = () => unit(), { t0: T0, t1: T1, subs, opened, eyes: cams } = tapes;
+  const { city } = tapes, u = () => unit(), { t0: T0, t1: T1, subs, opened, eyes: cams } = tapes;
   const passed = (i: number) => tapes.passed(i), FIELDS = fieldsOf(FACE_PALETTES.CLOTH);
   let up = false, stale = true;
   const held = new Set<string>();
@@ -328,7 +328,7 @@ export function makeViewer(tapes: Tapes, ui: CaseUI, h: Host, booth: Booth): Vie
   const seekFor = (p: Person) => {
     // Known to him already, never taken yet: the first time his face is looked for.
     if (!cardOf(p)) { const r = rows.find((q) => q.p === p && q.face); if (r) subFor(r); }
-    const s = cardOf(p); goal = { p, name: nameOf(p), pic: s && !s.face ? darkPic : small(artOf(p, at)) };
+    const s = cardOf(p); goal = { p, name: s && !s.face ? 'Лица не видно' : nameOf(p), pic: s && !s.face ? darkPic : small(artOf(p, at)) };
     // Whom he follows he has an eye on: that one is in the notes.
     if (s?.state === 'new') s.state = 'note';
     tapes.goal = p; retrace(); addHere(); lost = null; hover = null; dirty = true; h.sfx?.('ui-click');
@@ -351,7 +351,7 @@ export function makeViewer(tapes: Tapes, ui: CaseUI, h: Host, booth: Booth): Vie
   };
   const doorsFrom = (s: Step, k: number) => doorsOn(city, cams, s.r, k, (i) => tapes.has(i));
   /** Whose face he knows. */
-  const familiar = () => [...(ui.identified ? [ui.k.victim] : []), ...[...ui.known].map((i) => city.people[i]).filter((p) => p !== ui.k.victim && tapes.named(p))];
+  const familiar = () => [...(ui.identified ? [city.people[ui.k.victim.id]] : []), ...[...ui.known].filter((i) => i !== ui.k.victim.id && city.people[i]).map((i) => city.people[i]).filter((p) => tapes.named(p))];
 
   /** What Q, E and F are about: the face in the window, the card under the pointer, or whoever is pointed at on the tape. */
   const subject = (): Sub | null => {
@@ -493,7 +493,7 @@ export function makeViewer(tapes: Tapes, ui: CaseUI, h: Host, booth: Booth): Vie
       const home = now?.r.into ?? null, near = k ? doorsFrom(now!, k) : [], foot = el('doors');
       tapes.leads = near.map((i) => cams[i].b);
       if (near.length) foot.append(el('ash', `${k > 0 ? `Куда ${he(P_, 'ушёл', 'ушла')}` : `Откуда ${he(P_, 'пришёл', 'пришла')}`} дальше, видно только с камер у дверей. Запись дают на месте:`), ...tapes.leads.map(way));
-      else if (home !== null && (home !== ui.k.b.id || (ui.k.moved && !ui.trace.known))) foot.append(el('ash', `${he(P_, 'Вошёл', 'Вошла')} сюда. Узнай, кто здесь живёт:`), way(home));
+      else if (home !== null && (home !== ui.k.b.id || (ui.k.moved && !ui.trace.known) || ui.k.lost)) foot.append(el('ash', `${he(P_, 'Вошёл', 'Вошла')} сюда. Узнай, кто здесь живёт:`), way(home));
       else if (now && mine.length && ahead_ && !ui.skill('trace')) foot.append(el('ash', `Дальше ${he(P_, 'его', 'её')} видит другая камера. Стрелка покажет, в какую сторону ${he(P_, 'он ушёл', 'она ушла')}.`));
       if (foot.childElementCount) parts.push(foot);
       goalEl.replaceChildren(...parts);
@@ -910,7 +910,7 @@ export function makeViewer(tapes: Tapes, ui: CaseUI, h: Host, booth: Booth): Vie
       if (w.b.hidden) continue;
       if (w.b.dataset.i !== `${here}:${i}${lit && lost!.k}`) {
         w.b.dataset.i = `${here}:${i}${lit && lost!.k}`; w.b.classList.toggle('lit', lit);
-        w.b.replaceChildren(arrowCap(w.dx, w.dy), ...(lit ? [wentText()] : toScene(w.dx, w.dy, i) ? [ui.k.moved ? 'к телу' : ui.ruling.quiet ? 'к месту' : 'к месту убийства'] : []));
+        w.b.replaceChildren(arrowCap(w.dx, w.dy), ...(lit ? [wentText()] : toScene(w.dx, w.dy, i) ? [ui.k.moved ? 'к телу' : ui.k.lost ? `к дому ${he(ui.k.victim, 'пропавшего', 'пропавшей')}` : ui.ruling.quiet ? 'к месту' : 'к месту убийства'] : []));
         w.b.style.display = 'flex'; w.b.style.alignItems = 'center'; w.b.style.gap = 'calc(var(--u) * 2)'; w.b.style.height = 'calc(var(--u) * 11)';
         w.plate();
       }
@@ -1073,7 +1073,7 @@ export function makeViewer(tapes: Tapes, ui: CaseUI, h: Host, booth: Booth): Vie
     tip.hidden = !s && !over && !hover && !hour && !scene && when < 0;
     if (hour || scene) {
       const r = rule.getBoundingClientRect(), x = hour ? overRule : mapMouse.x;
-      says(tip, hour ? hour.text : ui.k.moved ? `Где нашли тело · ${ui.k.address}` : `${ui.ruling.quiet ? 'Место' : 'Место убийства'} · ${ui.k.b.address}`, plateTip);
+      says(tip, hour ? hour.text : ui.k.moved ? `Где нашли тело · ${ui.k.address}` : `${ui.k.lost ? `Дом ${he(ui.k.victim, 'пропавшего', 'пропавшей')}` : ui.ruling.quiet ? 'Место' : 'Место убийства'} · ${ui.k.b.address}`, plateTip);
       tip.style.left = `${Math.round(Math.max(4, Math.min(innerWidth - tip.offsetWidth - 4, x - tip.offsetWidth / 2)))}px`; tip.style.top = `${Math.round(hour ? r.top - 9 * u() : mapMouse.y + 9 * u())}px`;
     } else if (over) {
       const r = overWay >= 0 && overMap < 0 ? ways[overWay].b.getBoundingClientRect() : { left: mapMouse.x, bottom: mapMouse.y + 6 * u(), width: 0 };

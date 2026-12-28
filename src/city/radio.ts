@@ -24,13 +24,15 @@ export class Radio {
   constructor(private ui: CaseUI, private dlg: Dialogue, readonly gus: Gus) {}
 
   /** There is someone to call, and something to call about. */
-  get ready() { return !this.ui.closed && (this.gus.away || this.ui.forensics.wanted || this.ui.trace.tagDue || this.ui.takedown.wanted || this.ui.tapes.wanted || this.ui.missing.wanted || this.ui.ruling.wanted || this.ui.ruling.again); }
+  get ready() { return !this.ui.closed && (this.gus.away || this.ui.forensics.wanted || this.ui.trace.tagDue || this.ui.takedown.wanted || this.ui.tapes.wanted || this.ui.missing.wanted || this.ui.ruling.wanted || this.ui.ruling.again || this.ui.search.operatorDue); }
   /** Out in his hand, at the list of whom to call. */
   get out() { return this.dlg.speaker === this.idle; }
 
   /** The call that begins every case. */
   opening(): string {
-    const { k } = this.ui, what = `Диспетчер. ${k.moved ? `Прохожий нашёл ${he(k.victim, 'мёртвого мужчину', 'мёртвую женщину')} под деревом. ${k.address}` : k.street ? `Стрельба на улице, есть убитый: ${k.address}, у входа` : k.staged ? `Соседи слышали хлопок, дверь заперта, внутри ${he(k.victim, 'мёртвый мужчина', 'мёртвая женщина')}. Похоже, ${he(k.victim, 'сам', 'сама')}. ${k.address}` : `Убийство: ${k.address}`}, звонок в ${hhmm(k.call)}. На месте патрульный.`;
+    const { k } = this.ui;
+    if (k.lost) return `Диспетчер. Вас ждут в Отделе. ${he(k.lost.asker, 'Пришёл человек', 'Пришла женщина')}, говорит, пропал ${he(k.victim, 'знакомый', 'близкий человек')}. Выезжать пока некуда, так что просто спуститесь.`;
+    const what = `Диспетчер. ${k.moved ? `Прохожий нашёл ${he(k.victim, 'мёртвого мужчину', 'мёртвую женщину')} под деревом. ${k.address}` : k.street ? `Стрельба на улице, есть убитый: ${k.address}, у входа` : k.staged ? `Соседи слышали хлопок, дверь заперта, внутри ${he(k.victim, 'мёртвый мужчина', 'мёртвая женщина')}. Похоже, ${he(k.victim, 'сам', 'сама')}. ${k.address}` : `Убийство: ${k.address}`}, звонок в ${hhmm(k.call)}. На месте патрульный.`;
     return `${what} ${k.moved ? ['Кофе советую взять с собой.', 'Говорят, тело без пальто. В такую-то погоду.', 'Вечер был слишком тихий, я так и знала.'][k.n % 3] : k.n === 1 ? 'Мэллори ждёт вас у входа. Уже два раза спросил, есть ли у вас часы.' : ['Кофе советую взять с собой.', 'Соседи не спят, так что будить никого не придётся.', 'Вечер был слишком тихий, я так и знала.'][k.n % 3]}`;
   }
 
@@ -41,6 +43,7 @@ export class Radio {
       ...(F.wanted ? [{ text: 'Криминалисты', mark: { text: F.sceneDue ? 'Вызвать на место' : F.flatDue ? 'Вызвать в дом' : `Забрать улики: ${n}`, cls: 'dim' as const }, run: () => this.crew() }] : []),
       ...(K.wanted ? [{ text: 'Группа задержания', mark: { text: K.due ? cap(K.state) : 'Вызвать', cls: 'dim' as const }, run: () => K.whom(() => this.open()) }] : []),
       ...(this.ui.trace.tagDue ? [{ text: 'Бирка прачечной', mark: { text: 'Узнать, чья', cls: 'dim' as const }, run: () => this.sent(this.ui.trace.ask()) }] : []),
+      ...(this.ui.search.operatorDue ? [{ text: 'Оператор связи', mark: { text: 'Узнать про телефон', cls: 'dim' as const }, run: () => this.sent(this.ui.search.operator()) }] : []),
       ...(this.ui.tapes.wanted ? [{ text: 'Городские камеры', mark: { text: 'Запросить записи', cls: 'dim' as const }, run: () => this.cameras() }] : []),
       ...(this.ui.missing.wanted ? [{ text: 'Список пропавшего', mark: { text: this.ui.missing.any ? 'Дополнить' : `Передать: ${this.ui.missing.list.length}`, cls: 'dim' as const }, run: () => this.sent(this.ui.missing.send()) }] : []),
       ...(gus.away ? [{ text: 'Гас Мэллори', mark: { text: gus.retired ? 'Позвонить на пенсию' : 'Спросить совета', cls: 'dim' as const }, run: () => gus.advise() }] : []),
@@ -57,7 +60,7 @@ export class Radio {
     tapes.take();
     ui.renderBoard();
     this.dlg.show([
-      { who: ui.dispatcher, text: `Перекрёстки, с восьми вечера до вашего приезда. Отправила. Там полгорода гуляет, так что заварите чай.` },
+      { who: ui.dispatcher, text: ui.k.lost ? 'Перекрёстки за позавчера, с восьми вечера до двух ночи. Ещё не стёрли, вам повезло. Отправила.' : 'Перекрёстки, с восьми вечера до вашего приезда. Отправила. Там полгорода гуляет, так что заварите чай.' },
       { who: ui.dispatcher, text: 'То, что снимают у дверей, у нас не хранится. Такие записи у хозяев домов, за ними ногами.' },
       ...gus,
     ], () => { this.dlg.close(); tapes.open(); });
@@ -104,7 +107,7 @@ export class Radio {
   private dispatch(line: string) {
     const { k } = this.ui, who: Speaker = this.ui.dispatcher;
     this.dlg.choose(who, line, [
-      { text: 'Повторите вызов.', run: () => this.dispatch(`${k.address}, звонок в ${hhmm(k.call)}. Адрес с тех пор не переехал.`) },
+      { text: 'Повторите вызов.', run: () => this.dispatch(k.lost ? `Вас ждёт ${k.lost.asker.name}, внизу у входа. Пришл${he(k.lost.asker, 'и', 'и')} в ${hhmm(k.call)}.`.replace('Пришли', he(k.lost.asker, 'Пришёл', 'Пришла')) : `${k.address}, звонок в ${hhmm(k.call)}. Адрес с тех пор не переехал.`) },
       { text: 'Как ночь?', run: () => this.dispatch(NIGHT[this.night++ % NIGHT.length]) },
     ], () => this.open(), 'Назад', {});
   }

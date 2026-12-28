@@ -10,6 +10,7 @@ import { blockAt, blockRole, GD, MH, MW, NX, NY, roadWX, roadWY, roadX, roadY, s
 import { findPath } from './move';
 import type { CaseUI } from './caseui';
 import { onPlate, P, unit } from './frame';
+import { he } from './words';
 import { hintCap, hintMouse, mouseCanvas } from './keyhints';
 import { iconOf, MAJOR, MARK_COLOR, MINOR, OUT, paintMap, putMark, putPlace, type IconId, type MarkId } from './mappaint';
 
@@ -224,7 +225,7 @@ export class CityMap {
     const pin = (b: Building, id: MarkId, label: string) => out.push({ x: b.x + b.w / 2, y: b.y + b.h / 2, b, id, label });
     const { moved } = k.k;
     if (moved && !k.closed) out.push({ x: moved.x, y: moved.y, b: null, id: 'crime', label: 'Тело' });
-    if (!k.closed && (!moved || k.trace.known)) pin(k.k.b, 'crime', k.ruling.open ? 'Смерть' : 'Убийство');
+    if (!k.closed && (k.k.lost ? k.search.begun : !moved || k.trace.known)) pin(k.k.b, k.k.lost ? 'home' : 'crime', k.k.lost ? `Дом ${he(k.k.victim, 'пропавшего', 'пропавшей')}` : k.ruling.open ? 'Смерть' : 'Убийство');
     if (k.home) pin(k.home.b, 'home', 'Дом');
     const his = k.convicts(), jail = his.length ? city.buildings.find((b) => b.kind === 'prison') : null;
     if (jail) pin(jail, 'jail', his.length > 1 ? `Осуждённых: ${his.length}` : city.people[his[0].killer].name);

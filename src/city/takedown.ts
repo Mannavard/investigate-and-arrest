@@ -87,7 +87,7 @@ export class Takedown {
   /** Those there is enough against, the detective not having taken anyone yet. */
   get ripe(): Person[] {
     const { ui } = this;
-    if (ui.arrested || ui.closed || ui.ruling.open) return [];
+    if (ui.arrested || ui.closed || ui.ruling.open || ui.k.lost) return [];
     return [...ui.known].map((id) => this.h.city.people[id]).filter((p) => p !== ui.k.victim && !p.gone && enough(ui.groundsOf(p)));
   }
   /** On their way to him, or waiting: they can still be called off. */

@@ -5,6 +5,7 @@
  * where he was seen and when.
  */
 import type { CaseUI, Host } from '../caseui';
+import { TILL, same } from '../lost';
 import type { Job } from '../engine/chores';
 import { T0, faceAt, type Building, type Person } from '../gen';
 import { cap, he, hhmm } from '../words';
@@ -44,16 +45,18 @@ export class Tapes {
   private by: ((i: number) => Pass[]) | null = null;
   private view: Viewer | null = null;
 
-  constructor(private ui: CaseUI, private h: Host) { this.t1 = ui.k.call + 20 * 60; }
+  constructor(private ui: CaseUI, private h: Host) { this.t1 = ui.k.lost ? TILL : ui.k.call + 20 * 60; }
+  /** The town that is on them: tonight's, or as it was on the evening one was last seen. Whoever is found on them is one of its people. */
+  get city() { return this.ui.k.lost?.then ?? this.h.city; }
 
-  get eyes(): Eye[] { return (this.all ??= eyes(this.h.city, blindOf(this.ui.k))); }
+  get eyes(): Eye[] { return (this.all ??= eyes(this.city, this.ui.k.lost ? -1 : blindOf(this.ui.k))); }
 
   // ---- who passed ----
 
   get ready() { return !!this.by; }
   private step(): boolean {
     if (this.by) return true;
-    const r = (this.job ??= passes(this.h.city, this.eyes, this.t0, this.t1)).next();
+    const r = (this.job ??= passes(this.city, this.eyes, this.t0, this.t1)).next();
     if (r.done) { this.by = r.value; this.job = null; this.settle(); }
     return !!this.by;
   }
@@ -69,7 +72,7 @@ export class Tapes {
   has(i: number) { const e = this.eyes[i]; return e.cross ? this.town : this.doors.has(e.b) || (this.town && this.ui.skill('doors')); }
   get any() { return this.town || this.doors.size > 0; }
   /** There is a reason to ask the dispatcher for them. */
-  get wanted() { return !this.town && !this.ui.closed && !!this.ui.k.clues.find((c) => c.kind === 'body')?.seen; }
+  get wanted() { return !this.town && !this.ui.closed && this.ui.looked; }
   take() { this.town = true; this.ui.fresh.add('cams'); }
   /** The recording from a house's street door; `false`: there is none, the scene's own is broken. */
   fetch(b: Building): boolean {
@@ -117,7 +120,7 @@ export class Tapes {
 
   subOf(p: Person) { return this.subs.get(`${p.id}`) ?? this.subs.get(`b${p.id}`) ?? null; }
   /** Whose name goes with the face: he gave it himself, or somebody knew him in the picture. */
-  named(p: Person) { return p === this.ui.k.victim ? this.ui.identified : this.ui.introduced(p) || this.ui.notes.some((n) => n.key.startsWith('talk:') && n.key.includes(`:photo:${p.id}:`) && !!n.who?.includes(p.id)); }
+  named(p: Person) { if (this.ui.k.lost && !same(this.h.city, p)) return false; return p.id === this.ui.k.victim.id ? this.ui.identified : this.ui.introduced(p) || this.ui.notes.some((n) => n.key.startsWith('talk:') && n.key.includes(`:photo:${p.id}:`) && !!n.who?.includes(p.id)); }
   get noted() { return [...this.subs.values()].filter((s) => s.state === 'note'); }
   /** Whom he followed and wrote down, last. */
   get followed(): Sub | null { const w = this.noted.filter((s) => s.way && s.face); return w.find((s) => s.p === this.goal) ?? w[w.length - 1] ?? null; }
@@ -145,6 +148,7 @@ export class Tapes {
     return nearKilling(k, e, q.t);
   }
   private tags(s: Sub): Tag[] {
+    if (this.ui.k.lost) return [];
     return s.hits.some((q) => this.nearScene(q)) ? [{ cat: 'opp', about: s.p.id }] : [];
   }
   /** The notes say what the recordings now do. */
@@ -174,7 +178,7 @@ export class Tapes {
     this.town = s.town; this.leads = s.leads;
     for (const b of s.doors) this.doors.add(b);
     for (const i of s.opened) this.opened.add(i);
-    const P = this.h.city.people;
+    const P = this.city.people;
     this.goal = s.goal === null ? null : P[s.goal];
     for (const q of s.subs) { const key = q.face ? `${q.p}` : `b${q.p}`; this.subs.set(key, { key, p: P[q.p], face: q.face, state: q.state, way: q.way, home: q.home, hits: q.hits.map(([cam, t]) => ({ cam, t })) }); }
   }

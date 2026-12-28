@@ -36,6 +36,7 @@ export function taskOf(ui: CaseUI, q: Question): Task {
     const p = ui.h.city.people[pid];
     return p.home === null ? undefined : { text: homeAddress(ui.h.city, ui.h.city.units[p.home]), route: `p${pid}` };
   };
+  if (k.lost) return lostTask(ui, id, homeOf);
   switch (id) {
     case 'gus': return { title: 'Поговори с Мэллори', why: 'Он ждёт тебя у входа.', where: { text: k.address, route: 'gus' } };
     case 'patrol': return { title: 'Поговори с патрульным', why: 'Он приехал первым. Узнай, кто вызвал полицию и что он застал.', where: scene };
@@ -117,6 +118,20 @@ export function doneTitle(ui: CaseUI, q: Question): string {
 }
 
 type Where = NonNullable<Task['where']>;
+function lostTask(ui: CaseUI, id: string, homeOf: (pid: number) => Where | undefined): Task {
+  const { k, search: S } = ui, L = k.lost!, V = k.victim, him = he(V, 'его', 'её'), office = { text: 'Отдел, первый этаж', route: 'office' };
+  switch (id) {
+    case 'asker': return { title: 'Поговори с тем, кто ждёт в Отделе', why: 'Ждут внизу, у входа. Узнай, кто пропал и когда.', where: office };
+    case 'home': return { title: `Осмотри дом: ${V.name}`, why: 'Ключ у тебя есть. Посмотри, что взято, что осталось и что лежит на столах.', where: { text: k.address, route: 'scene' } };
+    case 'seen': return { title: `Узнай, кто видел ${him} последним`, why: 'Поговори с соседями, с коллегами и с друзьями. Всем один вопрос.', where: { text: k.address, route: 'scene' } };
+    case 'phone': return { title: 'Узнай, что с телефоном', why: 'Диспетчер соединит с оператором связи. Он знает, когда и где телефон замолчал.' };
+    case 'bank': return { title: 'Запроси выписку из банка', why: 'Деньги оставляют след. Запрос по карте справа, под местами.' };
+    case 'cams': return { title: 'Запроси записи с камер', why: 'Нужен позавчерашний вечер. Записи попроси у диспетчера.' };
+    case 'where': return { title: `Узнай, куда ${he(V, 'он ушёл', 'она ушла')}`, why: `Найди ${him} на записях и веди от камеры к камере, до двери.`, tab: { text: 'камеры', to: 'cams' } };
+    case 'hide': return { title: `Найди, у кого ${he(V, 'он', 'она')}`, why: 'Дом известен. Поговори с жильцами и покажи, что ты знаешь.', where: S.flatKnown || S.open ? homeOf(L.host.id) : { text: ui.h.city.buildings[L.b.id].address, route: `b${L.b.id}` } };
+    default: return { title: `Вернись в Отдел: ${L.asker.name}`, why: `${he(V, 'Он просил', 'Она просила')} не говорить адрес. Что сказать, решать тебе.`, where: office };
+  }
+}
 /** What will stand in court: a sample, or the things out of his home by a warrant. */
 function proof(ui: CaseUI, homeOf: (pid: number) => Where | undefined): Task {
   const own = ui.k.clues.filter((c) => c.kind === 'sample' || c.kind === 'coat' || c.kind === 'shoes' || c.kind === 'gun' || c.kind === 'blade' || c.kind === 'keys' || c.kind === 'script' || c.kind === 'sledge');

@@ -14,13 +14,14 @@
  *
  * The signs are the player's: he marks what a witness said. Only the lab's paper marks itself.
  */
+import { drawAsked, drawDay } from './lastday';
 import { sledWay } from './moved';
 import { enough, lackOf } from './danger';
 import { el, esc } from './ui/dom';
 import { yearsWord } from './prosecutor';
 import { he, hhmm } from './words';
 import '../styles/fonts.css';
-import type { Person } from './gen';
+import { homeAddress, type Person } from './gen';
 import { type Note } from './case';
 import { goneWeapon } from './hand';
 import { trackWay } from './street';
@@ -64,7 +65,7 @@ function printStrip(ui: CaseUI, id: number, small = false): HTMLElement | null {
 
 export type SignId = 'sex' | 'tall' | 'tone' | 'colour' | 'wear';
 export type Signs = Record<SignId, string | null>;
-export type BoardTab = 'case' | 'people' | 'notes' | 'cams' | 'wall' | 'charge';
+export type BoardTab = 'case' | 'day' | 'people' | 'notes' | 'cams' | 'wall' | 'charge';
 
 const SIGN_IDS: SignId[] = ['sex', 'tall', 'tone', 'colour', 'wear'];
 const SIGN_HEAD: Record<SignId, string> = { sex: 'Пол', tall: 'Рост', tone: 'Одежда', colour: 'Цвет одежды', wear: 'Что надето' };
@@ -104,6 +105,24 @@ const SCENE = ['patrol', 'what', 'sled', 'farewell', 'name', 'place', 'weapon', 
 /** What a neighbour awake at the time has told of it. */
 export const neighbourSaid = (ui: CaseUI) => ui.notes.find((n) => n.kind === 'talk' && ui.k.heard.has(talkOf(n).pid) && talkOf(n).key === 'saw');
 
+/** The same of one who is missing: whoever waits at the station first; then his home and what each source has of the day. */
+function lostQuestions(ui: CaseUI): Question[] {
+  const { k, search: S, tapes } = ui, V = k.victim, L = k.lost!, P = ui.h.city.people, him = he(V, 'его', 'её');
+  const out: Question[] = [{ id: 'asker', q: 'Кто пропал?', a: S.begun ? `${V.name}, ${V.age}.` : null }];
+  if (!S.begun) return out;
+  const open = !S.found, put = (q: Question) => { if (open || q.a !== null) out.push(q); };
+  const home = k.clues.some((c) => c.kind === 'pegs' && c.seen), told = ui.notes.filter((n) => /^talk:\d+:seen:/.test(n.key) && n.src !== L.asker.name);
+  put({ id: 'home', q: `Что ${he(V, 'он оставил', 'она оставила')} дома?`, a: home ? 'Дом осмотрен.' : null });
+  put({ id: 'seen', q: `Кто видел ${him} в тот день?`, a: told.length ? `Опрошено людей: ${told.length}.` : null });
+  put({ id: 'phone', q: 'Что с телефоном?', a: ui.notes.find((n) => n.key === 'lost:phone')?.text ?? null });
+  put({ id: 'bank', q: 'Что говорит банк?', a: S.has('bank:statement') ? 'Выписка получена.' : null });
+  put({ id: 'cams', q: 'Что видели камеры?', a: tapes.town ? 'Записи за позавчера получены.' : null });
+  if (tapes.town || S.traced) put({ id: 'where', q: `Куда ${he(V, 'он ушёл', 'она ушла')}?`, a: S.traced ? `${ui.h.city.buildings[L.b.id].address}.` : null });
+  if (S.traced) out.push({ id: 'hide', q: `У кого ${he(V, 'он', 'она')}?`, a: S.found ? `${L.host.name}.` : null });
+  if (S.found) out.push({ id: 'tell', q: `Что сказать: ${P[L.asker.id].name}?`, a: S.done ? S.done.told === 'address' ? 'Адрес.' : `Что ${he(V, 'жив', 'жива')}.` : null });
+  return out;
+}
+
 /**
  * The case as questions, in the order a detective takes them. Answered ones keep their answer. What cannot be done
  * yet is not among them: the scene comes first, then those who saw and heard; the experts once they have an answer.
@@ -113,6 +132,7 @@ export function questions(ui: CaseUI): Question[] {
   const P = ui.h.city.people;
   const seen = (kind: string) => !!k.clues.find((c) => c.kind === kind)?.seen;
   const out: Question[] = [];
+  if (k.lost) return lostQuestions(ui);
   // The first case: his partner first; till he is spoken with there is nothing else to do, unless the detective has begun without him.
   if (ui.mentor) {
     out.push({ id: 'gus', q: 'Что скажет Мэллори?', a: ui.mentor.waits ? null : ui.mentor.stage === 'gone' ? 'Дело я веду сам.' : 'Мэллори ведёт дело со мной.' });
@@ -231,6 +251,7 @@ export function currentQ(ui: CaseUI): Question | null {
   if (chosen) return chosen;
   const expert = open.find((q) => q.id === 'lab' || q.id === 'autopsy') ?? open.find((q) => q.id === 'again');
   if (expert) return expert;
+  if (ui.k.lost) return open.find((q) => q.id === 'tell' || q.id === 'hide') ?? open[0] ?? null;
   const step = !ui.arrested && !ui.closed && !ui.takedown.due && open.find((q) => q.id === 'gus' || SCENE.includes(q.id));
   if (step) return step;
   let last = -1;
@@ -456,9 +477,10 @@ const nameFrom = (p: Person) => { const s = world().dossier?.[p.id]?.f.name?.src
 /** The tabs there are: the cameras and the court come up once there is something in them. */
 function tabsOf(ui: CaseUI): [BoardTab, string][] {
   const t: [BoardTab, string][] = [['case', 'Дело'], ['people', ui.ruling.quiet ? 'Люди' : 'Подозреваемые'], ['notes', 'Записи']];
+  if (ui.k.lost) t.splice(1, 0, ['day', 'Последний день']);
   if (ui.tapes.any || ui.tab === 'cams') t.push(['cams', 'Камеры']);
   t.push(['wall', 'Доска']);
-  if (ui.arrested || (ui.closed && !ui.ruling.suicide) || ui.tab === 'charge') t.push(['charge', 'Суд']);
+  if (ui.arrested || (ui.closed && !ui.ruling.suicide && !ui.k.lost) || ui.tab === 'charge') t.push(['charge', 'Суд']);
   return t;
 }
 /** The next tab over, or the one before. */
@@ -471,6 +493,7 @@ export function stepTab(ui: CaseUI, d: 1 | -1) {
 /** What the mouse does in a tab. */
 const TIP: Record<Exclude<BoardTab, 'wall'>, string> = {
   case: 'Сделать активным',
+  day: 'Щёлкни по отрезку, чтобы узнать, откуда он известен',
   people: 'Щёлкни по клетке, чтобы подложить под неё запись',
   notes: 'Щёлкни по цветному слову, чтобы отправить его на доску',
   cams: 'Щёлкни «на записи», чтобы увидеть это место на камере',
@@ -518,7 +541,7 @@ export function drawBoard(ui: CaseUI, root: HTMLElement) {
   if (ui.tab !== 'wall') {
     const tip = el('div', 'tip');
     if (ui.tab !== 'charge') tip.append(hintMouse());
-    tip.append(TIP[ui.tab]);
+    tip.append(ui.k.lost && ui.tab === 'people' ? 'Щёлкни по человеку, чтобы открыть записи о нём' : TIP[ui.tab]);
     ft.append(tip, key(['Q', 'E'], 'Вкладки', () => stepTab(ui, 1)), key(['ESC'], 'Закрыть', () => ui.toggleBoard(false)));
   }
   win.append(bh);
@@ -531,7 +554,8 @@ export function drawBoard(ui: CaseUI, root: HTMLElement) {
     /** A column; `keep` names what it shows. */
     const col: Col = (keep, cls = '') => { const c = el('div', cls); c.dataset.keep = keep; cols.append(c); return c; };
     if (ui.tab === 'case') drawCase(ui, col);
-    if (ui.tab === 'people') drawPeople(ui, col);
+    if (ui.tab === 'day') drawDay(ui, col);
+    if (ui.tab === 'people') { if (ui.k.lost) drawAsked(ui, people(ui), col, (r) => wayBtn(ui, r), (p) => tie(ui, p)); else drawPeople(ui, col); }
     if (ui.tab === 'notes') drawRecords(ui, col);
     if (ui.tab === 'cams') ui.boardCams(col('cams:side'), col('cams'));
     if (ui.tab === 'charge') {
@@ -602,6 +626,20 @@ function drawCase(ui: CaseUI, col: Col) {
   if (done.length) left.append(el('h3', '', `Выполнено <span class="dim">${done.length}</span>`));
   for (const q of done) left.append(el('div', 'was', esc(doneTitle(ui, q))));
 
+  if (k.lost) {
+    const S = ui.search, card = el('div', 'vic'), f = el('div', 'photo'), t = el('div'), d = el('div', 'kv'), job = workSaid(world(), V.id);
+    f.append(ui.boardFace(S.begun ? V : null, 'bust'));
+    t.append(nameTab(S.begun ? V.name : 'Пропавший человек', S.begun), el('div', 'dim', S.begun ? `${S.found ? he(V, 'найден', 'найдена') : he(V, 'пропал', 'пропала')} · ${V.age}${job ? ` · ${esc(job)}` : ''}` : 'подробности в Отделе'));
+    const kv = (a: string, b: string | null) => d.append(el('span', '', a), el('span', b ? '' : 'dim', b ? esc(b) : 'неизвестно'));
+    kv('Не отвечает', S.begun ? 'двое суток' : null);
+    kv('Кто заявил', S.begun ? k.lost.asker.name : null);
+    if (S.found) kv('Где', homeAddress(ui.h.city, k.lost.unit));
+    t.append(d);
+    card.append(f, t);
+    right.append(card);
+    ui.boardCase(right);
+    return;
+  }
   // The victim.
   const seen = !!k.clues.find((c) => c.kind === 'body')?.seen, door = qs.find((q) => q.id === 'door')?.a;
   const job = workSaid(world(), V.id);
@@ -822,12 +860,12 @@ const PAPER: Record<Note['kind'], Paper> = { scene: 'card', paper: 'legal', talk
 function personPin(ui: CaseUI, p: Person, victim: boolean): HTMLElement {
   const c = el('div', `pol${victim ? ' victim' : ''}`);
   // Not looked at yet, the victim is nobody: no face, not even whether a man or a woman.
-  const blank = victim && !ui.identified && !ui.k.clues.find((x) => x.kind === 'body')?.seen;
+  const blank = victim && !ui.identified && !ui.looked;
   const f = ui.photo(blank ? null : p);
   f.className = 'ph';
   c.append(f, el('b', '', esc(blank ? 'Неизвестно' : victim && !ui.identified ? he(p, 'Неизвестный', 'Неизвестная') : p.name)));
-  c.append(el('small', '', esc(blank ? 'тело не осмотрено' : victim ? he(p, 'погибший', 'погибшая') : tie(ui, p))));
-  if (victim) c.append(el('span', 'stamp', 'ЖЕРТВА'));
+  c.append(el('small', '', esc(blank ? ui.k.lost ? 'спроси в Отделе' : 'тело не осмотрено' : victim ? ui.k.lost ? he(p, 'пропавший', 'пропавшая') : he(p, 'погибший', 'погибшая') : tie(ui, p))));
+  if (victim) c.append(el('span', 'stamp', !ui.k.lost ? 'ЖЕРТВА' : ui.search.found ? he(p, 'НАЙДЕН', 'НАЙДЕНА') : he(p, 'ПРОПАЛ', 'ПРОПАЛА')));
   const fp = printStrip(ui, p.id, true);
   if (fp) c.append(fp);
   if (ui.arrested === p) c.append(el('span', 'stamp held', he(p, 'ЗАДЕРЖАН', 'ЗАДЕРЖАНА')));

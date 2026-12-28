@@ -30,7 +30,7 @@ import { Rng } from '../core/rng';
 import { cutAt, findPath, hold, indoorPath, iwalk, letGo, locate, runTo, stayAt, walkInto, walkOut, type Spot } from './move';
 import type { Squad, Unit } from './game/squad';
 import { DECK, madeBy, played, playedOf } from './deck';
-import { cotOf, gapAfter, newGame, saveWorld, world, type CaseRec } from './world';
+import { buildCity, cotOf, gapAfter, newGame, saveWorld, world, type CaseRec } from './world';
 import { nameIn, placeIn } from './speech';
 import { dossier, hasDos, learnField, learnLink, learnTold, metSelf } from './dossier';
 import { drawCorpse } from './paint';
@@ -68,6 +68,9 @@ import { SolvedWindow } from './solved';
 import { NO_DNA, refusal, refuses } from './swab';
 import { Silence, type SilenceSave } from './silence';
 import { Ruling, POINTS, type RulingSave } from './ruling';
+import { Search, type SearchSave, type Told } from './search';
+import { DAY_CSS } from './lastday';
+import { AGO, DOOR, PEGS } from './lost';
 import { doubtOf, oddAsks, rang } from './own';
 import { PISTOL, doorOf, patrolSays, roundSays, scriptSays, wristOf } from './staged';
 import { Trace, type TraceSave } from './trace';
@@ -106,6 +109,8 @@ export interface Host {
   inDoorway?(p: Person): boolean;
   /** The detective sits down on the chair at this tile, facing (dx, dy); he gets up by walking off. */
   sit?(x: number, y: number, dx: number, dy: number, talk?: boolean): void;
+  /** The key to a home is given to him. */
+  giveKey?(unit: number): void;
   /** The door of a home a patrol holds: shut and locked, or opened for him. */
   shutHome?(unit: number, shut: boolean): void;
   /** Hours are being played through quickly. */
@@ -216,6 +221,8 @@ export interface CaseSave {
   silence?: SilenceSave;
   /** None: it was called in as a murder. */
   ruling?: RulingSave;
+  /** None: nobody is missing. */
+  search?: SearchSave;
   /** Who was let go. */
   freed?: number[];
   /** Whose secrets are out, and what excuses were given. None: a save from before anybody but the killer lied. */
@@ -260,10 +267,10 @@ export function startCase(host: Host, n: number, kind: string | null = null) {
   // A case already begun is made as it was then; a new one of the cards. ?made=2 and lower: as before them (lab only).
   const begun = world().cases.find((e) => e.n === n), asked = new URLSearchParams(location.search).get('made');
   const made = begun ? madeBy(begun) : asked === null ? DECK : Number(asked);
-  const kase = dealCase(city, n, { made, last, frame: kind ?? begun?.cards?.frame });
+  const kase = dealCase(city, n, { made, last, frame: kind ?? begun?.cards?.frame, then: () => buildCity(world(), city.day - AGO) });
   if (!kase) { console.warn('no case could be made in this city'); return null; }
-  console.info(`case ${n}: ${kase.victim.name} killed ${hhmm(kase.tk)} by ${kase.killer.name} (${kase.suspects.find((s) => s.killer)?.motive ?? 'stranger'}); deck ${made}: ${kase.frame ?? 'as before'}, ${kase.hand.kind}/${kase.hand.way}; ${Math.round(performance.now() - t0)} ms`);
-  if (kase.house) sceneCars(city, kase.b);
+  console.info(`case ${n}: ${kase.victim.name} ${kase.lost ? `missing, at ${kase.lost.host.name}'s` : `killed ${hhmm(kase.tk)} by ${kase.killer.name}`} (${kase.suspects.find((s) => s.killer)?.motive ?? 'stranger'}); deck ${made}: ${kase.frame ?? 'as before'}, ${kase.hand.kind}/${kase.hand.way}; ${Math.round(performance.now() - t0)} ms`);
+  if (kase.house && !kase.lost) sceneCars(city, kase.b);
   // The case goes into the city's record now: whatever comes of it, she is dead in the cases after.
   const w = world();
   const had = w.cases.find((e) => e.n === n);
@@ -272,7 +279,7 @@ export function startCase(host: Host, n: number, kind: string | null = null) {
     w.events = w.events.filter((e) => !(e.k === 'dead' && e.p === had?.victim && e.day === had.day));
     w.cases.push({ n, day: city.day, victim: kase.victim.id, killer: kase.killer.id, verdict: null, made, cards: playedOf(kase), motive: kase.stranger ? 'stranger' : kase.suspects.find((s) => s.killer)?.motive });
     w.cases.sort((a, b) => a.n - b.n);
-    w.events.push({ day: city.day, k: 'dead', p: kase.victim.id, why: kase.staged ? 'unclear' : 'murder' });
+    if (!kase.lost) w.events.push({ day: city.day, k: 'dead', p: kase.victim.id, why: kase.staged ? 'unclear' : 'murder' });
     saveWorld(w);
   }
   return new CaseUI(host, kase);
@@ -339,6 +346,8 @@ export class CaseUI {
   /** Those who come to take someone in. */
   readonly takedown: Takedown;
   readonly ruling: Ruling;
+  /** One who is missing: how the looking for him stands. */
+  readonly search: Search;
   /** Those who hold a home till it is searched. */
   readonly posts: Posts;
   /** What was stolen, and the search for it. */
@@ -444,6 +453,7 @@ export class CaseUI {
     this.expert = new Expert(this, this.dlg, host, () => this.coached);
     this.takedown = new Takedown(this, this.dlg, host);
     this.ruling = new Ruling(this, this.dlg, host);
+    this.search = new Search(this, host);
     this.trace = new Trace(this, host);
     this.posts = new Posts(this, this.dlg, host);
     this.mentor = kase.n === 1 ? new Mentor(this, this.dlg, host) : null;
@@ -451,7 +461,7 @@ export class CaseUI {
     this.tapes = new Tapes(this, host);
     this.radio = new Radio(this, this.dlg, new Gus(this, this.dlg, () => this.coached));
     this.ending = new Ending(this, this.dlg, host);
-    addCss(CSS + BOARD_CSS + WALL_CSS + FACT_CSS);
+    addCss(CSS + BOARD_CSS + DAY_CSS + WALL_CSS + FACT_CSS);
     this.banner.id = 'banner';
     this.board.id = 'board';
     this.board.hidden = true;
@@ -518,7 +528,7 @@ export class CaseUI {
       route: r && { ...r, path: r.path && packRuns(r.path), inner: r.inner && packRuns(r.inner) },
       asked: [...this.asked], tab: this.tab, focusQ: this.focusQ, inSight: [...this.inSight], putAway: [...this.putAway], fresh: [...this.fresh], small: this.banner.classList.contains('small'),
       calls: this.calls.flatMap((c) => { const who = roles.find((x) => this[x] === c.who); return who ? [{ ...c, who }] : []; }),
-      closed: this.closed, ending: this.ending.save(), forensics: this.forensics.save(), autopsy: this.autopsy.save(), takedown: this.takedown.save(), posts: this.posts.save(), ...(k.loot && { missing: this.missing.save() }), ...(k.street && { silence: this.silence.save() }), ...(k.staged && { ruling: this.ruling.save() }), ...(k.moved && { trace: this.trace.save() }), freed: [...this.freed], truth: this.truth.save(),
+      closed: this.closed, ending: this.ending.save(), forensics: this.forensics.save(), autopsy: this.autopsy.save(), takedown: this.takedown.save(), posts: this.posts.save(), ...(k.loot && { missing: this.missing.save() }), ...(k.street && { silence: this.silence.save() }), ...(k.staged && { ruling: this.ruling.save() }), ...(k.lost && { search: this.search.save() }), ...(k.moved && { trace: this.trace.save() }), freed: [...this.freed], truth: this.truth.save(),
     };
   }
 
@@ -575,6 +585,7 @@ export class CaseUI {
     this.missing.load(s.missing);
     this.silence.load(s.silence);
     this.ruling.load(s.ruling);
+    this.search.load(s.search);
     this.trace.load(s.trace);
     for (const id of s.truth?.own ?? []) this.refused.delete(id);
     this.takedown.load(s.takedown);
@@ -602,6 +613,7 @@ export class CaseUI {
     this.renderBoard();
     if (this.ending.done?.up) this.showSolved(true);
     if (this.ruling.done?.up) this.showRuled(true);
+    if (this.search.done?.up) this.showFound(true);
   }
 
   // ---- notes ----
@@ -782,6 +794,8 @@ export class CaseUI {
 
   /** The paper before a case; after the first one, Gus by his desk with his things packed. */
   private after() {
+    // The one who waited has walked off with his answer: then the page about it.
+    if (this.search.done?.up && this.solved.el.hidden && !this.busy) { this.showFound(); return; }
     if (this.paperDue && !this.busy) { this.paperDue = false; this.morning(); return; }
     if (this.k.n !== 1 || !this.closed || this.ending.trial || (world().book && !this.farewell)) return;
     const f = (this.farewell ??= this.parting());
@@ -794,7 +808,7 @@ export class CaseUI {
   }
   /** Somebody has not got over an earlier case: he rings once the scene of this one is in other hands. */
   private remember() {
-    if (this.busy || this.calls.length || this.wild || this.h.rushing?.() || this.closed || this.ruling.open || !this.forensics.cleared) return;
+    if (this.busy || this.calls.length || this.wild || this.h.rushing?.() || this.closed || this.ruling.open || !(this.k.lost ? this.search.begun : this.forensics.cleared)) return;
     const { city } = this.h, e = world().cases.find((x) => x.n < this.k.n && x.doubt && x.doubt.told === undefined), who = e && city.people[e.doubt!.who];
     // Whoever it was may be the dead one now.
     if (!e || !who || who.gone || who === this.k.victim) return;
@@ -935,7 +949,7 @@ export class CaseUI {
       return ri >= 0 && fl.rooms[ri].type === 'cells';
     };
     for (const q of drawn) {
-      if (!q.p || q.p === this.k.victim || q.p === this.standoff?.p) continue;
+      if (!q.p || (q.p === this.k.victim && !this.k.lost) || q.p === this.standoff?.p) continue;
       const dist = Math.hypot(q.x - d.x, q.y - d.y);
       // Across a threshold, or through the bars of a cell, a step further off.
       const answers = !!this.h.inDoorway?.(q.p);
@@ -997,7 +1011,7 @@ export class CaseUI {
 
   /** What F has for it that E has not and the case cannot do without, at the moment it is wanted: taught once each. */
   moreOf(t: Target): { id: string; text: string } | null {
-    if (t.k !== 'person' || !this.introduced(t.p) || this.closed) return null;
+    if (t.k !== 'person' || !this.introduced(t.p) || this.closed || this.k.lost) return null;
     if (this.arrested === t.p) return !this.sampleOf(t.p) ? { id: 'sample', text: 'Взять образец ДНК' } : this.k.street && !this.notes.some((n) => n.key === `calls:${t.p.id}`) ? { id: 'phone', text: 'Посмотреть телефон' } : null;
     return !this.arrested && !this.takedown.busy && !this.ruling.open && enough(this.groundsOf(t.p)) ? { id: 'arrest', text: 'Задержать' } : null;
   }
@@ -1026,7 +1040,7 @@ export class CaseUI {
       const p = t.p;
       const items: MenuItem[] = [{ text: 'Поговорить', ok: true, run: () => this.openTalk(p) }];
       // Only one who has given his name: else the menu itself would say this is the man from the letter.
-      if (this.introduced(p)) {
+      if (this.introduced(p) && !this.k.lost) {
         if (this.arrested === p) {
           // In custody a swab needs no consent.
           items.push({ text: 'Взять образец ДНК и отпечатки', ok: !this.sampleOf(p) && !this.chase && !this.standoff && !this.struggle, note: this.sampleOf(p) ? 'взят' : undefined, run: () => this.takeSample(p) });
@@ -1077,9 +1091,9 @@ export class CaseUI {
   wantsFootage(b: Building): boolean { return !this.closed && this.tapes.leads.includes(b.id); }
   /** On a building's street door: its camera's recording. */
   doorMenu(b: Building): MenuItem[] {
-    if (this.closed || !this.k.clues.find((c) => c.kind === 'body')?.seen) return [];
+    if (this.closed || !this.looked) return [];
     const { tapes } = this;
-    if (b === this.k.b && !this.k.moved) return [{ text: 'Запись камеры', ok: false, note: this.k.street ? 'хозяин говорит, давно не пишет' : 'разбита', run: () => {} }];
+    if (b === this.k.b && !this.k.moved && !this.k.lost) return [{ text: 'Запись камеры', ok: false, note: this.k.street ? 'хозяин говорит, давно не пишет' : 'разбита', run: () => {} }];
     return [tapes.doors.has(b.id) ? { text: 'Посмотреть запись камеры', ok: true, run: () => tapes.openDoor(b) } : {
       text: 'Забрать запись камеры', ok: true, run: () => {
         if (!tapes.fetch(b)) return;
@@ -1247,6 +1261,9 @@ export class CaseUI {
     return this.things().spots.some((s) => s.items.some((i) => i.ev && about(i.ev.tags).some((id) => !known.has(id))));
   }
 
+  /** What the case is about is known to him: the body looked at, or whoever is close to the missing one heard out. */
+  get looked() { return this.k.lost ? this.search.begun : !!this.k.clues.find((c) => c.kind === 'body')?.seen; }
+
   /** Whether the dead have a name yet: from the ID in the wallet, or her own page on the computer. */
   identified = false;
   /** Who the victim is: from the papers, from a page of the victim's (`web`, with the work), or from someone who knew (`word`). */
@@ -1323,7 +1340,11 @@ export class CaseUI {
         pages.push(...this.bodyPages(c));
         if (k.moved) this.toSee.push({ art: 'tag', name: 'Бирка прачечной', text: tagText(this.h.city, k.moved), mark: String(k.moved.tag.no) });
         break;
+      case 'pegs':
+        seen('Что взято', PEGS(V), 'pegs');
+        break;
       case 'door':
+        if (k.lost) { seen('Дверь', DOOR, 'door'); shots.push({ art: 'door', name: 'Дверь', text: DOOR }); break; }
         seen('Дверь', k.loot ? 'Замок выломан, на косяке свежие щепки. Работали ломиком, быстро. Ключом эту дверь не открывали.' : k.staged ? doorOf(k.staged) : 'Замок цел, следов взлома нет. Ключ изнутри, в замке.', 'door');
         shots.push({ art: k.loot ? 'doorbroken' : k.staged?.signs.includes('keys') ? 'doorshut' : 'door', name: 'Дверь', text: pages[pages.length - 1].text });
         break;
@@ -2165,6 +2186,28 @@ export class CaseUI {
     // The same quests go on, with another meaning.
     this.focusQ = null;
   }
+  /** The missing one is found, and whoever asked has his answer: closed without a court. Returns the points there were before. */
+  foundLost(told: Told): number {
+    const had = meta.points, { lost } = this.k, rec = world().cases.find((e) => e.n === this.k.n);
+    meta.points += POINTS + 1;
+    saveMeta();
+    this.closed = true;
+    this.route = null;
+    if (rec && lost) rec.found = { told, asker: lost.asker.id, host: lost.host.id, why: lost.why, ...(lost.about && { about: lost.about.id }) };
+    this.closeRec('lost', null);
+    return had;
+  }
+  showFound(whole = false) {
+    const d = this.search.done!, V = this.k.victim, L = this.k.lost!, next = UPGRADES.filter((u) => !u.has()).sort((a, b) => a.cost - b.cost)[0] ?? null, took = d.at - this.k.call;
+    const h = Math.floor(took / 3600), m = Math.floor((took % 3600) / 60), off = () => { d.up = false; };
+    this.solved.show({
+      face: this.boardFace(V, 'bust', true), name: V.name, sub: he(V, 'пропавший', 'пропавшая'), title: `Дело ${nameIn(V, 'gen')}`, stamp: he(V, 'НАЙДЕН', 'НАЙДЕНА'),
+      facts: [['От вызова до решения', `${h ? `${h} ч ` : ''}${m} мин`], ['Где', `у ${nameIn(L.host, 'gen')}`], [`Что знает ${L.asker.name}`, d.told === 'address' ? 'адрес' : he(V, 'он жив', 'она жива')]],
+      rows: [['Дело закрыто', POINTS], [he(V, 'Найден живым', 'Найдена живой'), 1]], from: d.from, next,
+      harris: `${he(V, 'Живой', 'Живая')}. Знаешь, как редко я это пишу? Иди домой.`, when: 'Суда не будет: никто ничего не нарушил.',
+      stay: () => { off(); this.renderBoard(); }, go: () => { off(); this.nextCase(); },
+    }, whole);
+  }
   /** Put down as a suicide: the case is closed, whoever did it lives on. Returns the points there were before. */
   ruledSuicide(pts: number): number {
     const had = meta.points, rec = world().cases.find((e) => e.n === this.k.n);
@@ -2213,7 +2256,7 @@ export class CaseUI {
     this.talking = p;
     // He stops for the talk; the rest of his evening waits.
     hold(p, this.h.now());
-    this.talkMenu(p, this.h.doorHello?.(p) ?? this.silence.hello(p) ?? 'Да?');
+    this.talkMenu(p, this.h.doorHello?.(p) ?? this.silence.hello(p) ?? this.search.hello(p) ?? 'Да?');
   }
   closeTalk() {
     if (this.talking) letGo(this.h.city, this.talking, this.h.now());
@@ -2221,9 +2264,9 @@ export class CaseUI {
     this.dlg.close();
   }
 
-  /** He has given his name himself (or is under arrest): till then the detective sees a face, whoever told him of it. */
+  /** He has given his name himself (or is under arrest): till then the detective sees a face, whoever told him of it. One who is looked for he knows from the photo. */
   introduced(p: Person) {
-    return this.arrested === p || metSelf(world(), p.id);
+    return this.arrested === p || (!!this.k.lost && p === this.k.victim && this.search.begun) || metSelf(world(), p.id);
   }
   /** How a person shows in the box: face, and as far as they are known, name and what they do. */
   speakerOf(p: Person): Speaker {
@@ -2282,7 +2325,7 @@ export class CaseUI {
     this.dlg.choose(this.speakerOf(p), last?.line ?? null, ch, () => this.closeTalk(), undefined, last?.said);
   }
   /** Who he can be asked about. */
-  private others(p: Person) { return [...this.known].map((id) => this.h.city.people[id]).filter((s) => s !== p && s !== this.k.victim); }
+  private others(p: Person) { return this.k.lost ? [] : [...this.known].map((id) => this.h.city.people[id]).filter((s) => s !== p && s !== this.k.victim); }
   private aboutMenu(p: Person) {
     const last = this.lastSaid?.p === p ? this.lastSaid : null;
     // At a door, one of the household is first asked after: is he known here at all.
@@ -2321,7 +2364,7 @@ export class CaseUI {
 
   private window(): [number, number] {
     const k = this.k;
-    const examined = k.clues.find((c) => c.kind === 'body')!.seen;
+    const examined = !!k.clues.find((c) => c.kind === 'body')?.seen;
     // Before the body is seen: the whole of last evening, to an hour after the call.
     // Seen: the rough hours as they are, the exact ones with half an hour to spare.
     const [a, b] = this.win, spare = this.autopsy.told === null ? 0 : 1800;
@@ -2346,6 +2389,7 @@ export class CaseUI {
       key: 'name', text: this.h.inDoorway?.(p) ? 'Как вас зовут?' : 'Полиция, веду расследование. Как вас зовут?',
       ask: () => { this.meet(p); return { text: `${p.name}.`, tags: [], self: { name: p.name } }; },
     }];
+    if (k.lost) return [...out, ...this.search.asks(p)];
     // His prints (and a swab), by consent: to rule him out. Who gives them and who does not: swab.ts. Once his secret is out he is asked anew.
     const open = this.truth.stage(p) === '+', again = open && this.wasAsked(`${p.id}:dna`);
     if (p !== V && !this.ruling.quiet && !this.sampleOf(p) && this.arrested !== p) out.push({
@@ -2680,7 +2724,7 @@ export class CaseUI {
     const where = k.moved ? 'найдено тело' : k.street ? `на улице, у входа: ${k.b.name}` : k.house ? 'частный дом' : `${k.unit.floor + 1} этаж${k.b.kind !== 'flat' ? ` · здание: ${k.b.name}` : ''}`;
     // At the scene it is known where: the floor and the house go.
     const small = this.banner.classList.contains('small');
-    this.banner.append(el('div', 'what', `<span class="red">${this.ruling.quiet ? 'Смерть' : 'Убийство'}</span> <span class="dim">· вызов ${hhmm(k.call)}${small ? '' : ` · ${esc(where)}`}</span><div class="addr">${esc(k.address)}</div>`));
+    this.banner.append(el('div', 'what', `<span class="red">${k.lost ? this.search.found ? he(k.victim, 'Найден', 'Найдена') : 'Пропал человек' : this.ruling.quiet ? 'Смерть' : 'Убийство'}</span> <span class="dim">· вызов ${hhmm(k.call)}${small || (k.lost && !this.search.begun) ? '' : ` · ${esc(where)}`}</span><div class="addr">${esc(k.lost && !this.search.begun ? 'Вас ждут в Отделе' : k.address)}</div>`));
     this.showQuests();
     // The way to where the quest he is on is done; one with no place of its own — to the scene.
     const q = currentQ(this), to = (q && taskOf(this, q).where?.route) ?? 'scene';
@@ -2734,7 +2778,7 @@ export class CaseUI {
    */
   private boardFaces = new Map<string, string>();
   /** The victim's face is his once he has seen the body (the board asks); anyone else's once he has met him. */
-  private seenFace(p: Person | null) { return p && (p === this.k.victim || this.introduced(p)) ? p : null; }
+  private seenFace(p: Person | null) { return p && (p.id === this.k.victim.id || this.introduced(p)) ? p : null; }
   boardFace(p: Person | null, size: 'bust' | 'head' | 'small', ahead = false): HTMLImageElement {
     if (!ahead) p = this.seenFace(p);
     const w = { bust: 64, head: 39, small: 26 }[size];
@@ -2862,7 +2906,7 @@ export class CaseUI {
     two.append(body, found);
     all.append(two);
     body.append(el('h3', '', 'Места'));
-    this.placeRow(body, this.ruling.quiet ? 'Место' : k.moved ? 'Где нашли тело' : 'Место преступления', k.b, 'scene', k.address);
+    if (!k.lost || this.search.begun) this.placeRow(body, k.lost ? `Дом ${he(k.victim, 'пропавшего', 'пропавшей')}` : this.ruling.quiet ? 'Место' : k.moved ? 'Где нашли тело' : 'Место преступления', k.b, 'scene', k.address);
     if (k.moved && this.trace.known) this.placeRow(body, 'Где убили', k.b, 'flat', homeOfVictim(k, this.h.city));
     this.placeRow(body, 'Отдел', this.police, 'office');
     if (this.farewell?.waits) this.placeRow(body, 'Гас', this.police, 'bye', 'Собирает вещи в Отделе');
@@ -2870,7 +2914,7 @@ export class CaseUI {
     const state = (t: number) => (this.h.now() >= t ? 'закончено' : `закончит к ${hhmm(t)}`);
     if (ready !== null) this.placeRow(body, 'Судмедэксперт', this.police, 'medic', `Доктор Крейн, Отдел${told === null ? ` · ${state(ready)}` : ''}`);
     if (by !== undefined) this.placeRow(body, 'Лаборатория', this.police, 'lab', `Майлз Картер, Отдел · ${state(by)}`);
-    this.placeRow(body, 'Прокурор', this.courthouse, 'pros', this.courthouse.name);
+    if (!k.lost) this.placeRow(body, 'Прокурор', this.courthouse, 'pros', this.courthouse.name);
     if (this.home) this.placeRow(body, 'Дом', this.home.b, 'home', homeAddress(this.h.city, this.h.city.units[this.home.unit]));
     if (this.jailed && !this.ending.trial) this.placeRow(body, 'Осуждённый', this.jailed.b, 'jail', `${this.jailed.p.name}, ${this.jailed.b.name}`);
     // Her name known (or her bank card found): the department asks her bank for the account (it takes a while).
@@ -2916,7 +2960,7 @@ export class CaseUI {
           });
           row.append(r);
           body.append(row);
-        } else body.append(el('div', 'row', `${esc(V0.name)}<span class="dim">${e.ruled ? 'закрыто: самоубийство' : 'отложено'}${e.doubt?.told !== undefined ? `<br>${esc(`${he(city.people[e.doubt.who], 'звонил', 'звонила')} ${city.people[e.doubt.who].name}: ${e.doubt.text}`)}` : ''}</span>`));
+        } else body.append(el('div', 'row', `${esc(V0.name)}<span class="dim">${e.found ? he(V0, 'нашёлся', 'нашлась') : e.ruled ? 'закрыто: самоубийство' : 'отложено'}${e.doubt?.told !== undefined ? `<br>${esc(`${he(city.people[e.doubt.who], 'звонил', 'звонила')} ${city.people[e.doubt.who].name}: ${e.doubt.text}`)}` : ''}</span>`));
       }
     }
     // The bulletin: what the city did since the last case (the week before, on the first).
@@ -2944,7 +2988,7 @@ export class CaseUI {
     if (tapes.town) {
       const b = watch('Смотреть записи');
       b.classList.add('big');
-      side.append(el('h3', '', 'Город'), el('div', 'row', `Камера на каждом перекрёстке. С ${hhmm(tapes.t0)} до ${hhmm(tapes.t1)}.`), b);
+      side.append(el('h3', '', 'Город'), el('div', 'row', `Камера на каждом перекрёстке. ${this.k.lost ? 'Позавчера, с' : 'С'} ${hhmm(tapes.t0)} до ${hhmm(tapes.t1)}.`), b);
     }
     side.append(el('h3', '', 'У дверей'));
     for (const id of tapes.doors) {
@@ -2974,7 +3018,7 @@ export class CaseUI {
     const c = document.createElement('canvas'), g = c.getContext('2d')!;
     c.width = c.height = 64;
     c.className = 'shot';
-    if (n.seen.face) { g.drawImage(backdrop(), 32, 26, 64, 64, 0, 0, 64, 64); g.imageSmoothingEnabled = false; g.drawImage(faceCanvas(faceAt(this.h.city.people[n.seen.p], this.tapes.t0)), 32, 26, 64, 64, 0, 0, 64, 64); }
+    if (n.seen.face) { g.drawImage(backdrop(), 32, 26, 64, 64, 0, 0, 64, 64); g.imageSmoothingEnabled = false; g.drawImage(faceCanvas(faceAt(this.tapes.city.people[n.seen.p], this.tapes.t0)), 32, 26, 64, 64, 0, 0, 64, 64); }
     else g.drawImage(unknownFace(), 32, 26, 64, 64, 0, 0, 64, 64);
     return c;
   }

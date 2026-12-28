@@ -20,6 +20,7 @@ export function adviceOf(ui: CaseUI): Advice {
   const wait = (t: number | null): Advice => ({ id: 'wait', steps: [`Образец в лаборатории, напарник, наука думает.${t ? ` Обещали позвонить к ${hhmm(t)}.` : ''} Не сиди у телефона: поговори с теми, кого ещё не спрашивал.`] });
   const ready = (list: typeof k.clues) => list.map((c) => ui.labReady(c)).filter((t): t is number => t !== null).sort((a, b) => a - b)[0] ?? null;
 
+  if (k.lost) return lostAdvice(ui, q);
   // The body was found elsewhere (moved.ts): two places, and which one a question is about.
   const here = !k.moved || ['patrol', 'what', 'sled', 'crew'].includes(q) ? k.address : ui.trace.address, way = here === k.address ? 'scene' : 'flat';
   if (k.moved) {
@@ -271,5 +272,48 @@ export function adviceOf(ui: CaseUI): Advice {
       const open = questions(ui).find((x) => x.a === null);
       return open || cur ? last : { ...last, id: 'done' };
     }
+  }
+}
+
+/** Of one who is missing (lost.ts): the same three steps. */
+function lostAdvice(ui: CaseUI, q: string): Advice {
+  const { k, search: S } = ui, L = k.lost!, V = k.victim, him = he(V, 'его', 'её'), house = ui.h.city.buildings[L.b.id];
+  switch (q) {
+    case 'asker': return { id: 'asker', way: 'office', steps: [
+      'Там человек места себе не находит. А ты мне звонишь.',
+      'Начинают с того, кто заметил первым. Он знает про пропавшего больше, чем думает.',
+      'Отдел, внизу у входа. Поговори, возьми снимок и ключ.'] };
+    case 'home': return { id: 'home', way: 'scene', steps: [
+      'Дом много рассказывает о том, кто из него вышел. И как вышел.',
+      'Смотри, чего не хватает. Уводят в чём есть, а уходят в пальто и с сумкой.',
+      `${k.address}. Ключ у тебя. Осмотри дверь, вешалку и бумаги на столах.`] };
+    case 'seen': return { id: 'seen', way: 'scene', steps: [
+      'Человек не иголка. Кто-нибудь да видел.',
+      'За стенкой слышно, когда хлопает дверь. А на работе знают, кто во сколько ушёл.',
+      `${k.address}. Обойди соседей. Потом друзей, их назовут в Отделе.`] };
+    case 'phone': return { id: 'phone', steps: [
+      'Телефон молчит. Но молчать он начал в какую-то минуту.',
+      'Сел сам или выключили, оператор знает. И где это было, тоже.',
+      'Возьми рацию и попроси диспетчера соединить с оператором связи.'] };
+    case 'bank': return { id: 'bank', steps: [
+      'Без денег далеко не уйдёшь. Я пробовал.',
+      'Если брали деньги, банк записал когда и сколько.',
+      'Открой доску, вкладка «Дело». Запрос в банк справа, под местами.'] };
+    case 'cams': return { id: 'cams', steps: [
+      'Есть свидетель, который не спит, не пьёт и не врёт. Догадался?',
+      'Камеры, напарник. Позавчерашнее ещё не стёрли, но я бы не тянул.',
+      'Вызови по рации диспетчера и попроси записи.'] };
+    case 'where': return { id: 'where', steps: [
+      'Кино у тебя есть. Главного героя ты тоже знаешь в лицо.',
+      `Сначала пойми час, когда ${he(V, 'он вышел', 'она вышла')}. Его знают соседи, банк и оператор.`,
+      `Включи камеру возле дома на этот час. Найди ${him} и веди от камеры к камере, до двери.`] };
+    case 'hide': return { id: 'hide', way: S.flatKnown || S.open ? `p${L.host.id}` : `b${house.id}`, steps: [
+      'Ты нашёл дверь. Осталось, чтобы открыли.',
+      'Кто прячет друга, тот врёт с чистой совестью. Спорить с ним бесполезно, а вот показать можно.',
+      `${house.address}. Поговори с жильцами и спроси прямо, к кому ${he(V, 'он вошёл', 'она вошла')} позавчера.`] };
+    default: return { id: 'tell', way: 'office', steps: [
+      'Тут я тебе не помощник, напарник.',
+      'Один ждёт, другой просит молчать. Оба по-своему правы.',
+      'Возвращайся в Отдел и скажи то, с чем потом сам сможешь жить.'] };
   }
 }

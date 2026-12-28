@@ -24,7 +24,7 @@ export class Gus {
   get retired() { return !this.ui.mentor; }
   /** Worth calling: the case is begun, and he is not where he can be spoken to. */
   get away() {
-    const m = this.ui.mentor, begun = !!this.ui.k.clues.find((c) => c.kind === 'body')?.seen;
+    const m = this.ui.mentor, begun = this.ui.looked;
     return m ? (m.stage === 'gone' ? !m.at : m.stage === 'with' && begun && !m.near) : begun;
   }
   who(): Speaker {

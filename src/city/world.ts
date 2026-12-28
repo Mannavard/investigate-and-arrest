@@ -63,6 +63,8 @@ export interface CaseRec {
   ruled?: 'suicide';
   /** Wrongly: who cannot get over it, and why (own.ts). He rings up in the next case. */
   doubt?: import('./own').Doubt;
+  /** He was missing and has been found: what whoever asked was told, with whom he was, and why he had gone (lost.ts). */
+  found?: { told: 'address' | 'alive'; asker: number; host: number; why: string; about?: number };
   /** How long he got. */
   years?: number;
   /** Whom the detective gave his word not to touch, for a name (missing.ts). He remembers it. */

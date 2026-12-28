@@ -8,6 +8,7 @@
  * till receipt, a bill, a sticky note — so the player searches a home, not a list of clues.
  * Pictures and screens are drawn by closeup.ts; this is only what is in them.
  */
+import { AGO, whyPaper } from './lost';
 import { homeOfVictim } from './moved';
 import { he, hhmm } from './words';
 
@@ -370,7 +371,7 @@ export function things(k: Case, city: City): Things {
   };
   id.until = id.issued.replace(/\d{4}$/, (y) => String(+y + 10));
   // Whoever came in after the killer has it at home now.
-  if (!looted) put({ art: 'wallet', name: 'Кошелёк', open: 'wallet' }, robbed ? ['floor'] : rng.shuffle(['sideboard', 'night', 'desk', 'kitchen', 'coffee', 'coats'] as Surface[]));
+  if (!looted && !k.lost) put({ art: 'wallet', name: 'Кошелёк', open: 'wallet' }, robbed ? ['floor'] : rng.shuffle(['sideboard', 'night', 'desk', 'kitchen', 'coffee', 'coats'] as Surface[]));
   // The shop she bought food in: a real one near home (the all-night one, the market, the mall), the nearest few.
   const near = (b: Building) => Math.hypot(b.x - k.b.x, b.y - k.b.y);
   const shops = city.buildings.filter((b) => b.kind === 'market' || b.kind === 'mall' || (b.kind === 'shop' && /24|продукт|маркет/i.test(b.name))).sort((a, b) => near(a) - near(b)).slice(0, 3);
@@ -393,7 +394,8 @@ export function things(k: Case, city: City): Things {
   const total = bought.reduce((a, r) => a + r.q * r.p, 0);
   const rcTime = `${rng.int(17, 21)}:${String(rng.int(0, 59)).padStart(2, '0')}`;
   const byCard = rng.chance(0.7);
-  const rcDate = calDate(city.day, 1, true);
+  // Whoever is missing has bought nothing since.
+  const shopped = k.lost ? AGO + 1 : 1, rcDate = calDate(city.day, shopped, true);
   put({ art: 'receipt', name: 'Чек', doc: {
     paper: 'receipt', body: '', rc: {
       shop, address: shopB ? shopB.address : '', reg: `${rng.int(1000, 9999)}-${rng.int(100000, 999999)}`, till: rng.int(1, 4), no: rng.int(1200, 9800),
@@ -429,7 +431,7 @@ export function things(k: Case, city: City): Things {
   const day = (n: number) => calDate(city.day, n);
   if (V.job) statement.push({ date: '01.12', time: '06:00', what: `Зарплата · ${V.job.where.replace(/[«»]/g, '')}`, sum: rng.int(1800, 3600) });
   else statement.push({ date: '01.12', time: '06:00', what: 'Пенсия', sum: rng.int(900, 1500) });
-  if (byCard) statement.push({ date: day(1), time: rcTime, what: `Покупка · ${shop.replace(/[«»]/g, '')}`, sum: -Math.round(total * 100) / 100 });
+  if (byCard) statement.push({ date: day(shopped), time: rcTime, what: `Покупка · ${shop.replace(/[«»]/g, '')}`, sum: -Math.round(total * 100) / 100 });
   statement.push({ date: day(rng.int(3, 9)), time: '12:14', what: 'Доставка «Быстро»', sum: -rng.int(18, 60) });
   if (cards.some((c) => c.kind === 'gym')) statement.push({ date: '02.12', time: '09:30', what: `Абонемент · ${F.gym.replace(/[«»]/g, '')}`, sum: -45 });
   if (months) statement.push({ date: '10.12', time: '00:01', what: `Автоплатёж · ${F.utility} — отклонён: недостаточно средств`, sum: 0 });
@@ -446,9 +448,15 @@ export function things(k: Case, city: City): Things {
   // Thrown only where the card is gone: the dice of cases already begun stay as they fell.
   const tried = k.loot ? k.loot.atm : wallet.bankGone ? k.leave + rng.int(6, 20) * 60 : undefined;
   if (tried !== undefined) statement.push({ date: day(0), time: hhmm(tried), what: 'Снятие наличных · банкомат — отклонено: неверный ПИН', sum: 0 });
+  if (k.lost) {
+    // Where the month's money had gone before that: what was left is what he took.
+    const had = Math.round(statement.reduce((s, t) => s + t.sum, 0) - k.lost.sum - k.lost.rest);
+    if (had > 20) statement.push({ date: '05.12', time: '13:20', what: 'Перевод частному лицу', sum: -had });
+    statement.push({ date: day(AGO), time: hhmm(k.lost.atm), what: 'Снятие наличных · банкомат', sum: -k.lost.sum });
+  }
   const ord = (t: Tx) => { const [d, m] = t.date.split('.').map(Number); return m * 100000 + d * 2000 + parseInt(t.time) * 60 + parseInt(t.time.slice(3)); };
   statement.sort((a, b) => ord(b) - ord(a));
-  const balance = poor ? rng.int(2, 60) + rng.int(0, 99) / 100 : rng.int(400, 6000) + rng.int(0, 99) / 100;
+  const balance = k.lost ? k.lost.rest : poor ? rng.int(2, 60) + rng.int(0, 99) / 100 : rng.int(400, 6000) + rng.int(0, 99) / 100;
 
   // ---- the computer's own life ----
   const bank = { name: F.bank, mark: F.bankMark, color: '#1f5f7b' };
@@ -522,6 +530,7 @@ export function things(k: Case, city: City): Things {
 
   if (k.loot) leavings(k, k.loot, spots, city);
   if (k.staged) laidOut(k, k.staged, spots, phone, city);
+  if (k.lost) { const w = whyPaper(city, k); layer(new Rng(`why ${city.seed} ${k.n}`), spots)({ art: w.art, name: w.name, ev: { key: 'paper:why', title: w.title, text: w.text, tags: [] }, doc: w.doc }, ['desk', 'sideboard', 'kitchen', 'coffee', 'night'], (s) => SURFACES[s].k ?? 1); }
 
   // What the statement says against somebody, in a case made of cards: there it is one of the two places.
   const shown: Tag[] = k.suspects.filter((x) => x.seen?.includes('bank')).map((x) => ({ cat: 'motive', about: x.p.id }));

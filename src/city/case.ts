@@ -30,6 +30,7 @@ import { MOTIVE_CARDS, placesOf, type Place4 } from './cards';
 import { DECK, faults, framesFor, handsBy, levelOf, lure, nearOf, placed, sledSeen, type Deal, type Played } from './deck';
 import { FRAMES, frameOf, type Casting, type Frame } from './frames';
 import { buildStreet, shooters, type Street } from './street';
+import { dealLost } from './lost';
 import { NOTES, PLANS, STEPS, roundOf, stage, type Staged } from './staged';
 import { layOwn } from './own';
 import { PULLS, TOO_LONG, WAITS, finder, layMoved, parkAddress, sledOf, spotFor, waitsFor, type Moved } from './moved';
@@ -60,7 +61,9 @@ export type ClueKind = 'patrol' | 'body' | 'door' | 'weapon' | 'phone' | 'papers
   // The body was moved (moved.ts): the runners' tracks where it was found, the blood where she was killed.
   | 'sled' | 'blood'
   // The sled itself, from a home (sledge.ts).
-  | 'sledge';
+  | 'sledge'
+  // At the home of one who is missing: where his coat hung (lost.ts).
+  | 'pegs';
 /** A piece of the victim's furniture things can lie on, looked at close (devices.ts says what lies there). */
 export type Surface = 'desk' | 'coffee' | 'night' | 'kitchen' | 'shelf' | 'sideboard' | 'floor'
   | 'stove' | 'sink' | 'fridge' | 'bin' | 'bathtub' | 'shower' | 'basin' | 'toilet' | 'washer' | 'hamper'
@@ -137,6 +140,8 @@ export interface Case {
   staged?: Staged;
   /** Killed at home and found elsewhere: then `address` is where the call was to, `b` and `unit` still where it happened; the body and the tracks lie outside (`b` −1). */
   moved?: Moved;
+  /** Nobody is dead: `victim` (and, for want of any, `killer`) is the one who is missing, `caller` the one who waits at the station. */
+  lost?: import('./lost').Lost;
 }
 
 // ---- small words -------------------------------------------------------------------------------------
@@ -196,12 +201,17 @@ export function unitDoor(b: Building, f: number, uid: number) {
 }
 
 /** The front door of a house, in the same shape: inside is the hall, outside the path to the street. */
-function houseDoor(b: Building) {
+export function houseDoor(b: Building) {
   const x = b.door.x - b.x, y = b.door.y - b.y;
   const dy = b.front === 'S' ? 1 : -1;
   return { x, y, ix: x, iy: y - dy, ox: x, oy: y + dy };
 }
 
+/** What the phone, the papers and the wallet can lie on: each piece of furniture once, and the floor. */
+export const SURF: [Surface, string[]][] = [['desk', ['desk']], ['coffee', ['coffee']], ['night', ['nightstand']], ['kitchen', ['table']], ['shelf', ['bookshelf', 'shelf']], ['sideboard', ['sideboard', 'dresser']],
+  ['stove', ['stove']], ['sink', ['sink']], ['fridge', ['fridge']], ['bin', ['bin']],
+  ['bathtub', ['bathtub']], ['shower', ['shower']], ['basin', ['basin']], ['toilet', ['toilet']], ['washer', ['washer']], ['hamper', ['hamper']],
+  ['bed', ['bed']], ['wardrobe', ['wardrobe', 'closet']], ['sofa', ['sofa']], ['armchair', ['armchair']], ['coats', ['coats']]];
 /** Open floor of a home; in a house not the hall either (he is let in, and it happens in a room). */
 function freeTiles(b: Building, f: number, uid: number, noHall = false) {
   const fl = b.floors[f];
@@ -382,12 +392,16 @@ export interface Making {
   last?: Played[];
   /** The frame it has to have (the lab's ?kind=; a begun case has its own). */
   frame?: string;
+  /** The city as it was on the evening one was last seen (lost.ts): built only if it is wanted. */
+  then?: () => City;
   /** Only for a test: other frames than the game's. */
   deck?: Frame[];
 }
 /** The case number `n` of this city, by the number of the deck it is to be made with. */
 export function dealCase(city: City, n: number, o: Making = {}): Case | null {
   city.cordon = undefined;
+  // Not a card of the deck yet: asked for by name only.
+  if (o.frame === 'lost') return o.then ? dealLost(city, n, o.then) : null;
   const made = o.made ?? DECK, last = o.last ?? [], kind = o.frame === 'stranger' ? 'stranger' : o.frame ? 'known' : null;
   const recent = last.slice(-2).map((p) => p.motive).filter((m): m is Motive => !!m);
   // The first is always the same one, and simple: everything lies in sight, one secret.
@@ -873,11 +887,6 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
   lab('sled', 'Следы санок: два стальных полоза, между ними 34 см, на правом зазубрина. К телу санки шли гружёные, килограммов семьдесят или больше, обратно пустые. Для сравнения нужны сами санки.');
   if (hand.torn) lab('torn', `${cap(TORN[hand.torn].name)}: на ${hand.torn === 'button' ? 'ней' : 'нём'} волокна ${threads}. Вырвали с силой. Для сравнения нужна его одежда.`);
 
-  // What the phone, the papers and the wallet can lie on: each piece of furniture once, and the floor.
-  const SURF: [Surface, string[]][] = [['desk', ['desk']], ['coffee', ['coffee']], ['night', ['nightstand']], ['kitchen', ['table']], ['shelf', ['bookshelf', 'shelf']], ['sideboard', ['sideboard', 'dresser']],
-    ['stove', ['stove']], ['sink', ['sink']], ['fridge', ['fridge']], ['bin', ['bin']],
-    ['bathtub', ['bathtub']], ['shower', ['shower']], ['basin', ['basin']], ['toilet', ['toilet']], ['washer', ['washer']], ['hamper', ['hamper']],
-    ['bed', ['bed']], ['wardrobe', ['wardrobe', 'closet']], ['sofa', ['sofa']], ['armchair', ['armchair']], ['coats', ['coats']]];
   const surfaces: Surf[] = [];
   for (const [kind, kinds] of SURF) { if (kind === 'sink' && hand.guest === 'washed') continue; const f = furn(kinds); if (f && f !== dusty) surfaces.push({ kind, ...at(f, bodyT), ...(f.flip ? { flip: true } : {}) }); }
   surfaces.push({ kind: 'floor', ...g(spare()) });

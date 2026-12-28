@@ -64,6 +64,7 @@ export class Autopsy {
   /** Spoken to, wherever she stands. */
   talk() {
     const { ui } = this, { k } = ui, body = k.clues.find((c) => c.kind === 'body')!, who = ui.medic;
+    if (k.lost) { this.dlg.show([{ who, src: 'Судмедэксперт', text: `Вы ищете живого человека. Пусть он ко мне и не попадёт.` }]); return; }
     if (this.waits) { this.tell(); return; }
     if (this.told !== null) { this.dlg.show([{ who, src: 'Судмедэксперт', text: `Повторю: ${this.exact}. ${k.cause}. Остальное сделает лаборатория.` }]); return; }
     if (this.ready !== null) {

@@ -110,6 +110,8 @@ export const SIM0 = 4 * 3600;
 const DAY = 24 * 3600;
 /** The night liveNight last built (its day number): which days a rota works. */
 let simDay = 0;
+/** The shifts go by this night: put back once a city of another day has been built beside tonight's (lost.ts). */
+export function asOf(day: number) { simDay = day; }
 /** Walking speed, tiles per game second. */
 export const SPEED = 1.1;
 

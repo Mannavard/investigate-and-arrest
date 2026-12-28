@@ -88,7 +88,9 @@ saveWorld(W0);
 const seed = W0.seed;
 // Tonight's case: the one left open, else the next. ?case=N and ?day=D pick them by hand.
 const caseN = saved ? saved.n : q.get('case') && q.get('case') !== '0' ? Number(q.get('case')) : W0.cases.find((c) => c.verdict === null)?.n ?? W0.cases.length + 1;
-const night = saved ? saved.day : q.get('day') ? Number(q.get('day')) : W0.cases.find((c) => c.n === caseN)?.day ?? W0.day;
+const night = saved ? saved.day : q.get('day') ? Number(q.get('day')) : W0.cases.find((c) => c.n === caseN)?.day
+  // One is missing since two nights ago: the town has to have had them (lost.ts).
+  ?? (q.get('kind') === 'lost' ? Math.max(W0.day, 3) : W0.day);
 const t0 = performance.now();
 await stage('Строим улицы', 0.5, 400);
 const city = buildCity(W0, night);
@@ -473,7 +475,7 @@ function lightRooms(t: number) {
 /** The cars to be drawn: the town's, or the recording's. */
 const carsNow = () => tape ? tape.cars() : traffic.each();
 await stage('Открываем дело', 0.65, 300);
-const kase: CaseUI | null = caseOn ? startCase({ city, now: () => gameT + skip, advance: (s) => { skip += s; }, rushing: () => skip > 0, det, say, onScreen, booth, sfx: (n) => sound.fx(n), doorAsk, inDoorway: (p) => answer?.p === p, sit: (x, y, dx, dy, talk) => { det.seat = { ...(det.seat ?? { x: det.x, y: det.y }), talk }; det.x = x + 0.5; det.y = y + 0.5; det.dx = dx; det.dy = dy; }, doorOnly: (p) => answer?.p === p && !answer.intro, doorHello, shutHome }, caseN, saved ? saved.kind : q.get('kind')) : null;
+const kase: CaseUI | null = caseOn ? startCase({ city, now: () => gameT + skip, advance: (s) => { skip += s; }, rushing: () => skip > 0, det, say, onScreen, booth, sfx: (n) => sound.fx(n), doorAsk, inDoorway: (p) => answer?.p === p, giveKey, sit: (x, y, dx, dy, talk) => { det.seat = { ...(det.seat ?? { x: det.x, y: det.y }), talk }; det.x = x + 0.5; det.y = y + 0.5; det.dx = dx; det.dy = dy; }, doorOnly: (p) => answer?.p === p && !answer.intro, doorHello, shutHome }, caseN, saved ? saved.kind : q.get('kind')) : null;
 const cityMap = new CityMap({ city, det, kase: () => kase });
 await stage('Зажигаем фонари', 0.8, 500);
 // Painted once the case is there: a murder at a house brings the patrol car and the ambulance to its kerb.
@@ -489,9 +491,9 @@ if (kase) {
   const k = kase.k;
   // He is called at once: twenty minutes after the call he gets out at the victim's street door,
   // the patrol already there. Only the climb to the flat is left.
-  if (!q.get('time')) gameT = k.call + 20 * 60;
+  if (!q.get('time')) gameT = k.call + (k.lost ? 2 : 20) * 60;
   if (!q.get('start') && !q.get('at')) {
-    const b = k.b, out = b.front === 'S' ? 1 : -1;
+    const b = k.lost ? kase.police : k.b, out = b.front === 'S' ? 1 : -1;
     det.b = -1; det.f = 0; det.half = false;
     det.dx = 0; det.dy = -out;
     det.x = b.door.x + 0.5; det.y = b.door.y + out * 2 + 0.5;
@@ -516,8 +518,10 @@ if (kase) {
     }
   }
   // The patrol left the street door and the flat's door open — over a shop that has shut for the night too.
+  // The missing one has locked up after himself; the spare key is with whoever asked (lost.ts).
   for (const d of doors.values())
-    if (k.moved) { if (d.b === k.b.id && (k.house ? d.kind === 'front' : d.kind === 'unit' && d.unit === k.unit.id)) { d.hours = false; d.locked = false; } }
+    if (k.lost) { if (d.b === k.b.id && (k.house ? d.kind === 'front' : d.kind === 'unit' && d.unit === k.unit.id)) { d.hours = false; d.locked = true; } }
+    else if (k.moved) { if (d.b === k.b.id && (k.house ? d.kind === 'front' : d.kind === 'unit' && d.unit === k.unit.id)) { d.hours = false; d.locked = false; } }
     else if (d.b === k.b.id && (d.kind === 'front' || (d.kind === 'unit' && d.unit === k.unit.id))) { d.hours = false; d.locked = false; d.open = true; }
   // The court's duty entrance is open all night: the prosecutor on duty takes cases.
   for (const d of doors.values()) if (d.b === kase.courthouse.id && d.kind === 'front') { d.hours = false; d.locked = false; }
@@ -544,6 +548,12 @@ function setOpen(d: Door, open: boolean) {
   if (open && isLocked(d)) { say('Заперто.', 'no'); return; }
   d.open = open;
   passing.delete(d);
+}
+
+/** The spare key to a home, from whoever had it: to the street door too. */
+function giveKey(unit: number) {
+  const u = city.units[unit];
+  for (const d of doors.values()) if (d.b === u.b && (d.kind === 'front' || (d.kind === 'unit' && d.unit === unit)) && d.lock > 0) kit.keys.add(d.id);
 }
 
 /** The door of a home a patrol holds till it is searched: shut and locked, then opened for him by the man at it. */
@@ -699,6 +709,8 @@ function tickAnswer() {
   }
   if (!answer) return;
   const a = answer;
+  // What he was hiding is out: he lets the detective in.
+  if (kase?.search.open && a.p === kase.k.lost!.host) a.let = true;
   const w = locate(city, a.p, gameT);
   const B = city.buildings[a.d.b];
   const there = w.b === a.d.b && w.f === a.d.f && Math.abs(w.x - (B.x + a.at.x + 0.5)) < 0.3 && Math.abs(w.y - (B.y + a.at.y + 0.5)) < 0.3;
@@ -811,8 +823,8 @@ function doorAsk(p: Person) {
   if (!a.let) out.push({
     key: `in:${a.unit}`, text: 'Можно войти, осмотреться?', ask: () => {
       // Whoever has something to hide keeps the door; some people just do.
-      const guilty = kase?.k.killer === p;
-      const no = roll(2, p.id) < (guilty ? 0.7 : 0.15);
+      const guilty = kase?.k.killer === p || kase?.k.lost?.host === p;
+      const no = kase?.k.lost?.host === p || roll(2, p.id) < (guilty ? 0.7 : 0.15);
       if (no) return { text: guilty ? 'Нет. Без ордера — нет.' : 'Извините, не сейчас. Говорите здесь.', tags: [] };
       a.let = true;
       return { text: 'Проходите.', tags: [] };
@@ -1029,7 +1041,7 @@ function drawDoors(interiors: { b: Building; f: number }[]) {
   for (const { b, f } of interiors) drawFloorDoors(S, doorsOf.get(`${b.id}:${f}`) ?? [], b, b.x * T - vx, b.y * T - vy);
   // The scene's door: the flat's own, a house's street door.
   if (kase && !kase.closed) for (const { b, f } of interiors) {
-    if (b !== kase.k.b || (kase.k.moved && !kase.trace.known)) continue;
+    if (b !== kase.k.b || (kase.k.moved && !kase.trace.known) || kase.k.lost) continue;
     for (const d of doorsOf.get(`${b.id}:${f}`) ?? [])
       if (kase.k.house ? d.kind === 'front' : d.kind === 'unit' && d.unit === kase.k.unit.id) drawTape(S, d, d.gx * T - vx, d.gy * T - vy);
   }
@@ -1135,7 +1147,7 @@ const garage = new Garage({
   drawSeller: (g, x, y, dx, dy) => drawPerson(g, x, y, SELLER_LOOK, dx, dy, 0, false),
 }, startB ? { x: (startB.door.x + 0.5) * T, y: (startB.front === 'S' ? startB.door.y + 1.5 : startB.door.y - 0.5) * T } : { x: det.x * T, y: det.y * T }, q.get('cash') ? Number(q.get('cash')) : undefined);
 // The patrol is still at the scene, lights going.
-if (kase) garage.scene(kase.k.moved ? { x: kase.k.moved.track[0].x, y: kase.k.moved.track[0].y, open: true } : kase.k.b, !!kase.k.street);
+if (kase && !kase.k.lost) garage.scene(kase.k.moved ? { x: kase.k.moved.track[0].x, y: kase.k.moved.track[0].y, open: true } : kase.k.b, !!kase.k.street);
 /** The case's own cars: they drive in the traffic. */
 if (kase) kase.squad = new Squad({ city, world, traffic, light: lightFor, clock: () => gameT });
 /** Police and ambulance lights this frame (world px), for their glow on the next. */
@@ -2181,7 +2193,7 @@ last = performance.now();
 // A new city opens on its street and a few lines under it; the night starts as they fade.
 if (introOn) {
   introUp = true;
-  playIntro(kase && { at: hhmm(kase.k.call), address: kase.k.address }, () => { introUp = false; });
+  playIntro(kase && !kase.k.lost ? { at: hhmm(kase.k.call), address: kase.k.address } : null, () => { introUp = false; });
 }
 requestAnimationFrame(frame);
 

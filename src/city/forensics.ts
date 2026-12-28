@@ -45,16 +45,17 @@ export class Forensics {
 
   // ---- what there is for them ----
 
-  private get body() { return this.ui.k.clues.find((c) => c.kind === 'body')!; }
+  /** None: nobody is dead (lost.ts), and there is nothing for them. */
+  private get body() { return this.ui.k.clues.find((c) => c.kind === 'body'); }
   private stops() { return [...(this.run?.stops ?? []), ...this.later]; }
   /** Everything is gone from the scene. */
-  get cleared() { return this.body.taken; }
+  get cleared() { return !!this.body?.taken; }
   /** The van is out, or being unloaded. */
   get out() { return !!this.run; }
   /** They are at the scene, or on their way to it. */
   get atScene(): 'drive' | 'work' | null { return !this.stops().some((s) => s.k === 'scene') ? null : this.run?.phase === 'work' && this.run.stops[0].k === 'scene' ? 'work' : 'drive'; }
   /** The scene is theirs to take, and nobody has asked them. */
-  get sceneDue() { return !this.cleared && !this.atScene; }
+  get sceneDue() { return !!this.body && !this.cleared && !this.atScene; }
   /** The same for where she was killed, when the body lay elsewhere (moved.ts). */
   get atFlat(): 'drive' | 'work' | null { return !this.stops().some((s) => s.k === 'flat') ? null : this.run?.phase === 'work' && this.run.stops[0].k === 'flat' ? 'work' : 'drive'; }
   /** He has been in there and seen what there is; they have not. */
@@ -210,7 +211,7 @@ export class Forensics {
       case 'spotted': { const c = clues[d.c]; c.seen = true; ui.spotted(c); break; }
       case 'packed': clues[d.c].taken = true; break;
       case 'wrap': this.wrapped = true; break;
-      case 'lift': this.body.taken = true; if (this.run) this.run.body = true; if (!ui.k.moved) ui.cleared(); break;
+      case 'lift': this.body!.taken = true; if (this.run) this.run.body = true; if (!ui.k.moved) ui.cleared(); break;
       case 'flat': this.flatDone = true; ui.cleared(); break;
       case 'pick': if (this.run) this.pick(this.run.stops[0]); break;
       case 'table': this.laid = true; ui.bodyIn(); break;
@@ -292,16 +293,16 @@ export class Forensics {
   drawFloor(g: Ctx, vx: number, vy: number, b: number, f: number) {
     const { k, police } = this.ui;
     if (this.laid && b === police.id) { const t = table(police); if (t && t.f === f) sheet(g, t.x * T - vx, t.y * T - vy); }
-    if (!this.isScene(b, f)) return;
+    if (!this.body || !this.isScene(b, f)) return;
     if (this.wrapped && !this.body.taken && (!k.moved || b < 0)) bag(g, !k.moved && (k.body.side === 'N' || k.body.side === 'S'), this.body.x * T - vx, this.body.y * T - vy);
   }
   /** Cards by the evidence: over the blood, on the side away from the body. */
   drawCards(g: Ctx, vx: number, vy: number, b: number, f: number) {
-    const { k } = this.ui;
-    if (!this.isScene(b, f)) return;
+    const { k } = this.ui, { body } = this;
+    if (!body || !this.isScene(b, f)) return;
     for (const c of k.clues) {
       if (k.moved && (c.b < 0) !== (b < 0)) continue;
-      const n = this.ui.cardNo(c), left = c.x < this.body.x && Math.hypot(c.x - this.body.x, c.y - this.body.y) < 2;
+      const n = this.ui.cardNo(c), left = c.x < body.x && Math.hypot(c.x - body.x, c.y - body.y) < 2;
       if (n) card(g, Math.round(c.x * T - vx) + (left ? -9 : 4), Math.round(c.y * T - vy) - 7, n);
     }
   }
