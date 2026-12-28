@@ -96,7 +96,7 @@ export class Taxi {
     if (kase) {
       const r = kase.route;
       if (r) { const bi = city.bidx[Math.floor(r.y) * MW + Math.floor(r.x)]; if (bi >= 0) add('По маршруту', city.buildings[bi]); }
-      add('Место преступления', kase.k.b);
+      if (!kase.k.moved || kase.trace.known) add('Место преступления', kase.k.b);
       add('Отдел', kase.police);
       add('Суд', kase.courthouse);
       add('Дом', kase.home?.b);

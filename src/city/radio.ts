@@ -24,22 +24,23 @@ export class Radio {
   constructor(private ui: CaseUI, private dlg: Dialogue, readonly gus: Gus) {}
 
   /** There is someone to call, and something to call about. */
-  get ready() { return !this.ui.closed && (this.gus.away || this.ui.forensics.wanted || this.ui.takedown.wanted || this.ui.tapes.wanted || this.ui.missing.wanted || this.ui.ruling.wanted || this.ui.ruling.again); }
+  get ready() { return !this.ui.closed && (this.gus.away || this.ui.forensics.wanted || this.ui.trace.tagDue || this.ui.takedown.wanted || this.ui.tapes.wanted || this.ui.missing.wanted || this.ui.ruling.wanted || this.ui.ruling.again); }
   /** Out in his hand, at the list of whom to call. */
   get out() { return this.dlg.speaker === this.idle; }
 
   /** The call that begins every case. */
   opening(): string {
-    const { k } = this.ui, what = `Диспетчер. ${k.street ? `Стрельба на улице, есть убитый: ${k.address}, у входа` : k.staged ? `Соседи слышали хлопок, дверь заперта, внутри ${he(k.victim, 'мёртвый мужчина', 'мёртвая женщина')}. Похоже, ${he(k.victim, 'сам', 'сама')}. ${k.address}` : `Убийство: ${k.address}`}, звонок в ${hhmm(k.call)}. На месте патрульный.`;
-    return `${what} ${k.n === 1 ? 'Мэллори ждёт вас у входа. Уже два раза спросил, есть ли у вас часы.' : ['Кофе советую взять с собой.', 'Соседи не спят, так что будить никого не придётся.', 'Вечер был слишком тихий, я так и знала.'][k.n % 3]}`;
+    const { k } = this.ui, what = `Диспетчер. ${k.moved ? `Прохожий нашёл ${he(k.victim, 'мёртвого мужчину', 'мёртвую женщину')} под деревом. ${k.address}` : k.street ? `Стрельба на улице, есть убитый: ${k.address}, у входа` : k.staged ? `Соседи слышали хлопок, дверь заперта, внутри ${he(k.victim, 'мёртвый мужчина', 'мёртвая женщина')}. Похоже, ${he(k.victim, 'сам', 'сама')}. ${k.address}` : `Убийство: ${k.address}`}, звонок в ${hhmm(k.call)}. На месте патрульный.`;
+    return `${what} ${k.moved ? ['Кофе советую взять с собой.', 'Говорят, тело без пальто. В такую-то погоду.', 'Вечер был слишком тихий, я так и знала.'][k.n % 3] : k.n === 1 ? 'Мэллори ждёт вас у входа. Уже два раза спросил, есть ли у вас часы.' : ['Кофе советую взять с собой.', 'Соседи не спят, так что будить никого не придётся.', 'Вечер был слишком тихий, я так и знала.'][k.n % 3]}`;
   }
 
   open() {
     const { gus } = this, K = this.ui.takedown, F = this.ui.forensics, n = F.waiting.length, rows: Choice[] = [
       ...(this.ui.ruling.wanted ? [{ text: this.ui.harris.name, mark: { text: 'Доложить, что это было', cls: 'dim' as const }, run: () => this.ui.ruling.ask() }] : []),
       ...(this.ui.ruling.again ? [{ text: this.ui.harris.name, mark: { text: 'Изменить решение', cls: 'dim' as const }, run: () => this.ui.ruling.reconsider() }] : []),
-      ...(F.wanted ? [{ text: 'Криминалисты', mark: { text: F.sceneDue ? 'Вызвать на место' : `Забрать улики: ${n}`, cls: 'dim' as const }, run: () => this.crew() }] : []),
+      ...(F.wanted ? [{ text: 'Криминалисты', mark: { text: F.sceneDue ? 'Вызвать на место' : F.flatDue ? 'Вызвать в дом' : `Забрать улики: ${n}`, cls: 'dim' as const }, run: () => this.crew() }] : []),
       ...(K.wanted ? [{ text: 'Группа задержания', mark: { text: K.due ? cap(K.state) : 'Вызвать', cls: 'dim' as const }, run: () => K.whom(() => this.open()) }] : []),
+      ...(this.ui.trace.tagDue ? [{ text: 'Бирка прачечной', mark: { text: 'Узнать, чья', cls: 'dim' as const }, run: () => this.sent(this.ui.trace.ask()) }] : []),
       ...(this.ui.tapes.wanted ? [{ text: 'Городские камеры', mark: { text: 'Запросить записи', cls: 'dim' as const }, run: () => this.cameras() }] : []),
       ...(this.ui.missing.wanted ? [{ text: 'Список пропавшего', mark: { text: this.ui.missing.any ? 'Дополнить' : `Передать: ${this.ui.missing.list.length}`, cls: 'dim' as const }, run: () => this.sent(this.ui.missing.send()) }] : []),
       ...(gus.away ? [{ text: 'Гас Мэллори', mark: { text: gus.retired ? 'Позвонить на пенсию' : 'Спросить совета', cls: 'dim' as const }, run: () => gus.advise() }] : []),
@@ -65,6 +66,17 @@ export class Radio {
   /** The technicians: to the scene, or for what has been left for them. */
   private crew() {
     const F = this.ui.forensics, n = F.waiting.length, picks = () => { F.callPicks(); this.sent('Отправила. Заберут и отвезут в лабораторию.'); };
+    // Two places: whichever of them they have not been to.
+    if (this.ui.k.moved && F.flatDue) {
+      const { trace } = this.ui, home = () => { F.callFlat(); this.sent('Фургон выезжает. Второй адрес за ночь, они уже считают сверхурочные.'); };
+      if (!F.sceneDue && !n) { home(); return; }
+      this.dlg.choose(this.ui.dispatcher, 'Криминалисты свободны. Куда их?', [
+        ...(F.sceneDue ? [{ text: `Где нашли тело: ${this.ui.k.address}.`, run: () => this.scene() }] : []),
+        { text: `В дом: ${trace.address}.`, run: home },
+        ...(n ? [{ text: `Забрать улики: ${n}.`, run: picks }] : []),
+      ], () => this.open(), 'Назад', {});
+      return;
+    }
     if (!F.sceneDue) {
       // Once they have been, the man at the door goes too.
       if (F.waiting.some((c) => c.wait?.unit !== undefined)) this.dlg.choose(this.ui.dispatcher, 'Заберут всё, что вы отметили, и пост у двери снимем. Осмотр закончен?', [{ text: 'Закончен. Пусть едут.', run: picks }, { text: 'Ещё посмотрю.', run: () => this.shut() }], () => this.open(), 'Назад', {});

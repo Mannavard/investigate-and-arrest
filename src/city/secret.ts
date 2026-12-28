@@ -21,6 +21,7 @@ import { nameIn, placeIn } from './speech';
 import { eyes, onTape, type Eye } from './tape/passes';
 import { inWear } from './wear';
 import { cap, he, hhmm } from './words';
+import { blindOf, type Moved } from './moved';
 
 export type SecretKind = 'affair' | 'visited' | 'found' | 'covers' | 'side' | 'police';
 /** cam — a recording; word — somebody's; note — her message or a leaf of hers; print — fingers; sole; lab; base — the department's; home — at his place. */
@@ -65,6 +66,8 @@ export interface Night {
   street?: true;
   /** She lies behind a locked door: nobody has come in after. */
   shut?: true;
+  /** Where she was left (moved.ts). */
+  moved?: Moved;
   /** Nobody did it: there is no one to be told from. */
   own?: true;
 }
@@ -95,7 +98,7 @@ export function secretsOf(k: Night): Secret[] {
   const { city, n } = k, rng = new Rng(city.seed * 4421 + n * 6841 + 29);
   const list = k.suspects.filter((s) => !s.killer).flatMap((s) => wishes(k, s).map((w) => ({ s, ...w, w: w.w * (0.6 + 0.8 * rng.next()) }))).sort((a, b) => b.w - a.w);
   const want = k.want ? rng.int(...k.want) : k.first || rng.next() < 0.45 ? 1 : 2, out: Secret[] = [];
-  const net = { eyes: eyes(city, k.b.id), busy: new Set<number>([k.K.id, k.V.id]) };
+  const net = { eyes: eyes(city, blindOf(k)), busy: new Set<number>([k.K.id, k.V.id]) };
   for (const { s, make } of list) {
     if (out.length >= want) break;
     if (out.some((x) => x.p === s.p) || net.busy.has(s.p.id)) continue;

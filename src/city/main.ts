@@ -499,6 +499,16 @@ if (kase) {
     for (const step of [2, 1, 3]) if (walkTile(b.door.x, b.door.y + out * step)) { det.y = b.door.y + out * step + 0.5; break; }
     // The first case: he starts some way down the pavement, his partner waits at the door. The way to him
     // is laid: he does not know yet that there is one to ask for.
+    // Found out in a park: from the road, by the tracks, along them to the body.
+    if (k.moved) {
+      const { track, x, y } = k.moved, from = track[0];
+      let best = Infinity;
+      for (let ty = Math.floor(from.y) - 5; ty <= from.y + 5; ty++) for (let tx = Math.floor(from.x) - 5; tx <= from.x + 5; tx++) {
+        const off = Math.min(...track.map((t) => Math.hypot(t.x - tx - 0.5, t.y - ty - 0.5))), far = Math.hypot(from.x - tx - 0.5, from.y - ty - 0.5);
+        if (off > 1.2 && far < best && walkTile(tx, ty) && city.ground[ty * MW + tx] !== GD.ROAD) { best = far; det.x = tx + 0.5; det.y = ty + 0.5; }
+      }
+      det.dx = x - det.x; det.dy = y - det.y;
+    }
     if (k.n === 1) {
       const m = meeting(city, k);
       Object.assign(det, m.det, { dx: -m.dir, dy: 0 });
@@ -507,7 +517,8 @@ if (kase) {
   }
   // The patrol left the street door and the flat's door open — over a shop that has shut for the night too.
   for (const d of doors.values())
-    if (d.b === k.b.id && (d.kind === 'front' || (d.kind === 'unit' && d.unit === k.unit.id))) { d.hours = false; d.locked = false; d.open = true; }
+    if (k.moved) { if (d.b === k.b.id && (k.house ? d.kind === 'front' : d.kind === 'unit' && d.unit === k.unit.id)) { d.hours = false; d.locked = false; } }
+    else if (d.b === k.b.id && (d.kind === 'front' || (d.kind === 'unit' && d.unit === k.unit.id))) { d.hours = false; d.locked = false; d.open = true; }
   // The court's duty entrance is open all night: the prosecutor on duty takes cases.
   for (const d of doors.values()) if (d.b === kase.courthouse.id && d.kind === 'front') { d.hours = false; d.locked = false; }
   // His own flat: an empty one near the station; he has the keys.
@@ -539,7 +550,9 @@ function setOpen(d: Door, open: boolean) {
 function shutHome(unit: number, shut: boolean) {
   const u = city.units[unit];
   for (const d of doors.values()) {
-    if (d.b !== u.b || d.broken || (u.kind === 'house' ? d.kind !== 'front' : d.kind !== 'unit' || d.unit !== unit)) continue;
+    // Where she was killed: found at last, the patrol opens the house to him as well (trace.ts).
+    const front = u.kind === 'house' || (!shut && !!kase?.k.moved && kase.k.unit === u);
+    if (d.b !== u.b || d.broken || !((front && d.kind === 'front') || (u.kind !== 'house' && d.kind === 'unit' && d.unit === unit))) continue;
     d.hours = false;
     d.locked = shut;
     d.open = !shut;
@@ -1016,7 +1029,7 @@ function drawDoors(interiors: { b: Building; f: number }[]) {
   for (const { b, f } of interiors) drawFloorDoors(S, doorsOf.get(`${b.id}:${f}`) ?? [], b, b.x * T - vx, b.y * T - vy);
   // The scene's door: the flat's own, a house's street door.
   if (kase && !kase.closed) for (const { b, f } of interiors) {
-    if (b !== kase.k.b) continue;
+    if (b !== kase.k.b || (kase.k.moved && !kase.trace.known)) continue;
     for (const d of doorsOf.get(`${b.id}:${f}`) ?? [])
       if (kase.k.house ? d.kind === 'front' : d.kind === 'unit' && d.unit === kase.k.unit.id) drawTape(S, d, d.gx * T - vx, d.gy * T - vy);
   }
@@ -1122,7 +1135,7 @@ const garage = new Garage({
   drawSeller: (g, x, y, dx, dy) => drawPerson(g, x, y, SELLER_LOOK, dx, dy, 0, false),
 }, startB ? { x: (startB.door.x + 0.5) * T, y: (startB.front === 'S' ? startB.door.y + 1.5 : startB.door.y - 0.5) * T } : { x: det.x * T, y: det.y * T }, q.get('cash') ? Number(q.get('cash')) : undefined);
 // The patrol is still at the scene, lights going.
-if (kase) garage.scene(kase.k.b, !!kase.k.street);
+if (kase) garage.scene(kase.k.moved ? { x: kase.k.moved.track[0].x, y: kase.k.moved.track[0].y, open: true } : kase.k.b, !!kase.k.street);
 /** The case's own cars: they drive in the traffic. */
 if (kase) kase.squad = new Squad({ city, world, traffic, light: lightFor, clock: () => gameT });
 /** Police and ambulance lights this frame (world px), for their glow on the next. */
@@ -2027,7 +2040,7 @@ function drawFolk(inside: boolean, extra: ((g: Ctx) => void)[] = []) {
     const fo = kase.forensics, { b: sb, unit } = kase.k;
     const seen = (b: number, f: number) => (det.b === b && det.f === f) || (det.b < 0 && peek === b && f === 0) || (xray && f === 0 && det.b !== b);
     figs.push(...fo.figures(inside, seen, vx, vy, gameT, (g) => g === S), ...kase.takedown.figures(inside, seen, vx, vy, gameT, (g) => g === S), ...kase.posts.figures(inside, seen, vx, vy, gameT));
-    if (!inside && kase.k.street) bodyOnly.push(() => fo.drawCards(S, vx, vy, -1, 0));
+    if (!inside && (kase.k.street || kase.k.moved)) bodyOnly.push(() => fo.drawCards(S, vx, vy, -1, 0));
     else if (inside && !kase.k.street && seen(sb.id, unit.floor)) bodyOnly.push(() => fo.drawCards(S, vx, vy, sb.id, unit.floor));
   }
   figs.push(...extra);

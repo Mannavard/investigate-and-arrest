@@ -50,9 +50,11 @@ export interface Scanner { readonly on: boolean; toggle(): void; marks(view: str
 export interface ThingShot { art: 'knife' | 'knifeblock' | 'blockfull' | 'statue' | 'hammer' | 'bottle' | 'cord' | 'cups' | 'washed' | 'print' | 'door' | 'casing' | 'button' | 'slider' | 'lace' | 'blade' | 'pistol'
   // Out in the street (street.ts), a burglary (loot.ts).
   | 'casings' | 'tracks' | 'glass'
+  // A body that was moved (moved.ts).
+  | 'runners' | 'tag'
   // Laid out as a suicide (staged.ts).
   | 'doorshut' | 'keys' | 'mug' | 'mug-r'
-  | 'doorbroken' | 'drawer' | 'dust' | 'gearbox' | 'camera' | 'tablet' | 'speaker' | 'watch' | 'ring' | 'snap-watch' | 'snap-ring'; name: string; text: string; /** What it lies on, if not on what its like does. */ on?: 'floor' | 'table' }
+  | 'doorbroken' | 'drawer' | 'dust' | 'gearbox' | 'camera' | 'tablet' | 'speaker' | 'watch' | 'ring' | 'snap-watch' | 'snap-ring'; name: string; text: string; /** What it lies on, if not on what its like does. */ on?: 'floor' | 'table'; /** Written on the laundry's tag. */ mark?: string }
 
 /** The stage of every close-up, in art px. */
 const W = 256, H = 192;
@@ -60,7 +62,7 @@ const W = 256, H = 192;
 const UNDER: Record<ThingShot['art'], 'floor' | 'table' | null> = {
   knifeblock: null, blockfull: null, knife: 'floor', statue: 'floor', hammer: 'floor', bottle: 'floor', cord: 'floor', casing: 'floor', button: 'floor', slider: 'floor', lace: 'floor',
   cups: 'table', blade: 'table', pistol: 'table', washed: null, print: null, door: null,
-  casings: null, tracks: null, glass: null,
+  casings: null, tracks: null, glass: null, runners: null, tag: null,
   doorshut: null, keys: 'table', mug: 'table', 'mug-r': 'table',
   doorbroken: null, drawer: null, dust: null, 'snap-watch': null, 'snap-ring': null, gearbox: 'table', camera: 'table', tablet: 'table', speaker: 'table', watch: 'table', ring: 'table',
 };
@@ -1519,6 +1521,8 @@ export class Closeup {
       g.clearRect(0, 0, W, H);
       if (under) { g.drawImage(IMG[under], 0, 0); g.drawImage(im, Math.round((W - im.naturalWidth) / 2), Math.round((H - im.naturalHeight) / 2)); }
       else g.drawImage(im, 0, 0);
+      // The number inked on the tag, twice the size of the signs' letters.
+      if (shot.mark) { g.save(); g.translate(Math.round(124 - shot.mark.length * 4), 81); g.scale(2, 2); pixelText(g, shot.mark, 0, 0, '#2a2c46'); g.restore(); }
       uv.draw(g, 0);
     };
     paint();

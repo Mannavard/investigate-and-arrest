@@ -18,13 +18,14 @@ import { kindOf, type Kind } from './grill';
 import { HOUSE, tornOf, touches, type Hand, type Way } from './hand';
 import { stole } from './loot';
 import { latents } from './prints';
+import { blindOf, nearKilling } from './moved';
 import { shownIn } from './staged';
 import { refuses } from './swab';
 import { eyes, onTape } from './tape/passes';
 import type { CaseRec } from './world';
 
-/** How cases are made now. 0: before the killers' hands were told apart; 1: by the hand; 2: by the people's history; 3: of cards; 4: with a robbery among the frames; 5: with a gang's shooting in the street; 6: with a killing laid out as a suicide; 7: with a suicide that is one. */
-export const DECK = 7;
+/** How cases are made now. 0: before the killers' hands were told apart; 1: by the hand; 2: by the people's history; 3: of cards; 4: with a robbery among the frames; 5: with a gang's shooting in the street; 6: with a killing laid out as a suicide; 7: with a suicide that is one; 8: with a body that was moved. */
+export const DECK = 8;
 /** By which of them this one was made. */
 export const madeBy = (r: Pick<CaseRec, 'made' | 'hands' | 'past'>): number => r.made ?? (r.past ? 2 : r.hands ? 1 : 0);
 
@@ -71,7 +72,7 @@ export function lure(d: Deal, K: Person, m: Motive): number {
 export function handsBy(city: City, K: Person, motive: string, F: Frame, d: Deal): Hand[] {
   const rng = new Rng(city.seed * 6151 + d.n * 3571 + K.id * 17 + 3), kind = kindOf(K, F.id === 'robbery' ? 'robbery' : F.stranger ? 'stranger' : motive), nature = NATURES[kind], gun = armed(city, K, d.n);
   const lately = d.last.slice(1 - APART.hand), last = d.last[d.last.length - 1]?.touch;
-  const ways = (Object.entries(nature.ways) as [Way, number][]).filter(([w]) => (w !== 'gun' || gun) && WAY_CARDS[w].since <= d.made)
+  const ways = (Object.entries(nature.ways) as [Way, number][]).filter(([w]) => (w !== 'gun' || gun) && !(F.id === 'moved' && (w === 'gun' || w === 'cord')) && WAY_CARDS[w].since <= d.made)
     .map(([w, x]) => ({ w, x: rng.next() ** (1 / x) })).sort((a, b) => b.x - a.x).map((x) => x.w);
   const out: Hand[] = [];
   // It has to look like her own doing: one way only, and a pistol that leads to nobody, so he need not own one.
@@ -121,11 +122,11 @@ export function seenAt(k: Case, city: City, p: Person, T = things(k, city)): Pla
 }
 
 /** What shows that he was near, and on how many cameras his face is: all that is needed for it is known before the rest of a case is made. */
-export function nearOf(city: City, k: Pick<Case, 'killer' | 'b' | 'tk' | 'dep' | 'call' | 'saw' | 'glimpse'>): { near: Near[]; faces: number } {
+export function nearOf(city: City, k: Pick<Case, 'killer' | 'b' | 'tk' | 'dep' | 'call' | 'saw' | 'glimpse' | 'moved'>): { near: Near[]; faces: number } {
   const { killer: K, b, tk } = k;
   // As long as the recordings go (tape/box.ts), and near is what its notes count for near.
-  const shots = onTape(city, eyes(city, b.id), K, k.dep, k.call + 20 * 60).filter((x) => x.face);
-  const byIt = shots.some((x) => Math.hypot(x.eye.x - b.door.x - 0.5, x.eye.y - b.door.y - 0.5) < 45 && Math.abs(x.t - tk) <= 45 * 60);
+  const shots = onTape(city, eyes(city, blindOf(k)), K, k.dep, k.call + 20 * 60).filter((x) => x.face);
+  const byIt = shots.some((x) => nearKilling(k, x.eye, x.t));
   const kin = city.people.some((q) => q !== K && !q.gone && q.home !== null && q.home === K.home && !!sawOf(city, q, K, tk - 60, tk + 60, k.call + 3600, tk)?.tags.length);
   const near = ([['street', k.saw.size > 0], ['window', [...k.glimpse.values()].some((g) => g.tags.length)], ['camera', byIt], ['kin', kin]] as [Near, boolean][]).filter(([, x]) => x).map(([n]) => n);
   return { near, faces: new Set(shots.map((x) => x.eye.id)).size };
@@ -148,6 +149,12 @@ export function weigh(city: City, k: Case): Weight {
   return { why, near, touch, faces, who: why.length + Math.min(2, faces) + near.filter((x) => x !== 'camera').length };
 }
 
+/** The recording that shows him come out of her door with the sled, and the face to follow him by; null: none does. */
+export function sledSeen(city: City, k: Pick<Case, 'b' | 'killer' | 'moved'>) {
+  const m = k.moved!, all = onTape(city, eyes(city, blindOf(k)), k.killer, m.out - 5, m.laid);
+  return all.some((x) => x.face) && all.some((x) => x.eye.cross) ? all.find((x) => x.from === k.b.id) ?? null : null;
+}
+
 /** The rules of balance (docs/case-schema.md) it breaks, in words; none: it can be solved, and not in one way only. */
 export function faults(city: City, k: Case, w = weigh(city, k), d?: Deal): string[] {
   const out: string[] = [];
@@ -166,6 +173,8 @@ export function faults(city: City, k: Case, w = weigh(city, k), d?: Deal): strin
   if (!own) need([w.why.length > 0 || !!k.street, w.near.includes('camera'), refuses(k, city, k.killer) || (!!k.loot && stole(city, k.killer))].filter(Boolean).length >= 2, 'ордер не на чем получить');
   if (!own) need(w.touch.filter((t) => t !== 'fingers').length >= 2, 'касался: меньше двух улик');
   if (!own) need(w.touch.some((t) => t !== 'fingers' && t !== 'print'), 'касался: одного следа мало для суда');
+  // Both ways to where she lived: the one with the sled, seen on his way from her door; and somebody who knows her there.
+  if (k.moved) need(sledSeen(city, k) !== null, 'тело перенесли: камеры не доведут до дома');
   need(k.suspects.length === 3, 'подозреваемых меньше трёх');
   need(!!(k.secrets?.length || k.street) && k.secrets!.every((s) => s.proofs.filter((x) => x.clears).length >= 2 && s.proofs.every((x) => !x.clears || SECRET_CARDS[s.kind].clears.includes(x.by))), 'тайну нечем снять');
   need(!k.staged || !!own || (k.staged.signs.length >= 3 && shownIn(k, things(k, city))), 'самоубийство: меньше трёх нестыковок, или их не увидеть');

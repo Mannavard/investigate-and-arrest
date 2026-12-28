@@ -28,7 +28,8 @@ function taking(ui: CaseUI): Task | null {
 
 export function taskOf(ui: CaseUI, q: Question): Task {
   const k = ui.k;
-  const scene = { text: k.address, route: 'scene' };
+  // Where she was killed, if she was found elsewhere: all but the body and the tracks is there (moved.ts).
+  const park = { text: k.address, route: 'scene' }, scene = k.moved && !['patrol', 'what', 'sled', 'crew', 'name', 'place'].includes(q.id) ? { text: ui.trace.address, route: 'flat' } : park;
   const her = { text: 'лаборатория в Отделе', route: 'medic' };
   const [id, about] = q.id.split(':');
   const homeOf = (pid: number) => {
@@ -39,14 +40,24 @@ export function taskOf(ui: CaseUI, q: Question): Task {
     case 'gus': return { title: 'Поговори с Мэллори', why: 'Он ждёт тебя у входа.', where: { text: k.address, route: 'gus' } };
     case 'patrol': return { title: 'Поговори с патрульным', why: 'Он приехал первым. Узнай, кто вызвал полицию и что он застал.', where: scene };
     case 'what': return ui.forensics.cleared && !k.clues.find((c) => c.kind === 'body')!.seen ? { title: 'Поговори с доктором Крейн', why: 'Тело увезли до осмотра. Она скажет, как и когда это случилось.', where: her } : { title: 'Осмотри тело', why: 'Узнай, как это случилось и давно ли.', where: scene };
-    case 'name': if (k.street) return { title: `Узнай, кто ${he(k.victim, 'погибший', 'погибшая')}`, why: `Осмотри вещи из карманов. Имя знает и ${he(k.victim, 'его', 'её')} компания у входа.`, where: scene };
+    case 'sled': return { title: 'Осмотри следы на снегу', why: 'Крови почти нет, а рядом следы. Посмотри, что здесь тащили и откуда.', where: scene };
+    case 'place': {
+      const T = ui.trace, tapes = ui.tapes, s = tapes.followed, [door] = tapes.leads.map((b) => ui.h.city.buildings[b]);
+      if (T.house) return { title: 'Узнай, в какой квартире убили', why: `Санки вывезли из этого дома. Поговори с жильцами и покажи снимок ${he(k.victim, 'погибшего', 'погибшей')}.`, where: { text: k.b.address, route: `b${k.b.id}` } };
+      if (s && door) return { title: 'Узнай, откуда везли тело', why: 'Дальше видно только с камер у дверей. Их записи дают на месте, у входа.', where: { text: door.address, route: `b${door.id}` } };
+      if (tapes.town) return { title: 'Узнай, откуда везли тело', why: 'Найди на записях человека с гружёными санками и иди по камерам назад, до двери.', tab: { text: 'камеры', to: 'cams' } };
+      return { title: 'Узнай, откуда везли тело', why: `Санки тянули по улице, их видели камеры. Записи попроси у диспетчера.${T.tagDue ? ' Или спроси про бирку прачечной.' : ''}` };
+    }
+    case 'name': if (k.moved) return ui.trace.waits ? { title: 'Дождись ответа прачечной', why: `Хозяйка листает журнал. Обещали к ${ui.trace.hint?.match(/\d+:\d+/)?.[0] ?? 'утру'}. Пока займись камерами.` }
+        : { title: `Узнай, кто ${he(k.victim, 'погибший', 'погибшая')}`, why: ui.trace.known ? 'Поищи дома документы или загляни в компьютер. Имя знают и соседи.' : `Документов нет, но на одежде бирка прачечной с номером. Вызови диспетчера по рации.`, ...(ui.trace.known && { where: { text: ui.trace.address, route: 'flat' } }) };
+      if (k.street) return { title: `Узнай, кто ${he(k.victim, 'погибший', 'погибшая')}`, why: `Осмотри вещи из карманов. Имя знает и ${he(k.victim, 'его', 'её')} компания у входа.`, where: scene };
       return { title: `Узнай, кто ${he(k.victim, 'погибший', 'погибшая')}`, why: 'Поищи документы или загляни в компьютер. Имя могут знать и соседи.', where: scene };
     case 'farewell': return { title: 'Прочитай записку', why: 'Патрульный сказал, она где-то рядом. Посмотри на столах.', where: scene };
     case 'ruling': return { title: 'Реши, что это было', why: 'Сверь записи между собой. Потом вызови Харриса по рации: самоубийство или убийство.' };
     case 'again': return { title: 'Проверь своё решение', why: `Чужих следов не нашли. Если ${he(k.victim, 'он всё-таки сам', 'она всё-таки сама')}, вызови Харриса по рации.` };
     case 'weapon': if (k.staged) return { title: 'Осмотри пистолет', why: 'Он лежит рядом с телом.', where: scene };
       if (k.hand.way === 'gun') return { title: 'Найди, чем убили', why: k.street ? 'Осмотри снег дальше по тротуару: стреляли оттуда.' : 'Осмотри пол рядом с телом.', where: scene };
-      return { title: 'Осмотри орудие убийства', why: 'Оно должно быть рядом с телом.', where: scene };
+      return { title: 'Осмотри орудие убийства', why: k.moved ? 'Оно должно быть рядом с кровью.' : 'Оно должно быть рядом с телом.', where: scene };
     case 'guest': if (k.street) return { title: 'Узнай, куда ушёл стрелок', why: 'От гильз по снегу идут следы. Посмотри, куда они ведут.', where: scene };
       return { title: 'Найди, что оставил гость', why: 'Посмотри на посуду и на пол у порога.', where: scene };
     case 'door': if (k.staged) return { title: 'Осмотри входную дверь', why: 'Она была заперта. Посмотри, как она закрывается.', where: scene };
@@ -57,9 +68,10 @@ export function taskOf(ui: CaseUI, q: Question): Task {
     case 'prints': return { title: 'Проверь отпечатки пальцев', why: 'Пройдись сканером по двери, посуде и мебели: по всему, за что берутся рукой.', where: scene };
     case 'motive': return q.hint ? { title: 'Дочитай бумаги и переписку', why: 'Одно имя уже есть, но прочитано ещё не всё. Проверь ящики, телефон, пол у тела и мусор.', where: scene } : { title: 'Найди, у кого был повод', why: 'Прочитай записки, бумаги и переписку в телефоне. Загляни и в мусор.', where: scene };
     case 'heard': {
-      const c = k.caller;
+      // One who found the body heard nothing: the nearest of those who did.
+      const ids = [...k.heard.keys()], c = k.moved ? ui.h.city.people[ids.find((id) => ui.notes.some((n) => n.key?.startsWith(`talk:${id}:saw`))) ?? ids[0]] : k.caller;
       if (!ui.notes.some((n) => n.key === 'patrol')) return { title: 'Поговори с соседями', why: 'Узнай, что и во сколько они слышали.', where: scene };
-      return { title: `Поговори с ${he(c, 'соседом', 'соседкой')}: ${c.name}`, why: he(c, 'Он вызвал полицию. Узнай, что и во сколько он слышал.', 'Она вызвала полицию. Узнай, что и во сколько она слышала.'), where: homeOf(c.id) };
+      return { title: `Поговори с ${he(c, 'соседом', 'соседкой')}: ${c.name}`, why: k.moved ? he(c, 'Он был дома весь вечер. Узнай, что и во сколько он слышал.', 'Она была дома весь вечер. Узнай, что и во сколько она слышала.') : he(c, 'Он вызвал полицию. Узнай, что и во сколько он слышал.', 'Она вызвала полицию. Узнай, что и во сколько она слышала.'), where: homeOf(c.id) };
     }
     case 'mum': {
       const p = about && ui.h.city.people[Number(about)], w = p && ui.silence.waits.find((x) => x.p === p);
@@ -68,9 +80,10 @@ export function taskOf(ui: CaseUI, q: Question): Task {
       return w.at === 'guard' ? { title, why: 'У двери патрульный, теперь не так страшно. Спроси ещё раз.', where: homeOf(p.id) }
         : { title, why: `${cap(he(p, 'он', 'она'))} ждёт в Отделе. Своих рядом нет.`, where: { text: 'допросная в Отделе', route: 'ask' } };
     }
-    case 'crew': return { title: 'Вызови криминалистов', why: 'Место осмотрено. Вызови их по рации: они заберут улики и тело.' };
+    case 'crew2': return { title: 'Вызови криминалистов в дом', why: 'Дом осмотрен. Вызови их по рации: они заберут улики.' };
+    case 'crew': return k.moved ? { title: 'Вызови криминалистов', why: 'Они заберут тело и снимут следы на снегу. Вызови их по рации.' } : { title: 'Вызови криминалистов', why: 'Место осмотрено. Вызови их по рации: они заберут улики и тело.' };
     case 'cams': return { title: 'Запроси записи с камер', why: 'Город снимает каждый перекрёсток. Вызови диспетчера по рации: записи за вечер пришлют сразу.' };
-    case 'faces': return { title: k.street ? 'Найди, кто ходил рядом с местом' : 'Найди, кто ходил рядом с домом', why: `${neighbourSaid(ui) ? 'Соседи назвали время, с него и начни.' : `Смерть между ${hhmm(ui.win[0])} и ${hhmm(ui.win[1])}, с этих часов и начни.`} Сними лица тех, кто шёл ${k.street ? 'туда или оттуда' : 'к дому или от него'}, и оставь в заметках.`, tab: { text: 'камеры', to: 'cams' } };
+    case 'faces': return k.moved ? { title: 'Найди, кто вёз санки', why: `Начни с камер возле ${/^Парк/.test(k.address) ? 'парка' : 'рощи'}. Смерть между ${hhmm(ui.win[0])} и ${hhmm(ui.win[1])}, а санки везли позже. Сними лицо и запиши в заметки.`, tab: { text: 'камеры', to: 'cams' } } : { title: k.street ? 'Найди, кто ходил рядом с местом' : 'Найди, кто ходил рядом с домом', why: `${neighbourSaid(ui) ? 'Соседи назвали время, с него и начни.' : `Смерть между ${hhmm(ui.win[0])} и ${hhmm(ui.win[1])}, с этих часов и начни.`} Сними лица тех, кто шёл ${k.street ? 'туда или оттуда' : 'к дому или от него'}, и оставь в заметках.`, tab: { text: 'камеры', to: 'cams' } };
     case 'way': {
       const s = ui.tapes.followed, [door] = ui.tapes.leads.map((b) => ui.h.city.buildings[b]);
       const title = s ? `Проследи, куда ${he(s.p, 'ушёл незнакомец', 'ушла незнакомка')} с записи` : 'Проследи, куда ушёл человек с записи';

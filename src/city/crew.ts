@@ -14,7 +14,7 @@ import { findPath, indoorPath, iwalk, locate, walkInto, walkOut, walkTo } from '
 export type Act = 'photo' | 'dust' | 'mark' | 'bag' | 'pack' | 'hand';
 export interface Job { t0: number; t1: number; act: Act; /** What at, in the town's tiles. */ x: number; y: number }
 /** What changes in the case, and when. `found`: a thing the detective has not looked at. */
-export type Deed = { t: number } & ({ do: 'found' | 'bag'; kind: ClueKind } | { do: 'wrap' | 'lift' | 'pick' | 'table' | 'doctor' | 'lab' } | { do: 'spotted' | 'packed'; /** Which of the case's clues. */ c: number });
+export type Deed = { t: number } & ({ do: 'found' | 'bag'; kind: ClueKind } | { do: 'wrap' | 'lift' | 'pick' | 'table' | 'doctor' | 'lab' | 'flat' } | { do: 'spotted' | 'packed'; /** Which of the case's clues. */ c: number });
 export interface Hand { /** One of three: the camera, the brush, the case of bags. */ n: number; p: Person; jobs: Job[]; t0: number; t1: number }
 export interface Show { hands: Hand[]; deeds: Deed[]; /** The stretcher, carried by the first two. */ carry: [number, number] | null; end: number }
 
@@ -100,7 +100,7 @@ function standOut(city: City, x: number, y: number, off: number, avoid: Pt[], ok
   let best: { f: number; x: number; y: number } | null = null, least = Infinity;
   for (let ty = Math.floor(y) - 3; ty <= y + 3; ty++) for (let tx = Math.floor(x) - 3; tx <= x + 3; tx++) {
     const X = tx + 0.5, Y = ty + 0.5, d = Math.hypot(X - x, Y - y), w = Math.abs(d - off) + (avoid.some((a) => Math.hypot(a.x - X, a.y - Y) < 0.9) ? 8 : 0);
-    if (d >= 0.6 && w < least && city.ground[ty * MW + tx] === GD.WALK && ok(tx, ty)) { least = w; best = { f: 0, x: tx, y: ty }; }
+    if (d >= 0.6 && w < least && (city.ground[ty * MW + tx] === GD.WALK || city.ground[ty * MW + tx] === GD.GRASS) && ok(tx, ty)) { least = w; best = { f: 0, x: tx, y: ty }; }
   }
   return best;
 }
@@ -119,10 +119,11 @@ function keeper(b: Building | null, mine: (ri: number, f: number) => boolean, ot
 /** `kinds`: what there is to take, in the order it is numbered; `missed`: those of it the detective has not looked at. */
 export interface SceneJob { kinds: ClueKind[]; missed: ClueKind[] }
 
-export function atScene(city: City, k: Case, from: Pt, t0: number, o: SceneJob): Show {
-  const { street } = k, b = street ? null : k.b, f = street ? 0 : k.unit.floor, mine = (ri: number) => k.b.floors[f].rooms[ri].unit === k.unit.id;
+/** `flat`: the body was found elsewhere, and this is where she was killed (moved.ts); without it, where she lay. */
+export function atScene(city: City, k: Case, from: Pt, t0: number, o: SceneJob, flat = false): Show {
+  const out = k.street ?? (flat ? undefined : k.moved), b = out ? null : k.b, f = out ? 0 : k.unit.floor, mine = (ri: number) => k.b.floors[f].rooms[ri].unit === k.unit.id;
   const clue = (kind: ClueKind) => k.clues.find((c) => c.kind === kind)!;
-  const body = clue('body'), others = street ? [{ x: body.x, y: body.y }, { x: body.x - 1, y: body.y }, { x: body.x + 1, y: body.y }, clue('patrol')] : [byTheBody(k)].filter((s) => s !== null);
+  const body = clue(flat ? 'blood' : 'body'), others = out ? [{ x: body.x, y: body.y }, { x: body.x - 1, y: body.y }, { x: body.x + 1, y: body.y }, clue('patrol')] : [byTheBody(k)].filter((s) => s !== null);
   const hands = [0, 1, 2].map((n) => new Walker(city, b, n, from, t0 + n * APART));
   const [cam, brush, pack] = hands, deeds: Deed[] = [], places = keeper(b, mine, others, city);
   const by = (w: Walker, x: number, y: number, off: number, t1: number) => places(w, f, x, y, off, t1);
@@ -132,8 +133,8 @@ export function atScene(city: City, k: Case, from: Pt, t0: number, o: SceneJob):
   for (const kind of o.missed) { const c = clue(kind); work(pack, 'mark', c.x, c.y); deeds.push({ t: pack.t, do: 'found', kind }); }
 
   // Everything photographed as it lies, then once more round the room.
-  // Out in the street: no door to it, the broken window in its place.
-  const door = clue(street ? 'glass' : 'door'), things = o.kinds.map(clue);
+  // Out in the street: no door to it, the broken window in its place; in a park, the runners' tracks.
+  const door = clue(k.street ? 'glass' : out ? 'sled' : 'door'), things = o.kinds.map(clue);
   const views = [body, ...things, door], shot = new Map<ClueKind, number>();
   for (const c of views) { work(cam, 'photo', c.x, c.y, c === body ? 1.6 : 1.2); shot.set(c.kind, cam.t); }
   for (const c of [door, body]) work(cam, 'photo', c.x, c.y, c === body ? 1.6 : 1.2);
@@ -141,7 +142,7 @@ export function atScene(city: City, k: Case, from: Pt, t0: number, o: SceneJob):
   // Prints: the door, and what stands nearest to the body.
   const near = k.surfaces.filter((s) => s.kind !== 'floor').sort((p, q) => Math.hypot(p.x - body.x, p.y - body.y) - Math.hypot(q.x - body.x, q.y - body.y)).slice(0, 4);
   // In the snow: the tracks, one after another, poured with plaster.
-  for (const s of street ? street.track.slice(1, 5) : [door, ...near]) work(brush, 'dust', s.x, s.y);
+  for (const s of k.street ? k.street.track.slice(1, 5) : out ? out.track.slice(-6, -2) : [door, ...near]) work(brush, 'dust', s.x, s.y);
 
   // Into bags, each only once it has been photographed.
   for (const kind of o.kinds) {
@@ -150,6 +151,14 @@ export function atScene(city: City, k: Case, from: Pt, t0: number, o: SceneJob):
     pack.wait(shot.get(kind)!);
     pack.do('bag', c.x, c.y);
     deeds.push({ t: pack.t - 15, do: 'bag', kind });
+  }
+
+  // No body here any more: they pack up and go.
+  if (flat) {
+    const t = Math.max(cam.t, brush.t, pack.t);
+    deeds.push({ t, do: 'flat' });
+    for (const w of hands) w.leave();
+    return done(hands, deeds, null);
   }
 
   // The body last, all together.

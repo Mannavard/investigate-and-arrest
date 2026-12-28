@@ -167,9 +167,10 @@ export class Garage {
   private bodyOf(e: Parked) { return this.h.world.bodies(Layer.PARKED | Layer.CAR).find((b) => b.owner === e) ?? null; }
 
   /** The patrol at a crime scene: two cars at the kerb by its street door, lights going. */
-  scene(b: Parameters<typeof doorKerb>[1], far = false) {
+  /** By the scene's door, or by a place out in a park (the town's tiles). */
+  scene(b: Parameters<typeof doorKerb>[1] | { x: number; y: number; open: true }, far = false) {
     const { city } = this.h;
-    const first = doorKerb(city, b);
+    const first = 'open' in b ? kerbAt(city, b.x * T, b.y * T, 30 * T) : doorKerb(city, b);
     if (!first) return;
     // Nearest kerb spots first, this side of the street, then across it.
     const tries: [H, number][] = [];

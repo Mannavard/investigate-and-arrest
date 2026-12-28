@@ -78,6 +78,12 @@ const own: Frame = {
   cast: (o) => o.alone(),
 };
 
-export const FRAMES: Frame[] = [quarrel, stranger, robbery, gang, staged, own];
+/** Killed at home like in a quarrel, then taken to a park on a sled: first find where she lived (moved.ts, trace.ts). A shot would have woken the house, and a cord leaves no blood to tell the two places apart. */
+const moved: Frame = {
+  id: 'moved', name: 'Тело перенесли', stranger: false, gives: { phone: 1 }, takes: { gun: 1 }, weight: 1, since: 8,
+  *cast(o) { yield* o.feuds(); yield* o.callers(false); },
+};
+
+export const FRAMES: Frame[] = [quarrel, stranger, robbery, gang, staged, own, moved];
 /** By its own name, or the lab's word for the first of them. */
 export const frameOf = (id: string): Frame | undefined => FRAMES.find((f) => f.id === (id === 'known' ? 'quarrel' : id));

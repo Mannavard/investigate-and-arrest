@@ -92,6 +92,11 @@ export class Autopsy {
     );
     const own = !!k.staged?.own, wound = own ? ownWound(V) : woundOf(k.hand, !!k.street, !!k.staged);
     if (wound) { ui.note('scene', src, wound, [], 'wound'); pages.push({ who, src, text: wound }); }
+    if (k.moved) {
+      const t = `${he(V, 'Умер', 'Умерла')} не там, где ${he(V, 'его нашли', 'её нашли')}. Крови ${he(V, 'потерял', 'потеряла')} много, а на снегу её нет. Полчаса ${he(V, 'пролежал', 'пролежала')} на ровном полу, потом ${he(V, 'его', 'её')} перевезли.`;
+      ui.note('scene', src, t, [], 'moved');
+      pages.push({ who, src, text: t });
+    }
     if (!k.hand.nails) {
       ui.note('scene', src, `Под ногтями чисто: ${he(V, 'он', 'она')} не ${he(V, 'сопротивлялся', 'сопротивлялась')}.`, [], 'nails');
       pages.push({ who, src, text: `Под ногтями чисто. ${he(V, 'Он не сопротивлялся', 'Она не сопротивлялась')}: ${he(V, 'не успел', 'не успела')} или не ${he(V, 'ждал', 'ждала')}.` });

@@ -9,6 +9,7 @@
  *
  * Draft wording.
  */
+import { byBody } from './moved';
 import type { Rng } from '../core/rng';
 import { during, homeAt, motiveSays, shoeSize, type Case, type Clue, type ClueKind, type Suspect, type Tag } from './case';
 import { placeIn } from './speech';
@@ -43,8 +44,9 @@ export interface Street {
 const COMPANY = 'с компанией у входа';
 const company = (pl: Place | null | undefined) => !!pl && pl.k === 'out' && pl.what.startsWith(COMPANY);
 
-/** Is this spot of the town (`b` −1: out in the street) where it happened? */
+/** Is this spot of the town (`b` −1: out in the street) where it happened, or where the body was found? */
 export function atSceneOf(k: Case, at: { b: number; f: number; x: number; y: number }): boolean {
+  if (k.moved && byBody(k.moved, at)) return true;
   if (!k.street) return at.b === k.b.id && at.f === k.unit.floor;
   const { box } = k.street;
   return at.b < 0 && at.x > box.x0 - 1.5 && at.x < box.x1 + 1.5 && at.y > box.y0 - 1.5 && at.y < box.y1 + 1.5;

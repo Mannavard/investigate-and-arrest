@@ -5,7 +5,7 @@
  */
 import { inCone, recordings, type CamRow } from '../cams';
 import { dressed, headName, NX, NY, roadWX, roadWY, roadX, roadY, sightPoly, type Cam, type City, type Person } from '../gen';
-import { locateThen } from '../move';
+import { locate, locateThen } from '../move';
 import { COLOUR_WORDS, colourWord } from '../wear';
 
 const WIDE = (156 * Math.PI) / 180;
@@ -21,6 +21,15 @@ export interface Eye extends Cam {
 }
 /** `scene`: the house of the murder. Its own camera is broken, or the night would be told by one look. */
 export function eyes(city: City, scene: number): Eye[] {
+  // The same for the whole of a case, and a case being made asks for them over and over.
+  const had = hung.get(city);
+  if (had?.scene === scene) return had.eyes;
+  const out = hang(city, scene);
+  hung.set(city, { scene, eyes: out });
+  return out;
+}
+const hung = new WeakMap<City, { scene: number; eyes: Eye[] }>();
+function hang(city: City, scene: number): Eye[] {
   const out: Eye[] = [];
   for (let i = 0; i <= NX; i++) for (let j = 0; j <= NY; j++) {
     const x = roadX(i) + roadWX(i) / 2, y = roadY(j) + roadWY(j) / 2, range = 10.5, name = `${city.streetsV[i]} — ${city.streetsH[j]}`;
@@ -97,3 +106,15 @@ export const fieldsOf = (palette: string[]): { id: Field; name: string; any: str
   { id: 'head', name: 'Голова', any: 'любая', options: HEAD.map(([id, label]) => ({ id, label, fits: (p) => (dressed(p).hat ?? '') === id })) },
 ];
 export const headOf = (p: Person) => headName(dressed(p)) || 'без шапки';
+
+/** Doors on his way (`k` 1: on from the pass, −1: before it) whose recordings are not had yet, the likeliest first: places in `net`. */
+export function doorsOn(city: City, net: Eye[], r: { p: Person; a: number; b: number }, k: number, had: (i: number) => boolean): number[] {
+  const w = locate(city, r.p, k > 0 ? r.b : r.a), n = Math.hypot(w.dx, w.dy) || 1, out: { i: number; d: number }[] = [];
+  net.forEach((c, i) => {
+    if (c.cross || had(i)) return;
+    const x = c.x - w.x, y = c.y - w.y, d = Math.hypot(x, y), cos = ((x * w.dx + y * w.dy) * k) / ((d || 1) * n);
+    // A house across the pavement is as likely as one further on.
+    if (d < 48 && (cos > 0 || d < 12)) out.push({ i, d: d * (2 - cos) });
+  });
+  return out.sort((a, b) => a.d - b.d).slice(0, 3).map((q) => q.i);
+}

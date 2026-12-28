@@ -8,6 +8,7 @@ import type { CaseUI, Host } from '../caseui';
 import type { Job } from '../engine/chores';
 import { T0, faceAt, type Building, type Person } from '../gen';
 import { cap, he, hhmm } from '../words';
+import { blindOf, callAt, nearKilling, sledOf } from '../moved';
 import { describe } from '../../render/faceGen';
 import type { Tag } from '../case';
 import { eyes, headOf, passes, type Eye, type Pass } from './passes';
@@ -45,7 +46,7 @@ export class Tapes {
 
   constructor(private ui: CaseUI, private h: Host) { this.t1 = ui.k.call + 20 * 60; }
 
-  get eyes(): Eye[] { return (this.all ??= eyes(this.h.city, this.ui.k.b.id)); }
+  get eyes(): Eye[] { return (this.all ??= eyes(this.h.city, blindOf(this.ui.k))); }
 
   // ---- who passed ----
 
@@ -81,8 +82,8 @@ export class Tapes {
   }
   /** The camera over the crossing nearest to the scene. */
   get nearest() {
-    const { door } = this.ui.k.b;
-    return this.eyes.reduce((m, e, i) => (e.cross && Math.hypot(e.x - door.x, e.y - door.y) < Math.hypot(this.eyes[m].x - door.x, this.eyes[m].y - door.y) ? i : m), 0);
+    const at = callAt(this.ui.k), far = (e: Eye) => Math.hypot(e.x - at.x, e.y - at.y);
+    return this.eyes.reduce((m, e, i) => (e.cross && far(e) < far(this.eyes[m]) ? i : m), 0);
   }
 
   /** The hours his neighbours named, and what each says of it. */
@@ -122,16 +123,17 @@ export class Tapes {
   get followed(): Sub | null { const w = this.noted.filter((s) => s.way && s.face); return w.find((s) => s.p === this.goal) ?? w[w.length - 1] ?? null; }
   houseOf(s: Sub): Building | null { return s.home === undefined ? null : this.h.city.buildings[s.home]; }
   private housed(s: Sub) {
-    for (const q of s.hits) { const r = this.passOf(s.p, q); for (const b of [r?.from, r?.into]) if (b !== null && b !== undefined && b !== this.ui.k.b.id) s.home = b; }
+    for (const q of s.hits) { const r = this.passOf(s.p, q); for (const b of [r?.from, r?.into]) if (b !== null && b !== undefined && b !== this.ui.k.b.id) s.home = b; if (r && r.from === this.ui.k.b.id && sledOf(this.ui.k, s.p, r.t)) this.ui.trace.sawDoor(); }
   }
 
   /** What is written of him: how he looks, and where he was seen, in the order of the clock. */
   private words(s: Sub): string {
     const { p } = s, who = this.named(p) ? p.name : s.face ? cap(describe(faceAt(p, s.hits[0].t))[0]) : 'Лица не видно';
+    const sled = (t: number) => { const w = sledOf(this.ui.k, p, t); return w === 'full' ? ' с гружёными санками' : w ? ' с пустыми санками' : ''; };
     const all = s.hits.map((q) => {
       const r = this.passOf(p, q), b = (n: number) => this.h.city.buildings[n].address;
       const act = r?.into != null ? `${he(p, 'вошёл', 'вошла')}, ${b(r.into)}` : r?.from != null ? `${he(p, 'вышел', 'вышла')}, ${b(r.from)}` : this.eyes[q.cam].short;
-      return { text: `${hhmm(q.t)} ${act}${loaded(this.ui.k, p, q.t) ? ' с сумкой' : ''}`, keep: r?.into != null || r?.from != null || this.nearScene(q) };
+      return { text: `${hhmm(q.t)} ${act}${loaded(this.ui.k, p, q.t) ? ' с сумкой' : ''}${sled(q.t)}`, keep: r?.into != null || r?.from != null || this.nearScene(q) };
     });
     // A long way is told by what matters of it: the doors and what is near the scene.
     const list = all.filter((x, i) => x.text !== all[i - 1]?.text && (all.length <= 6 || x.keep));
@@ -140,7 +142,7 @@ export class Tapes {
   /** Seen near the scene about the time of the killing. */
   private nearScene(q: Hit) {
     const { k } = this.ui, e = this.eyes[q.cam];
-    return Math.hypot(e.x - (k.b.door.x + 0.5), e.y - (k.b.door.y + 0.5)) < 45 && Math.abs(q.t - k.tk) <= 45 * 60;
+    return nearKilling(k, e, q.t);
   }
   private tags(s: Sub): Tag[] {
     return s.hits.some((q) => this.nearScene(q)) ? [{ cat: 'opp', about: s.p.id }] : [];

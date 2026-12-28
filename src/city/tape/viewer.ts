@@ -6,6 +6,7 @@
  * tape runs over, `trace` finds the next camera.
  */
 import { drawBag, loaded } from '../loot';
+import { callAt, drawSled, sledOf } from '../moved';
 import type { CaseUI, Host } from '../caseui';
 import { camLook, inCone } from '../cams';
 import { Traffic } from '../core/traffic';
@@ -28,7 +29,7 @@ import type { Hit, Sub, Tapes } from './box';
 import { drawLane, type Lane, type Mark } from './lane';
 import { CSS } from './look';
 import { drawMesh, type Marks } from './mesh';
-import { facing, fieldsOf, headOf, TOWARDS, type Eye, type Field, type Pass } from './passes';
+import { doorsOn, facing, fieldsOf, headOf, TOWARDS, type Eye, type Field, type Pass } from './passes';
 
 export type Ride = { car: { color: string }; x: number; y: number; a: number; signal: number } & ReturnType<Traffic['each']> extends Generator<infer R> ? R : never;
 /** The town at `t`, its corner (vx, vy) world px at the window's. */
@@ -116,6 +117,8 @@ export function makeViewer(tapes: Tapes, ui: CaseUI, h: Host, booth: Booth): Vie
         if (faint) g.globalAlpha *= 0.3;
         if (p.dog) { const n = Math.hypot(dx, dy) || 1; drawDog(g, x - (dx / n) * 10 + 5, y - (dy / n) * 10 + 4, dx, dy, ph); }
         if (loaded(ui.k, p, at)) drawBag(g, x, y, dx, dy);
+        const sled = sledOf(ui.k, p, at);
+        if (sled) drawSled(g, x, y, dx, dy, sled === 'full');
         drawPerson(g, x, y, look, dx, dy, ph, w.moving);
         g.restore();
       });
@@ -346,17 +349,7 @@ export function makeViewer(tapes: Tapes, ui: CaseUI, h: Host, booth: Booth): Vie
     retrace();
     if (q.cam === here) go(q.r.t); else put_on(q.cam, q.r.t);
   };
-  /** Doors on his way whose recordings are not had yet, the likeliest first. */
-  const doorsFrom = (s: Step, k: number): number[] => {
-    const w = locate(city, s.r.p, k > 0 ? s.r.b : s.r.a), n = Math.hypot(w.dx, w.dy) || 1, out: { i: number; d: number }[] = [];
-    cams.forEach((c, i) => {
-      if (c.cross || tapes.has(i)) return;
-      const x = c.x - w.x, y = c.y - w.y, d = Math.hypot(x, y), cos = ((x * w.dx + y * w.dy) * k) / ((d || 1) * n);
-      // A house across the pavement is as likely as one further on.
-      if (d < 48 && (cos > 0 || d < 12)) out.push({ i, d: d * (2 - cos) });
-    });
-    return out.sort((a, b) => a.d - b.d).slice(0, 3).map((q) => q.i);
-  };
+  const doorsFrom = (s: Step, k: number) => doorsOn(city, cams, s.r, k, (i) => tapes.has(i));
   /** Whose face he knows. */
   const familiar = () => [...(ui.identified ? [ui.k.victim] : []), ...[...ui.known].map((i) => city.people[i]).filter((p) => p !== ui.k.victim && tapes.named(p))];
 
@@ -489,7 +482,9 @@ export function makeViewer(tapes: Tapes, ui: CaseUI, h: Host, booth: Booth): Vie
       });
       parts.push(steps);
       // Where the city sees no further, the doors do: their recordings are given there.
-      const k = now && now.r.into === null && !ahead_ ? 1 : now && now.r.from === null && !before && now === route[0] ? -1 : 0;
+      // With a loaded sled he came out of some house (moved.ts), however often he had been seen before that.
+      const cameOut = !!now && sledOf(ui.k, P_, now.r.t) === 'full' && !(before && sledOf(ui.k, P_, before.r.t) === 'full');
+      const k = now && cameOut && now.r.from === null ? -1 : now && now.r.into === null && !ahead_ ? 1 : now && now.r.from === null && ((!before && now === route[0]) || cameOut) ? -1 : 0;
       const way = (b: number) => {
         const label = `b${b}`, on = ui.route?.label === label, d = el(`door press${on ? ' am' : ''}`, `<span>${city.buildings[b].address}</span><span>${on ? 'маршрут ✓' : 'маршрут'}</span>`);
         d.addEventListener('mousedown', () => { ui.toggleWay(label); dirty = true; h.sfx?.('ui-click'); });
@@ -498,7 +493,7 @@ export function makeViewer(tapes: Tapes, ui: CaseUI, h: Host, booth: Booth): Vie
       const home = now?.r.into ?? null, near = k ? doorsFrom(now!, k) : [], foot = el('doors');
       tapes.leads = near.map((i) => cams[i].b);
       if (near.length) foot.append(el('ash', `${k > 0 ? `Куда ${he(P_, 'ушёл', 'ушла')}` : `Откуда ${he(P_, 'пришёл', 'пришла')}`} дальше, видно только с камер у дверей. Запись дают на месте:`), ...tapes.leads.map(way));
-      else if (home !== null && home !== ui.k.b.id) foot.append(el('ash', `${he(P_, 'Вошёл', 'Вошла')} сюда. Узнай, кто здесь живёт:`), way(home));
+      else if (home !== null && (home !== ui.k.b.id || (ui.k.moved && !ui.trace.known))) foot.append(el('ash', `${he(P_, 'Вошёл', 'Вошла')} сюда. Узнай, кто здесь живёт:`), way(home));
       else if (now && mine.length && ahead_ && !ui.skill('trace')) foot.append(el('ash', `Дальше ${he(P_, 'его', 'её')} видит другая камера. Стрелка покажет, в какую сторону ${he(P_, 'он ушёл', 'она ушла')}.`));
       if (foot.childElementCount) parts.push(foot);
       goalEl.replaceChildren(...parts);
@@ -560,9 +555,10 @@ export function makeViewer(tapes: Tapes, ui: CaseUI, h: Host, booth: Booth): Vie
     m.drawImage(town_, mapAt.x, mapAt.y, w, hh, 0, 0, w * MZ, hh * MZ);
     const X = (x: number) => Math.round((x - mapAt.x) * MZ), Y = (y: number) => Math.round((y - mapAt.y) * MZ);
     m.fillStyle = 'rgba(247,203,124,.25)'; m.beginPath(); cam.poly.forEach((p, i) => (i ? m.lineTo(X(p.x), Y(p.y)) : m.moveTo(X(p.x), Y(p.y)))); m.fill();
-    // The house it was done in.
-    const { b } = ui.k;
-    m.fillStyle = P.ink; m.fillRect(X(b.x) - 2, Y(b.y) - 2, b.w * MZ + 4, b.h * MZ + 4); m.fillStyle = P.alarm; m.fillRect(X(b.x), Y(b.y), b.w * MZ, b.h * MZ);
+    // The house it was done in, once it is known; and where the body was, if that is somewhere else.
+    const { b, moved: M } = ui.k;
+    if (M) { m.fillStyle = P.ink; m.fillRect(X(M.x) - 7, Y(M.y) - 7, 14, 14); m.fillStyle = P.alarm; m.fillRect(X(M.x) - 5, Y(M.y) - 5, 10, 10); }
+    if (!M || ui.trace.known) { m.fillStyle = P.ink; m.fillRect(X(b.x) - 2, Y(b.y) - 2, b.w * MZ + 4, b.h * MZ + 4); m.fillStyle = P.alarm; m.fillRect(X(b.x), Y(b.y), b.w * MZ, b.h * MZ); }
     // His way, from camera to camera in the order of the clock.
     const way = goal ? route : [];
     m.strokeStyle = P.alarm; m.lineWidth = 2; m.setLineDash([4, 3]); m.beginPath();
@@ -593,7 +589,7 @@ export function makeViewer(tapes: Tapes, ui: CaseUI, h: Host, booth: Booth): Vie
   let overMap = -1, mapMouse = { x: 0, y: 0 };
   mapEl.addEventListener('mousemove', (e) => { overMap = onMap(e); mapMouse = { x: e.clientX, y: e.clientY }; });
   mapEl.addEventListener('mouseleave', () => { overMap = -1; });
-  const onScene = () => { const r = mapEl.getBoundingClientRect(), { b } = ui.k, x = (mapMouse.x - r.left) / MZ + mapAt.x, y = (mapMouse.y - r.top) / MZ + mapAt.y; return mapEl.matches(':hover') && x >= b.x && y >= b.y && x < b.x + b.w && y < b.y + b.h; };
+  const onScene = () => { const r = mapEl.getBoundingClientRect(), { b } = ui.k, x = (mapMouse.x - r.left) / MZ + mapAt.x, y = (mapMouse.y - r.top) / MZ + mapAt.y; return mapEl.matches(':hover') && (ui.k.moved ? Math.hypot(x - ui.k.moved.x, y - ui.k.moved.y) < 6 : x >= b.x && y >= b.y && x < b.x + b.w && y < b.y + b.h); };
   mapEl.addEventListener('mousedown', (e) => { const i = onMap(e); if (i >= 0 && !shot) put_on(i); });
 
   // ---- the time: the whole evening on a ruler, and below it those who passed in the piece chosen ----
@@ -900,7 +896,7 @@ export function makeViewer(tapes: Tapes, ui: CaseUI, h: Host, booth: Booth): Vie
   const litWay = (dx: number, dy: number) => { const x = lost!.dx, y = lost!.dy; return Math.abs(x) > Math.abs(y) ? !dy && dx * x > 0 : !dx && dy * y > 0; };
   /** The scene lies that way, before the next crossing or by it. */
   const toScene = (dx: number, dy: number, i: number) => {
-    const { door } = ui.k.b, x = door.x + 0.5 - cam.mid.x, y = door.y + 0.5 - cam.mid.y, along = x * dx + y * dy, n = cams[i];
+    const to = callAt(ui.k), x = to.x - cam.mid.x, y = to.y - cam.mid.y, along = x * dx + y * dy, n = cams[i];
     return along > 4 && along < Math.hypot(n.mid.x - cam.mid.x, n.mid.y - cam.mid.y) + 4 && Math.abs(x * dy - y * dx) < 16;
   };
   const wentText = () => (lost!.k > 0 ? he(goal!.p, 'Ушёл сюда', 'Ушла сюда') : he(goal!.p, 'Пришёл отсюда', 'Пришла отсюда'));
@@ -914,7 +910,7 @@ export function makeViewer(tapes: Tapes, ui: CaseUI, h: Host, booth: Booth): Vie
       if (w.b.hidden) continue;
       if (w.b.dataset.i !== `${here}:${i}${lit && lost!.k}`) {
         w.b.dataset.i = `${here}:${i}${lit && lost!.k}`; w.b.classList.toggle('lit', lit);
-        w.b.replaceChildren(arrowCap(w.dx, w.dy), ...(lit ? [wentText()] : toScene(w.dx, w.dy, i) ? [ui.ruling.quiet ? 'к месту' : 'к месту убийства'] : []));
+        w.b.replaceChildren(arrowCap(w.dx, w.dy), ...(lit ? [wentText()] : toScene(w.dx, w.dy, i) ? [ui.k.moved ? 'к телу' : ui.ruling.quiet ? 'к месту' : 'к месту убийства'] : []));
         w.b.style.display = 'flex'; w.b.style.alignItems = 'center'; w.b.style.gap = 'calc(var(--u) * 2)'; w.b.style.height = 'calc(var(--u) * 11)';
         w.plate();
       }
@@ -1077,7 +1073,7 @@ export function makeViewer(tapes: Tapes, ui: CaseUI, h: Host, booth: Booth): Vie
     tip.hidden = !s && !over && !hover && !hour && !scene && when < 0;
     if (hour || scene) {
       const r = rule.getBoundingClientRect(), x = hour ? overRule : mapMouse.x;
-      says(tip, hour ? hour.text : `${ui.ruling.quiet ? 'Место' : 'Место убийства'} · ${ui.k.b.address}`, plateTip);
+      says(tip, hour ? hour.text : ui.k.moved ? `Где нашли тело · ${ui.k.address}` : `${ui.ruling.quiet ? 'Место' : 'Место убийства'} · ${ui.k.b.address}`, plateTip);
       tip.style.left = `${Math.round(Math.max(4, Math.min(innerWidth - tip.offsetWidth - 4, x - tip.offsetWidth / 2)))}px`; tip.style.top = `${Math.round(hour ? r.top - 9 * u() : mapMouse.y + 9 * u())}px`;
     } else if (over) {
       const r = overWay >= 0 && overMap < 0 ? ways[overWay].b.getBoundingClientRect() : { left: mapMouse.x, bottom: mapMouse.y + 6 * u(), width: 0 };

@@ -8,6 +8,7 @@
  * till receipt, a bill, a sticky note — so the player searches a home, not a list of clues.
  * Pictures and screens are drawn by closeup.ts; this is only what is in them.
  */
+import { homeOfVictim } from './moved';
 import { he, hhmm } from './words';
 
 import { type Case, type Motive, type Surface, type Tag } from './case';
@@ -362,7 +363,7 @@ export function things(k: Case, city: City): Things {
   const born = `${String(rng.int(1, 28)).padStart(2, '0')}.${String(rng.int(1, 12)).padStart(2, '0')}.${2026 - V.age - (rng.chance(0.5) ? 1 : 0)}`;
   const id: IdCard = {
     last: last(V).toUpperCase(), first: first(V).toUpperCase(), sex: he(V, 'М', 'Ж'), born,
-    address: k.street ? homeAddress(city, k.unit) : k.address, no: `${rng.int(10, 99)} ${rng.int(100, 999)} ${rng.int(100000, 999999)}`,
+    address: homeOfVictim(k, city), no: `${rng.int(10, 99)} ${rng.int(100, 999)} ${rng.int(100000, 999999)}`,
     issued: `${String(rng.int(1, 28)).padStart(2, '0')}.${String(rng.int(1, 12)).padStart(2, '0')}.${rng.int(2018, 2024)}`, until: '',
   };
   id.until = id.issued.replace(/\d{4}$/, (y) => String(+y + 10));
@@ -408,7 +409,7 @@ export function things(k: Case, city: City): Things {
   const monthSum = elec * tariffE + water * tariffW;
   const bill: Bill = {
     firm: F.utility, account: String(rng.int(100000, 999999)), period: 'ноябрь 2026', issued: '03.12.2026', due: '25.12.2026',
-    to: V.name, address: k.address,
+    to: V.name, address: homeOfVictim(k, city),
     rows: [
       { svc: 'Электроэнергия', unit: 'кВт·ч', prev: rng.int(10000, 40000), cur: 0, tariff: tariffE },
       { svc: 'Холодная вода', unit: 'м³', prev: rng.int(300, 900), cur: 0, tariff: tariffW },
@@ -464,7 +465,7 @@ export function things(k: Case, city: City): Things {
     const shots = rng.shuffle(PHOTOS.slice());
     const social: Social = {
       name: V.name,
-      about: [V.job ? `${upFirst(V.job.title)}, ${V.job.where}` : upFirst(V.status), `Живёт: ${k.address.replace(/,\s*кв\.\s*\d+$/, '')}`],
+      about: [V.job ? `${upFirst(V.job.title)}, ${V.job.where}` : upFirst(V.status), `Живёт: ${homeOfVictim(k, city).replace(/,\s*кв\.\s*\d+$/, '')}`],
       friends,
       posts: [
         { date: date(3), text: rng.pick(['Вот и зима почти.', 'Ну и неделька.', 'Кто знает хорошего сантехника?']) },
@@ -522,7 +523,7 @@ export function things(k: Case, city: City): Things {
 
   // What the statement says against somebody, in a case made of cards: there it is one of the two places.
   const shown: Tag[] = k.suspects.filter((x) => x.seen?.includes('bank')).map((x) => ({ cat: 'motive', about: x.p.id }));
-  const ident: Ev = { key: 'ident', title: 'Личность', text: `${V.name}, ${V.age}. ${k.street ? homeAddress(city, k.unit) : k.address}.`, tags: [] };
+  const ident: Ev = { key: 'ident', title: 'Личность', text: `${V.name}, ${V.age}. ${homeOfVictim(k, city)}.`, tags: [] };
   return { spots: spots.filter((s) => s.items.length || SURFACES[s.surf].lid), pc, phone, wallet, ident, bank: { name: F.bank, mark: F.bankMark, color: '#1f5f7b', last4, statement, balance, ...(shown.length && { tags: shown }) } };
 }
 

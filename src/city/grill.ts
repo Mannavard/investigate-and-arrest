@@ -328,6 +328,7 @@ export function finish(s: AskState, kind: Kind, c: Ctx): string {
     jealous: `Я просил${a} ${Vacc} держаться от моей семьи подальше. По-хорошему просил${a}.`,
     gang: `${he(V, 'Его предупреждали', 'Её предупреждали')}. Два раза. Третьего не бывает.`,
   };
-  return `${why[m]} ${how}`;
+  // Moved afterwards (moved.ts): how she came to lie out there.
+  return `${why[m]} ${how}${k.moved ? ` Потом, когда в доме затихло, я ${he(p, 'отвёз', 'отвезла')} ${Vacc} на санках. Подальше оттуда.` : ''}`;
 }
 export const TOPIC_NAME: Record<Topic, string> = { where: 'где в тот вечер', flat: 'о квартире', tie: 'о ссоре', dress: 'об одежде' };

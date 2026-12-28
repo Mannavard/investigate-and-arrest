@@ -31,6 +31,8 @@ function open(city: City, k: NonNullable<ReturnType<typeof dealCase>>): Open {
   // He has told Harris already that it was a murder.
   if (k.staged) (ui as unknown as UI).ruling.ruled = 'murder';
   ui.identified = true;
+  // Found in the park: by now he knows where she lived.
+  if (k.moved) (ui as unknown as UI).trace.known = true;
   ui.known.add(k.victim.id);
   return ui;
 }

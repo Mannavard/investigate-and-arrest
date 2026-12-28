@@ -52,7 +52,7 @@ body.map-open #hud, body.map-open #bannerWrap, body.map-open #keys, body.map-ope
 `;
 const el = (cls: string, ...inner: (Node | string)[]) => { const d = document.createElement('div'); d.className = cls; d.append(...inner); return d; };
 
-interface Pin { x: number; y: number; b: Building; id: MarkId; label: string }
+interface Pin { x: number; y: number; /** Null: not at a house. */ b: Building | null; id: MarkId; label: string }
 /** What is lit: a place's kind or a mark, from the legend; one house, under the pointer. */
 type Lit = { icon?: IconId | null; mark?: MarkId; b?: Building } | null;
 
@@ -222,7 +222,9 @@ export class CityMap {
     if (!k) return [];
     const out: Pin[] = [], { city } = this.h;
     const pin = (b: Building, id: MarkId, label: string) => out.push({ x: b.x + b.w / 2, y: b.y + b.h / 2, b, id, label });
-    if (!k.closed) pin(k.k.b, 'crime', k.ruling.open ? 'Смерть' : 'Убийство');
+    const { moved } = k.k;
+    if (moved && !k.closed) out.push({ x: moved.x, y: moved.y, b: null, id: 'crime', label: 'Тело' });
+    if (!k.closed && (!moved || k.trace.known)) pin(k.k.b, 'crime', k.ruling.open ? 'Смерть' : 'Убийство');
     if (k.home) pin(k.home.b, 'home', 'Дом');
     const his = k.convicts(), jail = his.length ? city.buildings.find((b) => b.kind === 'prison') : null;
     if (jail) pin(jail, 'jail', his.length > 1 ? `Осуждённых: ${his.length}` : city.people[his[0].killer].name);
@@ -258,7 +260,7 @@ export class CityMap {
   /** The marks, each put by `put`, the body's last, over the rest; the one the way leads to bobs. On the way to the scene its own mark is the end. */
   private marks(t: number, put: (x: number, y: number, id: MarkId, bob: number) => void) {
     const r = this.h.kase()?.route, bob = Math.floor(t * 3) % 2;
-    for (const p of this.pins().reverse()) put(p.x, p.y, p.id, r?.label === 'scene' && p.id === 'crime' ? bob : 0);
+    for (const p of this.pins().reverse()) put(p.x, p.y, p.id, p.id === 'crime' && (r?.label === 'flat' ? p.b : r?.label === 'scene' && (!p.b || !this.h.kase()?.k.moved)) ? bob : 0);
     // The flag's foot stands on the spot.
     if (r && r.label !== 'scene') put(r.x + 4.5, r.y - 3, 'flag', bob);
   }
@@ -295,7 +297,7 @@ export class CityMap {
     g.drawImage(this.base, 0, 0);
     if (lit) {
       const pins = this.pins();
-      const mine = lit.b ? [lit.b] : lit.mark ? pins.filter((p) => p.id === lit.mark).map((p) => p.b) : city.buildings.filter((b) => iconOf(b.kind) === lit.icon);
+      const mine = lit.b ? [lit.b] : lit.mark ? pins.filter((p) => p.id === lit.mark).flatMap((p) => p.b ?? []) : city.buildings.filter((b) => iconOf(b.kind) === lit.icon);
       // From the legend: the rest of the town steps back.
       if (!lit.b) {
         g.fillStyle = 'rgba(16,13,26,.62)';
