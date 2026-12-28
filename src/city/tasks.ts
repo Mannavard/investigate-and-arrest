@@ -6,6 +6,7 @@
  */
 import { cap, he, hhmm } from './words';
 import { homeAddress } from './gen';
+import { bodiless } from './prosecutor';
 import type { CaseUI } from './caseui';
 import { neighbourSaid, type BoardTab, type Question } from './board';
 
@@ -36,7 +37,7 @@ export function taskOf(ui: CaseUI, q: Question): Task {
     const p = ui.h.city.people[pid];
     return p.home === null ? undefined : { text: homeAddress(ui.h.city, ui.h.city.units[p.home]), route: `p${pid}` };
   };
-  if (k.lost) return lostTask(ui, id, homeOf);
+  if (k.lost && (ui.ruling.missing || LOST.has(q.id))) return lostTask(ui, id, homeOf);
   switch (id) {
     case 'gus': return { title: 'Поговори с Мэллори', why: 'Он ждёт тебя у входа.', where: { text: k.address, route: 'gus' } };
     case 'patrol': return { title: 'Поговори с патрульным', why: 'Он приехал первым. Узнай, кто вызвал полицию и что он застал.', where: scene };
@@ -105,7 +106,7 @@ export function taskOf(ui: CaseUI, q: Question): Task {
     case 'proof': return proof(ui, homeOf);
     case 'trial': { const t = ui.ending.trial; return { title: t ? `Суд ${ui.ending.day(t.at)} в ${hhmm(t.at)}` : 'Приговор', why: 'Приходить не обязательно: приговор сообщат.', where: { text: ui.courthouse.address, route: 'hall' } }; }
     case 'ask': return { title: `Допроси ${he(ui.arrested!, 'задержанного', 'задержанную')}`, why: 'Отведи из камеры в допросную. Сначала дай высказаться, потом показывай улики.', where: { text: ui.police.address, route: ui.ending.whereIs(ui.arrested!) === 'в допросной' ? 'ask' : 'cell' } };
-    case 'court': return { title: 'Передай дело прокурору', why: 'Торн задаст три вопроса: зачем, был ли там и чем докажешь. Он сразу скажет, устоит ли дело.', where: { text: ui.courthouse.name, route: 'pros' } };
+    case 'court': return { title: 'Передай дело прокурору', why: bodiless(ui.k) ? `Торн задаст четыре вопроса: зачем, был ли там, чем докажешь и откуда видно, что ${he(ui.k.victim, 'он мёртв', 'она мертва')}. Слабых ответов он не примет.` : 'Торн задаст три вопроса: зачем, был ли там и чем докажешь. Он сразу скажет, устоит ли дело.', where: { text: ui.courthouse.name, route: 'pros' } };
     case 'who': return taking(ui) ?? decide;
     default: return decide;
   }
@@ -117,6 +118,8 @@ export function doneTitle(ui: CaseUI, q: Question): string {
   return id === 'proof' ? 'Добудь улику для суда' : taskOf(ui, q).title;
 }
 
+/** What is asked of one who was missing, and nowhere else (hunt.ts too). */
+const LOST = new Set(['asker', 'home', 'seen', 'phone', 'bank', 'cams', 'where', 'hide', 'tell', 'odd', 'ruling', 'motive', 'cams2', 'grove', 'what', 'crew']);
 type Where = NonNullable<Task['where']>;
 function lostTask(ui: CaseUI, id: string, homeOf: (pid: number) => Where | undefined): Task {
   const { k, search: S } = ui, L = k.lost!, V = k.victim, him = he(V, 'его', 'её'), office = { text: 'Отдел, первый этаж', route: 'office' };
@@ -128,13 +131,20 @@ function lostTask(ui: CaseUI, id: string, homeOf: (pid: number) => Where | undef
     case 'bank': return { title: 'Запроси выписку из банка', why: 'Деньги оставляют след. Запрос по карте справа, под местами.' };
     case 'cams': return { title: 'Запроси записи с камер', why: 'Нужен позавчерашний вечер. Записи попроси у диспетчера.' };
     case 'where': return { title: `Узнай, куда ${he(V, 'он ушёл', 'она ушла')}`, why: `Найди ${him} на записях и веди от камеры к камере, до двери.`, tab: { text: 'камеры', to: 'cams' } };
-    case 'hide': return { title: `Найди, у кого ${he(V, 'он', 'она')}`, why: 'Дом известен. Поговори с жильцами и покажи, что ты знаешь.', where: S.flatKnown || S.open ? homeOf(L.host.id) : { text: ui.h.city.buildings[L.b.id].address, route: `b${L.b.id}` } };
+    case 'hide': return { title: `Узнай, к кому ${he(V, 'он пришёл', 'она пришла')}`, why: 'Дом известен. Поговори с жильцами и покажи, что ты знаешь.', where: S.flatKnown || S.open ? homeOf(L.host.id) : { text: ui.h.city.buildings[L.b.id].address, route: `b${L.b.id}` } };
+    case 'odd': return { title: 'Доложи Харрису, что не сходится', why: `Сравни час, когда ${he(V, 'он вошёл', 'она вошла')}, со всем, что было позже: банк, телефон, соседи, камеры. Нужны две записи.` };
+    case 'ruling': return { title: 'Доложи Харрису, что не сходится', why: 'Харрис согласился: это убийство.' };
+    case 'motive': return { title: 'Узнай, у кого был повод', why: `Бумаги ${he(V, 'пропавшего', 'пропавшей')} и ${he(V, 'его', 'её')} знакомые. Долги и ссоры оставляют след.`, where: { text: k.address, route: 'scene' } };
+    case 'cams2': return { title: 'Узнай, кто вышел из того дома', why: `${he(V, 'Он вошёл', 'Она вошла')} в ${ui.clock(L.there)}. Посмотри на камерах, кто вышел после и с чем.`, tab: { text: 'камеры', to: 'cams' } };
+    case 'grove': return ui.hunt.run ? { title: 'Дождись патруля', why: `Прочёсывают. Закончат к ${ui.clock(ui.hunt.run.at)}.` } : { title: 'Найди тело', why: ui.hunt.told ? 'Место названо. Отправь туда патруль по рации.' : ui.hunt.sledSeen ? 'Камеры показали, куда ушли санки. Отправь туда патруль по рации.' : 'Патруль прочешет рощу или парк, если скажешь по рации, какой. Камеры подскажут.' };
+    case 'what': return { title: 'Осмотри тело', why: 'Патрульный ждёт рядом.', where: { text: ui.hunt.name, route: 'body' } };
+    case 'crew': return { title: 'Вызови криминалистов к телу', why: 'Они отвезут его доктору Крейн. Вызов по рации.' };
     default: return { title: `Вернись в Отдел: ${L.asker.name}`, why: `${he(V, 'Он просил', 'Она просила')} не говорить адрес. Что сказать, решать тебе.`, where: office };
   }
 }
 /** What will stand in court: a sample, or the things out of his home by a warrant. */
 function proof(ui: CaseUI, homeOf: (pid: number) => Where | undefined): Task {
-  const own = ui.k.clues.filter((c) => c.kind === 'sample' || c.kind === 'coat' || c.kind === 'shoes' || c.kind === 'gun' || c.kind === 'blade' || c.kind === 'keys' || c.kind === 'script' || c.kind === 'sledge');
+  const own = ui.k.clues.filter((c) => c.kind === 'sample' || c.kind === 'coat' || c.kind === 'shoes' || c.kind === 'gun' || c.kind === 'blade' || c.kind === 'keys' || c.kind === 'script' || c.kind === 'sledge' || c.kind === 'stain');
   const open = [...ui.warrants].find((id) => !ui.searched.has(id)), unit = open === undefined ? null : ui.h.city.people[open].home;
   if (open !== undefined && unit !== null) {
     const p = ui.h.city.people[open], marked = ui.markedIn(unit).filter((c) => c.seen).length, F = ui.forensics.atHome(unit), title = `Осмотри жильё: ${p.name}`, where = homeOf(open);

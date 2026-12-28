@@ -59,12 +59,13 @@ export class Autopsy {
   // ---- what she says ----
 
   get rough() { const [a, b] = this.ui.k.rough; return `между ${hhmm(a)} и ${hhmm(b)}`; }
-  private get exact() { const [a, b] = this.ui.k.win; return `между ${hhmm(a)} и ${hhmm(b)}`; }
+  private get exact() { const [a, b] = this.ui.k.win; return `${this.ui.k.lost ? 'позавчера, ' : ''}между ${hhmm(a)} и ${hhmm(b)}`; }
 
   /** Spoken to, wherever she stands. */
   talk() {
     const { ui } = this, { k } = ui, body = k.clues.find((c) => c.kind === 'body')!, who = ui.medic;
-    if (k.lost) { this.dlg.show([{ who, src: 'Судмедэксперт', text: `Вы ищете живого человека. Пусть он ко мне и не попадёт.` }]); return; }
+    if (k.lost && ui.ruling.missing) { this.dlg.show([{ who, src: 'Судмедэксперт', text: `Вы ищете живого человека. Пусть он ко мне и не попадёт.` }]); return; }
+    if (!body) { this.dlg.show([{ who, src: 'Судмедэксперт', text: 'Без тела мне сказать нечего. Найдите, и я расскажу всё, что смогу.' }]); return; }
     if (this.waits) { this.tell(); return; }
     if (this.told !== null) { this.dlg.show([{ who, src: 'Судмедэксперт', text: `Повторю: ${this.exact}. ${k.cause}. Остальное сделает лаборатория.` }]); return; }
     if (this.ready !== null) {
@@ -94,8 +95,8 @@ export class Autopsy {
     );
     const own = !!k.staged?.own, wound = own ? ownWound(V) : woundOf(k.hand, !!k.street, !!k.staged);
     if (wound) { ui.note('scene', src, wound, [], 'wound'); pages.push({ who, src, text: wound }); }
-    if (k.moved) {
-      const t = `${he(V, 'Умер', 'Умерла')} не там, где ${he(V, 'его нашли', 'её нашли')}. Крови ${he(V, 'потерял', 'потеряла')} много, а на снегу её нет. Полчаса ${he(V, 'пролежал', 'пролежала')} на ровном полу, потом ${he(V, 'его', 'её')} перевезли.`;
+    if (k.moved || k.lost) {
+      const t = k.lost ? `${he(V, 'Умер', 'Умерла')} не там, где ${he(V, 'лежал', 'лежала')}. Крови ${he(V, 'потерял', 'потеряла')} много, а на снегу её нет. ${he(V, 'Его', 'Её')} привезли уже ${he(V, 'мёртвым', 'мёртвой')}, через час или около того.` : `${he(V, 'Умер', 'Умерла')} не там, где ${he(V, 'его нашли', 'её нашли')}. Крови ${he(V, 'потерял', 'потеряла')} много, а на снегу её нет. Полчаса ${he(V, 'пролежал', 'пролежала')} на ровном полу, потом ${he(V, 'его', 'её')} перевезли.`;
       ui.note('scene', src, t, [], 'moved');
       pages.push({ who, src, text: t });
       const dust = dustSays(k, ui.h.city);

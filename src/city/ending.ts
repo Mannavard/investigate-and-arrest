@@ -16,7 +16,7 @@ import {
 } from './grill';
 import type { Chair } from './mentor';
 import { cutAt, indoorPath, iwalk, locate } from './move';
-import { CATS, NO_MOTIVE, answers, confessed, gist, grade, gradeNone, killedAt, outcome, question, remark, remarkNone, yearsWord, type Grade } from './prosecutor';
+import { catsOf, NO_MOTIVE, answers, confessed, gist, grade, gradeNone, killedAt, outcome, question, remark, remarkNone, yearsWord, type Grade } from './prosecutor';
 import { nameIn } from './speech';
 import { he, hhmm } from './words';
 import { world } from './world';
@@ -293,10 +293,11 @@ export class Ending {
     }
     if (!p) { this.say('Кого обвиняем? Задержанного нет.'); return; }
     // What was shown before and still answers is not asked for again.
-    const next = CATS.find((c) => !this.gradeOf(c));
-    if (CATS.some((c) => ui.charge[c]) && !next) { this.sum(p); return; }
-    this.say(`${p.name}. Три вопроса, детектив. Ответите — дело моё.`, () => this.ask(p, next ?? 'motive'), () => this.dlg.close());
+    const next = this.cats.find((c) => !this.gradeOf(c));
+    if (this.cats.some((c) => ui.charge[c]) && !next) { this.sum(p); return; }
+    this.say(`${p.name}. ${this.cats.length > 3 ? 'Тела нет, значит, вопросов будет четыре, и слабых ответов я не приму.' : 'Три вопроса, детектив. Ответите — дело моё.'}`, () => this.ask(p, next ?? 'motive'), () => this.dlg.close());
   }
+  private get cats() { return catsOf(this.ui.k); }
   private chosen(c: Cat) { return this.ui.notes.find((n) => n.id === this.ui.charge[c]) ?? null; }
   gradeOf(c: Cat): Grade {
     const { ui } = this, p = ui.arrested, n = this.chosen(c);
@@ -306,8 +307,8 @@ export class Ending {
   }
   /** One question. `only`: gone back to, the rest stand. */
   private ask(p: Person, c: Cat, only = false) {
-    const { ui } = this, q = question(c, ui.k, p, killedAt(ui.win)), taken = CATS.filter((x) => x !== c).map((x) => ui.charge[x]);
-    const on = () => { const n = CATS.slice(CATS.indexOf(c) + 1).find((x) => !this.gradeOf(x)); ui.renderBoard(); if (n && !only) this.ask(p, n); else this.sum(p); };
+    const { ui } = this, q = question(c, ui.k, p, killedAt(ui.win)), taken = this.cats.filter((x) => x !== c).map((x) => ui.charge[x]);
+    const on = () => { const n = this.cats.slice(this.cats.indexOf(c) + 1).find((x) => !this.gradeOf(x)); ui.renderBoard(); if (n && !only) this.ask(p, n); else this.sum(p); };
     const ch: Choice[] = answers(ui.notes, c, ui.k, p).filter((n) => !taken.includes(n.id)).map((n) => ({ text: gist(n), more: gist(n), run: () => {
       ui.charge[c] = n.id;
       this.h.sfx?.('paper');
@@ -319,16 +320,19 @@ export class Ending {
   }
   /** The three answers weighed: take it, or give it back. */
   private sum(p: Person) {
-    const g = CATS.map((c) => this.gradeOf(c)), least = Math.min(...g), { ui } = this;
-    const NAME: Record<Cat, string> = { motive: 'зачем', opp: 'был ли там', phys: 'чем докажете' };
-    const weak = CATS.filter((_, i) => g[i] < 2).map((c) => NAME[c]);
+    const g = this.cats.map((c) => this.gradeOf(c)), least = Math.min(...g), { ui } = this;
+    const NAME: Record<Cat, string> = { motive: 'зачем', opp: 'был ли там', phys: 'чем докажете', dead: `что ${he(ui.k.victim, 'он мёртв', 'она мертва')}` };
+    // Nobody has seen him dead: nothing weak will stand.
+    const strict = g.length > 3 && least === 1;
+    const weak = this.cats.filter((_, i) => g[i] < 2).map((c) => NAME[c]);
     const bare = ui.charge.motive === NO_MOTIVE ? `${remarkNone(g[0])} ` : '';
     const line = least === 2 ? 'С этим я иду в суд хоть завтра. Передаёте?'
+      : strict ? `${bare}Нет. С телом я бы рискнул, а без тела мне нужны все четыре ответа, и все крепкие. Слабое место: ${weak.join(', ')}. Найдите тело или доказательство получше.`
       : least === 1 ? `${bare}Взять могу. Слабое место: ${weak.join(', ')}. Срок выйдет меньше. Решайте.`
-      : `${bare}Нет. С этим ${he(p, 'его', 'её')} отпустят в первый же час. Не хватает ответа: ${CATS.filter((_, i) => !g[i]).map((c) => NAME[c]).join(', ')}. Дело остаётся у вас, доработайте.`;
+      : `${bare}Нет. С этим ${he(p, 'его', 'её')} отпустят в первый же час. Не хватает ответа: ${this.cats.filter((_, i) => !g[i]).map((c) => NAME[c]).join(', ')}. Дело остаётся у вас, доработайте.`;
     const ch: Choice[] = [];
-    if (least) ch.push({ text: 'Передать дело в суд.', mark: least === 2 ? { text: 'крепкое', cls: 'ok' } : { text: 'есть слабое место', cls: 'warn' }, run: () => this.accept(p, g) });
-    CATS.forEach((c, i) => { if (g[i] < 2) ch.push({ text: `Есть другой ответ: ${NAME[c]}.`, run: () => this.ask(p, c, true) }); });
+    if (least && !strict) ch.push({ text: 'Передать дело в суд.', mark: least === 2 ? { text: 'крепкое', cls: 'ok' } : { text: 'есть слабое место', cls: 'warn' }, run: () => this.accept(p, g) });
+    this.cats.forEach((c, i) => { if (g[i] < 2) ch.push({ text: `Есть другой ответ: ${NAME[c]}.`, run: () => this.ask(p, c, true) }); });
     ch.push({ text: 'Я ещё поработаю.', run: () => this.say('Правильно. Возвращайтесь, когда будет что показать.') });
     this.dlg.choose(ui.prosecutor, line, ch, () => this.dlg.close(), 'Уйти', {});
   }
@@ -340,7 +344,7 @@ export class Ending {
   private accept(p: Person, g: Grade[]) {
     const { ui } = this, { k } = ui, s = this.asks.get(p.id), owned = ui.notes.some((n) => confessed(n) && n.who?.includes(p.id));
     const lies = s?.caught.length ?? 0, { years, rows } = outcome(g, owned, lies), at = this.morning(), now = this.h.now();
-    const lines = CATS.map((c) => this.chosen(c)).filter((n): n is Note => !!n).map((n) => gist(n));
+    const lines = this.cats.map((c) => this.chosen(c)).filter((n): n is Note => !!n).map((n) => gist(n));
     this.trial = { p: p.id, at, years, owned, lines, sat: false };
     this.called = false;
     if (this.whatOf(p) === ASKING) this.walk(p, ui.cellPlace() as Inside);
@@ -424,7 +428,7 @@ export class Ending {
     };
     const pages: Page[] = [
       { who: judge, text: `Слушается дело об убийстве: ${V.name}. ${he(p, 'Обвиняемый', 'Обвиняемая')}, встаньте.` },
-      ...t.lines.map((text, i) => ({ who: pros, text: `${['Первое.', 'Второе.', 'И третье.'][i]} ${text}` })),
+      ...t.lines.map((text, i) => ({ who: pros, text: `${i === t.lines.length - 1 ? `И ${t.lines.length > 3 ? 'четвёртое' : 'третье'}.` : ['Первое.', 'Второе.', 'Третье.'][i]} ${text}` })),
       { who: pros, text: 'Всё это нашёл детектив, который сидит в этом зале. У меня всё.' },
       { who: acc, text: t.owned ? `Я уже всё рассказал${he(p, '', 'а')}. Добавить нечего.` : last[kind] },
       { who: judge, text: `${he(p, 'Виновен', 'Виновна')}. ${t.years} ${yearsWord(t.years)} окружной тюрьмы.${t.owned ? ' Суд учёл признание.' : ''} Заседание окончено.` },

@@ -11,6 +11,7 @@ import type { Spot as Kerb } from './core/roads';
 import type { Unit } from './game/squad';
 import { homeAddress, T, type Pt } from './gen';
 import { drawPerson, type Look } from './paint';
+import { lieOf } from './moved';
 import { atSceneOf } from './street';
 import { cap, hhmm } from './words';
 
@@ -102,7 +103,7 @@ export class Forensics {
   }
 
   private kerb(s: Stop): Kerb | null {
-    const { squad, h, k } = this.ui, m = k.moved;
+    const { squad, h, k } = this.ui, m = lieOf(k);
     if (m && s.k === 'scene') return squad.spotNear(m.track[0].x, m.track[0].y) ?? squad.spotNear(m.x, m.y);
     const b = s.k === 'scene' || s.k === 'flat' ? k.b.id : s.k === 'home' ? h.city.units[s.unit].b : s.b;
     return b >= 0 ? squad.doorSpot(h.city.buildings[b]) : s.k === 'pick' ? squad.spotNear(s.x, s.y) : null;
@@ -148,7 +149,7 @@ export class Forensics {
     Object.assign(r, { phase: 'work', from: r.unit.walk(), t0: t, done: 0, job: s.k === 'scene' || s.k === 'flat' ? this.jobNow(s.k) : null, bags: s.k === 'home' ? this.bagsAt(s.unit) : undefined });
     this.lay();
     const d = this.ui.h.det;
-    if (scene && !(this.ui.k.street || s.k === 'scene' && this.ui.k.moved ? atSceneOf(this.ui.k, d) : d.b === this.ui.k.b.id)) this.ui.ring(this.ui.dispatcher, 'Диспетчер. Криминалисты на месте, разбирают чемоданы. Просили не дышать на улики.');
+    if (scene && !(this.ui.k.street || s.k === 'scene' && lieOf(this.ui.k) ? atSceneOf(this.ui.k, d) : d.b === this.ui.k.b.id)) this.ui.ring(this.ui.dispatcher, 'Диспетчер. Криминалисты на месте, разбирают чемоданы. Просили не дышать на улики.');
     this.ui.renderBoard();
   }
   private unload(t: number) {
@@ -211,7 +212,7 @@ export class Forensics {
       case 'spotted': { const c = clues[d.c]; c.seen = true; ui.spotted(c); break; }
       case 'packed': clues[d.c].taken = true; break;
       case 'wrap': this.wrapped = true; break;
-      case 'lift': this.body!.taken = true; if (this.run) this.run.body = true; if (!ui.k.moved) ui.cleared(); break;
+      case 'lift': this.body!.taken = true; if (this.run) this.run.body = true; if (!lieOf(ui.k)) ui.cleared(); break;
       case 'flat': this.flatDone = true; ui.cleared(); break;
       case 'pick': if (this.run) this.pick(this.run.stops[0]); break;
       case 'table': this.laid = true; ui.bodyIn(); break;
@@ -288,13 +289,13 @@ export class Forensics {
   }
 
   /** The floor it was on; `b` −1: the street. */
-  isScene(b: number, f: number) { const { k } = this.ui; return b < 0 ? !!(k.street || k.moved) : !k.street && b === k.b.id && f === k.unit.floor; }
+  isScene(b: number, f: number) { const { k } = this.ui; return b < 0 ? !!(k.street || lieOf(k)) : k.lost ? false : !k.street && b === k.b.id && f === k.unit.floor; }
   /** On a floor in sight: the body in its bag, where it lay or on the table. */
   drawFloor(g: Ctx, vx: number, vy: number, b: number, f: number) {
     const { k, police } = this.ui;
     if (this.laid && b === police.id) { const t = table(police); if (t && t.f === f) sheet(g, t.x * T - vx, t.y * T - vy); }
     if (!this.body || !this.isScene(b, f)) return;
-    if (this.wrapped && !this.body.taken && (!k.moved || b < 0)) bag(g, !k.moved && (k.body.side === 'N' || k.body.side === 'S'), this.body.x * T - vx, this.body.y * T - vy);
+    if (this.wrapped && !this.body.taken && (!k.moved || b < 0)) bag(g, !lieOf(k) && (k.body.side === 'N' || k.body.side === 'S'), this.body.x * T - vx, this.body.y * T - vy);
   }
   /** Cards by the evidence: over the blood, on the side away from the body. */
   drawCards(g: Ctx, vx: number, vy: number, b: number, f: number) {

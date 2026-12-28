@@ -136,7 +136,7 @@ export class Tapes {
     const all = s.hits.map((q) => {
       const r = this.passOf(p, q), b = (n: number) => this.h.city.buildings[n].address;
       const act = r?.into != null ? `${he(p, 'вошёл', 'вошла')}, ${b(r.into)}` : r?.from != null ? `${he(p, 'вышел', 'вышла')}, ${b(r.from)}` : this.eyes[q.cam].short;
-      return { text: `${hhmm(q.t)} ${act}${loaded(this.ui.k, p, q.t) ? ' с сумкой' : ''}${sled(q.t)}`, keep: r?.into != null || r?.from != null || this.nearScene(q) };
+      return { text: `${hhmm(q.t)} ${act}${loaded(this.ui.k, p, q.t) ? ' с сумкой' : ''}${sled(q.t)}`, keep: r?.into != null || r?.from != null || this.nearScene(q) || !!sledOf(this.ui.k, p, q.t) || (!!this.ui.k.lost?.dead && loaded(this.ui.k, p, q.t)) };
     });
     // A long way is told by what matters of it: the doors and what is near the scene.
     const list = all.filter((x, i) => x.text !== all[i - 1]?.text && (all.length <= 6 || x.keep));
@@ -148,7 +148,8 @@ export class Tapes {
     return nearKilling(k, e, q.t);
   }
   private tags(s: Sub): Tag[] {
-    if (this.ui.k.lost) return [];
+    // Of a town that is two nights gone: only the bag that is not his, or the sled.
+    if (this.ui.k.lost) return this.ui.hunt.on && s.p.id === this.ui.k.killer.id && s.hits.some((q) => loaded(this.ui.k, s.p, q.t) || sledOf(this.ui.k, s.p, q.t)) ? [{ cat: 'opp', about: s.p.id }] : [];
     return s.hits.some((q) => this.nearScene(q)) ? [{ cat: 'opp', about: s.p.id }] : [];
   }
   /** The notes say what the recordings now do. */

@@ -12,7 +12,7 @@ import type { Choice, Dialogue } from './dialogue';
 import { gist } from './prosecutor';
 import { KNOWN, explained, type Odd } from './own';
 import { AGREED, unfit } from './staged';
-import { cap, he } from './words';
+import { cap, he, hhmm } from './words';
 import type { Note } from './case';
 
 export interface RulingSave { ruled: 'murder' | 'suicide' | null; done?: { at: number; from: number; up: boolean; again?: true } }
@@ -31,10 +31,12 @@ export class Ruling {
   /** Nobody has said yet what it was. */
   get open() { return !!this.ui.k.staged && !this.ruled; }
   /** Not a murder, as far as anybody knows: not said yet, or said to be none. */
-  get quiet() { return this.open || this.suicide || !!this.ui.k.lost; }
+  get quiet() { return this.open || this.suicide || this.missing; }
+  /** One is gone, and nobody has said that he is dead (hunt.ts). */
+  get missing() { return !!this.ui.k.lost && this.ruled !== 'murder'; }
   get suicide() { return this.ruled === 'suicide'; }
   /** He has seen enough to have an opinion. */
-  get wanted() { return this.open && !this.ui.closed && this.has('patrol') && this.has('body') && this.has('paper:farewell'); }
+  get wanted() { return this.missing ? this.ui.hunt.wanted : this.open && !this.ui.closed && this.has('patrol') && this.has('body') && this.has('paper:farewell'); }
   /** Called a murder, and the examiner or the laboratory has found that nobody else was there. */
   get again() { return this.ruled === 'murder' && !!this.ui.k.staged?.own && !this.ui.closed && (this.has('wound') || this.has('lab:weapon')); }
   private has(key: string) { return this.ui.notes.some((n) => n.key === key); }
@@ -42,11 +44,21 @@ export class Ruling {
   ask() {
     const V = this.ui.k.victim, shut = () => this.dlg.close();
     this.miss = 0;
+    if (this.ui.k.lost) { this.gone(); return; }
     this.dlg.choose(this.ui.harris, `Харрис. Патрульный говорит, ${he(V, 'сам', 'сама')}. А ты что скажешь?`, [
       { text: 'Это убийство.', run: () => this.first('Тогда назови две записи, которые не сходятся. С чего начнём?') },
       { text: `${he(V, 'Он сам', 'Она сама')}. Дело можно закрывать.`, run: () => this.sure() },
       { text: 'Ещё не знаю.', run: () => this.dlg.show([{ who: this.ui.harris, text: 'Тогда смотри дальше. Звони, когда решишь.' }]) },
     ], shut, 'Убрать рацию');
+  }
+
+  /** The same of one who is missing: that he is dead, before anybody has seen him so. */
+  private gone() {
+    const V = this.ui.k.victim;
+    this.dlg.choose(this.ui.harris, `Харрис. Взрослый человек ушёл из дома, это не преступление. Что у тебя?`, [
+      { text: `${he(V, 'Его', 'Её')} убили.`, run: () => this.first('Без тела? Тогда назови две записи, которые не сходятся. С чего начнём?') },
+      { text: 'Пока ничего.', run: () => this.dlg.show([{ who: this.ui.harris, text: 'Тогда ищи дальше. Такие обычно находятся сами, у друзей на диване.' }]) },
+    ], () => this.dlg.close(), 'Убрать рацию');
   }
 
   /** He was wrong, and the experts have said so. */
@@ -61,12 +73,14 @@ export class Ruling {
   }
 
   /** What can be named: what he has seen, read and been told, the latest last. Fingers have a tab of their own. */
-  private notes() { return this.ui.notes.filter((n) => n.kind !== 'lab' && !/^(fp|roll|ident|bank)/.test(n.key)); }
-  private row(n: Note, run: () => void): Choice { const text = cap(gist(n)).replace(/\n/g, ' '); return { text, more: text, run }; }
+  /** Of one who is missing: only what was seen or done that evening. */
+  private notes() { if (this.ui.k.lost) return this.ui.notes.filter((n) => /^(cam:|bank:statement|lost:phone|talk:\d+:(lost|msg|seen|here|row):)/.test(n.key)); return this.ui.notes.filter((n) => n.kind !== 'lab' && !/^(fp|roll|ident|bank)/.test(n.key)); }
+  private row(n: Note, run: () => void): Choice { const L = this.ui.k.lost, text = L && n.key === 'bank:statement' ? `Банк: в ${hhmm(L.atm)} со счёта сняли ${L.sum}, осталось ${L.rest}.` : cap(gist(n)).replace(/\n/g, ' '); return { text, more: text, run }; }
   private first(line: string) { this.dlg.choose(this.ui.harris, line, this.notes().map((n) => this.row(n, () => this.second(n))), () => this.ask(), 'Назад', {}); }
   private second(a: Note) { this.dlg.choose(this.ui.harris, 'Так. И с чем это не сходится?', this.notes().filter((n) => n !== a).map((n) => this.row(n, () => this.weigh(a, n))), () => this.first('Начнём сначала. Что не сходится?'), 'Назад', {}); }
 
   private weigh(a: Note, b: Note) {
+    if (this.ui.k.lost) { this.weighGone(a, b); return; }
     const { ui } = this, V = ui.k.victim, sign = unfit(ui.k, a.key, b.key);
     if (!sign) {
       if (++this.miss < GUESSES) { this.first(NOT[(this.miss - 1) % NOT.length]); return; }
@@ -81,6 +95,24 @@ export class Ruling {
     this.dlg.show([
       { who: ui.harris, text: AGREED[sign](V) },
       { who: ui.harris, text: 'Хорошо. С этой минуты это убийство, и оно твоё. Вызывай криминалистов, пусть забирают всё.' },
+    ]);
+  }
+
+  private weighGone(a: Note, b: Note) {
+    const { ui } = this, w = ui.hunt.weigh(a, b);
+    if (!w || 'no' in w) {
+      if (++this.miss < GUESSES) { this.first(w ? w.no : NOT[(this.miss - 1) % NOT.length]); return; }
+      this.dlg.show([{ who: ui.harris, text: `${w ? `${w.no} ` : ''}Хватит гадать. Посмотри ещё раз, что было в тот вечер по часам. Потом позвонишь.` }]);
+      return;
+    }
+    this.ruled = 'murder';
+    ui.ruledMurder();
+    ui.note('scene', 'Решение', `Это убийство. Не сходится: ${a.src.toLowerCase()} и ${b.src.toLowerCase()}. ${w.yes}`, [], 'ruling');
+    ui.hunt.begin();
+    ui.renderBoard();
+    this.dlg.show([
+      { who: ui.harris, text: w.yes },
+      { who: ui.harris, text: 'Плохо дело. С этой минуты это убийство. Иди к Торну за ордером и ищи тело: без него он спросит вдвое строже.' },
     ]);
   }
 

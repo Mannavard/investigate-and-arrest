@@ -12,6 +12,7 @@
 import type { Case } from './case';
 import { FT, GD, MH, MW, T, blockAt, blockRole, homeAddress, streetLabel, streetNear, type Building, type City, type Person, type Place, type Pt, type Seg } from './gen';
 import { findPath, realize } from './move';
+import { pullsOf } from './hidden';
 import { way } from './words';
 import type { Rng } from '../core/rng';
 
@@ -44,8 +45,11 @@ const ground = (city: City, x: number, y: number) => city.ground[Math.floor(y) *
 const snowy = (g: number) => g === GD.GRASS || g === GD.YARD || g === GD.WALK || g === GD.LOT;
 
 let spots: { city: City; at: Pt[] } | null = null;
+/** Where one lies out in a park or the woods: found by a passer-by, or by those who combed it (hunt.ts). */
+export const lieOf = (k: Case): Moved | null => k.moved ?? (k.lost?.dead && k.clues.some((c) => c.kind === 'body') ? k.lost.dead.lie : null);
+
 /** Under a tree in a park or in the woods, off the paths: the town's tiles. */
-function parkSpots(city: City): Pt[] {
+export function parkSpots(city: City): Pt[] {
   if (spots?.city === city) return spots.at;
   const at: Pt[] = [], trees = city.trees.map((t) => ({ x: t.x / T, y: t.y / T }));
   for (let y = 4; y < MH - 4; y++) for (let x = 4; x < MW - 4; x++) {
@@ -136,7 +140,7 @@ export function nearKilling(k: Pick<Case, 'b' | 'tk' | 'moved'>, e: Pt, t: numbe
 /** The house whose own camera is broken, or the night would be told by one look. Where the body was moved from it works: one has to come to it first, and he with the sled has been seen by then. */
 export const blindOf = (k: { b: Building; moved?: Moved }) => (k.moved ? -1 : k.b.id);
 /** Is he pulling the sled now: with her on it, or empty? */
-export const sledOf = (k: Pick<Case, 'killer' | 'back' | 'moved'>, p: Person, t: number): 'full' | 'empty' | null => (!k.moved || p !== k.killer || t > k.back ? null : t < k.moved.out ? (k.moved.sled && t >= k.moved.sled.got && t < k.moved.sled.there ? 'empty' : null) : t < k.moved.laid ? 'full' : t >= k.moved.off ? 'empty' : null);
+export const sledOf = (k: Pick<Case, 'killer' | 'back' | 'moved' | 'lost'>, p: Person, t: number): 'full' | 'empty' | null => (k.lost ? pullsOf(k, p, t) : !k.moved || p !== k.killer || t > k.back ? null : t < k.moved.out ? (k.moved.sled && t >= k.moved.sled.got && t < k.moved.sled.there ? 'empty' : null) : t < k.moved.laid ? 'full' : t >= k.moved.off ? 'empty' : null);
 
 // ---- in words ----
 

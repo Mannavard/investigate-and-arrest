@@ -100,7 +100,7 @@ export const LAWYER: Record<Kind, string> = {
  * `evening`: his evening as he tells it; `home`: all of it at home; `visited`: his prints are in the flat from another day.
  * `hid`: what an innocent keeps back (truth.ts); `excused`: what he has owned to already, in the street.
  */
-export interface Ctx { k: Case; p: Person; evening: string; span: string; home: boolean; visited: boolean; hid?: Hid; excused?: { where: boolean; flat: boolean }; /** What he says of having a sled; `owned`: he has had to own to it. */ sled?: { has: string; owned: boolean; kind: Kind; tells: (n: Note) => boolean } }
+export interface Ctx { /** Where he left the one he hid (hidden.ts). */ grove?: string; k: Case; p: Person; evening: string; span: string; home: boolean; visited: boolean; hid?: Hid; excused?: { where: boolean; flat: boolean }; /** What he says of having a sled; `owned`: he has had to own to it. */ sled?: { has: string; owned: boolean; kind: Kind; tells: (n: Note) => boolean } }
 /** Asked; said; the same as a line of the record; what he says when it is broken, or when he saw the proof in time. */
 export interface Word { ask: string; say: string; claim: string; caught: string; early: string }
 
@@ -126,6 +126,10 @@ export function word(c: Ctx, t: Topic): Word {
     return guilty
       ? { ask, say: 'Я туда не хожу. Не мой район.', claim: `Не бывает ${at}`, caught: `Ну, проходил${a} я там. Мимо. По улице ходить можно всем.`, early: 'Мимо, может, и ходил' + a + '. Это же улица.' }
       : { ask, say: 'Нет. Это не наш район, там нас не любят.', claim: `Не бывает ${at}`, caught: '', early: 'Я же говорю: не наш район.' };
+  }
+  if (t === 'flat' && k.lost) {
+    const ask = `Когда ${V.name} ${he(V, 'был', 'была')} у вас в последний раз?`;
+    return { ask, say: `${cap(he(V, 'он заходил', 'она заходила'))} позавчера, я же говорил${a}. Поговорили, и ${he(V, 'он ушёл', 'она ушла')}. На своих ногах.`, claim: `${he(V, 'Он ушёл', 'Она ушла')} от меня ${he(V, 'живым', 'живой')}`, caught: guilty ? `Вы… вы пол вскрывали? Там… ${he(V, 'он упал', 'она упала')}. ${he(V, 'Сам', 'Сама')}!` : '', early: `Я же говорю: ${he(V, 'он ушёл', 'она ушла')}.` };
   }
   if (t === 'flat') {
     const ask = `Когда вы в последний раз были дома у ${Vgen}?`;
@@ -157,6 +161,11 @@ export function word(c: Ctx, t: Topic): Word {
     jealous: [`Почти не знакомы. Общих дел нет.`, `С ${Vins} почти не ${he(p, 'знаком', 'знакома')}`, `${he(V, 'Он влез', 'Она влезла')} в мою семью! Вы бы что сделали?`, 'Это моё личное дело. И убийство тут ни при чём.'],
     gang: [`Имя слышал${a}. Лично не встречались.`, `С ${Vins} лично не ${he(p, 'встречался', 'встречалась')}`, `Встречались. Поговорили. Поняли друг друга не до конца.`, 'Район маленький. Все со всеми знакомы.'],
   };
+  // Here it was the dead one who owed.
+  if (k.lost) Object.assign(T, {
+    debt: [`${he(V, 'Он мне должен', 'Она мне должна')}. Я не торопил${a}. Отдаст, когда сможет.`, 'С долгом не торопил' + a, `Я полгода ждал${a}! Полгода! А ${he(V, 'он', 'она')} мне про плохие времена.`, `Да, писал${a} записку. Свои деньги просить не стыдно.`],
+    grudge: ['Поругались, да. Давно прошло.', 'Ссора давно прошла', `Ничего не прошло! ${he(V, 'Он', 'Она')} мне жизнь портил${he(V, '', 'а')}!`, `Записку написал${a} сгоряча. С кем не бывает.`],
+  });
   const [say, claim, caught, early] = T[m];
   return { ask, say, claim, caught, early };
 }
@@ -168,6 +177,8 @@ export function breaks(n: Note, c: Ctx): Topic[] {
   if (has('motive') && motiveIn(k, p)) out.push('tie');
   if (p !== k.killer) return [...out, ...(c.hid?.breaks(n) ?? [])];
   if (c.sled?.tells(n)) out.push('sled');
+  // He was at home when it was done, and the other came to him: only what is on the cameras has him out.
+  if (k.lost) { if (n.key === `cam:${p.id}` && has('opp')) out.push('where', 'dress'); if (/^lab:(stain|wallet|sledge)/.test(n.key) || has('phys')) out.push('flat'); return out; }
   if (has('opp')) { out.push('where'); if (n.text.includes(p.coatName) || n.text.includes(inWear(p))) out.push('dress'); }
   // A thing out of her flat: he was in it.
   if (k.loot && (n.key.startsWith('lab:loot') || (has('motive') && n.key.includes(':sale')))) { out.push('flat'); if (n.key.includes(':sale')) out.push('where'); return out; }
@@ -309,6 +320,8 @@ export function reply(m: Move, r: Result, kind: Kind, c: Ctx): string {
 
 // ---- how it ends ---------------------------------------------------------------------------------------
 
+/** Why it came to it, where the dead one was the debtor and the guest. */
+export const owesSays = (k: Case) => { const V = k.victim; return k.lost!.why === 'debt' ? `${he(V, 'Он пришёл', 'Она пришла')} и ${he(V, 'сказал', 'сказала')}, что денег не будет. Никогда. И ещё ${he(V, 'улыбнулся', 'улыбнулась')}.` : `${he(V, 'Он пришёл', 'Она пришла')} мириться, а через минуту мы опять орали.`; };
 /** The guard is gone, and he is asked how it was. An innocent signs what he did not do only after being pressed three times. */
 export function finish(s: AskState, kind: Kind, c: Ctx): string {
   const { p, k } = c, V = k.victim, a = he(p, '', 'а'), Vhe = he(V, 'он', 'она'), Vacc = he(V, 'его', 'её');
@@ -323,6 +336,7 @@ export function finish(s: AskState, kind: Kind, c: Ctx): string {
   if (k.stranger) return `${cap(Vhe)} сам${he(V, '', 'а')} открыл${he(V, '', 'а')} дверь. Люди всегда открывают. ${how}${wiped} Вот и всё.`;
   if (k.staged) return `Мы пили чай. Я ${he(p, 'выстрелил', 'выстрелила')}, положил${a} пистолет и ${he(p, 'сел', 'села')} писать записку. Потом ${he(p, 'закрыл', 'закрыла')} дверь ${he(V, 'его', 'её')} ключами. Я думал${a}, никто не станет смотреть.`;
   if (k.street) return `${he(V, 'Его предупреждали', 'Её предупреждали')}. Два раза. Третьего не бывает. Я ${he(p, 'подошёл', 'подошла')} и ${he(p, 'выстрелил', 'выстрелила')}. Гильзы собирать было некогда. Потом я ${he(p, 'побежал', 'побежала')} домой.`;
+  if (k.lost?.dead) return `${owesSays(k)} ${how} Мыл${a} пол до полуночи. Сумку ${he(p, 'забрал', 'забрала')}, чтобы думали, что ${Vhe} ${he(V, 'уехал', 'уехала')}. Потом ${he(p, 'отвёз', 'отвезла')} ${Vacc} на санках. ${c.grove}, под деревом. Там и лежит.`;
   const m = motiveIn(k, p) ?? 'debt';
   const why: Record<Motive, string> = {
     debt: `Я просил${a} месяц. Всего месяц. А ${Vhe} сказал${he(V, '', 'а')}: завтра к юристу.`,

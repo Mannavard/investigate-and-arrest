@@ -243,7 +243,7 @@ export class Truth {
     return out;
   }
   /** Of a sled: whether he has one; then of the recording with it, and of the one found where he said there was none. */
-  private sledAsks(p: Person): Ask[] {
+  sledAsks(p: Person): Ask[] {
     const { ui, k, city } = this, out: Ask[] = [], has = hasOne(k, city, p, kindIn(k, p)), mine = this.sorry.has(`${p.id}:sled`);
     const own = (): Answer => { this.sorry.add(`${p.id}:sled`); return { text: carpet(kindIn(k, p), p), tags: [] }; };
     out.push({ key: 'sled', text: 'У вас есть санки?', ask: () => ({ text: mine ? `Есть. Я же ${he(p, 'говорил: отвозил', 'говорила: отвозила')} старый ковёр.` : has, tags: [] }) });

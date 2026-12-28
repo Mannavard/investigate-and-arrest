@@ -6,6 +6,9 @@
  * Draft wording.
  */
 import type { CaseUI } from './caseui';
+import { bagOf } from './hidden';
+import { MESSAGE } from './lost';
+import { sledOf } from './moved';
 import { P as C, faceToScreen } from './frame';
 import { faceAt, type Person } from './gen';
 import { onWall } from '../render/portrait/backdrop';
@@ -37,12 +40,24 @@ export function bitsOf(ui: CaseUI): Bit[] {
   if (L.work && work) out.push({ a: L.work.a, b: quarter(L.work.b), lane: 'people', what: 'на работе', src: by(L.work.mate, 'коллега'), text: work, face: L.work.mate });
   const near = L.heard.map((id) => P[id]).find((p) => word(p, 'seen'));
   if (near) out.push({ a: Math.min(quarter(L.go) - 900, Math.max(L.home, L.go - 3600)), b: quarter(L.go), lane: 'people', what: 'дома, слышен телевизор', src: by(near, he(near, 'сосед', 'соседка')), text: word(near, 'seen')!, face: near });
-  if (S.has('bank:statement')) out.push({ a: L.atm, lane: 'bank', what: `${he(V, 'снял', 'сняла')} ${L.sum}, почти всё`, src: 'Банк', text: `Банкомат. На счёте осталось ${L.rest}.` });
+  if (S.has('bank:statement')) out.push({ a: L.atm, lane: 'bank', what: `${ui.hunt.on ? 'сняли' : he(V, 'снял', 'сняла')} ${L.sum}, почти всё`, src: 'Банк', text: `Банкомат. На счёте осталось ${L.rest}.` });
   if (S.has('lost:phone')) out.push({ a: L.off.t, lane: 'phone', what: 'телефон выключен', src: 'Оператор связи', text: `Выключили с кнопки, ${L.off.street}. Больше в сети не появлялся.` });
+  if (L.sent && word(L.asker, 'msg')) out.push({ a: L.sent, lane: 'phone', what: `сообщение: ${MESSAGE(V)}`, src: by(L.asker, he(L.asker, 'заявитель', 'заявительница')), text: word(L.asker, 'msg')!, face: L.asker });
+  // The one who came and went with what was his (hidden.ts): seen for what it is once it is a murder.
+  const K = ui.hunt.on ? tapes.subOf(L.host) : null;
+  // A whole way with it is one line.
+  let run = null as { kind: string; bit: Bit } | null;
+  if (K?.state === 'note') for (const q of K.hits) {
+    const sled = sledOf(k, K.p, q.t), kind = sled === 'full' ? 'с гружёными санками' : sled ? 'с пустыми санками' : bagOf(k, K.p, q.t) ? 'с чужой сумкой' : '', at = cap(tapes.eyes[q.cam].short);
+    if (!kind) { run = null; continue; }
+    if (run?.kind === kind) { if (q.t - run.bit.a >= 60) run.bit.b = q.t; if (!run.bit.text.includes(at)) run.bit.text = `${run.bit.text.slice(0, -1)}, ${at}.`; continue; }
+    out.push((run = { kind, bit: { a: q.t, lane: 'cams', what: `${L.host.name}, ${kind}`, src: 'Камеры', text: `${at}.`, face: L.host } }).bit);
+  }
+  if (near && L.dead) out.push({ a: quarter(L.dead.in), lane: 'people', what: 'дверь открыли ключом', src: by(near, he(near, 'сосед', 'соседка')), text: word(near, 'seen')!, face: near });
   const s = tapes.subOf(V);
   if (s?.state === 'note') for (const q of s.hits) {
     const r = tapes.passOf(s.p, q), eye = tapes.eyes[q.cam], at = (b: number) => ui.h.city.buildings[b].address;
-    const what = r?.into != null ? `${he(V, 'вошёл', 'вошла')}: ${at(r.into)}` : r?.from != null ? `${he(V, 'вышел', 'вышла')}: ${at(r.from)}` : `${he(V, 'идёт один', 'идёт одна')}, с сумкой`;
+    const what = r?.into != null ? `${he(V, 'вошёл', 'вошла')}: ${at(r.into)}` : r?.from != null ? `${he(V, 'вышел', 'вышла')}: ${at(r.from)}` : `${he(V, 'идёт один', 'идёт одна')}${bagOf(k, V, q.t) ? ', с сумкой' : ''}`;
     out.push({ a: q.t, lane: 'cams', what, src: eye.cross ? 'Камера на перекрёстке' : 'Камера у двери', text: `${cap(eye.short)}.`, face: V });
   }
   const saw = L.saw.map((id) => P[id]).find((p) => word(p, 'seen'));
@@ -130,7 +145,7 @@ export function drawDay(ui: CaseUI, col: (keep: string, cls?: string) => HTMLEle
   mid.append(strip, rows);
 
   const who = el('div', 'who8');
-  who.append(photo(face(V)), el('div', '', `<div class="nm">${esc(V.name)}, ${V.age}</div><div class="dim">${esc(workSaid(world(), V.id) ?? '')}</div><div class="dim">${S.found ? he(V, 'найден', 'найдена') : 'не отвечает двое суток'}</div>`));
+  who.append(photo(face(V)), el('div', '', `<div class="nm">${esc(V.name)}, ${V.age}</div><div class="dim">${esc(workSaid(world(), V.id) ?? '')}</div><div class="dim">${ui.hunt.on ? he(V, 'убит', 'убита') : S.found ? he(V, 'найден', 'найдена') : 'не отвечает двое суток'}</div>`));
   side.append(who);
   if ('lane' in now) {
     side.append(el('h3', '', `${span(now)}, ${esc(now.what)}`));

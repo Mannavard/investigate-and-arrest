@@ -52,6 +52,8 @@ export interface ThingShot { art: 'knife' | 'knifeblock' | 'blockfull' | 'statue
   | 'casings' | 'tracks' | 'glass'
   // A body that was moved (moved.ts).
   | 'runners' | 'tag' | 'runner' | 'runnernick'
+  // One hidden (hidden.ts): the floor that was washed.
+  | 'stain'
   // Laid out as a suicide (staged.ts).
   | 'doorshut' | 'keys' | 'mug' | 'mug-r'
   | 'doorbroken' | 'drawer' | 'dust' | 'gearbox' | 'camera' | 'tablet' | 'speaker' | 'watch' | 'ring' | 'snap-watch' | 'snap-ring'; name: string; text: string; /** What it lies on, if not on what its like does. */ on?: 'floor' | 'table'; /** Written on the laundry's tag. */ mark?: string }
@@ -62,7 +64,7 @@ const W = 256, H = 192;
 const UNDER: Record<ThingShot['art'], 'floor' | 'table' | null> = {
   knifeblock: null, blockfull: null, knife: 'floor', statue: 'floor', hammer: 'floor', bottle: 'floor', cord: 'floor', casing: 'floor', button: 'floor', slider: 'floor', lace: 'floor',
   cups: 'table', blade: 'table', pistol: 'table', washed: null, print: null, door: null,
-  casings: null, tracks: null, glass: null, runners: null, tag: null, runner: null, runnernick: null,
+  casings: null, tracks: null, glass: null, runners: null, tag: null, runner: null, runnernick: null, stain: null,
   doorshut: null, keys: 'table', mug: 'table', 'mug-r': 'table',
   doorbroken: null, drawer: null, dust: null, 'snap-watch': null, 'snap-ring': null, gearbox: 'table', camera: 'table', tablet: 'table', speaker: 'table', watch: 'table', ring: 'table',
 };

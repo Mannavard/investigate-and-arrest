@@ -21,7 +21,7 @@ import { homeAddress, type Building, type City, type Person } from './gen';
 /** What reaches the board once it is looked at. The key keeps a thing from being noted twice. */
 export interface Ev { key: string; title: string; text: string; tags: Tag[]; /** The paper itself, when it is one: the board pins it as it is. */ doc?: Doc; /** In a home searched: evidence, to be packed by the technicians. */ take?: Take }
 /** What a search is after, and whose it is. */
-export interface Take { kind: 'coat' | 'shoes' | 'gun' | 'blade' | 'wallet' | 'loot' | 'keys' | 'script' | 'sledge'; pid: number }
+export interface Take { kind: 'coat' | 'shoes' | 'gun' | 'blade' | 'wallet' | 'loot' | 'keys' | 'script' | 'sledge' | 'stain'; pid: number }
 
 /** A paper as it is printed or written: its look, its letterhead, the words. */
 export interface Doc {
@@ -67,7 +67,7 @@ export interface WCard { kind: 'bank' | 'gym' | 'shop'; name: string; sub: strin
 export interface Tx { date: string; time: string; what: string; sum: number }
 
 /** The pictures things are drawn with, lying on a surface. */
-export type ItemArt = 'sledge' | 'a4' | 'a4stamp' | 'note' | 'sticky' | 'receipt' | 'envelope' | 'envelope2' | 'laptopc' | 'pcset' | 'phonelie' | 'wallet' | 'tuck' | 'torn' | 'stash' | 'pistol' | 'blade' | 'gearbox' | 'snapshot' | 'watch' | 'ring' | 'keys' | 'mug' | 'mug-r' | HomeArt;
+export type ItemArt = 'stain' | 'sledge' | 'a4' | 'a4stamp' | 'note' | 'sticky' | 'receipt' | 'envelope' | 'envelope2' | 'laptopc' | 'pcset' | 'phonelie' | 'wallet' | 'tuck' | 'torn' | 'stash' | 'pistol' | 'blade' | 'gearbox' | 'snapshot' | 'watch' | 'ring' | 'keys' | 'mug' | 'mug-r' | HomeArt;
 /** What hangs, stands and lies in a home looked through (home.ts): clothes on the rail and on the hooks, shoes, what is on the shelf. */
 export const HOME_SIZE = {
   cards: [61, 42], 'f-blue': [41, 18], 'f-box': [42, 20], 'f-mix': [42, 19], 'h-blue': [15, 83], 'h-cream': [15, 76], 'h-dress': [25, 109],
@@ -81,6 +81,7 @@ export type HomeArt = keyof typeof HOME_SIZE;
 /** Their size in art px (the cropped PNGs in closeup/): one scale for all, about 3 px to the cm. */
 export const SIZE: Record<ItemArt, [number, number]> = {
   a4: [63, 90], a4stamp: [63, 90], note: [32, 53], sticky: [16, 16], receipt: [21, 70], envelope: [62, 34], envelope2: [59, 29],
+  stain: [256, 192],
   sledge: [58, 134],
   ...HOME_SIZE,
   laptopc: [93, 63], pcset: [130, 59], phonelie: [22, 46], wallet: [27, 25], tuck: [20, 33], torn: [44, 45], stash: [28, 23], pistol: [121, 74], blade: [151, 20], gearbox: [72, 80], snapshot: [38, 48], watch: [119, 33], ring: [53, 62], keys: [71, 57], mug: [69, 57], 'mug-r': [69, 57],
@@ -97,7 +98,7 @@ export interface Item {
   /** Grey cloth, dyed this colour. */
   dye?: string;
   /** Held up big once it is picked up. */
-  shot?: { art: 'runner' | 'runnernick' | 'keys' | 'mug' | 'mug-r' | 'pistol' | 'blade' | 'gearbox' | 'watch' | 'ring' | 'snap-watch' | 'snap-ring'; name: string; text: string };
+  shot?: { art: 'stain' | 'runner' | 'runnernick' | 'keys' | 'mug' | 'mug-r' | 'pistol' | 'blade' | 'gearbox' | 'watch' | 'ring' | 'snap-watch' | 'snap-ring'; name: string; text: string };
   /** Who is on the print. */
   faces?: [Person, Person];
   /** What is in it, seen once it is opened: a box, a pocket. */
@@ -231,7 +232,9 @@ export function things(k: Case, city: City): Things {
   const home = k.house ? 'дом' : 'квартиру';
   const homeGen = k.house ? 'дома' : 'квартиры';
   const date = (back: number) => { const d = rng.int(1, 27); const m = back > 20 ? 10 : 11; return `${String(d).padStart(2, '0')}.${m}`; };
-  const killerMotive = k.suspects.find((s) => s.killer)?.motive;
+  // Of one who is missing nothing at his home says who is after him: only the paper with why he might have gone (lost.ts).
+  const sus = k.lost ? [] : k.suspects;
+  const killerMotive = sus.find((s) => s.killer)?.motive;
 
   // ---- the furniture: one spot per surface the flat has ----
   const spots: Spot[] = k.surfaces.map((s, i) => ({ surf: s.kind, i, name: SURFACES[s.kind].name, items: [], ...(s.flip ? { flip: true } : {}) }));
@@ -289,7 +292,7 @@ export function things(k: Case, city: City): Things {
   const computer = !!pcAt;
 
   // ---- each suspect's paper, where it would be ----
-  if (!k.street) k.suspects.forEach((s, i) => {
+  if (!k.street) sus.forEach((s, i) => {
     if (s.seen && !s.seen.includes('paper')) return;
     const p = s.p;
     const ev = evOf(i);
@@ -406,7 +409,7 @@ export function things(k: Case, city: City): Things {
   if (pcAt) put({ art: 'sticky', name: 'Стикер', doc: { paper: 'sticky', hand: true, body: rng.chance(0.5) ? `${pcKind === 'pc' ? 'комп' : 'ноут'}\n${pw}` : `пароль\n${pw}` } }, [pcAt.surf, 'desk', 'sideboard']);
   else if (rng.chance(0.6)) put({ art: 'sticky', name: 'Стикер', doc: { paper: 'sticky', hand: true, body: rng.pick(['хлеб\nмолоко', 'стоматолог\nпт 10:00', 'позвонить\nмаме']) } }, ['kitchen', 'desk', 'sideboard', 'night']);
   // Short of money: a debt on the bill, carried over months. Those owed or owing show it.
-  const poor = killerMotive === 'debt' || killerMotive === 'partner' || k.suspects.some((x) => x.motive === 'partner') || rng.chance(0.25);
+  const poor = killerMotive === 'debt' || killerMotive === 'partner' || sus.some((x) => x.motive === 'partner') || rng.chance(0.25);
   const months = poor ? rng.int(1, 3) : 0;
   const elec = rng.int(180, 420), water = rng.int(4, 11);
   const tariffE = 0.19, tariffW = 3.12;
@@ -437,7 +440,7 @@ export function things(k: Case, city: City): Things {
   if (months) statement.push({ date: '10.12', time: '00:01', what: `Автоплатёж · ${F.utility} — отклонён: недостаточно средств`, sum: 0 });
   else statement.push({ date: '10.12', time: '00:01', what: `Автоплатёж · ${F.utility}`, sum: -Math.round(monthSum * 100) / 100 });
   // The suspects' money with her: what makes a motive show in figures.
-  for (const x of k.suspects) {
+  for (const x of sus) {
     if (x.seen && !x.seen.includes('bank')) continue;
     if (x.motive === 'debt') statement.push({ date: x.loan?.date ?? '28.09', time: '14:20', what: `Перевод → ${x.p.name}`, sum: -(x.loan?.n ?? 9000) });
     if (x.motive === 'partner') statement.push({ date: day(2), time: '10:05', what: `Списание · кредит автомастерской${x.seen ? `, созаёмщик ${x.p.name}` : ''} — просрочка`, sum: 0 });
@@ -533,7 +536,7 @@ export function things(k: Case, city: City): Things {
   if (k.lost) { const w = whyPaper(city, k); layer(new Rng(`why ${city.seed} ${k.n}`), spots)({ art: w.art, name: w.name, ev: { key: 'paper:why', title: w.title, text: w.text, tags: [] }, doc: w.doc }, ['desk', 'sideboard', 'kitchen', 'coffee', 'night'], (s) => SURFACES[s].k ?? 1); }
 
   // What the statement says against somebody, in a case made of cards: there it is one of the two places.
-  const shown: Tag[] = k.suspects.filter((x) => x.seen?.includes('bank')).map((x) => ({ cat: 'motive', about: x.p.id }));
+  const shown: Tag[] = sus.filter((x) => x.seen?.includes('bank')).map((x) => ({ cat: 'motive', about: x.p.id }));
   const ident: Ev = { key: 'ident', title: 'Личность', text: `${V.name}, ${V.age}. ${homeOfVictim(k, city)}.`, tags: [] };
   return { spots: spots.filter((s) => s.items.length || SURFACES[s.surf].lid), pc, phone, wallet, ident, bank: { name: F.bank, mark: F.bankMark, color: '#1f5f7b', last4, statement, balance, ...(shown.length && { tags: shown }) } };
 }

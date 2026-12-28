@@ -6,6 +6,7 @@
  *
  * It is all settled as the case is made; what comes of it is missing.ts. Draft wording.
  */
+import { bagOf } from './hidden';
 import { Rng } from '../core/rng';
 import { guestPlace, type City, type Person, type Place } from './gen';
 import type { Case } from './case';
@@ -58,7 +59,7 @@ export const stole = (city: City, p: Person) => pastOf(city, p).old.some((o) => 
 export const itch = (city: City, p: Person) => { const h = pastOf(city, p); return h.need.level + (stole(city, p) ? 1.2 : 0) + p.traits.greed * 0.5; };
 
 /** With the things on his shoulder: from her door to the buyer's. */
-export const loaded = (k: Pick<Case, 'loot' | 'killer' | 'leave'>, p: Person, t: number) => !!k.loot && p === k.killer && t >= k.leave - 1 && t < k.loot.sold;
+export const loaded = (k: Pick<Case, 'loot' | 'killer' | 'leave' | 'lost' | 'victim'>, p: Person, t: number) => (k.lost ? bagOf(k, p, t) : !!k.loot && p === k.killer && t >= k.leave - 1 && t < k.loot.sold);
 /** The bag, seen from above, at his side: drawn before him, so that his shoulder is over it. */
 export function drawBag(g: CanvasRenderingContext2D, x: number, y: number, dx: number, dy: number) {
   const n = Math.hypot(dx, dy) || 1, sx = Math.round(x - (dy / n) * 5), sy = Math.round(y + (dx / n) * 5);

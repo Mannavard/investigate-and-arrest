@@ -14,6 +14,7 @@ import type { City, Person } from './gen';
 import { kindIn, type Kind } from './grill';
 import type { HomeSpot } from './home';
 import { phoneOf } from './order';
+import { STAIN } from './hunt';
 import { sledgeSpot } from './sledge';
 import { writerOf } from './staged';
 import { WEAR } from './wear';
@@ -80,7 +81,7 @@ export function hideIn(k: Case, city: City, unit: number, spots: HomeSpot[], gun
     if (what === 'loot') where = where.replace(/^Лежал/, k.loot!.worn.art === 'watch' ? 'Лежали' : 'Лежало').replace(/^Стоял/, k.loot!.worn.art === 'watch' ? 'Лежали' : 'Лежало');
     if (what === 'keys') where = where.replace(/^Лежал/, 'Лежали').replace(/^Стоял/, 'Лежали');
     it.said = `${text} ${where}.`;
-    it.ev!.text = `${what === 'wallet' ? `${p.name}: дома кошелёк с документами ${he(k.victim, 'погибшего', 'погибшей')}.` : what === 'loot' ? text : `${pic.name}: ${p.name}. ${text}`} ${where}.`;
+    it.ev!.text = `${what === 'wallet' ? `${p.name}: дома кошелёк с документами ${k.lost ? he(k.victim, 'пропавшего', 'пропавшей') : he(k.victim, 'погибшего', 'погибшей')}.` : what === 'loot' ? text : `${pic.name}: ${p.name}. ${text}`} ${where}.`;
     if (what === 'wallet') it.open = 'wallet';
     else it.shot = { art: pic.art as 'pistol' | 'blade' | 'watch' | 'ring' | 'keys', name: pic.name, text: `${it.said}` };
   };
@@ -93,6 +94,14 @@ export function hideIn(k: Case, city: City, unit: number, spots: HomeSpot[], gun
     // He locked up after himself, and has not got rid of them yet.
     if (p === k.killer && k.staged) put(p, 'keys', `Связка: два ключа и кожаный брелок. Дома ${he(p, 'у него', 'у неё')} замки другие.`);
     if (k.secrets?.some((s) => s.kind === 'found' && s.p === p)) put(p, 'wallet', `Документы ${he(k.victim, 'погибшего', 'погибшей')}. Денег нет.`);
+  }
+  // Of one he has hidden: his papers, and the boards where it was done.
+  const dead = k.lost?.dead;
+  if (dead && all.includes(k.killer)) {
+    const K = k.killer, { stain } = dead, b = city.buildings[stain.b], fl = b.floors[stain.f], room = fl.rooms[fl.room[Math.floor(stain.y - b.y) * b.w + Math.floor(stain.x - b.x)]];
+    put(K, 'wallet', `Документы ${he(k.victim, 'пропавшего', 'пропавшей')}. Карта на месте, денег нет.`);
+    const it: Item = { art: 'stain', name: 'Светлое пятно', x: 0, y: 0, said: STAIN, shot: { art: 'stain', name: 'Пол', text: STAIN }, ev: { key: `look:${unit}:stain:${K.id}`, title: 'Осмотр жилья', text: `Пол: ${K.name}. ${STAIN}`, tags: [], take: { kind: 'stain', pid: K.id } } };
+    spots.push({ id: `${unit}:floor0`, surf: 'floor', name: FLOOR[room?.type ?? ''] ?? 'Пол', items: [it], b: stain.b, f: stain.f, x: stain.x, y: stain.y, hw: 0.4, hh: 0.4, near: 1.3, of: [], bare: 'Доски сняты, под ними перекрытие.' });
   }
   // Everybody has something written by hand at home: with whose the note is to be compared.
   if (k.staged) for (const p of all) if (k.suspects.some((s) => s.p === p)) {
@@ -110,6 +119,7 @@ export function hideIn(k: Case, city: City, unit: number, spots: HomeSpot[], gun
   if (sled) spots.push(sled);
 }
 
+const FLOOR: Record<string, string> = { living: 'Пол в гостиной', kitchen: 'Пол на кухне', bedroom: 'Пол в спальне', hall: 'Пол в прихожей', dining: 'Пол в столовой', study: 'Пол в кабинете' };
 const made = (p: Person, art: ItemArt, key: string, name: string, text: string, unit: number): Item => ({ art, name, x: 0, y: 0, ev: { key: `look:${unit}:any:${key}:${p.id}`, title: 'Осмотр жилья', text: `${name}. ${text}`, tags: [] }, said: text });
 function take(it: Item, kind: Take['kind'], p: Person) { it.ev!.take = { kind, pid: p.id }; }
 function say(it: Item, text: string) {

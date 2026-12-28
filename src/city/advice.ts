@@ -6,6 +6,7 @@
 import { currentQ, questions } from './board';
 import type { CaseUI } from './caseui';
 import { homeAddress } from './gen';
+import { bodiless } from './prosecutor';
 import { he, hhmm } from './words';
 
 /** `id`: what he is stuck at; asked again of the same, the talk goes on from where it stopped. `way`: CaseUI.toggleWay's label. */
@@ -20,7 +21,7 @@ export function adviceOf(ui: CaseUI): Advice {
   const wait = (t: number | null): Advice => ({ id: 'wait', steps: [`Образец в лаборатории, напарник, наука думает.${t ? ` Обещали позвонить к ${hhmm(t)}.` : ''} Не сиди у телефона: поговори с теми, кого ещё не спрашивал.`] });
   const ready = (list: typeof k.clues) => list.map((c) => ui.labReady(c)).filter((t): t is number => t !== null).sort((a, b) => a - b)[0] ?? null;
 
-  if (k.lost) return lostAdvice(ui, q);
+  if (k.lost && (ui.ruling.missing || ['odd', 'motive', 'cams2', 'grove', 'what', 'crew'].includes(q))) return lostAdvice(ui, q);
   // The body was found elsewhere (moved.ts): two places, and which one a question is about.
   const here = !k.moved || ['patrol', 'what', 'sled', 'crew'].includes(q) ? k.address : ui.trace.address, way = here === k.address ? 'scene' : 'flat';
   if (k.moved) {
@@ -54,7 +55,7 @@ export function adviceOf(ui: CaseUI): Advice {
     `${here}. Осмотри тело и прикинь, давно ли. От этого и пляши.`] };
   /** On to a sample, a search, the lab: what will stand in court. */
   const proof = (): Advice | null => {
-    const own = k.clues.filter((c) => c.kind === 'sample' || c.kind === 'coat' || c.kind === 'shoes' || c.kind === 'gun' || c.kind === 'blade' || c.kind === 'keys' || c.kind === 'script' || c.kind === 'sledge');
+    const own = k.clues.filter((c) => c.kind === 'sample' || c.kind === 'coat' || c.kind === 'shoes' || c.kind === 'gun' || c.kind === 'blade' || c.kind === 'keys' || c.kind === 'script' || c.kind === 'sledge' || c.kind === 'stain');
     const open = [...ui.warrants].find((id) => !ui.searched.has(id)), unit = open === undefined ? null : people[open].home;
     if (open !== undefined && unit !== null && !F.atHome(unit)) {
       const miss = ui.posts.lets(unit) ? ui.roomMissed(unit) : null;
@@ -265,8 +266,8 @@ export function adviceOf(ui: CaseUI): Advice {
       'Отдел, камеры. Веди в допросную и спрашивай. Сначала слушай, улики показывай после.'] };
     case 'court': return { id: 'court', way: 'pros', steps: [
       'Теперь убеди того, кто нашего красавца в глаза не видел.',
-      'Торн спросит три вещи: зачем, мог ли и чем докажешь. На каждую по одной записи, и чтобы речь шла именно о нём.',
-      'Иди к Торну и ответь на его три вопроса. Слабое он вернёт, и ты ничего не потеряешь, кроме настроения.'] };
+      bodiless(ui.k) ? 'Тела нет, так что Торн спросит ещё и четвёртое: с чего мы взяли, что это убийство. Ищи след, после которого не живут.' : 'Торн спросит три вещи: зачем, мог ли и чем докажешь. На каждую по одной записи, и чтобы речь шла именно о нём.',
+      bodiless(ui.k) ? 'Иди к Торну. Без тела ему нужны все четыре ответа, и крепкие. Найдёшь тело, станет проще.' : 'Иди к Торну и ответь на его три вопроса. Слабое он вернёт, и ты ничего не потеряешь, кроме настроения.'] };
     default: {
       // Everything asked is answered, or he went for a later question: the first one still open.
       const open = questions(ui).find((x) => x.a === null);
@@ -307,9 +308,24 @@ function lostAdvice(ui: CaseUI, q: string): Advice {
       'Кино у тебя есть. Главного героя ты тоже знаешь в лицо.',
       `Сначала пойми час, когда ${he(V, 'он вышел', 'она вышла')}. Его знают соседи, банк и оператор.`,
       `Включи камеру возле дома на этот час. Найди ${him} и веди от камеры к камере, до двери.`] };
+    case 'odd': return { id: 'odd', steps: [
+      'Зашёл и ушёл. Складно. Мне так тёща про мои удочки рассказывала.',
+      `Час, когда ${he(V, 'он вошёл', 'она вошла')}, у тебя есть. А что было после этого часа? И ${he(V, 'он ли', 'она ли')} это ${he(V, 'делал', 'делала')}?`,
+      'Открой «Последний день» и найди то, что случилось позже. Потом по рации к Харрису, с двумя записями.'] };
+    case 'motive': return { id: 'motive', way: 'scene', steps: ['Просто так в гости с такими глазами не ходят.', 'Долг, ссора, старая обида. Обычно это где-то записано.', `${k.address}. Перечитай бумаги на столах.`] };
+    case 'cams2': return { id: 'cams2', steps: [
+      `${he(V, 'Он вошёл и не вышел', 'Она вошла и не вышла')}. А кто вышел?`,
+      'Смотри на руки. Сумка, санки, что угодно, чего раньше не было.',
+      `Камера у дома: ${house.address}, после ${ui.clock(L.there)}. Веди каждого, кто выйдет с вещами, и запиши.`] };
+    case 'grove': return { id: 'grove', steps: ui.hunt.run ? ['Ребята с фонарями ходят. Не дёргай их, собака обижается.'] : [
+      'Зимой в городе мало мест, где человека не найдут два дня.',
+      'Туда надо довезти. А на улице камеры.',
+      ui.hunt.told ? 'Он же сам сказал где. Рация, патруль с собакой.' : 'Проследи на записях, в какую сторону ушли санки. Потом рация, патруль с собакой, и назови им место.'] };
+    case 'what': return { id: 'what', way: 'body', steps: ['Теперь осторожно, напарник.', 'Посмотри сам, пока не увезли.', `${ui.hunt.name}. Патрульный стоит рядом.`] };
+    case 'crew': return { id: 'crew', steps: ['Не оставляй человека на снегу.', 'Крейн скажет час, а это половина дела.', 'Рация, криминалисты, на место.'] };
     case 'hide': return { id: 'hide', way: S.flatKnown || S.open ? `p${L.host.id}` : `b${house.id}`, steps: [
       'Ты нашёл дверь. Осталось, чтобы открыли.',
-      'Кто прячет друга, тот врёт с чистой совестью. Спорить с ним бесполезно, а вот показать можно.',
+      'Кому есть что скрывать, тот скажет «давно не видел». Спорить бесполезно, а вот показать можно.',
       `${house.address}. Поговори с жильцами и спроси прямо, к кому ${he(V, 'он вошёл', 'она вошла')} позавчера.`] };
     default: return { id: 'tell', way: 'office', steps: [
       'Тут я тебе не помощник, напарник.',

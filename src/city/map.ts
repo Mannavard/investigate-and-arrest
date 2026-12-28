@@ -5,6 +5,7 @@
  * window's head. A click sets a mark the route dots lead to (a house: to its street door); a click on the mark,
  * or the right button, takes it away. Both maps are one picture (mappaint.ts), a pixel per tile.
  */
+import { lieOf } from './moved';
 import '../styles/fonts.css';
 import { blockAt, blockRole, GD, MH, MW, NX, NY, roadWX, roadWY, roadX, roadY, streetLabel, type Building, type City, type Role } from './gen';
 import { findPath } from './move';
@@ -223,7 +224,8 @@ export class CityMap {
     if (!k) return [];
     const out: Pin[] = [], { city } = this.h;
     const pin = (b: Building, id: MarkId, label: string) => out.push({ x: b.x + b.w / 2, y: b.y + b.h / 2, b, id, label });
-    const { moved } = k.k;
+    const { moved } = k.k, lies = k.k.lost && lieOf(k.k);
+    if (lies && !k.closed) out.push({ x: lies.x, y: lies.y, b: null, id: 'crime', label: 'Тело' });
     if (moved && !k.closed) out.push({ x: moved.x, y: moved.y, b: null, id: 'crime', label: 'Тело' });
     if (!k.closed && (k.k.lost ? k.search.begun : !moved || k.trace.known)) pin(k.k.b, k.k.lost ? 'home' : 'crime', k.k.lost ? `Дом ${he(k.k.victim, 'пропавшего', 'пропавшей')}` : k.ruling.open ? 'Смерть' : 'Убийство');
     if (k.home) pin(k.home.b, 'home', 'Дом');

@@ -5,6 +5,7 @@
  *
  * Worked out whole and at once from the case, the kerb and the hour: the same again when a save is opened.
  */
+import { lieOf } from './moved';
 import type { Case, ClueKind } from './case';
 import { FT, GD, MW, SPEED, type Building, type City, type Person, type Place, type Pt, type Seg } from './gen';
 import { byTheBody } from './meeting';
@@ -121,7 +122,7 @@ export interface SceneJob { kinds: ClueKind[]; missed: ClueKind[] }
 
 /** `flat`: the body was found elsewhere, and this is where she was killed (moved.ts); without it, where she lay. */
 export function atScene(city: City, k: Case, from: Pt, t0: number, o: SceneJob, flat = false): Show {
-  const out = k.street ?? (flat ? undefined : k.moved), b = out ? null : k.b, f = out ? 0 : k.unit.floor, mine = (ri: number) => k.b.floors[f].rooms[ri].unit === k.unit.id;
+  const out = k.street ?? (flat ? undefined : lieOf(k)), b = out ? null : k.b, f = out ? 0 : k.unit.floor, mine = (ri: number) => k.b.floors[f].rooms[ri].unit === k.unit.id;
   const clue = (kind: ClueKind) => k.clues.find((c) => c.kind === kind)!;
   const body = clue(flat ? 'blood' : 'body'), others = out ? [{ x: body.x, y: body.y }, { x: body.x - 1, y: body.y }, { x: body.x + 1, y: body.y }, clue('patrol')] : [byTheBody(k)].filter((s) => s !== null);
   const hands = [0, 1, 2].map((n) => new Walker(city, b, n, from, t0 + n * APART));
@@ -129,20 +130,25 @@ export function atScene(city: City, k: Case, from: Pt, t0: number, o: SceneJob, 
   const by = (w: Walker, x: number, y: number, off: number, t1: number) => places(w, f, x, y, off, t1);
   const work = (w: Walker, act: Act, x: number, y: number, off = 1) => { w.go(by(w, x, y, off, w.t + TAKES[act] + WALK)); w.do(act, x, y); };
 
+  // Out in the street: no door to it, the broken window in its place; in a park, the runners' tracks.
+  const door = clue(k.street ? 'glass' : k.lost ? 'patrol' : out ? 'sled' : 'door');
+
   // What the detective passed by: found, and a card put down by it.
   for (const kind of o.missed) { const c = clue(kind); work(pack, 'mark', c.x, c.y); deeds.push({ t: pack.t, do: 'found', kind }); }
 
+  // Nothing there but the body: he measures how it lies. Each of them has something to do, or he would be nowhere.
+  if (!o.kinds.length && !o.missed.length) for (const s of [body, door, body]) work(pack, 'mark', s.x, s.y);
+
   // Everything photographed as it lies, then once more round the room.
-  // Out in the street: no door to it, the broken window in its place; in a park, the runners' tracks.
-  const door = clue(k.street ? 'glass' : out ? 'sled' : 'door'), things = o.kinds.map(clue);
+  const things = o.kinds.map(clue);
   const views = [body, ...things, door], shot = new Map<ClueKind, number>();
   for (const c of views) { work(cam, 'photo', c.x, c.y, c === body ? 1.6 : 1.2); shot.set(c.kind, cam.t); }
   for (const c of [door, body]) work(cam, 'photo', c.x, c.y, c === body ? 1.6 : 1.2);
 
   // Prints: the door, and what stands nearest to the body.
   const near = k.surfaces.filter((s) => s.kind !== 'floor').sort((p, q) => Math.hypot(p.x - body.x, p.y - body.y) - Math.hypot(q.x - body.x, q.y - body.y)).slice(0, 4);
-  // In the snow: the tracks, one after another, poured with plaster.
-  for (const s of k.street ? k.street.track.slice(1, 5) : out ? out.track.slice(-6, -2) : [door, ...near]) work(brush, 'dust', s.x, s.y);
+  // In the snow: the tracks, one after another, poured with plaster. Who lay under it for two days is swept clear first.
+  for (const s of k.street ? k.street.track.slice(1, 5) : k.lost ? [body, ...others.slice(1, 3), body] : out ? out.track.slice(-6, -2) : [door, ...near]) work(brush, 'dust', s.x, s.y);
 
   // Into bags, each only once it has been photographed.
   for (const kind of o.kinds) {

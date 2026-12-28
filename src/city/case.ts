@@ -30,6 +30,7 @@ import { MOTIVE_CARDS, placesOf, type Place4 } from './cards';
 import { DECK, faults, framesFor, handsBy, levelOf, lure, nearOf, placed, sledSeen, type Deal, type Played } from './deck';
 import { FRAMES, frameOf, type Casting, type Frame } from './frames';
 import { buildStreet, shooters, type Street } from './street';
+import { dealHidden } from './hidden';
 import { dealLost } from './lost';
 import { NOTES, PLANS, STEPS, roundOf, stage, type Staged } from './staged';
 import { layOwn } from './own';
@@ -37,7 +38,8 @@ import { PULLS, TOO_LONG, WAITS, finder, layMoved, parkAddress, sledOf, spotFor,
 import { buyers, itch, lootOf, placeOf, type Loot } from './loot';
 
 export type Motive = 'debt' | 'work' | 'ex' | 'heir' | 'partner' | 'grudge' | 'jealous' | 'gang';
-export type Cat = 'motive' | 'opp' | 'phys';
+/** `dead`: asked only where there is no body (hunt.ts). */
+export type Cat = 'motive' | 'opp' | 'phys' | 'dead';
 export interface Tag { cat: Cat; about: number }
 export interface Note { /** Off a camera: who, and whether his face shows. */ seen?: { p: number; face: boolean }; id: number; t: number; src: string; text: string; tags: Tag[]; kind: 'scene' | 'paper' | 'talk' | 'lab' | 'cam'; key: string; /** The people it names (never read from the text: many share a name). */ who?: number[]; /** The paper itself, when it is one. */ doc?: Doc;
   /** Somebody's words of where `p` was; `clash`: they argue with his own (truth.ts). */ of?: { p: number; clash: boolean; text: string };
@@ -62,6 +64,8 @@ export type ClueKind = 'patrol' | 'body' | 'door' | 'weapon' | 'phone' | 'papers
   | 'sled' | 'blood'
   // The sled itself, from a home (sledge.ts).
   | 'sledge'
+  // A floor that has been washed, at the home of whoever hides a killing (hidden.ts).
+  | 'stain'
   // At the home of one who is missing: where his coat hung (lost.ts).
   | 'pegs';
 /** A piece of the victim's furniture things can lie on, looked at close (devices.ts says what lies there). */
@@ -402,6 +406,7 @@ export function dealCase(city: City, n: number, o: Making = {}): Case | null {
   city.cordon = undefined;
   // Not a card of the deck yet: asked for by name only.
   if (o.frame === 'lost') return o.then ? dealLost(city, n, o.then) : null;
+  if (o.frame === 'hidden') return o.then ? dealHidden(city, n, o.then) : null;
   const made = o.made ?? DECK, last = o.last ?? [], kind = o.frame === 'stranger' ? 'stranger' : o.frame ? 'known' : null;
   const recent = last.slice(-2).map((p) => p.motive).filter((m): m is Motive => !!m);
   // The first is always the same one, and simple: everything lies in sight, one secret.

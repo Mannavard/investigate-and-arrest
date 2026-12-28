@@ -11,7 +11,8 @@ import type { Answer, CaseUI, Host } from './caseui';
 import { learnField } from './dossier';
 import { homeAddress, type Person } from './gen';
 import { quarter } from './lastday';
-import { whyHeard, whySays } from './lost';
+import { AGAIN } from './hunt';
+import { MESSAGE, whyHeard, whySays } from './lost';
 import { nameIn, placeIn } from './speech';
 import { cap, he, hhmm } from './words';
 import { world } from './world';
@@ -58,7 +59,7 @@ export class Search {
     const { V, L } = this;
     if (p === V) { this.find(); return `Вы из полиции. ${cap(L.asker.name.split(' ')[0])} ${he(L.asker, 'заявил', 'заявила')}, да? Я так и ${he(V, 'думал', 'думала')}.`; }
     if (p !== L.asker) return null;
-    return this.found ? 'Вы что-то узнали? По лицу вижу, узнали.' : this.begun ? 'Есть новости?' : `Вы детектив? Мне сказали ждать вас. Я по поводу ${nameIn(V, 'gen')}.`;
+    return this.ui.hunt.on ? this.said(p, 'news') ? 'Вы нашли, кто это сделал?' : 'У вас такое лицо… Говорите сразу.' : this.found ? 'Вы что-то узнали? По лицу вижу, узнали.' : this.begun ? 'Есть новости?' : `Вы детектив? Мне сказали ждать вас. Я по поводу ${nameIn(V, 'gen')}.`;
   }
 
   /** Whoever answers is among the people of the case, though he gave his name in an earlier one. */
@@ -92,6 +93,7 @@ export class Search {
         return just(`${V.name}, ${he(V, 'мой', 'моя')} ${L.bond}. Позавчера в ${hhmm(L.phoned)} мы говорили по телефону. Голос обычный. С тех пор телефон выключен, дверь не открывают. Вот снимок. И запасной ключ: ${he(V, 'он сам', 'она сама')} мне дал${he(V, '', 'а')}, поливать цветы. ${he(p, 'Войти один я не смог', 'Войти одна я не смогла')}.`, { a: p, b: V, kind: L.bond });
       },
     }];
+    if (ui.hunt.on) out.push({ key: ui.hunt.found ? 'news:body' : 'news', text: ui.hunt.found ? `Мы нашли ${nameIn(V, 'acc')}. ${he(V, 'Он мёртв', 'Она мертва')}. Мне жаль.` : `Мы думаем, что ${he(V, 'его', 'её')} убили. Мне жаль.`, ask: () => just(ui.hunt.found ? `Я ${he(p, 'понял', 'поняла')} ещё вчера. Просто надеял${he(p, 'ся', 'ась')}… Можно мне ${he(V, 'его', 'её')} увидеть? Нет. Лучше не надо.` : `Думаете? Значит, не нашли? Тогда я ещё подожду. Можно, я подожду здесь?`) });
     if (this.found && !this.done) out.push({ key: 'tell', text: `Мы нашли ${nameIn(V, 'acc')}.`, ask: () => ({ ...just(`Где ${he(V, 'он', 'она')}? ${he(V, 'Живой', 'Живая')}?`) }) });
     if (this.found && !this.done && this.said(p, 'tell')) {
       out.length = 0;
@@ -99,6 +101,7 @@ export class Search {
       out.push({ key: 'say:alive', text: `${he(V, 'Он жив', 'Она жива')} и ${he(V, 'здоров', 'здорова')}. Где, просил${he(V, '', 'а')} не говорить.`, ask: () => { this.close('alive'); return { ...just(`${he(V, 'Жив', 'Жива')}… Не говорить? Мне? Я двое суток не ${he(p, 'спал', 'спала')}. Ну, хорошо. Передайте, что цветы я полью.`), end: true }; } });
       return out;
     }
+    out.push({ key: 'msg', text: `${he(V, 'Он вам', 'Она вам')} что-нибудь ${he(V, 'писал', 'писала')} после того разговора?`, ask: () => just(L.sent ? `Одно сообщение, в ${hhmm(L.sent)}: ${MESSAGE(V)} И больше ничего. ${he(V, 'Он', 'Она')} мне так сухо никогда не ${he(V, 'писал', 'писала')}. Я ${he(p, 'перезвонил', 'перезвонила')} сразу, а телефон уже выключен.` : 'Нет. Ни слова.') });
     const near = this.friends();
     out.push({ key: 'friends', text: `С кем ${he(V, 'он близок', 'она близка')}?`, ask: () => ({ text: near.length ? `${near.map(({ q, kind }) => `${q.name}, ${kind}`).join('. ')}. Я ${near.length > 1 ? 'всем звонил' : 'туда звонил'}${a}, ${near.length > 1 ? 'никто' : 'там'} ${he(V, 'его', 'её')} не ${near.length > 1 ? 'видел' : 'видели'}.` : 'Да ни с кем особенно. На работе разве что.', tags: [], who: near.map((x) => x.q) }) });
     out.push({ key: 'why', text: `${he(V, 'Он мог', 'Она могла')} уехать ${he(V, 'сам', 'сама')}?`, ask: () => just(`Не сказав ни слова? Нет. Хотя… ${whyHeard(ui.k)} Может, это ничего не значит.`) });
@@ -109,7 +112,7 @@ export class Search {
   /** Those he is close to, as the one who asks knows them: the host is one of them, in no place of his own. */
   private friends() {
     const { V, L } = this, P = this.h.city.people;
-    const near = V.links.map((l) => ({ q: P[l.to], kind: l.kind })).filter(({ q, kind }) => q.resident && !q.gone && q.home !== null && q !== L.asker && q !== L.about && q.home !== V.home && (q === L.host || !/долж|кредитор|ссор|враг/.test(kind)));
+    const near = V.links.map((l) => ({ q: P[l.to], kind: l.kind })).filter(({ q, kind }) => q.resident && !q.gone && q.home !== null && q !== L.asker && (q === L.host || q !== L.about) && q.home !== V.home && ((q === L.host && !L.dead) || !/долж|кредитор|ссор|враг/.test(kind)));
     const some = near.filter(({ q }) => q !== L.host).slice(0, 2), host = near.find(({ q }) => q === L.host);
     return [...some, ...(host ? [host] : [])].sort((x, y) => x.q.name.localeCompare(y.q.name));
   }
@@ -119,8 +122,8 @@ export class Search {
     const { V, L } = this, a = he(p, '', 'а'), him = he(V, 'его', 'её'), gone = he(V, 'он', 'она');
     if (p === L.host) return just(`Давно. Недели две назад, наверное. А что, ${gone} не дома?`);
     if (p === L.work?.mate) return just(`Позавчера, на работе. ${he(V, 'Отработал', 'Отработала')} до ${about(L.work.b)}, как обычно, и ${he(V, 'ушёл', 'ушла')}. С тех пор ${he(V, 'его', 'её')} тут не было.`);
-    if (L.saw.includes(p.id)) return { text: `Позавчера, на нашей лестнице, около ${about(L.there)}. С сумкой. ${he(V, 'Позвонил', 'Позвонила')} в дверь, где живёт ${L.host.name}. Больше не видел${a}.`, tags: [], who: [L.host] };
-    if (L.heard.includes(p.id)) return just(`Позавчера вечером ${gone} ${he(V, 'был', 'была')} дома, у ${he(V, 'него', 'неё')} работал телевизор. Около ${about(L.go)} хлопнула дверь, и всё. С тех пор тихо.`);
+    if (L.saw.includes(p.id)) return { text: `Позавчера, на нашей лестнице, около ${about(L.there)}. ${L.dead ? 'Без вещей.' : 'С сумкой.'} ${he(V, 'Позвонил', 'Позвонила')} в дверь, где живёт ${L.host.name}. Больше не видел${a}.`, tags: [], who: [L.host] };
+    if (L.heard.includes(p.id)) return just(`Позавчера вечером ${gone} ${he(V, 'был', 'была')} дома, у ${he(V, 'него', 'неё')} работал телевизор. Около ${about(L.go)} хлопнула дверь${L.dead ? `. А около ${about(L.dead.in)} ${AGAIN}, минут пять ${he(V, 'он ходил', 'она ходила')} по комнатам и опять ${he(V, 'ушёл', 'ушла')}. С тех пор тихо.` : ', и всё. С тех пор тихо.'}`);
     if (p === L.about) return just(`Сам${a} ${him} ищу. Не застал${a}.`);
     const l = p.links.find((x) => x.to === V.id);
     return just(l ? /сосед/.test(l.kind) ? `На той неделе, у подъезда. Поздоровались.` : 'Дней пять назад, мельком.' : `Не знаю такого человека.`);
@@ -134,12 +137,15 @@ export class Search {
   }
   private whose(p: Person): Answer {
     const { V, L } = this, a = he(p, '', 'а');
+    if (p === L.host && L.dead) return just(`Ко мне. Я ${he(p, 'думал', 'думала')}, вы про другое, вот и не ${he(p, 'сказал', 'сказала')}. ${he(V, 'Зашёл', 'Зашла')}, поговорили ${L.why === 'debt' ? 'про деньги' : 'про старое'}, и ${he(V, 'он ушёл', 'она ушла')}. Минут двадцать ${he(V, 'посидел', 'посидела')}, не больше. Куда потом, не ${he(V, 'сказал', 'сказала')}.`);
     if (p === L.host) return just(`Тише, пожалуйста. Да, ${he(V, 'он', 'она')} у меня. ${he(V, 'Просил', 'Просила')} никому не говорить, я и не говорю. ${he(V, 'Он', 'Она')} ничего не ${he(V, 'сделал', 'сделала')}. Проходите.`);
     if (L.saw.includes(p.id)) return { text: `${L.unit.kind === 'house' ? 'В соседний дом' : cap(`${L.unit.label}, ${L.unit.floor + 1} этаж`)}. Там живёт ${L.host.name}.`, tags: [], who: [L.host] };
     return just(`Не ко мне. Я никого не видел${a}. Поспрашивайте по этажам.`);
   }
+  /** Whoever lives there owns that he was there, and no more (hidden.ts). */
+  get denied() { return this.on && !!this.L.dead && this.has(`talk:${this.L.host.id}:here:`); }
   /** His friend has let the detective in. */
-  get open() { return this.on && this.has(`talk:${this.L.host.id}:here:`); }
+  get open() { return this.on && !this.L.dead && this.has(`talk:${this.L.host.id}:here:`); }
 
   // ---- what follows from it ----
 

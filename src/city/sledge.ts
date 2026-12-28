@@ -13,9 +13,14 @@ import { Rng } from '../core/rng';
 import { homeAt, type Case, type Note } from './case';
 import type { Item } from './devices';
 import { FT, T, type City, type Person, type RoomType } from './gen';
+import { nameIn } from './speech';
 import type { Ctx as AskCtx, Kind, Word } from './grill';
 import type { HomeSpot } from './home';
+import type { Moved } from './moved';
 import { he } from './words';
+
+/** The ride of one who was taken away on a sled out of a home: found (moved.ts), or hidden (hidden.ts). */
+const tripOf = (k: Case): Moved | null => (k.moved?.sled ? k.moved : k.lost?.dead?.lie ?? null);
 
 export interface Sledge {
   /** Whose home, and where in it: the town's tiles. */
@@ -67,7 +72,7 @@ export function cornerOf(city: City, unit: number): Pick<Sledge, 'b' | 'f' | 'x'
 const kept = new WeakMap<Case, Map<number, Sledge | null>>();
 /** The sled of this home; null: it has none. */
 export function sledgeAt(k: Case, city: City, unit: number): Sledge | null {
-  if (!k.moved?.sled || unit === k.unit.id) return null;
+  if (!tripOf(k) || unit === k.unit.id) return null;
   let had = kept.get(k);
   if (!had) kept.set(k, (had = new Map()));
   if (!had.has(unit)) had.set(unit, made(k, city, unit));
@@ -85,14 +90,18 @@ const dustOf = (city: City, unit: number): Dust => new Rng(`dust ${city.seed} ${
 // ---- what it left ----
 
 /** On the back of the dead one, at a glance. */
-export const backOf = (k: Case, city: City) => (k.moved?.sled ? ` Вся спина в ${DUST[dustOf(city, k.killer.home!)].eye}.` : '');
+export const backOf = (k: Case, city: City) => (tripOf(k) ? ` Вся спина в ${DUST[dustOf(city, k.killer.home!)].eye}.` : '');
 /** The examiner's word on it. */
-export const dustSays = (k: Case, city: City) => (k.moved?.sled ? `${DUST[dustOf(city, k.killer.home!)].is} на спине и в волосах ${he(k.victim, 'погибшего', 'погибшей')}. На снегу такого нет: это с досок, на которых тело везли. Так же пыльно будет там, где стоят санки.` : null);
+export const dustSays = (k: Case, city: City) => (tripOf(k) ? `${DUST[dustOf(city, k.killer.home!)].is} на спине и в волосах ${he(k.victim, 'погибшего', 'погибшей')}. На снегу такого нет: это с досок, на которых тело везли. Так же пыльно будет там, где стоят санки.` : null);
 
 /** Laid by the lab against the tracks from the park. */
 export function matchSays(k: Case, city: City, p: Person, tracks: boolean): { text: string; his: boolean } {
   const s = p.home === null ? null : sledgeAt(k, city, p.home), V = k.victim;
   if (!s) return { text: `Санки, ${p.name}: сравнить не с чем.`, his: false };
+  // Long under the snow: what it carried is on the thing itself.
+  if (k.lost) return s.his
+    ? { text: `Санки, ${p.name}: в щелях между досками кровь, ДНК ${nameIn(V, 'gen')}. Доски вытирали, верёвку стирали. На них везли тело.`, his: true }
+    : { text: `Санки, ${p.name}: крови нет.`, his: false };
   if (!tracks) return { text: `Санки, ${p.name}: сравнить не с чем, следы полозьев ещё в парке.`, his: false };
   return s.his
     ? { text: `Санки, ${p.name}: следы в парке от них. Между полозьями те же 34 см, зазубрина на правом сходится. Доски в ${DUST[s.dust].ins}, такая же пыль на спине ${he(V, 'погибшего', 'погибшей')}. В щели между досками ${he(V, 'его', 'её')} кровь.`, his: true }
@@ -103,7 +112,7 @@ export function matchSays(k: Case, city: City, p: Person, tracks: boolean): { te
 export function sledgeSpot(k: Case, city: City, unit: number, p: Person): HomeSpot | null {
   const s = sledgeAt(k, city, unit);
   if (!s) return null;
-  const text = `Старые деревянные санки. ${s.look} Доски в ${DUST[s.dust].eye}.${s.his ? ' Верёвка ещё сырая.' : ' Верёвка сухая, на ней паутина.'}`;
+  const text = `Старые деревянные санки. ${s.look} Доски в ${DUST[s.dust].eye}.${s.his ? k.lost ? ' Верёвку недавно стирали.' : ' Верёвка ещё сырая.' : ' Верёвка сухая, на ней паутина.'}`;
   const it: Item = { art: 'sledge', name: 'Санки', x: 101, y: 23, said: text, shot: { art: s.his ? 'runnernick' : 'runner', name: 'Полоз санок', text }, ev: { key: `look:${unit}:sledge:${p.id}`, title: 'Осмотр жилья', text: `Санки: ${p.name}. ${text}`, tags: [], take: { kind: 'sledge', pid: p.id } } };
   return { id: `${unit}:corner0`, surf: 'corner', name: placeOf(city, s).name, items: [it], b: s.b, f: s.f, x: s.x, y: s.y, hw: 0.4, hh: 0.4, near: 1.3, of: [], bare: `У стены след от санок и пол в ${DUST[s.dust].eye}.` };
 }
@@ -111,7 +120,7 @@ export function sledgeSpot(k: Case, city: City, unit: number, p: Person): HomeSp
 // ---- what is said of it ----
 
 /** The tracks are known: before that nobody would think of asking. */
-export const sledgeOn = (k: Case) => !!k.moved?.sled && k.clues.some((c) => c.kind === 'sled' && (c.seen || c.taken));
+export const sledgeOn = (k: Case) => (k.lost ? !!k.lost.dead?.sled : !!tripOf(k) && k.clues.some((c) => c.kind === 'sled' && (c.seen || c.taken)));
 
 const NONE: Record<Kind, (p: Person) => string> = {
   soft: () => 'Нет. Откуда у меня санки?', hot: () => 'Какие ещё санки?! Нет у меня ничего!', sly: (p) => `Нет. Из этого возраста я ${he(p, 'вышел', 'вышла')} давно.`, cold: () => 'Нет.', gang: () => 'Вы меня с кем-то путаете. Нет.',
@@ -128,12 +137,12 @@ export const carpet = (kind: Kind, p: Person) => CARPET[kind](p);
 /** Whether there is one at his home, as he says it. */
 export function hasOne(k: Case, city: City, p: Person, kind: Kind): string {
   if (p === k.killer) return NONE[kind](p);
-  const s = p.home === null ? null : sledgeAt(k, city, p.home), m = k.moved!;
+  const s = p.home === null ? null : sledgeAt(k, city, p.home), m = tripOf(k)!;
   if (!s) return 'Нет. Мне на них и кататься негде.';
   const { at } = placeOf(city, s);
   if (!s.his) return `Есть, старые. Стоят ${at}, с прошлой зимы их никто не трогал.`;
   // Of the killer's own home: he does not know what he is saying.
-  return `Есть, стоят ${at}.${homeAt(city, p, (m.sled!.got + m.off) / 2) ? ' Вечером их, кстати, на месте не было. А потом опять стоят, и под ними лужа.' : ''}`;
+  return `Есть, стоят ${at}.${!k.lost && homeAt(city, p, (m.sled!.got + m.off) / 2) ? ' Вечером их, кстати, на месте не было. А потом опять стоят, и под ними лужа.' : ''}`;
 }
 /** What of the notes says that the killer has one after all. */
 export const tellsOfSled = (k: Case, city: City, n: Note) => {

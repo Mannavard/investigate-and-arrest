@@ -90,7 +90,7 @@ const seed = W0.seed;
 const caseN = saved ? saved.n : q.get('case') && q.get('case') !== '0' ? Number(q.get('case')) : W0.cases.find((c) => c.verdict === null)?.n ?? W0.cases.length + 1;
 const night = saved ? saved.day : q.get('day') ? Number(q.get('day')) : W0.cases.find((c) => c.n === caseN)?.day
   // One is missing since two nights ago: the town has to have had them (lost.ts).
-  ?? (q.get('kind') === 'lost' ? Math.max(W0.day, 3) : W0.day);
+  ?? (q.get('kind') === 'lost' || q.get('kind') === 'hidden' ? Math.max(W0.day, 3) : W0.day);
 const t0 = performance.now();
 await stage('Строим улицы', 0.5, 400);
 const city = buildCity(W0, night);
