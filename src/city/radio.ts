@@ -24,7 +24,7 @@ export class Radio {
   constructor(private ui: CaseUI, private dlg: Dialogue, readonly gus: Gus) {}
 
   /** There is someone to call, and something to call about. */
-  get ready() { return !this.ui.closed && (this.gus.away || this.ui.forensics.wanted || this.ui.trace.tagDue || this.ui.takedown.wanted || this.ui.tapes.wanted || this.ui.missing.wanted || this.ui.ruling.wanted || this.ui.ruling.again || this.ui.search.operatorDue || this.ui.hunt.due); }
+  get ready() { return !this.ui.closed && (this.gus.away || this.ui.forensics.wanted || this.ui.trace.tagDue || this.ui.takedown.wanted || this.ui.tapes.wanted || this.ui.missing.wanted || this.ui.ruling.wanted || this.ui.ruling.again || this.ui.search.operatorDue || this.ui.hunt.due || this.ui.rescue.due); }
   /** Out in his hand, at the list of whom to call. */
   get out() { return this.dlg.speaker === this.idle; }
 
@@ -42,6 +42,7 @@ export class Radio {
       ...(this.ui.ruling.again ? [{ text: this.ui.harris.name, mark: { text: 'Изменить решение', cls: 'dim' as const }, run: () => this.ui.ruling.reconsider() }] : []),
       ...(F.wanted ? [{ text: 'Криминалисты', mark: { text: F.sceneDue ? 'Вызвать на место' : F.flatDue ? 'Вызвать в дом' : `Забрать улики: ${n}`, cls: 'dim' as const }, run: () => this.crew() }] : []),
       ...(this.ui.hunt.due ? [{ text: 'Патруль с собакой', mark: { text: this.ui.hunt.tried.size ? 'Прочесать другое место' : 'Прочесать рощу или парк', cls: 'dim' as const }, run: () => this.ui.hunt.ask(() => this.open()) }] : []),
+      ...(this.ui.rescue.due ? [{ text: 'Группа задержания', mark: { text: 'Освободить человека', cls: 'dim' as const }, run: () => this.ui.rescue.send() }] : []),
       ...(K.wanted ? [{ text: 'Группа задержания', mark: { text: K.due ? cap(K.state) : 'Вызвать', cls: 'dim' as const }, run: () => K.whom(() => this.open()) }] : []),
       ...(this.ui.trace.tagDue ? [{ text: 'Бирка прачечной', mark: { text: 'Узнать, чья', cls: 'dim' as const }, run: () => this.sent(this.ui.trace.ask()) }] : []),
       ...(this.ui.search.operatorDue ? [{ text: 'Оператор связи', mark: { text: 'Узнать про телефон', cls: 'dim' as const }, run: () => this.sent(this.ui.search.operator()) }] : []),

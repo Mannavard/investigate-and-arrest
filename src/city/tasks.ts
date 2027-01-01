@@ -119,12 +119,16 @@ export function doneTitle(ui: CaseUI, q: Question): string {
 }
 
 /** What is asked of one who was missing, and nowhere else (hunt.ts too). */
-const LOST = new Set(['asker', 'home', 'seen', 'phone', 'bank', 'cams', 'where', 'hide', 'tell', 'odd', 'ruling', 'motive', 'cams2', 'grove', 'what', 'crew']);
+const LOST = new Set(['asker', 'home', 'seen', 'phone', 'bank', 'cams', 'where', 'hide', 'tell', 'odd', 'ruling', 'motive', 'cams2', 'grove', 'what', 'crew', 'call', 'paper', 'free', 'safe']);
 type Where = NonNullable<Task['where']>;
 function lostTask(ui: CaseUI, id: string, homeOf: (pid: number) => Where | undefined): Task {
   const { k, search: S } = ui, L = k.lost!, V = k.victim, him = he(V, 'его', 'её'), office = { text: 'Отдел, первый этаж', route: 'office' };
   switch (id) {
     case 'asker': return { title: 'Поговори с тем, кто ждёт в Отделе', why: 'Ждут внизу, у входа. Узнай, кто пропал и когда.', where: office };
+    case 'call': return { title: 'Узнай, кто звонил', why: `${L.asker.name}: вчера был звонок с закрытого номера, и ответ был слишком короткий. Спроси ещё раз.`, where: office };
+    case 'paper': return { title: 'Возьми ордер на вход', why: ui.rescue.doorKnown ? 'Торн подпишет сразу. Потом группа.' : 'Торну нужен номер квартиры. Поговори с жильцами или постучи в двери сам.', where: ui.rescue.doorKnown ? { text: ui.courthouse.name, route: 'pros' } : { text: ui.h.city.buildings[L.b.id].address, route: `b${L.b.id}` } };
+    case 'free': return { title: `Освободи ${he(V, 'его', 'её')}`, why: ui.takedown.busy ? 'Группа в пути или уже у дома. Без тебя не войдут.' : `Вызови группу по рации и встреть её у дома.${ui.rescue.called ? ' Срок в шесть утра.' : ''}`, where: { text: ui.h.city.buildings[L.b.id].address, route: `b${L.b.id}` } };
+    case 'safe': return { title: `Скажи, что ${he(V, 'он жив', 'она жива')}`, why: `${L.asker.name} ждёт в Отделе и ещё ничего не знает.`, where: office };
     case 'home': return { title: `Осмотри дом: ${V.name}`, why: 'Ключ у тебя есть. Посмотри, что взято, что осталось и что лежит на столах.', where: { text: k.address, route: 'scene' } };
     case 'seen': return { title: `Узнай, кто видел ${him} последним`, why: 'Поговори с соседями, с коллегами и с друзьями. Всем один вопрос.', where: { text: k.address, route: 'scene' } };
     case 'phone': return { title: 'Узнай, что с телефоном', why: 'Диспетчер соединит с оператором связи. Он знает, когда и где телефон замолчал.' };
@@ -136,7 +140,7 @@ function lostTask(ui: CaseUI, id: string, homeOf: (pid: number) => Where | undef
     case 'ruling': return { title: 'Доложи Харрису, что не сходится', why: 'Харрис согласился: это убийство.' };
     case 'motive': return { title: 'Узнай, у кого был повод', why: `Бумаги ${he(V, 'пропавшего', 'пропавшей')} и ${he(V, 'его', 'её')} знакомые. Долги и ссоры оставляют след.`, where: { text: k.address, route: 'scene' } };
     case 'cams2': return { title: 'Узнай, кто вышел из того дома', why: `${he(V, 'Он вошёл', 'Она вошла')} в ${ui.clock(L.there)}. Посмотри на камерах, кто вышел после и с чем.`, tab: { text: 'камеры', to: 'cams' } };
-    case 'grove': return ui.hunt.run ? { title: 'Дождись патруля', why: `Прочёсывают. Закончат к ${ui.clock(ui.hunt.run.at)}.` } : { title: 'Найди тело', why: ui.hunt.told ? 'Место названо. Отправь туда патруль по рации.' : ui.hunt.sledSeen ? 'Камеры показали, куда ушли санки. Отправь туда патруль по рации.' : 'Патруль прочешет рощу или парк, если скажешь по рации, какой. Камеры подскажут.' };
+    case 'grove': return ui.hunt.run ? { title: 'Дождись патруля', why: `Прочёсывают. Закончат к ${ui.clock(ui.hunt.run.at)}.` } : { title: 'Найди тело', why: ui.hunt.told ? 'Место названо. Отправь туда патруль по рации.' : ui.rescue.late ? `Санки ушли от подъезда ${ui.rescue.way}. Отправь патруль в рощу или парк с той стороны.` : ui.hunt.sledSeen ? 'Камеры показали, куда ушли санки. Отправь туда патруль по рации.' : 'Патруль прочешет рощу или парк, если скажешь по рации, какой. Камеры подскажут.' };
     case 'what': return { title: 'Осмотри тело', why: 'Патрульный ждёт рядом.', where: { text: ui.hunt.name, route: 'body' } };
     case 'crew': return { title: 'Вызови криминалистов к телу', why: 'Они отвезут его доктору Крейн. Вызов по рации.' };
     default: return { title: `Вернись в Отдел: ${L.asker.name}`, why: `${he(V, 'Он просил', 'Она просила')} не говорить адрес. Что сказать, решать тебе.`, where: office };

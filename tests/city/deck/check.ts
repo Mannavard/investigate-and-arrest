@@ -56,7 +56,7 @@ export function dealtIn(from: number, to: number) {
     });
     it('all frames, and many sets of evidence', () => {
       if (TALK) console.log(`sets: ${new Set(all.map((x) => touches(x.k.hand).join())).size}; kinds: ${JSON.stringify(Object.fromEntries(Object.keys(NATURES).map((id) => [id, all.filter((x) => x.k.hand.kind === id).length])))}; strangers ${all.filter((x) => x.k.stranger).length} of ${all.length}; sly ${JSON.stringify(sly)}`);
-      expect(new Set(all.map((x) => x.k.frame)).size).toBe(FRAMES.length);
+      expect(new Set(all.map((x) => x.k.frame)).size).toBe(FRAMES.filter((f) => !f.deal).length);
       expect(new Set(all.map((x) => touches(x.k.hand).join())).size).toBeGreaterThanOrEqual(6);
     });
     it('a sly one who left neither skin nor fingers gives a sample himself', () => expect(sly.gives).toBe(sly.clean));

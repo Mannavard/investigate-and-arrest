@@ -20,7 +20,8 @@ import { sledWay } from './moved';
 import { enough, lackOf } from './danger';
 import { el, esc } from './ui/dom';
 import { yearsWord } from './prosecutor';
-import { he, hhmm } from './words';
+import { nameIn } from './speech';
+import { cap, he, hhmm } from './words';
 import '../styles/fonts.css';
 import { homeAddress, type Person } from './gen';
 import { type Note } from './case';
@@ -113,15 +114,17 @@ function lostQuestions(ui: CaseUI): Question[] {
   if (!S.begun) return out;
   const open = !S.found, put = (q: Question) => { if (open || q.a !== null) out.push(q); };
   const home = k.clues.some((c) => c.kind === 'pegs' && c.seen), told = ui.notes.filter((n) => /^talk:\d+:seen:/.test(n.key) && n.src !== L.asker.name);
+  if (ui.rescue.wantsTalk || S.said(L.asker, 'call') || ui.rescue.called) put({ id: 'call', q: 'Кто звонил с закрытого номера?', a: ui.rescue.called ? 'Рассказано.' : null });
   put({ id: 'home', q: `Что ${he(V, 'он оставил', 'она оставила')} дома?`, a: home ? 'Дом осмотрен.' : null });
   put({ id: 'seen', q: `Кто видел ${him} в тот день?`, a: told.length ? `Опрошено людей: ${told.length}.` : null });
   put({ id: 'phone', q: 'Что с телефоном?', a: ui.notes.find((n) => n.key === 'lost:phone')?.text ?? null });
   put({ id: 'bank', q: 'Что говорит банк?', a: S.has('bank:statement') ? 'Выписка получена.' : null });
   put({ id: 'cams', q: 'Что видели камеры?', a: tapes.town ? 'Записи за позавчера получены.' : null });
   if (tapes.town || S.traced) put({ id: 'where', q: `Куда ${he(V, 'он ушёл', 'она ушла')}?`, a: S.traced ? `${ui.h.city.buildings[L.b.id].address}.` : null });
-  if (S.traced) out.push({ id: 'hide', q: `У кого ${he(V, 'он', 'она')}?`, a: S.found ? `${L.host.name}.` : S.denied ? `${L.host.name}: ${he(V, 'зашёл и ушёл', 'зашла и ушла')}.` : null });
-  if (S.denied && ui.ruling.missing) out.push({ id: 'odd', q: 'Что не сходится?', a: null, hint: 'доложить Харрису по рации' });
-  if (S.found) out.push({ id: 'tell', q: `Что сказать: ${P[L.asker.id].name}?`, a: S.done ? S.done.told === 'address' ? 'Адрес.' : `Что ${he(V, 'жив', 'жива')}.` : null });
+  if (S.traced) out.push({ id: 'hide', q: `У кого ${he(V, 'он', 'она')}?`, a: S.found ? `${L.host.name}.` : S.denied ? `${L.host.name}: ${he(V, 'зашёл и ушёл', 'зашла и ушла')}.` : S.empty ? `${cap(L.unit.label)}: там никто не живёт.` : null });
+  if ((S.denied || S.empty) && ui.ruling.missing && !ui.ruling.ruled) out.push({ id: 'odd', q: 'Что не сходится?', a: null, hint: 'доложить Харрису по рации' });
+  if (ui.rescue.captive) out.push({ id: 'paper', q: 'Как туда войти?', a: ui.rescue.paper ? 'Ордер подписан.' : null }, ...(ui.rescue.paper ? [{ id: 'free', q: `Как ${he(V, 'его', 'её')} вытащить?`, a: null, hint: ui.takedown.state || 'группа, по рации' }] : []));
+  if (S.found && !L.held) out.push({ id: 'tell', q: `Что сказать: ${P[L.asker.id].name}?`, a: S.done ? S.done.told === 'address' ? 'Адрес.' : `Что ${he(V, 'жив', 'жива')}.` : null });
   return out;
 }
 
@@ -205,13 +208,16 @@ export function questions(ui: CaseUI): Question[] {
   }
   return ending(ui, out, motiveIds, inside, later);
 }
+const toldSafe = (ui: CaseUI) => !!ui.search.said(ui.k.lost!.asker, 'safe');
 /** One who was missing and is dead: what is known of his day, then where he is; from there on as in any other. */
 function huntQuestions(ui: CaseUI): Question[] {
   const { k, hunt: H, forensics: F } = ui, V = k.victim, P = ui.h.city.people;
   const out = lostQuestions(ui).filter((q) => q.a !== null);
-  out.push({ id: 'ruling', q: `Что с ${he(V, 'ним', 'ней')} случилось?`, a: `${he(V, 'Убит', 'Убита')}.` });
+  const saved = ui.rescue.saved !== null;
+  out.push({ id: 'ruling', q: `Что с ${he(V, 'ним', 'ней')} случилось?`, a: saved ? `${he(V, 'Жив. Его', 'Жива. Её')} держали силой.` : `${he(V, 'Убит', 'Убита')}.` });
   const motiveIds = [...new Set(ui.notes.flatMap((n) => n.tags.filter((t) => t.cat === 'motive').map((t) => t.about)))].filter((id) => id !== V.id);
   out.push({ id: 'motive', q: 'У кого был повод?', a: motiveIds.length ? motiveIds.map((id) => P[id].name).join(', ') + '.' : null });
+  if (saved) { if (!ui.closed || toldSafe(ui)) out.push({ id: 'safe', q: `Кто скажет ${nameIn(k.lost!.asker, 'dat')}?`, a: toldSafe(ui) ? 'Я сказал.' : null }); return ending(ui, out, motiveIds, false, (q) => out.push(q)); }
   if (!ui.tapes.noted.some((s) => s.p.id === k.killer.id)) out.push({ id: 'cams2', q: `Кто вышел из того дома после ${hhmm(k.lost!.there)}?`, a: null });
   if (H.found || (!ui.arrested && !ui.closed) || H.told) out.push({ id: 'grove', q: 'Где тело?', a: H.found ? `${H.name}.` : null, hint: H.run ? `патруль ищет, до ${hhmm(H.run.at)}` : H.sledSeen || H.told ? undefined : 'без него суду нужно больше' });
   if (H.found) out.push({ id: 'what', q: 'Что видно по телу?', a: H.body!.seen ? `${k.cause}.` : F.sceneDue ? null : 'Этим занялись криминалисты.' }, { id: 'crew', q: 'Кто заберёт тело?', a: F.sceneDue ? null : 'Криминалисты вызваны.' });
@@ -270,7 +276,7 @@ export function currentQ(ui: CaseUI): Question | null {
   if (chosen) return chosen;
   const expert = open.find((q) => q.id === 'lab' || q.id === 'autopsy') ?? open.find((q) => q.id === 'again');
   if (expert) return expert;
-  if (ui.ruling.missing) return open.find((q) => q.id === 'tell' || q.id === 'hide' || q.id === 'odd') ?? open[0] ?? null;
+  if (ui.ruling.missing) return open.find((q) => q.id === 'paper' || q.id === 'free') ?? (ui.rescue.wantsTalk ? open.find((q) => q.id === 'call') : undefined) ?? open.find((q) => q.id === 'tell' || q.id === 'hide' || q.id === 'odd') ?? open[0] ?? null;
   if (ui.k.lost && !ui.arrested && !ui.closed && !ui.takedown.due) { const next = open.find((q) => ['cams2', 'what', 'crew'].includes(q.id)) ?? (ui.hunt.run ? undefined : open.find((q) => q.id === 'grove' && ui.hunt.sledSeen)) ?? (ui.takedown.ripe.length ? undefined : open.find((q) => q.id === 'motive' || q.id === 'proof')); if (next) return next; }
   const step = !ui.arrested && !ui.closed && !ui.takedown.due && open.find((q) => q.id === 'gus' || SCENE.includes(q.id));
   if (step) return step;
@@ -649,11 +655,11 @@ function drawCase(ui: CaseUI, col: Col) {
   if (k.lost) {
     const S = ui.search, card = el('div', 'vic'), f = el('div', 'photo'), t = el('div'), d = el('div', 'kv'), job = workSaid(world(), V.id);
     f.append(ui.boardFace(S.begun ? V : null, 'bust'));
-    t.append(nameTab(S.begun ? V.name : 'Пропавший человек', S.begun), el('div', 'dim', S.begun ? `${ui.hunt.on ? he(V, 'убит', 'убита') : S.found ? he(V, 'найден', 'найдена') : he(V, 'пропал', 'пропала')} · ${V.age}${job ? ` · ${esc(job)}` : ''}` : 'подробности в Отделе'));
+    t.append(nameTab(S.begun ? V.name : 'Пропавший человек', S.begun), el('div', 'dim', S.begun ? `${ui.hunt.on ? he(V, 'убит', 'убита') : ui.rescue.saved !== null ? he(V, 'спасён', 'спасена') : ui.rescue.captive ? he(V, 'похищен', 'похищена') : S.found ? he(V, 'найден', 'найдена') : he(V, 'пропал', 'пропала')} · ${V.age}${job ? ` · ${esc(job)}` : ''}` : 'подробности в Отделе'));
     const kv = (a: string, b: string | null) => d.append(el('span', '', a), el('span', b ? '' : 'dim', b ? esc(b) : 'неизвестно'));
     kv('Не отвечает', S.begun ? 'двое суток' : null);
     kv('Кто заявил', S.begun ? k.lost.asker.name : null);
-    if (ui.hunt.on) { kv('Время', `позавчера, ${ui.autopsy.told === null ? `после ${hhmm(k.lost.there)}` : `${hhmm(ui.win[0])}–${hhmm(ui.win[1])}`}`); kv('Тело', ui.hunt.found ? ui.hunt.name : 'не найдено'); }
+    if (ui.hunt.on) { kv('Время', `${ui.rescue.late ? 'сегодня' : 'позавчера'}, ${ui.autopsy.told === null ? ui.rescue.late ? 'около шести утра' : `после ${hhmm(k.lost.there)}` : `${hhmm(ui.win[0])}–${hhmm(ui.win[1])}`}`); kv('Тело', ui.hunt.found ? ui.hunt.name : 'не найдено'); }
     if (S.found) kv('Где', homeAddress(ui.h.city, k.lost.unit));
     t.append(d);
     card.append(f, t);
@@ -885,8 +891,8 @@ function personPin(ui: CaseUI, p: Person, victim: boolean): HTMLElement {
   const f = ui.photo(blank ? null : p);
   f.className = 'ph';
   c.append(f, el('b', '', esc(blank ? 'Неизвестно' : victim && !ui.identified ? he(p, 'Неизвестный', 'Неизвестная') : p.name)));
-  c.append(el('small', '', esc(blank ? ui.k.lost ? 'спроси в Отделе' : 'тело не осмотрено' : victim ? ui.ruling.missing ? he(p, 'пропавший', 'пропавшая') : he(p, 'погибший', 'погибшая') : tie(ui, p))));
-  if (victim) c.append(el('span', 'stamp', !ui.ruling.missing ? 'ЖЕРТВА' : ui.search.found ? he(p, 'НАЙДЕН', 'НАЙДЕНА') : he(p, 'ПРОПАЛ', 'ПРОПАЛА')));
+  c.append(el('small', '', esc(blank ? ui.k.lost ? 'спроси в Отделе' : 'тело не осмотрено' : victim ? ui.rescue.saved !== null ? he(p, 'потерпевший', 'потерпевшая') : ui.ruling.missing ? he(p, 'пропавший', 'пропавшая') : he(p, 'погибший', 'погибшая') : tie(ui, p))));
+  if (victim) c.append(el('span', 'stamp', ui.rescue.saved !== null ? he(p, 'СПАСЁН', 'СПАСЕНА') : !ui.ruling.missing ? 'ЖЕРТВА' : ui.search.found ? he(p, 'НАЙДЕН', 'НАЙДЕНА') : he(p, 'ПРОПАЛ', 'ПРОПАЛА')));
   const fp = printStrip(ui, p.id, true);
   if (fp) c.append(fp);
   if (ui.arrested === p) c.append(el('span', 'stamp held', he(p, 'ЗАДЕРЖАН', 'ЗАДЕРЖАНА')));

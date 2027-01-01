@@ -261,7 +261,7 @@ export class Ending {
     if (s.end === 'confess') ui.note('talk', p.name, `Признание на допросе: «${text}»`, [{ cat: 'motive', about: p.id }], `talk:${p.id}:confess`, [p]);
     if (s.end === 'false') ui.note('talk', p.name, `Слова на допросе: «${text}»`, [], `talk:${p.id}:false`, [p]);
     const eye: Record<string, string> = {
-      confess: `${he(p, 'Он назвал', 'Она назвала')} орудие ${he(p, 'сам', 'сама')}. Признание записано.`,
+      confess: ui.rescue.saved !== null ? `${he(p, 'Он назвал', 'Она назвала')} дом и квартиру ${he(p, 'сам', 'сама')}. Признание записано.` : `${he(p, 'Он назвал', 'Она назвала')} орудие ${he(p, 'сам', 'сама')}. Признание записано.`,
       false: `${he(p, 'Он не знает', 'Она не знает')} ни чем, ни как. Так сознаются, когда хотят, чтобы от них отстали.`,
       firm: `${he(p, 'Он', 'Она')} смотрит прямо и не отводит глаз. Похоже на правду.`,
       lawyer: s.caught.length ? `Допрос окончен. Но всё, на чём ${he(p, 'он попался', 'она попалась')}, осталось в протоколе.` : 'Допрос окончен. Теперь скажут только улики.',
@@ -343,7 +343,7 @@ export class Ending {
 
   private accept(p: Person, g: Grade[]) {
     const { ui } = this, { k } = ui, s = this.asks.get(p.id), owned = ui.notes.some((n) => confessed(n) && n.who?.includes(p.id));
-    const lies = s?.caught.length ?? 0, { years, rows } = outcome(g, owned, lies), at = this.morning(), now = this.h.now();
+    const lies = s?.caught.length ?? 0, { years, rows } = outcome(g, owned, lies, ui.rescue.saved !== null), at = this.morning(), now = this.h.now();
     const lines = this.cats.map((c) => this.chosen(c)).filter((n): n is Note => !!n).map((n) => gist(n));
     this.trial = { p: p.id, at, years, owned, lines, sat: false };
     this.called = false;
@@ -427,7 +427,7 @@ export class Ending {
       soft: 'Простите меня. Больше мне сказать нечего.', hot: 'Вы не знаете, каково это было! Никто не знает!', sly: `Прошу суд учесть, что раньше я закон не нарушал${he(p, '', 'а')}.`, cold: 'Мне нечего добавить. Всё сказано довольно точно.', gang: 'Без комментариев.',
     };
     const pages: Page[] = [
-      { who: judge, text: `Слушается дело об убийстве: ${V.name}. ${he(p, 'Обвиняемый', 'Обвиняемая')}, встаньте.` },
+      { who: judge, text: `Слушается дело ${ui.rescue.saved !== null ? 'о похищении' : 'об убийстве'}: ${V.name}. ${he(p, 'Обвиняемый', 'Обвиняемая')}, встаньте.` },
       ...t.lines.map((text, i) => ({ who: pros, text: `${i === t.lines.length - 1 ? `И ${t.lines.length > 3 ? 'четвёртое' : 'третье'}.` : ['Первое.', 'Второе.', 'Третье.'][i]} ${text}` })),
       { who: pros, text: 'Всё это нашёл детектив, который сидит в этом зале. У меня всё.' },
       { who: acc, text: t.owned ? `Я уже всё рассказал${he(p, '', 'а')}. Добавить нечего.` : last[kind] },

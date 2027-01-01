@@ -88,7 +88,7 @@ export class Takedown {
   get ripe(): Person[] {
     const { ui } = this;
     if (ui.arrested || ui.closed || ui.ruling.open || ui.ruling.missing) return [];
-    return [...ui.known].map((id) => this.h.city.people[id]).filter((p) => p !== ui.k.victim && !p.gone && enough(ui.groundsOf(p)));
+    return [...ui.known].map((id) => this.h.city.people[id]).filter((p) => p !== ui.k.victim && !p.gone && !ui.rescue.away(p) && enough(ui.groundsOf(p)));
   }
   /** On their way to him, or waiting: they can still be called off. */
   get due(): Person | null { return this.run && (this.run.phase === 'drive' || this.run.phase === 'wait') ? this.run.p : null; }
@@ -131,6 +131,7 @@ export class Takedown {
   ask(p: Person) {
     const { ui } = this, D = ui.dispatcher, g = ui.groundsOf(p), shut = () => this.dlg.close();
     if (ui.ruling.open) { this.dlg.show([{ who: D, text: 'Кого и за что? Полковник пока считает, что убийства не было. Поговорите с ним.' }]); return; }
+    if (ui.rescue.away(p)) { this.dlg.show([{ who: D, text: `${p.name}? Дома никого, соседи говорят, ${he(p, 'ушёл', 'ушла')} под утро. Попробуйте через час.` }]); return; }
     if (!enough(g)) { this.dlg.show([{ who: D, text: `${p.name}? Не могу послать людей. ${lackOf(g, !!this.ui.k.street)}` }]); return; }
     const here = this.sees(p), home = here ? this.atHome(p) : true;
     if (!here && p.home === null) { this.dlg.show([{ who: D, text: `Адреса у нас нет. Найдите ${he(p, 'его', 'её')} сами и вызывайте с места.` }]); return; }
@@ -175,6 +176,7 @@ export class Takedown {
     const r = this.run!;
     if (r.phase === 'drive') r.unit.onThere = (t) => { r.phase = 'wait'; r.since = t; this.ui.renderBoard(); };
   }
+  cancel() { if (this.due) this.off(); }
   /** Called off, or tired of waiting. */
   private off() {
     const r = this.run!;

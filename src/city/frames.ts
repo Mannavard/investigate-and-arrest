@@ -7,9 +7,12 @@
  */
 import type { Rng } from '../core/rng';
 import type { Card } from './cards';
-import type { Motive } from './case';
+import type { Case, Motive } from './case';
 import type { City, Person } from './gen';
 import { kindOf } from './grill';
+import { dealHeld } from './held';
+import { dealHidden } from './hidden';
+import { dealLost } from './lost';
 
 /** Whom a frame may choose from tonight. The lists are made when they are first asked for. */
 export interface Casting {
@@ -36,6 +39,8 @@ export interface Frame extends Card {
   /** To the detective it is the same call as this other one: the two never come one after the other. */
   like?: string;
   cast(o: Casting): Iterable<Cast>;
+  /** Made whole by its own file, of the town as it was two nights ago; null: there is nobody for it here. */
+  deal?(city: City, n: number, then: () => City): Case | null;
 }
 
 /** Somebody of her own came to talk it out. */
@@ -84,6 +89,10 @@ const moved: Frame = {
   *cast(o) { yield* o.feuds(); yield* o.callers(false); },
 };
 
-export const FRAMES: Frame[] = [quarrel, stranger, robbery, gang, staged, own, moved];
+/** Somebody is missing: one call, and three ways it can end, each about as likely (lost.ts, hidden.ts, held.ts): a town has fewer who could come to the second, so it is worth more. Nothing of the other cards is in it. */
+const gone = (id: string, name: string, deal: Frame['deal'], like?: string, weight = 1 / 3): Frame => ({ id, name, stranger: false, ...(like && { like }), gives: {}, takes: {}, weight, since: 10, cast: () => [], deal });
+const lost = gone('lost', 'Пропал: ушёл сам', dealLost), hidden = gone('hidden', 'Пропал: убит и спрятан', dealHidden, 'lost', 0.5), held = gone('held', 'Пропал: удерживают', dealHeld, 'lost');
+
+export const FRAMES: Frame[] = [quarrel, stranger, robbery, gang, staged, own, moved, lost, hidden, held];
 /** By its own name, or the lab's word for the first of them. */
 export const frameOf = (id: string): Frame | undefined => FRAMES.find((f) => f.id === (id === 'known' ? 'quarrel' : id));

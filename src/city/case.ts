@@ -396,7 +396,7 @@ export interface Making {
   last?: Played[];
   /** The frame it has to have (the lab's ?kind=; a begun case has its own). */
   frame?: string;
-  /** The city as it was on the evening one was last seen (lost.ts): built only if it is wanted. */
+  /** The city as it was on the evening one was last seen (lost.ts): built only if it is wanted. None: no such case tonight. */
   then?: () => City;
   /** Only for a test: other frames than the game's. */
   deck?: Frame[];
@@ -404,9 +404,10 @@ export interface Making {
 /** The case number `n` of this city, by the number of the deck it is to be made with. */
 export function dealCase(city: City, n: number, o: Making = {}): Case | null {
   city.cordon = undefined;
-  // Not a card of the deck yet: asked for by name only.
-  if (o.frame === 'lost') return o.then ? dealLost(city, n, o.then) : null;
-  if (o.frame === 'hidden') return o.then ? dealHidden(city, n, o.then) : null;
+  // One who is missing: made of the town two nights ago, not of the cards.
+  if (o.then) { let made: City | null = null; const build = o.then; o = { ...o, then: () => (made ??= build()) }; }
+  const own = o.frame ? frameOf(o.frame)?.deal : undefined;
+  if (own) return o.then ? own(city, n, o.then) : null;
   const made = o.made ?? DECK, last = o.last ?? [], kind = o.frame === 'stranger' ? 'stranger' : o.frame ? 'known' : null;
   const recent = last.slice(-2).map((p) => p.motive).filter((m): m is Motive => !!m);
   // The first is always the same one, and simple: everything lies in sight, one secret.
@@ -417,6 +418,7 @@ export function dealCase(city: City, n: number, o: Making = {}): Case | null {
   for (const slack of [0, 1, 2]) {
     const d: Deal = { made, n, level: levelOf(n), last, slack }, forced = o.frame && (deck.find((f) => f.id === o.frame) ?? frameOf(o.frame));
     for (const F of forced ? [forced] : framesFor(d, rng, deck)) {
+      if (F.deal) { const k = o.then && F.deal(city, n, o.then); if (k) return k; undo(); continue; }
       // Dice of its own for each: a begun case is made by its frame alone, whatever was tried before it.
       let tries = 0;
       // As many secrets as there should be, if that can be had soon: one is enough for a case to be fair.

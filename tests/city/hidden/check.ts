@@ -73,7 +73,7 @@ export function hiddenIn(seeds: number[]) {
       expect(lay(other.home!).flatMap((s) => s.items.map((i) => i.art))).not.toContain('stain');
 
       // What Harris takes: that he went in, against what was done later; not two of a kind, and not without the cameras.
-      const ui = { k, notes: [], search: { filmed: true }, tapes: { town: true }, h: { city } }, H = new Hunt(ui as unknown as CaseUI, null!, null!);
+      const ui = { k, notes: [], search: { filmed: true }, rescue: { saved: null }, tapes: { town: true }, h: { city } }, H = new Hunt(ui as unknown as CaseUI, null!, null!);
       const inn = note(`cam:${V.id}`), bank = note('bank:statement'), phone = note('lost:phone'), door = note(`talk:9999:seen:1`, `А около 21:00 ${AGAIN}`);
       for (const x of [bank, phone, door]) { expect(H.weigh(inn, x)).toHaveProperty('yes'); expect(H.weigh(x, inn)).toHaveProperty('yes'); }
       expect(H.weigh(bank, phone)).toBeNull();
@@ -108,7 +108,7 @@ export function hiddenIn(seeds: number[]) {
 export function goneIn(seed: number) {
   it(`city ${seed}: he who went away is not taken for dead`, { timeout: 60_000 }, () => {
     const city = town(seed, 5), back = keep(city), k = dealCase(city, 2, { frame: 'lost', then: () => town(seed, 5 - AGO) })!, V = k.victim, K = k.lost!.host;
-    const H = new Hunt({ k, notes: [], search: { filmed: true }, tapes: { town: true }, h: { city } } as unknown as CaseUI, null!, null!);
+    const H = new Hunt({ k, notes: [], search: { filmed: true }, rescue: { saved: null }, tapes: { town: true }, h: { city } } as unknown as CaseUI, null!, null!);
     const all = [note(`cam:${V.id}`), note('bank:statement'), note('lost:phone'), note(`talk:${k.lost!.heard[0]}:seen:1`), note(`talk:${K.id}:seen:1`)];
     for (const a of all) for (const b of all) if (a !== b) expect(H.weigh(a, b) ?? {}).not.toHaveProperty('yes');
     expect(catsOf(k)).toEqual(['motive', 'opp', 'phys']);

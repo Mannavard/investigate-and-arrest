@@ -40,7 +40,7 @@ export class Hunt {
   // ---- telling Harris ----
 
   /** Something to call about: the door is known, and nobody there has shown him alive. */
-  get wanted() { const S = this.ui.search; return S.on && !this.ui.closed && this.ui.ruling.missing && S.traced && !S.found && !S.open; }
+  get wanted() { const S = this.ui.search; return S.on && !this.ui.closed && this.ui.ruling.missing && !this.ui.ruling.ruled && (S.traced || this.ui.rescue.called || this.ui.rescue.knocked) && !S.found && !S.open; }
   /** Why the two cannot both be; `no`: what is wrong with them; null: they have nothing to do with each other. */
   weigh(a: Note, b: Note): { yes: string } | { no: string } | null {
     const { L } = this, { ui } = this, V = ui.k.victim, K = L.host, S = ui.search, who = he(V, 'он', 'она');
@@ -64,11 +64,12 @@ export class Hunt {
   begin() { this.retag(); }
   /** What the notes were only told of before now stands against somebody. */
   retag() {
-    if (!this.on) return;
+    if (!this.on && this.ui.rescue.saved === null) return;
     const { L } = this, K = L.host.id, add = (n: Note, cat: 'motive' | 'opp') => { if (!n.tags.some((t) => t.cat === cat && t.about === K)) n.tags = [...n.tags, { cat, about: K }]; if (!n.who?.includes(K)) n.who = [...(n.who ?? []), K]; };
     for (const n of this.ui.notes) {
       if (n.key === 'paper:why' || n.key.startsWith(`talk:${K}:row:`)) add(n, 'motive');
-      else if (n.key.startsWith(`talk:${K}:here:`) || L.saw.some((id) => n.key.startsWith(`talk:${id}:here:`) || n.key.startsWith(`talk:${id}:seen:`))) add(n, 'opp');
+      // Kept in a flat that is nobody's: whoever saw them on the stairs cannot say who the other was.
+      else if (!L.held && (n.key.startsWith(`talk:${K}:here:`) || L.saw.some((id) => n.key.startsWith(`talk:${id}:here:`) || n.key.startsWith(`talk:${id}:seen:`)))) add(n, 'opp');
     }
   }
 
@@ -93,7 +94,7 @@ export class Hunt {
     this.dlg.show([{ who: this.ui.dispatcher, text: `${g.name}. Выехали. Закончат к ${hhmm(this.run.at)}, я сообщу.` }]);
   }
   tick(now: number) {
-    if (this.dead) this.dead.sled = this.sledSeen || this.ui.notes.some((n) => n.key.includes(':sledge:'));
+    if (this.dead) this.dead.sled = !!this.L.held || this.sledSeen || this.ui.notes.some((n) => n.key.includes(':sledge:'));
     const { run, ui } = this;
     if (!run || now < run.at || ui.closed) return;
     this.run = null;
@@ -120,10 +121,12 @@ export class Hunt {
 /** In the words of whoever heard the door a second time. */
 export const AGAIN = 'дверь открыли ключом';
 /** What the patrolman by him says. */
-export const copSays = (d: Dead, V: Person, name: string) => `${name}. Прочесали с собакой, она и нашла. ${he(V, 'Лежал', 'Лежала')} под деревом, снега сверху на ладонь. Следов вокруг нет, всё занесло${d.lie.sled ? ', но под снегом колея: сюда что-то тащили' : ''}. Мы ничего не трогали.`;
-export const FROZEN = (V: Person) => `${he(V, 'Он', 'Она')} в пальто и ботинках. Карманы пустые: ни кошелька, ни телефона, ни ключей. Тело промёрзло, ${he(V, 'лежал', 'лежала')} здесь не первую ночь. Крови на снегу нет.`;
+export const copSays = (d: Dead, V: Person, name: string, fresh = false) => fresh ? `${name}. Прочесали с собакой, она и нашла. Лежит под деревом, снегом сверху присыпали руками. От дороги колея и одни следы, туда и обратно. Мы ничего не трогали.` : `${name}. Прочесали с собакой, она и нашла. ${he(V, 'Лежал', 'Лежала')} под деревом, снега сверху на ладонь. Следов вокруг нет, всё занесло${d.lie.sled ? ', но под снегом колея: сюда что-то тащили' : ''}. Мы ничего не трогали.`;
+export const FROZEN = (V: Person, fresh = false) => fresh ? `${he(V, 'Он', 'Она')} в пальто и ботинках. Карманы пустые: ни кошелька, ни телефона, ни ключей. На запястьях следы верёвки. Тело ещё не промёрзло: ${he(V, 'лежал', 'лежала')} здесь несколько часов. Крови на снегу почти нет.` : `${he(V, 'Он', 'Она')} в пальто и ботинках. Карманы пустые: ни кошелька, ни телефона, ни ключей. Тело промёрзло, ${he(V, 'лежал', 'лежала')} здесь не первую ночь. Крови на снегу нет.`;
 /** The laboratory's word on the boards. */
 export const stainSays = (V: Person, K: Person) => `Пол, взят дома: ${K.name}. Сверху чисто, мыли с хлоркой, а в щелях и под досками кровь. ДНК совпадает с зубной щёткой, это ${V.name}. Доски пропитаны насквозь, вытекло не меньше двух литров. После такого не живут.`;
+/** The same out of a flat where nobody lives: it tells who died there, and not by whose hand. */
+export const emptySays = (V: Person) => `Половицы из пустой квартиры. Сверху вымыто с хлоркой, а в щелях и под досками кровь, свежая. ДНК совпадает с зубной щёткой, это ${V.name}. Вытекло не меньше двух литров. После такого не живут.`;
 export const STAIN = 'Половицы здесь светлее, чем вокруг, и пахнут хлоркой. Мыли одно это место. В щелях осталось что-то тёмное.';
 
 /** The boards that were scrubbed, seen from above. */

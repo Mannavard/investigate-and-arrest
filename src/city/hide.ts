@@ -97,7 +97,9 @@ export function hideIn(k: Case, city: City, unit: number, spots: HomeSpot[], gun
   }
   // Of one he has hidden: his papers, and the boards where it was done.
   const dead = k.lost?.dead;
-  if (dead && all.includes(k.killer)) {
+  // Of one he has kept elsewhere only the papers are here.
+  if (k.lost?.held && all.includes(k.killer)) put(k.killer, 'wallet', `Документы ${he(k.victim, 'пропавшего', 'пропавшей')}. Карта на месте, денег нет.`);
+  else if (dead && all.includes(k.killer)) {
     const K = k.killer, { stain } = dead, b = city.buildings[stain.b], fl = b.floors[stain.f], room = fl.rooms[fl.room[Math.floor(stain.y - b.y) * b.w + Math.floor(stain.x - b.x)]];
     put(K, 'wallet', `Документы ${he(k.victim, 'пропавшего', 'пропавшей')}. Карта на месте, денег нет.`);
     const it: Item = { art: 'stain', name: 'Светлое пятно', x: 0, y: 0, said: STAIN, shot: { art: 'stain', name: 'Пол', text: STAIN }, ev: { key: `look:${unit}:stain:${K.id}`, title: 'Осмотр жилья', text: `Пол: ${K.name}. ${STAIN}`, tags: [], take: { kind: 'stain', pid: K.id } } };

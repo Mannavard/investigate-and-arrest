@@ -201,7 +201,7 @@ export function lifeOf(city: City, events: Ev[], cases: CaseRec[], p: Person): L
   }
   for (const c of cases) {
     if (c.day >= city.day) continue;
-    if (c.killer === p.id && c.verdict === 'guilty') out.push({ day: c.day, text: `${he(p, 'осуждён', 'осуждена')} за убийство: ${name(c.victim)}`, private: false });
+    if (c.killer === p.id && c.verdict === 'guilty') out.push({ day: c.day, text: `${he(p, 'осуждён', 'осуждена')} за ${c.saved ? 'похищение' : 'убийство'}: ${name(c.victim)}`, private: false });
   }
   return out.sort((a, b) => a.day - b.day);
 }

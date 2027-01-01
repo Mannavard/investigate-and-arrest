@@ -27,6 +27,8 @@ import { glow, headlights, hexRgb, mix, sized, type Ctx } from './engine/draw';
 import { Lru } from './engine/lru';
 import { setText } from './ui/dom';
 import { WD_SHORT, cap, hhmm } from './words';
+import { feedsNow } from './held';
+import { drawBag } from './loot';
 import { CamLog } from './cams';
 import type { Booth, Shown } from './tape/viewer';
 import { Menu, type MenuItem } from './menu';
@@ -90,7 +92,7 @@ const seed = W0.seed;
 const caseN = saved ? saved.n : q.get('case') && q.get('case') !== '0' ? Number(q.get('case')) : W0.cases.find((c) => c.verdict === null)?.n ?? W0.cases.length + 1;
 const night = saved ? saved.day : q.get('day') ? Number(q.get('day')) : W0.cases.find((c) => c.n === caseN)?.day
   // One is missing since two nights ago: the town has to have had them (lost.ts).
-  ?? (q.get('kind') === 'lost' || q.get('kind') === 'hidden' ? Math.max(W0.day, 3) : W0.day);
+  ?? (['lost', 'hidden', 'held'].includes(q.get('kind') ?? '') ? Math.max(W0.day, 3) : W0.day);
 const t0 = performance.now();
 await stage('Строим улицы', 0.5, 400);
 const city = buildCity(W0, night);
@@ -851,7 +853,7 @@ function knock(d: Door) {
     const own = d.kind === 'unit' ? d.unit : d.kind === 'front' && b.kind === 'house' ? b.units[0] : -1;
     if (own >= 0) {
       const there = city.units[own].residents.map((id) => city.people[id]).filter((p) => awakeIn(p, own));
-      if (!there.length) { say('Тишина.'); return; }
+      if (!there.length) { say(kase.rescue.knock(own) ? 'Тишина. Потом глухие удары, будто ногой в стену.' : 'Тишина.'); return; }
       const asleep = there.every(sleeping);
       if (asleep && !knocked.has(d.id)) { knocked.add(d.id); say('Тишина. Потом скрипнула кровать.'); return; }
       if (answer?.d === d) return;
@@ -2117,7 +2119,7 @@ function gatherFolk(inside: boolean, figs: ((g: Ctx) => void)[], bodyOnly: (() =
       const reach = pl.act === 'pc' && pl.pose === 'sit' ? deskAhead(pl) : null;
       figs.push((g) => drawBusy(g, px, py, look, d.dx, d.dy, pl.act, pl.pose === 'sit' ? 'sit' : 'stand', realT, p.id, reach ? headingOf(reach[0], reach[1]) : hd, reach));
     }
-    else { const lk = d.inside ? { ...look, umbrella: null } : look; figs.push((g) => drawPerson(g, px, py, lk, d.dx, d.dy, ph, d.moving, hd)); }
+    else { const lk = d.inside ? { ...look, umbrella: null } : look; figs.push((g) => drawPerson(g, px, py, lk, d.dx, d.dy, ph, d.moving, hd)); if (kase && feedsNow(kase.k, p, gameT)) figs.push((g) => drawBag(g, px, py, d.dx, d.dy)); }
   }
 }
 // ---- saves ----------------------------------------------------------------------------------------

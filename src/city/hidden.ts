@@ -106,12 +106,12 @@ const deadOf = (k: Pick<Case, 'lost'>) => k.lost?.dead;
 /** With the missing one's bag: himself, where he went off with it; else the one who fetched it. */
 export function bagOf(k: Pick<Case, 'lost' | 'victim' | 'killer'>, p: Person, t: number): boolean {
   const L = k.lost, d = deadOf(k);
-  return !!L && (d ? p.id === k.killer.id && t >= d.from - 1 && t < d.back : p.id === k.victim.id && t >= L.go - 1);
+  return !!L && !L.held && !L.bare && (d ? p.id === k.killer.id && t >= d.from - 1 && t < d.back : p.id === k.victim.id && t >= L.go - 1);
 }
 /** Pulling the sled that night. The people of then are others than tonight's: by number. */
 export function pullsOf(k: Pick<Case, 'lost' | 'killer'>, p: Person, t: number): 'full' | 'empty' | null {
   const d = deadOf(k);
-  return !d || p.id !== k.killer.id || t < d.lie.out || t > d.home ? null : t < d.lie.laid ? 'full' : t >= d.lie.off ? 'empty' : null;
+  return !d || !!k.lost?.held || p.id !== k.killer.id || t < d.lie.out || t > d.home ? null : t < d.lie.laid ? 'full' : t >= d.lie.off ? 'empty' : null;
 }
 
 // ---- where to look ----

@@ -6,6 +6,7 @@
  * Draft wording.
  */
 import type { CaseUI } from './caseui';
+import { feeds, pairOf } from './held';
 import { bagOf } from './hidden';
 import { MESSAGE } from './lost';
 import { sledOf } from './moved';
@@ -44,20 +45,20 @@ export function bitsOf(ui: CaseUI): Bit[] {
   if (S.has('lost:phone')) out.push({ a: L.off.t, lane: 'phone', what: 'телефон выключен', src: 'Оператор связи', text: `Выключили с кнопки, ${L.off.street}. Больше в сети не появлялся.` });
   if (L.sent && word(L.asker, 'msg')) out.push({ a: L.sent, lane: 'phone', what: `сообщение: ${MESSAGE(V)}`, src: by(L.asker, he(L.asker, 'заявитель', 'заявительница')), text: word(L.asker, 'msg')!, face: L.asker });
   // The one who came and went with what was his (hidden.ts): seen for what it is once it is a murder.
-  const K = ui.hunt.on ? tapes.subOf(L.host) : null;
+  const K = ui.hunt.on || ui.rescue.captive || ui.rescue.saved !== null ? tapes.subOf(L.host) : null;
   // A whole way with it is one line.
   let run = null as { kind: string; bit: Bit } | null;
   if (K?.state === 'note') for (const q of K.hits) {
-    const sled = sledOf(k, K.p, q.t), kind = sled === 'full' ? 'с гружёными санками' : sled ? 'с пустыми санками' : bagOf(k, K.p, q.t) ? 'с чужой сумкой' : '', at = cap(tapes.eyes[q.cam].short);
+    const sled = sledOf(k, K.p, q.t), kind = sled === 'full' ? 'с гружёными санками' : sled ? 'с пустыми санками' : feeds(k, K.p, q.t) ? 'с пакетом еды' : bagOf(k, K.p, q.t) ? 'с чужой сумкой' : '', at = cap(tapes.eyes[q.cam].short);
     if (!kind) { run = null; continue; }
     if (run?.kind === kind) { if (q.t - run.bit.a >= 60) run.bit.b = q.t; if (!run.bit.text.includes(at)) run.bit.text = `${run.bit.text.slice(0, -1)}, ${at}.`; continue; }
     out.push((run = { kind, bit: { a: q.t, lane: 'cams', what: `${L.host.name}, ${kind}`, src: 'Камеры', text: `${at}.`, face: L.host } }).bit);
   }
-  if (near && L.dead) out.push({ a: quarter(L.dead.in), lane: 'people', what: 'дверь открыли ключом', src: by(near, he(near, 'сосед', 'соседка')), text: word(near, 'seen')!, face: near });
+  if (near && L.dead && !L.held) out.push({ a: quarter(L.dead.in), lane: 'people', what: 'дверь открыли ключом', src: by(near, he(near, 'сосед', 'соседка')), text: word(near, 'seen')!, face: near });
   const s = tapes.subOf(V);
   if (s?.state === 'note') for (const q of s.hits) {
     const r = tapes.passOf(s.p, q), eye = tapes.eyes[q.cam], at = (b: number) => ui.h.city.buildings[b].address;
-    const what = r?.into != null ? `${he(V, 'вошёл', 'вошла')}: ${at(r.into)}` : r?.from != null ? `${he(V, 'вышел', 'вышла')}: ${at(r.from)}` : `${he(V, 'идёт один', 'идёт одна')}${bagOf(k, V, q.t) ? ', с сумкой' : ''}`;
+    const what = r?.into != null ? `${he(V, 'вошёл', 'вошла')}: ${at(r.into)}` : r?.from != null ? `${he(V, 'вышел', 'вышла')}: ${at(r.from)}` : `${pairOf(k, V, q.t) ? 'идёт, рядом ещё кто-то' : he(V, 'идёт один', 'идёт одна')}${bagOf(k, V, q.t) ? ', с сумкой' : ''}`;
     out.push({ a: q.t, lane: 'cams', what, src: eye.cross ? 'Камера на перекрёстке' : 'Камера у двери', text: `${cap(eye.short)}.`, face: V });
   }
   const saw = L.saw.map((id) => P[id]).find((p) => word(p, 'seen'));

@@ -7,9 +7,9 @@
  * door, and the cameras, the bank, the operator and the neighbours all tell of the same walk. Tonight he sits at his
  * friend's. What is known of the day is laid out in lastday.ts; what the detective asks and decides is search.ts.
  *
- * The other way it can end is hidden.ts: he never came out of that door. It begins alike, and the evening is laid here for both.
+ * The other ways it can end are hidden.ts, where he never came out of that door, and held.ts, where he is kept behind it. They
+ * begin alike, and the evening is laid here for all three.
  *
- * Not dealt in the game yet (step 8в of docs/roadmap-cases.md): only by ?kind=lost, ?kind=hidden.
  * Draft wording.
  */
 import { Rng } from '../core/rng';
@@ -19,6 +19,7 @@ import type { Doc } from './devices';
 import { FT, SPEED, T0, asOf, guestPlace, homeAddress, isHome, streetLabel, streetNear, type Building, type City, type Person, type Place, type Seg, type Stay, type Unit } from './gen';
 import { kindOf } from './grill';
 import { WEAPON, plainHand } from './hand';
+import type { Held } from './held';
 import type { Dead } from './hidden';
 import { findPath, locate, realize, stayAt } from './move';
 import { owes, pastOf } from './past';
@@ -52,9 +53,15 @@ export interface Lost {
   sent?: number;
   /** He is dead, and lies where nobody has looked (hidden.ts). None: he went of his own accord. */
   dead?: Dead;
+  /** He is kept there against his will (held.ts). If nobody comes in time, `dead` is set as well. */
+  held?: Held;
+  /** He went as he stood: the bag is at home. */
+  bare?: true;
+  /** The day after somebody rang whoever asks, from a number that says nothing: when, and for how many minutes. */
+  rang: { t: number; min: number };
 }
 /** That evening, as it is laid by the clock. */
-export type Hours = Pick<Lost, 'home' | 'go' | 'atm' | 'there' | 'off' | 'phoned' | 'dead'>;
+export type Hours = Pick<Lost, 'home' | 'go' | 'atm' | 'there' | 'off' | 'phoned' | 'dead'> & { held?: Pick<Held, 'left' | 'food'> };
 /** What an evening is laid on: the two as they were then, their doors, and `head`: his own evening up to the hour he goes, null if he cannot go then. */
 export interface Ground {
   city: City; then: City; n: number; V: Person; H: Person; v: Person; h: Person; b: Building; hb: Building; out: { x: number; y: number }; atm: Place; guest: Place; rng: Rng;
@@ -191,10 +198,10 @@ function leaves(g: Ground): Hours | null {
   return null;
 }
 
-/** `lay`: how that evening went; it leaves the two of them walking it in the town of then. */
-export function made(city: City, then: City, n: number, V: Person, H: Person, asker: Person, { why, about }: { why: Reason; about: Person | null }, bank: Building, police: Building, lay: (g: Ground) => Hours | null): Case | null {
+/** `lay`: how that evening went; it leaves the two of them walking it in the town of then. `den`: where it ended, if not at the other's own home. */
+export function made(city: City, then: City, n: number, V: Person, H: Person, asker: Person, { why, about }: { why: Reason; about: Person | null }, bank: Building, police: Building, lay: (g: Ground) => Hours | null, den?: Unit): Case | null {
   const P = city.people, Q = then.people, rng = new Rng(`lost ${city.seed} ${n} ${V.id} ${H.id}`);
-  const u = city.units[V.home!], b = city.buildings[u.b], unit = city.units[H.home!], hb = city.buildings[unit.b], house = u.kind === 'house';
+  const u = city.units[V.home!], b = city.buildings[u.b], unit = den ?? city.units[H.home!], hb = city.buildings[unit.b], house = u.kind === 'house';
   const door = house ? houseDoor(b) : unitDoor(b, u.floor, u.id);
   if (!door || hb === bank) return null;
 
@@ -240,7 +247,7 @@ export function made(city: City, then: City, n: number, V: Person, H: Person, as
 
   // ---- tonight ----
   const call = T0 + rng.int(30, 90) * 60;
-  const sit = guestPlace(city, unit.id, `у ${H.name}`), near = realize(city, H).flatMap((s) => (s.k === 'stay' && s.place.k === 'in' && s.place.unit === unit.id && calm(s.place) ? [s.place] : [])).find((p) => p.f !== sit.f || Math.hypot(p.x - sit.x, p.y - sit.y) > 0.9);
+  const sit = guestPlace(city, unit.id, den ? 'взаперти' : `у ${H.name}`), near = realize(city, H).flatMap((s) => (s.k === 'stay' && s.place.k === 'in' && s.place.unit === unit.id && calm(s.place) ? [s.place] : [])).find((p) => p.f !== sit.f || Math.hypot(p.x - sit.x, p.y - sit.y) > 0.9);
   const spot = near ?? (() => { const s = standBy(hb, sit.f, hb.x + sit.x + 0.5, hb.y + sit.y + 0.5, 1.5, (ri) => hb.floors[sit.f].rooms[ri].unit === unit.id); return s && { k: 'in' as const, b: hb.id, f: s.f, x: s.x, y: s.y, unit: unit.id, what: 'дома' }; })();
   const wait = standBy(police, 0, police.door.x + 0.5, police.door.y + 0.5, 3, () => true);
   if (!spot || !wait) return undo();
@@ -262,20 +269,24 @@ export function made(city: City, then: City, n: number, V: Person, H: Person, as
   const pegs = furn(['coats']) ?? furn(['wardrobe', 'closet']), at = { x: b.x + floor.x + 0.5, y: b.y + floor.y + 0.5 };
   const surfaces: Surf[] = SURF.flatMap(([kind, kinds]) => { const f = furn(kinds); return f && f !== pegs ? [{ kind, ...mid(f), ...(f.flip ? { flip: true } : {}) }] : []; });
   surfaces.push({ kind: 'floor', ...at });
+  const rng2 = new Rng(`rang ${city.seed} ${n}`);
   const lost: Lost = {
-    then, asker, bond: asker.links.find((l) => l.to === V.id)?.kind ?? 'коллега', host: H, b: hb, unit, why, about, ...hours,
+    then, asker, bond: asker.links.find((l) => l.to === V.id)?.kind ?? 'коллега', host: H, b: hb, unit, why, about, ...hours, held: hours.held as Held | undefined, rang: { t: (19 * 60 + rng2.int(0, 110)) * 60, min: rng2.int(2, 5) },
     work: mate ? { a: Math.round(a0), b: Math.round(b0), mate } : null, sum: rng.int(4, 14) * 50, rest: rng.int(3, 38), heard, saw,
   };
   // Whether he went or was made to have gone, there may be a word of it: that alone tells nothing.
   if (new Rng(`sent ${city.seed} ${n}`).chance(0.6)) lost.sent = hours.off.t - 40;
-  const dead = hours.dead;
+  // … nor does the bag: he who hides may go as he stands, and he who is led away does.
+  if (hours.held || (!hours.dead && new Rng(`bare ${city.seed} ${n}`).chance(0.4))) lost.bare = true;
+  if (!hours.held) delete lost.held;
+  const dead = hours.dead, by2 = dead || hours.held;
   return {
-    n, victim: V, killer: dead ? H : V, suspects: dead ? [{ p: H, motive: why === 'debt' ? 'debt' : 'grudge', killer: true }] : [], unit: u, b, address: homeAddress(city, u), house, stranger: false, frame: dead ? 'hidden' : 'lost',
+    n, victim: V, killer: by2 ? H : V, suspects: by2 ? [{ p: H, motive: why === 'debt' ? 'debt' : 'grudge', killer: true }] : [], unit: u, b, address: homeAddress(city, u), house, stranger: false, frame: dead ? 'hidden' : hours.held ? 'held' : 'lost',
     ...(dead ? { tk: dead.tk, dep: hours.there, arr: hours.there, leave: dead.lie.out, back: dead.home, rough: [hours.there, dead.lie.out] as [number, number], win: [dead.tk - 1200, dead.tk + 1200] as [number, number] }
       : { tk: call, dep: call, arr: call, leave: call, back: call, rough: [call, call] as [number, number], win: [call, call] as [number, number] }), surfaces, call, caller: asker,
-    heard: new Map(), saw: new Map(), glimpse: new Map(), gossip: new Map(), claim: dead ? his : V.stays,
+    heard: new Map(), saw: new Map(), glimpse: new Map(), gossip: new Map(), claim: by2 ? his : V.stays,
     clues: [clue('door', { x: b.x + door.x + 0.5, y: b.y + door.y + 0.5 }, house ? 'Входная дверь' : 'Дверь квартиры'), clue('pegs', pegs ? mid(pegs) : at, pegs?.kind === 'coats' || !pegs ? 'Вешалка' : 'Шкаф')],
-    ...(dead ? { weapon: 'бутылка', cause: WEAPON.bottle.cause, hand: { ...plainHand(kindOf(H, why === 'debt' ? 'debt' : 'grudge'), 'bottle', false), guest: 'print' as const, fibres: false, phoneGone: true, clean: true } } : { weapon: '', cause: '', hand: { ...plainHand('soft', 'knife', false), guest: 'print', fibres: false, nails: false, phoneGone: true, clean: true, own: true } as Case['hand'] }),
+    ...(by2 ? { weapon: 'бутылка', cause: WEAPON.bottle.cause, hand: { ...plainHand(kindOf(H, why === 'debt' ? 'debt' : 'grudge'), 'bottle', false), guest: 'print' as const, fibres: false, phoneGone: true, clean: true } } : { weapon: '', cause: '', hand: { ...plainHand('soft', 'knife', false), guest: 'print', fibres: false, nails: false, phoneGone: true, clean: true, own: true } as Case['hand'] }),
     body: { x: at.x, y: at.y, side: 'N' }, papers: [], phone: [], lost,
   };
 }
@@ -290,5 +301,5 @@ const inHome = (p: Place, unit: number) => p.k === 'in' && p.unit === unit && p.
 /** The word that came from his phone. */
 export const MESSAGE = (V: Person) => `«${he(V, 'Уехал', 'Уехала')}, не ищите».`;
 /** What is gone from his home, and what is not. */
-export const PEGS = (V: Person) => `${cap(V.coatName)} не висит, хотя на улице мороз. На верхней полке чистый прямоугольник: там стояла сумка. Зубная щётка на месте, цветы политы. Следов борьбы нет.`;
+export const PEGS = (V: Person, bare?: boolean) => `${cap(V.coatName)} не висит, хотя на улице мороз. ${bare ? 'Дорожная сумка стоит на верхней полке, пустая.' : 'На верхней полке чистый прямоугольник: там стояла сумка.'} Зубная щётка на месте, цветы политы. Следов борьбы нет.`;
 export const DOOR = 'Замок цел, запасной ключ подходит. Дверь закрыта снаружи, на два оборота.';

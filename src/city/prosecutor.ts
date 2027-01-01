@@ -22,6 +22,8 @@ const MOST = 6;
 export function question(cat: Cat, k: Case, p: Person, killedAt: string): string {
   const V = k.victim;
   if (cat === 'dead') return `Тела нет. Чем докажете, что ${V.name} ${he(V, 'мёртв', 'мертва')}, а не ${he(V, 'уехал', 'уехала')}?`;
+  // Got out alive (rescue.ts): he is a witness himself.
+  if (k.lost?.held && !k.lost.dead) return cat === 'motive' ? `Зачем ${nameIn(p, 'dat')} держать ${nameIn(V, 'acc')} взаперти?` : cat === 'opp' ? `Чем докажете, что ${he(p, 'это он', 'это она')} ${he(p, 'увёл и запер', 'увела и заперла')} ${he(V, 'его', 'её')}?` : `Что связывает ${he(p, 'его', 'её')} с похищением? Не слова, а вещь или след.`;
   if (cat === 'motive') return `Зачем ${nameIn(p, 'dat')} убивать ${nameIn(V, 'acc')}?`;
   if (cat === 'opp' && k.lost) return `Чем докажете, что ${he(p, 'он', 'она')} в тот вечер ${he(p, 'что-то скрывал', 'что-то скрывала')}, а не ${he(p, 'сидел', 'сидела')} дома?`;
   if (cat === 'opp') return `Чем докажете, что ${killedAt} ${he(p, 'он был', 'она была')} там?`;
@@ -66,6 +68,9 @@ export function grade(n: Note, cat: Cat, notes: Note[], _k: Case, p: Person): Gr
   // Hers, and in his home: what he came for, and that he had been there that night.
   if (n.key.startsWith('lab:loot') && cat !== 'phys') return 2;
   if (laidOf(n) && cat !== 'motive') return 2;
+  // The one he kept says it himself.
+  if (said(n) === 'held') return 2;
+  if (n.key.startsWith('lab:wallet:')) return 2;
   const others = notes.some((x) => x !== n && about(x, cat, p) && x.src !== n.src);
   if (cat === 'motive') return n.kind === 'paper' || others ? 2 : 1;
   if (cat === 'opp') return n.kind === 'cam' || said(n).startsWith('lie-') || others ? 2 : 1;
@@ -81,6 +86,8 @@ export function remark(n: Note, cat: Cat, g: Grade, p: Person): string {
   if (confessed(n)) return g === 2 ? 'Собственные слова, под запись. Лучше не бывает.' : g === 1 ? 'Слова есть. Но от слов отказываются. Лучше бы след.' : `${he(p, 'Он сознался', 'Она созналась')}, но о самом ударе ни слова. Мне нужен след.`;
   if (n.key.startsWith('lab:loot') && g) return cat === 'motive' ? `${he(p, 'Пришёл', 'Пришла')} за вещами, а не за человеком. Присяжные это поймут.` : 'Вещь сняли в ту ночь, а нашли в чужом доме. Значит, был там. Крепко.';
   if (laidOf(n) && g && cat !== 'motive') return laidOf(n) === 'keys' ? 'Дверь заперли после выстрела, и заперли этими ключами. Крепко.' : laidOf(n) === 'script' ? `Чужую прощальную записку ${he(p, 'написал он', 'написала она')}. Присяжные это запомнят.` : laidOf(n) === 'stain' ? `Кровь у ${he(p, 'него', 'неё')} под полом. Замыли, значит, знали, что замывать. Крепко.` : laidOf(n) === 'sledge' ? `На этих санках ${he(p, 'он вёз', 'она везла')} тело${n.text.includes('полозьями') ? '. Полозья, пыль, кровь: всё сходится' : ', и кровь это подтверждает'}. Крепко.` : `${he(p, 'Он сам зарядил', 'Она сама зарядила')} этот пистолет. С этим не спорят.`
+  if (said(n) === 'held' && g) return 'Потерпевший сам всё расскажет присяжным. Живой свидетель! У меня такое раз в три года.';
+  if (n.key.startsWith('lab:wallet:') && g) return `Документы в ${he(p, 'его', 'её')} доме и ${he(p, 'его', 'её')} пальцы на карте. Крепко.`;
   if (n.key.includes(':sale') && g && cat === 'motive') return g === 2 ? 'Скупщик и вещи говорят одно и то же. Грабёж, и точка.' : 'Слово скупщика. Защита спросит, чем он лучше вора.';
   if (g === 2) return cat === 'motive' ? (n.kind === 'paper' ? 'На бумаге. С этим не поспоришь.' : 'Два человека говорят одно и то же. Присяжные поверят.')
     : cat === 'opp' ? (n.kind === 'cam' ? 'Время, место, приметы. Хорошо.' : said(n).startsWith('lie-') ? 'Поймали на слове, под запись. Отлично.' : 'Одно подтверждает другое. Годится.')
@@ -91,9 +98,10 @@ export function remark(n: Note, cat: Cat, g: Grade, p: Person): string {
 export const remarkNone = (g: Grade) => (g ? 'Незнакомец. Без причины присяжным трудно, но остальное держит.' : 'Без причины я возьму дело, только если остальное железное. А оно не железное.');
 
 /** Handed over as it stands: how many years, how many points and what for. */
-export function outcome(grades: Grade[], owned: boolean, lies: number): { years: number; rows: [string, number][] } {
+export function outcome(grades: Grade[], owned: boolean, lies: number, saved = false): { years: number; rows: [string, number][] } {
   const strong = grades.every((g) => g === 2);
   const rows: [string, number][] = [['Дело принято прокурором', 2]];
+  if (saved) rows.push(['Человек спасён', 3]);
   if (strong) rows.push([grades.length > 3 ? 'Все четыре ответа крепкие, и без тела' : 'Все три ответа крепкие', 1]);
   if (owned) rows.push(['Признание', 1]);
   else if (lies >= 2) rows.push(['Поймано на лжи', 1]);

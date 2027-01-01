@@ -5,6 +5,7 @@
  * where he was seen and when.
  */
 import type { CaseUI, Host } from '../caseui';
+import { feeds, pairOf } from '../held';
 import { TILL, same } from '../lost';
 import type { Job } from '../engine/chores';
 import { T0, faceAt, type Building, type Person } from '../gen';
@@ -136,7 +137,7 @@ export class Tapes {
     const all = s.hits.map((q) => {
       const r = this.passOf(p, q), b = (n: number) => this.h.city.buildings[n].address;
       const act = r?.into != null ? `${he(p, 'вошёл', 'вошла')}, ${b(r.into)}` : r?.from != null ? `${he(p, 'вышел', 'вышла')}, ${b(r.from)}` : this.eyes[q.cam].short;
-      return { text: `${hhmm(q.t)} ${act}${loaded(this.ui.k, p, q.t) ? ' с сумкой' : ''}${sled(q.t)}`, keep: r?.into != null || r?.from != null || this.nearScene(q) || !!sledOf(this.ui.k, p, q.t) || (!!this.ui.k.lost?.dead && loaded(this.ui.k, p, q.t)) };
+      return { text: `${hhmm(q.t)} ${act}${pairOf(this.ui.k, p, q.t) ? ` не ${he(p, 'один', 'одна')}` : ''}${feeds(this.ui.k, p, q.t) ? ' с пакетом' : loaded(this.ui.k, p, q.t) ? ' с сумкой' : ''}${sled(q.t)}`, keep: r?.into != null || r?.from != null || this.nearScene(q) || !!sledOf(this.ui.k, p, q.t) || ((!!this.ui.k.lost?.dead || !!this.ui.k.lost?.held) && loaded(this.ui.k, p, q.t)) };
     });
     // A long way is told by what matters of it: the doors and what is near the scene.
     const list = all.filter((x, i) => x.text !== all[i - 1]?.text && (all.length <= 6 || x.keep));
@@ -149,6 +150,7 @@ export class Tapes {
   }
   private tags(s: Sub): Tag[] {
     // Of a town that is two nights gone: only the bag that is not his, or the sled.
+    if (this.ui.k.lost?.held) return (this.ui.hunt.on || this.ui.rescue.saved !== null) && s.p.id === this.ui.k.killer.id && s.hits.some((q) => feeds(this.ui.k, s.p, q.t) || pairOf(this.ui.k, s.p, q.t)) ? [{ cat: 'opp', about: s.p.id }] : [];
     if (this.ui.k.lost) return this.ui.hunt.on && s.p.id === this.ui.k.killer.id && s.hits.some((q) => loaded(this.ui.k, s.p, q.t) || sledOf(this.ui.k, s.p, q.t)) ? [{ cat: 'opp', about: s.p.id }] : [];
     return s.hits.some((q) => this.nearScene(q)) ? [{ cat: 'opp', about: s.p.id }] : [];
   }
