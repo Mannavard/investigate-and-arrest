@@ -62,14 +62,14 @@ export class Radio {
     tapes.take();
     ui.renderBoard();
     this.dlg.show([
-      { who: ui.dispatcher, text: ui.k.lost ? 'Перекрёстки за позавчера, с восьми вечера до двух ночи. Ещё не стёрли, вам повезло. Отправила.' : 'Перекрёстки, с восьми вечера до вашего приезда. Отправила. Там полгорода гуляет, так что заварите чай.' },
+      { who: ui.dispatcher, text: ui.k.lost ? 'Перекрёстки за позавчера, с восьми вечера до двух ночи. Ещё не стёрли, вам повезло. Отправила.' : 'Перекрёстки, с восьми вечера до вашего приезда. Отправила. Открываю ближний к вам, остальные рядом на карте.' },
       { who: ui.dispatcher, text: 'То, что снимают у дверей, у нас не хранится. Такие записи у хозяев домов, за ними ногами.' },
       ...gus,
     ], () => { this.dlg.close(); tapes.open(); });
   }
 
   /** The technicians: to the scene, or for what has been left for them. */
-  private crew() {
+  crew() {
     const F = this.ui.forensics, n = F.waiting.length, picks = () => { F.callPicks(); this.sent('Отправила. Заберут и отвезут в лабораторию.'); };
     // Two places: whichever of them they have not been to.
     if (this.ui.k.moved && F.flatDue) {

@@ -301,5 +301,5 @@ const inHome = (p: Place, unit: number) => p.k === 'in' && p.unit === unit && p.
 /** The word that came from his phone. */
 export const MESSAGE = (V: Person) => `«${he(V, 'Уехал', 'Уехала')}, не ищите».`;
 /** What is gone from his home, and what is not. */
-export const PEGS = (V: Person, bare?: boolean) => `${cap(V.coatName)} не висит, хотя на улице мороз. ${bare ? 'Дорожная сумка стоит на верхней полке, пустая.' : 'На верхней полке чистый прямоугольник: там стояла сумка.'} Зубная щётка на месте, цветы политы. Следов борьбы нет.`;
+export const PEGS = (V: Person, bare?: boolean, old = false) => `${cap(V.coatName)} ${old ? 'не висит, хотя на улице мороз' : 'на вешалке нет'}. ${bare ? 'Дорожная сумка стоит на верхней полке, пустая.' : `На верхней полке чистый прямоугольник${old ? ': там стояла сумка' : ', вокруг пыль'}.`} Зубная щётка на месте, цветы политы. Следов борьбы нет.`;
 export const DOOR = 'Замок цел, запасной ключ подходит. Дверь закрыта снаружи, на два оборота.';

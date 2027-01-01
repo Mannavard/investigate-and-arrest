@@ -76,6 +76,11 @@ const WINDOW: Partial<Record<ItemArt, [number, number, number, number]>> = { pho
 const AREA: Record<Doc['paper'], [number, number, number, number]> = {
   a4: [6, 6, 57, 85], a4stamp: [6, 6, 57, 60], note: [8, 3, 28, 51], sticky: [2, 2, 14, 13], receipt: [3, 5, 19, 66],
 };
+/** Opened, and on the board: the same papers in a finer hand (`sheet-*`), what of them the words take, a ruled line's step, the type. */
+const SHEET: Partial<Record<Doc['paper'], { art: string; area: [number, number, number, number]; type: number; step?: number }>> = {
+  note: { art: 'sheet-note', area: [14, 12, 101, 165], type: 4.6, step: 9 },
+  sticky: { art: 'sheet-sticky', area: [10, 21, 98, 92], type: 11 },
+};
 /** Base type size per paper, in px per art px of scale. */
 const TYPE: Record<Doc['paper'], number> = { a4: 1.55, a4stamp: 1.55, note: 1.5, sticky: 1.6, receipt: 1.05 };
 /** The phone's, the laptop's and the monitor's screens, in their own px. */
@@ -961,7 +966,7 @@ export class Closeup {
         this.sfx('ui-click');
         const c = w.cards[slot];
         if (c.kind === 'bank') this.seen({ key: 'card:bank', title: 'Банковская карта', text: `${c.name}, карта ${c.no.replace(/•/g, '*').replace(/\s+/g, ' ')}, на имя ${c.holder}.`, tags: [] });
-        if (c.kind === 'gym') this.seen({ key: 'card:gym', title: 'Абонемент', text: `${c.name}, абонемент ${c.no}. Там её могли знать.`, tags: [] });
+        if (c.kind === 'gym') this.seen({ key: 'card:gym', title: 'Абонемент', text: `${c.name}, абонемент ${c.no}.`, tags: [] });
         this.render();
       });
     }
@@ -1049,12 +1054,13 @@ export class Closeup {
       this.bar();
       return;
     }
-    const im = IMG[v.doc.paper];
+    const sh = SHEET[v.doc.paper], im = IMG[sh?.art ?? v.doc.paper];
     const w = im.naturalWidth || 63, h = im.naturalHeight || 90;
-    const s = this.scale(w + 8, h + 4);
+    // A sticker is a small thing: it does not fill the screen.
+    const s = Math.min(v.doc.paper === 'sticky' ? 4 : 99, this.scale(w + 8, h + 4));
     const { stage, g } = this.canvas(w, h, s);
     g.drawImage(im, 0, 0);
-    stage.append(docEl(v.doc, AREA[v.doc.paper], s));
+    stage.append(docEl(v.doc, sh?.area ?? AREA[v.doc.paper], s));
     this.el.append(stage);
     this.bar();
     fitAll(this.el);
@@ -1619,13 +1625,13 @@ export function paperEl(d: Doc): { el: HTMLElement; fit: () => void } {
     box.append(p);
     return { el: box, fit: () => {} };
   }
-  const im = IMG[d.paper], s = d.paper === 'sticky' || d.paper === 'note' ? 9 : 6;
+  const sh = SHEET[d.paper], im = IMG[sh?.art ?? d.paper], s = d.paper === 'sticky' ? 2 : d.paper === 'note' ? 3 : 6;
   const w = im.naturalWidth || 63, h = im.naturalHeight || 90;
   const pic = im.cloneNode() as HTMLImageElement;
   pic.draggable = false;
   pic.style.cssText = `display:block;width:${w * s}px;height:${h * s}px;image-rendering:pixelated`;
   box.style.cssText = `position:relative;width:${w * s}px;height:${h * s}px;font:13px/1.45 'Segoe UI', Arial, sans-serif`;
-  box.append(pic, docEl(d, AREA[d.paper], s));
+  box.append(pic, docEl(d, sh?.area ?? AREA[d.paper], s));
   return { el: box, fit: () => fitAll(box) };
 }
 /** What a paper of no weight says, in a line for the notes. */
@@ -1640,7 +1646,7 @@ function docEl(d: Doc, box: [number, number, number, number], s: number): HTMLEl
   const [l, t, r, b] = box;
   const cls = ['doc', d.hand ? 'hand' : '', d.caps ? 'caps' : '', d.paper === 'receipt' ? 'rc' : '', d.paper === 'a4stamp' ? 'formal' : ''].filter(Boolean).join(' ');
   const el = div(cls);
-  Object.assign(el.style, { left: `${l * s}px`, top: `${t * s}px`, width: `${(r - l) * s}px`, height: `${(b - t) * s}px`, fontSize: `${Math.round(s * TYPE[d.paper] * (d.hand ? 1.25 : 1))}px` });
+  Object.assign(el.style, { left: `${l * s}px`, top: `${t * s}px`, width: `${(r - l) * s}px`, height: `${(b - t) * s}px`, fontSize: `${Math.round(s * (SHEET[d.paper]?.type ?? TYPE[d.paper]) * (d.hand ? 1.25 : 1))}px` });
   let html = '';
   if (d.paper === 'receipt') {
     html += `<div class="fn">${esc(d.head!.name)}</div><div class="fs">${esc(d.head!.sub)}</div><div class="rows">`;
@@ -1655,8 +1661,9 @@ function docEl(d: Doc, box: [number, number, number, number], s: number): HTMLEl
     if (d.sign) html += `<div class="sg">${esc(d.sign)}</div>`;
   }
   if (d.hand && d.writer) { const w = SCRIPTS[d.writer], px = parseFloat(el.style.fontSize) * w.size; Object.assign(el.style, { fontFamily: w.font, fontWeight: String(w.weight), fontSize: `${Math.round(px)}px`, transform: `skewX(${w.slant}deg)` }); }
-  // On a ruled page the hand keeps to the lines (5 art px apart); it is fitted by size, not spacing.
-  if (d.paper === 'note' && d.hand) el.style.lineHeight = `${5 * s}px`;
+  // On a ruled page the hand keeps to the lines; it is fitted by size, not spacing.
+  const step = SHEET[d.paper]?.step;
+  if (step && d.hand) el.style.lineHeight = `${step * s}px`;
   el.innerHTML = html;
   return el;
 }

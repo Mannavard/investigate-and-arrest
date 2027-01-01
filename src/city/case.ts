@@ -124,6 +124,8 @@ export interface Case {
   /** Neighbours who looked out as he left: clearly, or no more than that somebody did. */
   glimpse: Map<number, { text: string; tags: Tag[] }>;
   gossip: Map<number, Fact[]>;
+  /** The number of the deck it was begun with (deck.ts); none: the one of now. */
+  deck?: number;
   /** The evening the killer tells. */
   claim: Stay[];
   clues: Clue[];
@@ -401,6 +403,8 @@ export interface Making {
   /** Only for a test: other frames than the game's. */
   deck?: Frame[];
 }
+/** A case begun while the finds still said what they meant: it goes on in those words. */
+export const spelt = (k: Pick<Case, 'deck'>) => (k.deck ?? DECK) < 12;
 /** The case number `n` of this city, by the number of the deck it is to be made with. */
 export function dealCase(city: City, n: number, o: Making = {}): Case | null {
   city.cordon = undefined;
@@ -411,7 +415,7 @@ export function dealCase(city: City, n: number, o: Making = {}): Case | null {
   const made = o.made ?? DECK, last = o.last ?? [], kind = o.frame === 'stranger' ? 'stranger' : o.frame ? 'known' : null;
   const recent = last.slice(-2).map((p) => p.motive).filter((m): m is Motive => !!m);
   // The first is always the same one, and simple: everything lies in sight, one secret.
-  if (made < 3 || n === 1) return makeCase(city, n, kind, recent, n === 1 || made < 1, made >= 2);
+  if (made < 3 || n === 1) return makeCase(city, n, kind, recent, n === 1 || made < 1, made >= 2, made);
   const rng = new Rng(city.seed * 9173 + n * 6007 + 71), P = city.people, deck = o.deck ?? FRAMES;
   const was = P.map((p) => ({ stays: p.stays, links: p.links.map((l) => ({ ...l })) }));
   const undo = () => { const shut = !!city.cordon; city.cordon = undefined; P.forEach((p, i) => { if (shut || p.stays !== was[i].stays) { p.stays = was[i].stays; p.segs = null; } p.links = was[i].links.map((l) => ({ ...l })); }); };
@@ -427,7 +431,7 @@ export function dealCase(city: City, n: number, o: Making = {}): Case | null {
     }
   }
   // A town where nothing can be made by the rules still has its murder.
-  return makeCase(city, n, kind, recent, false, true);
+  return makeCase(city, n, kind, recent, false, true, made);
 }
 
 /**
@@ -437,12 +441,12 @@ export function dealCase(city: City, n: number, o: Making = {}): Case | null {
  * `past`: the case goes by the people's history (past.ts): the innocent have secrets, a debt or a divorce its own day.
  * Not to be changed: the cases of old saves are made by it.
  */
-export function makeCase(city: City, n: number, kind: 'stranger' | 'known' | null = null, recent: Motive[] = [], plain = n === 1, past = false): Case | null {
+export function makeCase(city: City, n: number, kind: 'stranger' | 'known' | null = null, recent: Motive[] = [], plain = n === 1, past = false, made = 0): Case | null {
   const F = frameOf(kind ?? (n % 4 === 2 ? 'stranger' : 'quarrel'))!;
-  return cast(city, n, new Rng(city.seed * 7919 + n * 104729), F, { recent, plain, past }, () => true);
+  return cast(city, n, new Rng(city.seed * 7919 + n * 104729), F, { recent, plain, past, made }, () => true);
 }
 
-interface Old { recent: Motive[]; plain: boolean; past: boolean }
+interface Old { recent: Motive[]; plain: boolean; past: boolean; made: number }
 const isDeal = (how: Old | Deal): how is Deal => 'level' in how;
 
 /** Goes through those the frame would cast, and the hours he could have come at, till a case is made that will do. */
@@ -645,6 +649,8 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
     const down = isHouse ? 'по крыльцу стащили что-то тяжёлое, ступенька за ступенькой, и поволокли по дорожке' : u.floor ? 'по лестнице тащили вниз что-то тяжёлое, ступенька за ступенькой' : 'по коридору к выходу волокли что-то тяжёлое';
     return `${homeAt(city, q, gone + 60) ? ' Минут через пять хлопнула дверь, кто-то быстро ушёл.' : ''}${homeAt(city, q, leave + 60) ? ` А около ${r5(leave)} ${down}. ${he(q, 'Решил', 'Решила')}, мебель вывозят. Звонить не ${he(q, 'стал', 'стала')}.` : ''}`;
   };
+  /** Those of one home heard it at one and the same time. */
+  const heardIn = new Map<number, number>();
   for (const q of house) {
     const pl = stayAt(city, q, tk);
     if (!pl || pl.k !== 'in' || pl.b !== city.units[q.home!].b || pl.act === 'sleep') continue;
@@ -657,7 +663,9 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
       continue;
     }
     // Rounded as people say it; never at the same five minutes as the bell before it.
-    const heardAt = r5(Math.max(tk + (sham || rng.chance(0.5) ? 0 : rng.pick([-300, 300])), awakeAtDoor ? arr + 300 : 0));
+    const ear = tk + (sham || rng.chance(0.5) ? 0 : rng.pick([-300, 300]));
+    if (how.made < 11 || !heardIn.has(q.home!)) heardIn.set(q.home!, ear);
+    const heardAt = r5(Math.max(heardIn.get(q.home!)!, awakeAtDoor ? arr + 300 : 0));
     if (isHouse) {
       const qb = city.buildings[city.units[q.home!].b];
       const back = qb.front !== b.front && Math.abs(qb.x - b.x) < 6;
@@ -713,7 +721,7 @@ function build(city: City, rng: Rng, V: Person, K: Person, u: Unit, b: Building,
   // A stranger leaves nothing at her place that names him: the street must show him at least twice.
   if (!own) if (stranger ? camHits < 1 || camHits + saw.size < 2 : !camHits && !saw.size) return undo();
 
-  const glimpse: Case['glimpse'] = own ? new Map() : glimpses(city, n, K, [...heard.keys()].map((id) => P[id]).filter((q) => homeAt(city, q, leave + 60)), u, leave, deal?.level.window);
+  const glimpse: Case['glimpse'] = own ? new Map() : glimpses(city, n, K, [...heard.keys()].map((id) => P[id]).filter((q) => homeAt(city, q, leave + 60)), u, leave, how.made >= 11, deal?.level.window);
   // A calm one goes down quietly: seen well, or not at all.
   if (sham) for (const [id, g] of glimpse) if (!g.tags.length) glimpse.delete(id);
   if (rob) for (const [id, g] of glimpse) if (g.tags.length) glimpse.set(id, { ...g, text: `${g.text} На плече сумка.` });
@@ -961,11 +969,14 @@ function soldTo(segs: Seg[], r: Caught, l: Pick<Loot, 'device' | 'shelf' | 'worn
  * Which of the neighbours awake at the time went to look when the door slammed. Most do not; some see a figure, and
  * some see him well. By a chance of its own, so the rest of the case is what it was.
  */
-function glimpses(city: City, n: number, K: Person, awake: Person[], u: Unit, leave: number, well = 0.3): Case['glimpse'] {
+function glimpses(city: City, n: number, K: Person, awake: Person[], u: Unit, leave: number, one: boolean, well = 0.3): Case['glimpse'] {
   const out: Case['glimpse'] = new Map(), f = K.sex === 'f';
   for (const q of awake) {
     const r = new Rng(city.seed * 31 + n * 977 + q.id * 13).next();
     if (r > 0.55) continue;
+    // One peephole, one at it: of a household only he who saw best (`one`; in a case begun before that, each of them).
+    const other = !one ? undefined : [...out.keys()].find((id) => city.people[id].home === q.home);
+    if (other !== undefined) { if (r >= well || out.get(other)!.tags.length) continue; out.delete(other); }
     const home = city.units[q.home!], landing = u.kind !== 'house' && home.floor === u.floor;
     const look = landing ? he(q, 'Я глянул в глазок', 'Я глянула в глазок') : he(q, 'Я выглянул в окно', 'Я выглянула в окно');
     const from = landing ? 'из той двери' : u.kind === 'house' ? 'из того дома' : 'из подъезда';

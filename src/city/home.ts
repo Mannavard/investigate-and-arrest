@@ -48,11 +48,11 @@ const wedded = (p: Person, q: Person) => p.links.some((l) => l.to === q.id && /^
 const first = (p: Person) => p.name.split(' ')[0];
 const yearOf = (day: number) => calDate(day, 0, true).slice(-4);
 
-export function homeSpots(city: City, unit: number, victim: Person | null = null): HomeSpot[] {
+export function homeSpots(city: City, unit: number, victim: Person | null = null, old = false): HomeSpot[] {
   const u = city.units[unit], P = city.people, rng = new Rng(`home ${city.seed} ${unit}`);
   const all = u.residents.map((id) => P[id]).filter((p) => !p.gone);
   const spots = furniture(city, u, all);
-  const home = new Home(city, u, all, spots, rng, victim);
+  const home = new Home(city, u, all, spots, rng, victim, old);
   home.clothes();
   home.lives();
   home.daily();
@@ -116,7 +116,7 @@ class Home {
   /** Whose lover's things are laid out already. */
   private hosts = new Set<number>();
 
-  constructor(private city: City, private u: Unit, private all: Person[], private spots: HomeSpot[], private rng: Rng, private victim: Person | null) {}
+  constructor(private city: City, private u: Unit, private all: Person[], private spots: HomeSpot[], private rng: Rng, private victim: Person | null, /** In the words of a case begun before (case.ts). */ private old: boolean) {}
 
   private of(surf: Surface) { return this.spots.filter((s) => s.surf === surf); }
   private wardrobeOf(p: Person) { return this.of('wardrobe').find((s) => s.of.includes(p.id)); }
@@ -222,6 +222,10 @@ class Home {
 
   private guestDress(p: Person, o: Person) {
     const f = o.sex === 'f', art: HomeArt = f ? 'h-dress' : 'h-blue';
+    if (!this.old) {
+      const same = this.all.some((q) => shoeSize(q) === shoeSize(o)), rest = same ? 'Бирка другой марки, чем у остальных вещей.' : 'Остальные вещи здесь другого размера.';
+      return { art, name: f ? 'Платье' : 'Мужская рубашка', text: `${f ? 'Не новое' : 'Не новая'}. ${rest}`, dye: f ? '#5a7a86' : undefined };
+    }
     const lives = this.all.length === 1 ? `${p.name} живёт ${he(p, 'один', 'одна')}` : `Из тех, кто здесь живёт, ${f ? 'такое не носит' : 'такую не носит'} никто`;
     return { art, name: f ? 'Чужое платье' : 'Чужая рубашка', text: `${lives}. ${f ? 'Платье не новое, его здесь надевают' : 'Рубашка не новая, её здесь надевают'} и оставляют до следующего раза.`, dye: f ? '#5a7a86' : undefined };
   }
@@ -229,7 +233,7 @@ class Home {
     const f = o.sex === 'f', { art, name, text, dye } = this.guestDress(p, o), foot: HomeArt = f ? 's-heels' : 's-brogues', a = shoeSize(o), b = shoeSize(p);
     this.hosts.add(p.id);
     s.items.push({ ...thing(art, `guest:${p.id}`, name, text), x: RIGHT - HOME_SIZE[art][0], y: RAIL, dye });
-    s.items.push({ ...thing(foot, `guest-shoes:${p.id}`, f ? 'Женские туфли' : 'Мужские ботинки', `Размер ${a}. ${a === b ? 'Стоят отдельно от остальных.' : `У хозя${he(p, 'ина', 'йки')} ${b}.`}`), x: 180, y: FOOT - HOME_SIZE[foot][1] });
+    s.items.push({ ...thing(foot, `guest-shoes:${p.id}`, f ? 'Женские туфли' : 'Мужские ботинки', `Размер ${a}. ${a === b || !this.old ? 'Стоят отдельно от остальных.' : `У хозя${he(p, 'ина', 'йки')} ${b}.`}`), x: 180, y: FOOT - HOME_SIZE[foot][1] });
   }
 
   /** As many brushes as there are mouths, and one more for whoever stays the night. */
@@ -239,7 +243,7 @@ class Home {
     const guests = this.all.filter((p) => this.guest(p)).length, n = Math.min(3, this.all.length + guests), art = `brush${n}` as HomeArt;
     if (!this.all.length) return;
     const live = this.all.length === 1 ? 'живёт один человек' : this.all.length === 2 ? 'живут двое' : 'живут трое', of = n === 1 ? 'Одна щётка' : n === 2 ? 'Две щётки' : 'Три щётки';
-    s.items.push({ ...thing(art, 'brushes', 'Стакан со щётками', `${of}. По базе здесь ${live}.`), x: 30, y: 4, k: 0.72 });
+    s.items.push({ ...thing(art, 'brushes', 'Стакан со щётками', this.old ? `${of}. По базе здесь ${live}.` : `${of}.`), x: 30, y: 4, k: 0.72 });
   }
 
   // ---- what is in their lives ----

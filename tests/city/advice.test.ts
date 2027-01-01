@@ -120,3 +120,25 @@ test('enough to take someone in: whom to send is what he speaks of', () => {
   if (currentQ(ui)?.id === 'who') { expect(a.id).toBe('take'); expect(a.steps.join(' ')).not.toContain(k.killer.name); }
   else throw new Error(`the question is ${currentQ(ui)?.id}`);
 });
+
+test('the quests say what waits for him, and never where to look or whom to suspect', async () => {
+  const { quests, currentQuest } = await import('../../src/city/board'), { taskOf } = await import('../../src/city/tasks');
+  const ids = (ui: UI) => quests(ui).filter((q) => q.a === null).map((q) => q.id);
+  see();
+  expect(ids(at())).toEqual(['patrol']);
+  // Over the whole of the scene there is one quest, whatever he has found in it and whatever he has missed.
+  see('body');
+  expect(ids(at({ notes: [patrol] }))).toEqual(['scene']);
+  see('body', 'weapon', 'door');
+  expect(ids(at({ notes: [patrol, motive], identified: true }))).toEqual(['scene']);
+  // The scene is in good hands: from there on it is his.
+  const on = at({ notes: [patrol, print, motive], identified: true, forensics: gone });
+  expect(ids(on)).toEqual(['solve']);
+  expect(quests(on).find((q) => q.id === 'scene')!.a).not.toBeNull();
+  // One with a reason is known to the questions; the quests don't say the name.
+  for (const q of quests(on)) { const t = taskOf(on, q); for (const s of k.suspects) expect(`${t.title} ${t.why}`).not.toContain(s.p.name); }
+  // Who waits for him comes first.
+  const her = at({ notes: [patrol], forensics: gone, autopsy: { ...on.autopsy, waits: true } as UI['autopsy'] });
+  expect(currentQuest(her)!.id).toBe('autopsy');
+  expect(currentQuest(at({ notes: [patrol], identified: true, forensics: gone, focusQ: 'solve' }))!.id).toBe('solve');
+});

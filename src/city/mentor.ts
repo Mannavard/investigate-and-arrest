@@ -1,17 +1,18 @@
 /**
  * Gus, the detective's partner on his last case: the first one only. He waits at the victim's street door and asks
- * to be the mentor. Told yes, he goes in first, stands in the room with the body and has a word for each question as
- * it comes up: in person when he is near, else over the radio. Told no, he walks off, and there is no advice.
- * Who he is and how he talks: docs/mentor.md. He asks, never concludes for the player, and never speaks of keys.
+ * to be the mentor. Told yes, he goes in first, stands in the room with the body and has a word on each tool and each
+ * rule as it comes to hand: in person when he is near, else over the radio. Told no, he walks off.
+ * Who he is and how he talks: docs/mentor.md. He never says by himself where to look, whom to ask or what a find
+ * means: for that he has to be asked (gus.ts). And he never speaks of keys.
  */
 import { faceCanvas } from '../render/faceGen';
-import { currentQ, neighbourSaid } from './board';
+import { neighbourSaid } from './board';
 import { CAST, castLook } from './cast';
 import type { CaseUI, Host } from './caseui';
 import type { Dialogue, Page, Speaker } from './dialogue';
 import type { Ctx } from './engine/draw';
 import { T } from './gen';
-import { byTheBody, meeting, pavement, wayIn, type Spot } from './meeting';
+import { byTheBody, byTheCop, meeting, pavement, wayIn, type Spot } from './meeting';
 import { indoorPath, unpack } from './move';
 import { drawBusy, drawPerson } from './paint';
 import { he, hhmm } from './words';
@@ -21,6 +22,10 @@ type Stage = 'door' | 'with' | 'gone';
 export interface MentorSave { stage: Stage; met: boolean; queue: string[]; word: string[]; chair?: Chair | null }
 /** Where he sits in the interview room, and which way he faces. */
 export interface Chair extends Spot { dy: number }
+
+/** What he has a word on by himself, in the order it comes up: a tool, a rule, somebody who waits. */
+const WORDS = ['patrol', 'what', 'board', 'prints', 'crew', 'cams', 'proof', 'lab', 'autopsy', 'ask', 'court'] as const;
+type Word = (typeof WORDS)[number];
 
 /** Tiles a second. */
 const PACE = 2.4;
@@ -41,7 +46,7 @@ export class Mentor {
   /** He has said hello; he has called after him into the house. */
   private met = false;
   private called = false;
-  /** What he has yet to say: a question's id, `lock` or `board`. */
+  /** What he has yet to say: one of WORDS, `lock`, `home` or `fetch`. */
   private queue: string[] = [];
   /** His last advice: said again when asked. */
   private word: string[] = [];
@@ -58,13 +63,13 @@ export class Mentor {
     this.walk = [];
     this.arrived = null;
     this.chair = s?.chair ?? null;
-    this.at = this.chair ? { ...this.chair } : this.stage === 'door' ? meeting(this.h.city, this.ui.k).gus : this.stage === 'with' ? byTheBody(this.ui.k) : null;
+    this.at = this.chair ? { ...this.chair } : this.stage === 'door' ? meeting(this.h.city, this.ui.k).gus : this.stage === 'with' ? this.place : null;
   }
 
   /** A word of his on what has just happened, if the case is his too. */
   aside(text: string) { return this.stage === 'with' ? this.pages([text]) : []; }
 
-  /** His word on a question said at once, before what it is about comes up. */
+  /** His word on a thing said at once, before what it is about comes up. */
   brief(key: string, told: Set<string>): Page[] {
     if (this.stage !== 'with' || told.has(key)) return [];
     told.add(key);
@@ -115,9 +120,14 @@ export class Mentor {
       this.called = true;
       this.arrived = () => this.talk();
       this.walk = this.toDoor();
+    } else if (this.stage === 'with' && this.byCop && !this.walk.length && this.ui.notes.some((n) => n.key === 'patrol')) {
+      // Heard out: on to the body, the two of them.
+      this.goIn();
     } else if ((!this.walk.length || this.going) && this.queue.length) this.say(this.queue.shift()!);
   }
 
+  /** Standing with the patrolman. */
+  private get byCop() { const a = this.at, c = this.chair ? null : byTheCop(this.ui.k); return !!a && !!c && a.b === c.b && a.f === c.f && Math.hypot(a.x - c.x, a.y - c.y) < 0.1; }
   /** On his way through the victim's house: he talks as he goes. */
   private get going() { return this.stage === 'with' && !this.chair && this.at?.b === this.ui.k.b.id; }
   /** From the pavement up the path and over the doorstep. */
@@ -125,11 +135,14 @@ export class Mentor {
     const { b } = this.ui.k, x = b.door.x + 0.5;
     return [{ x, y: this.at!.y }, { x, y: b.door.y + 0.5, b: b.id, f: 0 }];
   }
-  /** On foot from where he is to the room with the body: in at the door, down the hall, up the stairs. */
+  /** The patrolman has not been heard yet: that is where the detective is sent first, and where Gus waits for him. */
+  private get place() { return (this.ui.notes.some((n) => n.key === 'patrol') ? null : byTheCop(this.ui.k)) ?? byTheBody(this.ui.k); }
+  /** On foot from where he is to the patrolman, and once he has been heard, to the room with the body: in at the door, down the hall, up the stairs. */
   private goIn() {
-    const { b } = this.ui.k, to = byTheBody(this.ui.k), a = this.at;
+    const { b } = this.ui.k, to = this.place, a = this.at;
     const there = () => { this.at = to; this.dx = 0; this.dy = 1; };
-    const way = to && a && wayIn(this.ui.k, to);
+    const inside = a?.b === b.id && !(a.f === 0 && Math.hypot(a.x - b.door.x - 0.5, a.y - b.door.y - 0.5) < 0.6);
+    const way = to && a && wayIn(this.ui.k, to, inside ? a : undefined);
     if (!way || (a.b >= 0 && a.b !== b.id)) { there(); return; }
     this.arrived = there;
     this.walk = [...(a.b < 0 ? this.toDoor() : []), ...way];
@@ -212,7 +225,7 @@ export class Mentor {
     ], () => this.dlg.close(), 'Минуту');
   }
 
-  /** He says where to begin, goes in first and waits by the body. */
+  /** He says where to begin, goes in first and waits by the patrolman. */
   private join() {
     if (this.stage !== 'door') return;
     this.stage = 'with';
@@ -238,7 +251,7 @@ export class Mentor {
     this.ui.renderBoard();
   }
 
-  /** The case has moved: is there a question he has not had his word on? `told`: those he has. */
+  /** The case has moved: is there a tool or a rule he has not had his word on? `told`: those he has. */
   follow(told: Set<string>) {
     if (this.stage !== 'with') return;
     // The first home he is let into, and the first thing marked there.
@@ -248,76 +261,74 @@ export class Mentor {
       if (!told.has('home') && this.ui.posts.lets(u)) { told.add('home'); this.queue.push('home'); }
       if (!told.has('fetch') && this.ui.markedIn(u).length) { told.add('fetch'); this.queue.push('fetch'); }
     }
-    const key = this.key();
-    if (!key || told.has(key)) return;
-    told.add(key);
     if (!told.has('lock') && this.ui.k.clues.some((c) => c.kind === 'door' && c.seen)) { told.add('lock'); this.queue.push('lock'); }
-    if (!told.has('board') && neighbourSaid(this.ui)) { told.add('board'); this.queue.push('board'); }
+    // One thing at a time: the next when this one has been said.
+    if (this.queue.length) return;
+    const key = WORDS.find((w) => !told.has(w) && this.due(w));
+    if (!key) return;
+    told.add(key);
     // Sent to the experts only from elsewhere: at the station he sees them for himself.
     if ((key === 'lab' || key === 'autopsy') && this.h.det.b === this.ui.police.id) return;
     this.queue.push(key);
   }
-  /** The question the detective is on. */
-  private key(): string | null { return currentQ(this.ui)?.id.split(':')[0] ?? null; }
+  /** Is it time for this word: the tool is of use now, the rule holds from here on? */
+  private due(key: Word): boolean {
+    const { ui } = this, F = ui.forensics, seen = ui.k.clues.filter((c) => c.seen).length, body = ui.k.clues.some((c) => c.kind === 'body' && c.seen), heard = ui.notes.some((n) => n.key === 'patrol');
+    switch (key) {
+      case 'patrol': return F.sceneDue && !heard && !body;
+      case 'what': return F.sceneDue && heard;
+      case 'prints': return F.sceneDue && body && seen >= 2 && !ui.notes.some((n) => n.key.startsWith('fp:'));
+      case 'board': return ui.notes.length >= 4;
+      case 'crew': return F.sceneDue && body && seen >= 6;
+      case 'cams': return !F.sceneDue && ui.tapes.wanted;
+      case 'proof': return !F.sceneDue && ui.known.size > 1 && !ui.warrants.size && !!neighbourSaid(ui);
+      case 'lab': return ui.expert.waits;
+      case 'autopsy': return ui.autopsy.waits;
+      case 'ask': return !!ui.arrested;
+      case 'court': return !!ui.arrested && ui.ending.asked(ui.arrested) !== null;
+    }
+  }
 
   /** `then`: what he does once it is said. */
   private say(key: string, then: () => void = () => {}) {
     if (key === 'lock') { this.lock(); return; }
-    // The question has been answered while he waited to speak.
-    const lines = key === 'board' || key === 'home' || key === 'fetch' || key === this.key() ? this.advice(key) : null;
+    // It may have come to nothing while he waited to speak.
+    const lines = !(WORDS as readonly string[]).includes(key) || this.due(key as Word) ? this.advice(key) : null;
     if (!lines) { then(); return; }
     this.word = lines;
     this.dlg.show(this.pages(lines), then, then);
   }
 
-  /** After the lock: he asks, and never says whether the answer was right. */
+  /** After the lock: he asks. The key was in it from the inside, so of a guest with a key of his own he has his say. */
   private lock() {
+    const { k } = this.ui, keyed = !k.loot && !k.staged, V = k.victim;
     const reply = (text: string) => () => this.dlg.show(this.pages([text]));
     this.dlg.choose(this.who(), 'Замок целёхонький. Либо гость вежливый, либо его тут ждали. Ты бы на что поставил?', [
-      { text: 'Ему открыли сами.', run: reply('Может, и так. Мне бы ночью открыли двое: сестра и бармен. Вот и прикинь, кого пустили бы здесь.') },
-      { text: 'У гостя был ключ.', run: reply('Бывает. Моя бывшая ещё три года ходила со своим, а я всё гадал, куда девается кофе. Подумай, кому тут могли дать ключ.') },
+      { text: 'Ему открыли сами.', run: reply('Похоже на то. Мне бы ночью открыли двое: сестра и бармен. Вот и прикинь, кого пустили бы здесь.') },
+      { text: 'У гостя был ключ.', run: reply(keyed ? `Напарник. Даже я, старая развалина без очков, с порога увидел ключ в двери. Изнутри. Пока он там торчит, снаружи своим не откроешь. Так что ${he(V, 'открыл хозяин', 'открыла хозяйка')}, и ${he(V, 'сам', 'сама')}. Вопрос, кому.` : 'Бывает. Моя бывшая ещё три года ходила со своим, а я всё гадал, куда девается кофе. Подумай, кому тут могли дать ключ.') },
       { text: 'Пока рано говорить.', run: reply('Вот это по-взрослому. Я до этих трёх слов дошёл лет через десять. И через двух невиновных.') },
     ], () => this.dlg.close(), 'Промолчать');
   }
 
   private advice(key: string): string[] | null {
-    const { victim: V, caller: c } = this.ui.k;
     switch (key) {
       case 'patrol': return ['Начни с патрульного. Он тут дольше нас, дай человеку выговориться. Тело подождёт, оно сегодня никуда не торопится.'];
-      case 'what': return ['Теперь тело. Смотри как и прикинь, давно ли. Точное время скажет Крейн, наш судмедэксперт, но она у себя в Отделе и на дом не ездит.'];
-      case 'name': return [`Теперь познакомимся. Мы стоим у ${he(V, 'него', 'неё')} дома, а имени не знаем, неловко.`, 'Поищи документы: кошелёк, сумка, стол. Нет документов — загляни в компьютер, люди там подписаны.'];
-      case 'weapon': return [`Ну, здравствуй, ${V.name.split(' ')[0]}. Теперь чем. Глянь, что лежит рядом с телом.`, 'И подумай: гость это с собой принёс или взял здесь? С собой носят те, кто всё решил заранее.'];
-      case 'guest': return ['Теперь ищи, что гость забыл забрать. Посуда на столе, грязь у порога.', 'Если на столе две чашки, значит, пили вдвоём. Я в этой математике силён.'];
-      case 'door': return ['А теперь мой любимый вопрос: как гость вошёл? Сходи глянь на замок. Замки врут реже, чем люди.'];
-      case 'prints': return ['Теперь пальчики. Доставай сканер и пройдись по всему, за что берутся рукой: дверь, чашки, краны, ручки.', 'Весь дом не облизывай. Двух-трёх мест хватит, остальное снимут криминалисты.'];
-      case 'motive': return [`И последнее: как ${he(V, 'он жил', 'она жила')}. Записки, счета, телефон. Да, неприлично. Но покойники не жалуются, а живые сами не расскажут.`, 'Ищи, с кем ругались и кому были должны.'];
-      case 'crew': return ['Ну что, осмотрелся? Если закончил, доставай рацию и вызывай криминалистов. Пусть едут, снимают и пакуют: и улики, и тело.', 'Таскать улики в карманах мы бросили ещё при моей второй жене.'];
-      // Who called is named only once the patrolman has said it.
-      case 'heard': return [`${this.ui.forensics.cleared ? 'Тут без нас управились' : 'Ребята приедут и сами разберутся, стоять над ними незачем'}. А мы к соседям. Лучший сыщик в любом городе — тот, кому не спится за стенкой.`,
-        ...(this.ui.notes.some((n) => n.key === 'patrol') ? [`Начни с того, кто звонил: ${c.name}. Спроси, что было слышно и во сколько. И ${he(V, 'каким он был', 'какой она была')}, соседи про это знают больше родни.`] : [])];
-      case 'board': return ['Наслушался? Теперь отметь это на доске расследования: кто, что и во сколько. В голове всё не удержишь, я пробовал, там теперь одни анекдоты.'];
-      case 'cams': return ['Соседей послушали. А теперь свидетель, который не спит и не привирает: камеры. Над каждым перекрёстком висит, город ставил их от угонщиков.',
-        'Достань рацию и попроси у Дорис записи за вечер. Гость шёл сюда по улице, значит, где-то его видно.'];
-      case 'faces': return [`Весь вечер у нас в кармане. ${neighbourSaid(this.ui) ? 'Соседи назвали время, вот вокруг него и смотри' : `Смотри часы вокруг ${hhmm(this.ui.win[1])}`}: кто шёл сюда до и кто уходил после. Один и тот же человек туда и обратно — уже интересно.`,
-        'Лицо видно, только когда идут на камеру. Со спины мы все красавцы.'];
-      case 'way': return ['Лицо есть, а имени нет. Знакомая история, у меня так два раза было с жёнами.',
-        this.ui.tapes.leads.length ? `Дальше город не видит, зато видят камеры у дверей. ${this.ui.h.city.buildings[this.ui.tapes.leads[0]].address}: сходи и попроси запись. По рации хозяева не отвечают.`
-          : 'Посмотри, куда человек пошёл дальше: с перекрёстка на перекрёсток. Где город уже не видит, там свои камеры у дверей. За теми записями придётся сходить, хозяева по рации не отвечают.'];
-      case 'house': return ['Вот и дверь. Сходи познакомься. Только вежливо: пока это просто человек, который поздно гуляет.',
-        'Не откроют — покажи снимок соседям. Соседи своих узнают даже со спины.'];
+      case 'what': return ['Всё, место твоё. Ходи, смотри, трогай. Что тут важно, решаешь ты, я даже кашлять в ту сторону не буду.',
+        'Застрянешь — спроси. Сам не полезу: мне тоже однажды подсказали убийцу, до сих пор обидно.'];
+      case 'prints': return ['Сканер у тебя с собой, не забыл? Показывает пальцы на любой вещи. Чьи они, он не скажет, это уже к Картеру, было бы с чем сравнить.'];
+      case 'crew': return ['Насмотришься — вызывай по рации криминалистов. Они снимут и упакуют и улики, и тело. Без них в лабораторию не попадёт ничего.', 'Таскать улики в карманах мы бросили ещё при моей второй жене.'];
+      case 'board': return ['Слушай, у нас же доска есть. Закидывай на неё всё, что нашёл: людей, записи, бумажки. Тяни нитки, рисуй, клей, зачёркивай, хоть усы Харрису.',
+        'Не обязаловка. Но когда у тебя пять врунов и каждый называет своё время, в голове это не сложишь. Я пробовал, потом неделю искал машину.'];
+      case 'cams': return ['Ещё инструмент: городские камеры. Висят над каждым перекрёстком, записи даёт по рации Дорис, сразу за весь вечер.'];
+      case 'faces': return ['Крутишь вечер туда и обратно, нужных снимаешь и кладёшь в заметки. Лицо видно, только когда идут на камеру. Со спины мы все красавцы.',
+        'Где город не видит, там бывают камеры у дверей. За теми записями надо идти ногами, хозяева по рации не отвечают.'];
+      case 'proof': return ['Правила напомню, и всё, молчу. Образец ДНК и пальцы можно попросить у любого, и любой может отказать. Это ещё не вина.',
+        'Обыск подпишет Торн, ему нужны две причины, а не одна и честные глаза.'];
       case 'lab': return ['Картер закончил с уликами. Сходи к нему сам, в Отдел. Он молодой, ему важно, чтобы кто-нибудь восхитился.'];
-      case 'autopsy': return ['Крейн закончила. Сходи сам, ножками: по рации она не рассказывает, обижается за покойных.',
-        'А как узнаешь точное время, пройдись по алиби ещё раз. Половина обычно держится на честном слове и плохих часах.'];
-      case 'look': return ['Один сосед слышал. А видел кто-нибудь? Обойди остальных: вдруг кто выглянул в глазок или в окно. Обычно никто, но иногда везёт.',
-        'Рост, одежда, что на голове. Бери только то, в чём уверены. Мне один свидетель как-то в подробностях описал меня самого.'];
-      case 'where': return ['Повод есть, поздравляю. У меня на Харриса их штук сорок, а он живёт и здравствует.', 'Спроси, кто где был. Покивай, посочувствуй. А потом проверь каждое слово.'];
-      case 'who': return ['Теперь фокус. Перечитай свои записи так, будто их вёл какой-то болван и ты ему не веришь. Кто останется, если вычеркнуть всех, кто не мог?'];
-      case 'proof': return ['Чутьё — штука хорошая, но судья с ним не знаком. Попроси образец ДНК у каждого, у кого был повод. Кто-нибудь да откажет.',
-        'Отказ — ещё не вина, люди прячут не только трупы. Спроси почему. А обыск Торн подпишет за две причины, а не за одну и честные глаза.'];
-      case 'home': return ['Чужой дом, напарник. Обойди всё, за что берутся рукой: вешалка, шкаф, ванная. Руками не хватай, ты смотришь.',
-        'Люди прячут по характеру. Один сунет в стирку, другой в бачок, а третий почистит и повесит на место. Подумай, кто тут живёт.'];
-      case 'fetch': return ['Вот, уже кое-что. Всё не тащи, твоё дело заметить. Обойди остальное, а потом рация: ребята упакуют и составят опись.'];
-      case 'ask': { const p = this.ui.arrested; return [`Сядем вдвоём, как в кино: один орёт, другой носит кофе. Дай ${p ? he(p, 'ему', 'ей') : 'им'} наврать до конца, не перебивай. А карты на стол — потом.`]; }
+      case 'autopsy': return ['Крейн закончила. Сходи сам, ножками: по рации она не рассказывает, обижается за покойных.'];
+      case 'home': return ['Чужой дом, напарник. Руками ничего не хватай, ты смотришь и отмечаешь.'];
+      case 'fetch': return ['Отметил — и хорошо, тащить не надо. Закончишь тут, вызови ребят по рации: упакуют и составят опись.'];
+      case 'ask': return ['Сядем вдвоём, как в кино: один орёт, другой носит кофе. Какую карту и когда класть на стол, решаешь ты.'];
       case 'court': return ['Торн спросит три вещи: зачем, мог ли и чем докажешь. Прокуроров, по-моему, делают на одном заводе.', 'Ответь сначала себе. Если сам себе не веришь, он и подавно не поверит.'];
       default: return null;
     }

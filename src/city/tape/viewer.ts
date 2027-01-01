@@ -14,7 +14,7 @@ import type { Ctx } from '../engine/draw';
 import { World } from '../engine/world';
 import { onPlate, P, unit } from '../frame';
 import { drawDog, drawPerson } from '../paint';
-import { faceAt, lookAt, LIGHT_CYCLE, signalAt, T, type Person } from '../gen';
+import { faceAt, lookAt, LIGHT_CYCLE, signalAt, T, wornOn, type Person } from '../gen';
 import { capCanvas, hintCap, hintMouse } from '../keyhints';
 import { paintMap } from '../mappaint';
 import { locateThen as locate } from '../move';
@@ -261,11 +261,11 @@ export function makeViewer(tapes: Tapes, ui: CaseUI, h: Host, booth: Booth): Vie
   const arts = new Map<number, HTMLCanvasElement>();
   const artOf = (p: Person, t: number) => {
     let a = arts.get(p.id);
-    if (!a) arts.set(p.id, (a = make((x) => { x.drawImage(backdrop(), 0, 0); x.drawImage(faceCanvas(faceAt(p, t)), 0, 0, N, N); })));
+    if (!a) arts.set(p.id, (a = make((x) => { x.drawImage(backdrop(), 0, 0); x.drawImage(faceCanvas(faceAt(p, t), undefined, false, wornOn(p, t)), 0, 0, N, N); })));
     return a;
   };
   /** What of the portrait a card shows: the face, every px of it. */
-  const CROP = { x: 32, y: 26, w: 64 };
+  const CROP = { x: 32, y: 15, w: 64 };
   const small = (art: HTMLCanvasElement) => { const c = document.createElement('canvas'); c.width = c.height = 64; c.className = 'pic'; c.getContext('2d')!.drawImage(art, CROP.x, CROP.y, CROP.w, CROP.w, 0, 0, 64, 64); return c; };
   const copy = (c: HTMLCanvasElement) => { const n = document.createElement('canvas'); n.width = c.width; n.height = c.height; n.className = 'pic'; n.getContext('2d')!.drawImage(c, 0, 0); return n; };
   const darkPic = small(unknownFace());
@@ -1096,7 +1096,7 @@ export function makeViewer(tapes: Tapes, ui: CaseUI, h: Host, booth: Booth): Vie
   };
   // ---- what the keys do, once each ----
   const LESSONS: { id: string; caps: () => HTMLCanvasElement[]; text: string; due: () => boolean }[] = [
-    { id: 'wind', caps: () => [hintCap('A'), hintCap('D')], text: 'Держи, чтобы крутить запись назад и вперёд', due: () => true },
+    { id: 'wind', caps: () => [hintCap('A'), hintCap('D')], text: ui.k.lost || ui.k.moved ? 'Держи, чтобы крутить запись назад и вперёд' : `Крути запись: кто шёл ${ui.k.street ? 'сюда' : 'к дому'} с ${hhmm(ui.win[0])} до ${hhmm(ui.win[1])}`, due: () => true },
     { id: 'take', caps: () => [hintCap('S')], text: 'Снять лицо того, кто идёт к камере', due: () => !auto() },
     { id: 'sort', caps: () => [hintCap('E'), hintCap('Q')], text: 'Наведи на лицо: нужное в заметки, лишнее убрать', due: () => subs.size > 0 },
     { id: 'follow', caps: () => [hintCap('F')], text: 'Наведи на лицо, чтобы следить, куда ушёл человек', due: () => subs.size > 0 },

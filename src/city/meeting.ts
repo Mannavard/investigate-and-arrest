@@ -25,13 +25,30 @@ export function meeting(city: City, k: Case): { gus: Spot; det: { x: number; y: 
 /** By the body: a step off it. */
 export const byTheBody = (k: Case) => (k.street ? null : freeSpot(k, 2));
 
-/** In at the door and to his place by the body, not over the dead: in the town's tiles, floor by floor. */
-export function wayIn(k: Case, to: Spot): { x: number; y: number; f: number }[] | null {
-  const b = k.b, s = { f: to.f, x: Math.floor(to.x - b.x), y: Math.floor(to.y - b.y) }, { side } = k.body;
+/** By the patrolman: where the two of them hear him out together. */
+export function byTheCop(k: Case): Spot | null {
+  const cop = !k.street && !k.moved && k.clues.find((c) => c.kind === 'patrol');
+  if (!cop) return null;
+  const { b } = k, fl = b.floors[cop.f], cx = Math.floor(cop.x - b.x), cy = Math.floor(cop.y - b.y);
+  const open = (x: number, y: number) => x >= 0 && y >= 0 && x < b.w && y < b.h && fl.t[y * b.w + x] === FT.FLOOR && !fl.solid[y * b.w + x];
+  // On from him step by step, never over a wall; not in the doorway, and not where the detective comes up to him.
+  const seen = new Set([cy * b.w + cx]), q: [number, number, number][] = [[cx, cy, 0]];
+  while (q.length) {
+    const [x, y, d] = q.shift()!;
+    const byDoor = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([ax, ay]) => fl.t[(y + ay) * b.w + x + ax] === FT.DOOR);
+    if (d && !byDoor) return { x: b.x + x + 0.5, y: b.y + y + 0.5, b: b.id, f: cop.f };
+    if (d < 4) for (const [ax, ay] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const i = (y + ay) * b.w + x + ax; if (!seen.has(i) && open(x + ax, y + ay)) { seen.add(i); q.push([x + ax, y + ay, d + 1]); } }
+  }
+  return null;
+}
+
+/** In at the door (or on `from` where he stands in the house) and to his place by the body, not over the dead: in the town's tiles, floor by floor. */
+export function wayIn(k: Case, to: Spot, from?: Spot): { x: number; y: number; f: number }[] | null {
+  const b = k.b, own = (q: Spot) => ({ f: q.f, x: Math.floor(q.x - b.x), y: Math.floor(q.y - b.y) }), s = own(to), a = from && own(from), { side } = k.body;
   const c = { x: Math.floor(k.body.x), y: Math.floor(k.body.y) }, along = side === 'N' || side === 'S' ? { x: 0, y: 1 } : { x: 1, y: 0 };
   const ends = [-1, 1].map((n) => ({ x: c.x + along.x * n, y: c.y + along.y * n }));
   // Where there is no room to go round the whole of it, at least not over the middle.
-  const way = wayRound(b, s, [c, ...ends]) ?? wayRound(b, s, [c]) ?? indoorPath(b, 'door', s);
+  const way = wayRound(b, s, [c, ...ends], a) ?? wayRound(b, s, [c], a) ?? indoorPath(b, a ?? 'door', s);
   return way && [...way].map((n) => { const q = unpack(b, n); return { x: b.x + q.x + 0.5, y: b.y + q.y + 0.5, f: q.f }; });
 }
 

@@ -110,13 +110,16 @@ describe('the patrol at the door of a home to be searched', () => {
     const s = scene(p), P = s.make(), [q] = family(p);
     s.ui.talking = q;
     P.send(p);
+    expect(P.holds(p.home!)).toBe(false);
     s.step(P, 900);
+    expect(P.holds(p.home!), 'the visit ends: the home is theirs').toBe(true);
     expect(isIn(q, s.o.t)).toBe(true);
     s.ui.talking = null;
     s.step(P, 300);
     expect(isIn(q, s.o.t)).toBe(false);
     s.ui.arrested = p;
     P.report(p.home!);
+    expect(s.o.said[0], 'he was at home, he did not come').not.toMatch(/В \d\d:\d\d приш/);
     expect(s.o.said[0]).toContain(`${p.name} у нас`);
     expect(s.o.said[0]).not.toContain('отпустили');
     s.done();

@@ -14,6 +14,7 @@ import { WEATHER } from './season';
 import { FACE_PALETTES, makeGenome, uniformColour, uniformFor, uniformNoun, type Genome, type Uniform } from '../render/faceGen';
 import { WEAR, underFor, wearFor, wearName, wearOf, type Wear } from './wear';
 import { giveFace } from '../render/portrait/faces';
+import type { Headwear } from '../render/portrait/bust';
 import { likeCast } from './cast';
 import { bornPast, emptyPast, type PastBook } from './past';
 
@@ -3364,6 +3365,12 @@ export function lookAt(p0: Person, t: number): Person {
     ...p, coat: uniformColour(uniform, p.genome.cloth), coatName: uniformNoun(uniform),
     hat, hatColor: uniform === 'police' ? '#1c2640' : '#ece8de', capName: !cap ? undefined : uniform === 'police' ? 'фуражка' : 'поварской колпак',
   };
+}
+
+/** What his portrait has on its head at `t` out of doors: none under a uniform or an umbrella. */
+export function wornOn(p: Person, t: number): Headwear | undefined {
+  const q = lookAt(p, t);
+  return q.capName || q.umbrella || !q.hat || q.hat === 'cap' ? undefined : { kind: q.hat, colour: q.hatColor ?? q.coat };
 }
 
 /** Shift hours that fall into tonight's window, as [start, end] in window time. */

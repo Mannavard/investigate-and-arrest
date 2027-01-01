@@ -3,7 +3,12 @@ import { FACE_PALETTES, uniformColour, type Genome } from '../faceGen';
 import type { Card } from './faces';
 import manifest from './manifest.json';
 import atlasUrl from './atlas.png';
+import headwearUrl from './headwear.png';
 
+/** What is on his head out of doors, and its colour; not a gene: it comes off at the door. */
+export interface Headwear { kind: 'hat' | 'beanie' | 'hood'; colour: string }
+/** Pixellab's too, coded like the atlas, laid on a head with its eyes on row 52. */
+const HEADWEAR: Headwear['kind'][] = ['hat', 'beanie', 'hood'], WORN_EYE = 52;
 export const BUST = 128;
 const N = BUST;
 type RGB = [number, number, number];
@@ -30,6 +35,12 @@ export function loadLayers(): Promise<boolean> {
       x.drawImage(im, 0, 0);
       layers = Object.fromEntries(manifest.layers.map((name, i) =>
         [name, x.getImageData((i % manifest.cols) * N, Math.floor(i / manifest.cols) * N, N, N).data]));
+      const w = new Image();
+      w.src = headwearUrl;
+      await w.decode();
+      x.clearRect(0, 0, c.width, c.height);
+      x.drawImage(w, 0, 0);
+      HEADWEAR.forEach((k, i) => { layers![`worn_${k}`] = x.getImageData(i * N, 0, N, N).data; });
       return true;
     } catch (e) {
       console.warn('portraits: no atlas', e);
@@ -71,7 +82,7 @@ function apronColour(cloth: number): string {
   return (far.length ? far : APRONS)[cloth % (far.length || APRONS.length)];
 }
 
-export function bust(g: Genome, face: Card): HTMLCanvasElement {
+export function bust(g: Genome, face: Card, worn?: Headwear): HTMLCanvasElement {
   if (!layers) throw new Error('portrait layers are not loaded');
   const art = layers;
   const px = new Uint8ClampedArray(N * N * 4);
@@ -91,7 +102,8 @@ export function bust(g: Genome, face: Card): HTMLCanvasElement {
   const lips = [mix(lipBase, NIGHT, 0.55), mix(lipBase, NIGHT, 0.2), lipBase];
 
   // Long faces sit a little higher, so a bun has room, and the shoulders follow the chin.
-  const topRoom = hat ? 14 : g.hair === 'bun' ? 17 : g.hair === 'quiff' ? 13 : 9;
+  if (hat) worn = undefined;
+  const topRoom = worn && worn.kind !== 'hood' ? 20 : hat ? 14 : g.hair === 'bun' ? 17 : g.hair === 'quiff' ? 13 : 9;
   const lift = Math.min(8, Math.max(head.chin > 95 ? 4 : 0, 0)) - Math.max(0, topRoom - head.top);
 
   const set = (x: number, y: number, c: RGB, k: number) => {
@@ -209,7 +221,7 @@ export function bust(g: Genome, face: Card): HTMLCanvasElement {
     const sx = scaled(B, head.skull / B.skull);
     const up = (B.eye - B.top) / (eye - top);
     const down = (B.chin - B.eye) / (chin - eye);
-    const hatEnd = hat ? near(top + (HATS[hat] - B.top) / up) - 1 : -1; // nothing sticks out over a hat's band
+    const hatEnd = hat ? near(top + (HATS[hat] - B.top) / up) - 1 : worn ? eye - 17 : -1; // nothing sticks out over a hat's band
     put(`hair_${g.hair}`, (x, y) => [sx(x), near(y < eye ? B.top + (y - top) * (y < top ? 1 : up) : y < chin ? B.eye + (y - eye) * down : B.chin + y - chin)], 2, hair, (_x, y, _t, c) => (y < hatEnd ? null : c));
     // the skull's own outline where hair goes past it, and the shade hair casts on the forehead
     for (let y = 1; y < N - 1; y++) for (let x = 1; x < N - 1; x++) {
@@ -236,6 +248,13 @@ export function bust(g: Genome, face: Card): HTMLCanvasElement {
     const up = (B.eye - B.top) / (eye - top);
     put(`hat_${hat}`, (x, y) => [sx(x), near(B.top + (y - top) * (y < top ? 1 : up))], 4, cloth);
     for (let y = top; y < eye; y++) for (let x = 0; x < N; x++) if (at(x, y) === 1 && at(x, y - 1) === 4) darker(x, y, NIGHT, 0.4);
+  }
+
+  // 9. his own: a hat, a knitted cap, a hood up
+  if (worn) {
+    const sx = scaled(HEADS[BASES.m], Math.max(0.94, head.skull / HEADS[BASES.m].skull));
+    put(`worn_${worn.kind}`, (x, y) => [sx(x), y - eye + WORN_EYE], 4, clothRamp(worn.colour));
+    for (let y = top; y < eye + 30; y++) for (let x = 0; x < N; x++) if (at(x, y) === 1 && at(x, y - 1) === 4) { darker(x, y, NIGHT, 0.45); darker(x, y + 1, NIGHT, 0.25); }
   }
 
   const c = document.createElement('canvas');

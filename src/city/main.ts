@@ -38,6 +38,7 @@ import { Sky } from './sky';
 import { Lamps, signalCorners } from './streetlights';
 import { drawBusy, drawCarAt, drawFlash, figurePass, headingOf, drawDog, drawLying, drawPerson, paintFloor, SHADOW_ALPHA, paintGround, paintOverlay, drawAwning, paintRoofs, shade, signAt, type Look } from './paint';
 import { drawMark } from './mark';
+import { roomKey, switchesOf, type LightSwitch } from './switches';
 import { DoorPlate, Dwell, drawTape, spanOf, type Sign } from './doorsigns';
 import { choose, clearLine, type Cand } from './aim';
 import { actionsFor, drawAnimals, inReach, loadAnimals, pet, saveAnimals, spawnAnimals, stepAnimals, type Animal } from './animals';
@@ -384,13 +385,13 @@ function doorsInReach(): Door[] {
 }
 
 /** What E and F act on now: one thing out of all in reach (aim.ts), chosen anew each frame. */
-type Aim = { k: 'animal'; a: Animal } | { k: 'case'; t: Target } | { k: 'car' } | { k: 'door'; d: Door };
+type Aim = { k: 'animal'; a: Animal } | { k: 'case'; t: Target } | { k: 'car' } | { k: 'door'; d: Door } | { k: 'switch'; s: LightSwitch };
 type OnE = Aim | { k: 'taxi' };
 let aim: Aim | null = null;
 /** Everything in reach this frame: an open menu stays while its thing is among these. */
 let near: Cand<Aim>[] = [];
 const sameTarget = (a: Target, z: Target) => a.k === z.k && (a.k === 'clue' ? a.c === (z as typeof a).c : a.k === 'person' ? a.p === (z as typeof a).p : a.k === 'look' ? a.s === (z as typeof a).s : a.k === 'use' || a.k === 'arm' ? a.p === (z as typeof a).p : true);
-const sameAim = (a: OnE, z: OnE) => a.k === z.k && (a.k === 'animal' ? a.a === (z as typeof a).a : a.k === 'case' ? sameTarget(a.t, (z as typeof a).t) : a.k === 'door' ? a.d === (z as typeof a).d : true);
+const sameAim = (a: OnE, z: OnE) => a.k === z.k && (a.k === 'animal' ? a.a === (z as typeof a).a : a.k === 'case' ? sameTarget(a.t, (z as typeof a).t) : a.k === 'door' ? a.d === (z as typeof a).d : a.k === 'switch' ? a.s === (z as typeof a).s : true);
 /** Walls, windows and shut doors: nobody is spoken to, nothing picked up through them. */
 function opaque(tx: number, ty: number): boolean {
   if (!inMap(tx, ty)) return true;
@@ -412,6 +413,11 @@ function takeAim() {
     }
     const car = garage.touch();
     if (car) near.push({ v: { k: 'car' }, x: car.x / T, y: car.y / T, hw: 0, hh: 0 });
+    // In the dark the switch comes before the open door beside it; once the light is on it is seldom meant.
+    if (det.b >= 0) for (const s of switchesOf(city.buildings[det.b], det.f)) {
+      if (Math.hypot(s.x - det.x, s.y - det.y) > 1.45 || !clearLine(det.x, det.y, s.x + s.nx * 0.3, s.y + s.ny * 0.3, opaque) || (litRooms.has(s.id) && !lampsOn.has(s.id))) continue;
+      near.push({ v: { k: 'switch', s }, x: s.x, y: s.y, hw: 0.1, hh: 0.1, bias: lampsOn.has(s.id) ? 0.9 : -0.2 });
+    }
     // A shut door is in the way; an open one is walked through, and shut only when nothing else is meant.
     for (const d of doorsInReach()) {
       const shut = !d.open && !d.broken;
@@ -578,6 +584,7 @@ function act() {
   if (aim.k === 'animal') pet(aim.a);
   else if (aim.k === 'case') kase?.act(aim.t);
   else if (aim.k === 'car') garage.act();
+  else if (aim.k === 'switch') { if (!lampsOn.delete(aim.s.id)) lampsOn.add(aim.s.id); sound.fx('ui-click'); }
   else if (!busy) setOpen(aim.d, !aim.d.open);
 }
 
@@ -711,6 +718,8 @@ function tickAnswer() {
   }
   if (!answer) return;
   const a = answer;
+  // The patrol has come with a warrant: the door is theirs to keep now, and he is led out with the rest.
+  if (kase?.posts.holds(a.unit) && kase.talking !== a.p) { sendBack(true); if (roused?.unit === a.unit) settle(); return; }
   // What he was hiding is out: he lets the detective in.
   if (kase?.search.open && a.p === kase.k.lost!.host) a.let = true;
   const w = locate(city, a.p, gameT);
@@ -1015,6 +1024,7 @@ function signOf(it: OnE): Pick<Sign, 'name' | 'act' | 'done'> {
   if (it.k === 'animal') return { name: it.a.owner ? it.a.name : it.a.kind === 'cat' ? 'Кошка' : 'Собака', act: 'погладить' };
   if (it.k === 'taxi') return { name: 'Такси', act: taxi.canLeave ? 'выйти' : 'сесть' };
   if (it.k === 'car') return { name: 'Ваша машина', act: 'сесть' };
+  if (it.k === 'switch') return { name: 'Свет', act: lampsOn.has(it.s.id) ? 'выключить' : 'включить' };
   return kase?.posts.taped(it.d) ? { name: 'Дверь', act: 'опечатано', done: true } : { name: 'Дверь', act: it.d.open ? 'закрыть' : 'открыть' };
 }
 /**
@@ -1187,6 +1197,8 @@ interface Drawn { p: Person | null; x: number; y: number; dx: number; dy: number
 let drawn: Drawn[] = [];
 /** Rooms with someone awake in them: 'tv' glows blue. Key: building:floor:room. */
 const litRooms = new Map<string, 'warm' | 'tv'>();
+/** Rooms the detective has put the light on in (switches.ts). */
+const lampsOn = new Set<string>();
 /** Rooms he put the light on in, on his way to the door: on until he is back where he was. */
 const trail = new Map<number, Set<string>>();
 
@@ -1264,6 +1276,8 @@ const lampOn = (x: number, y: number) => sky.dark > 0.3 + (((x * 7 + y * 13) % 1
 
 const roomLit = (b: Building, f: number, ri: number): false | 'warm' | 'tv' => {
   const r = b.floors[f].rooms[ri];
+  // Not on a recording: nobody had been there yet.
+  if (!tape && lampsOn.has(roomKey(b.id, f, ri))) return 'warm';
   // The duty prosecutor works all night: his office is lit.
   if (kase && b.id === kase.pros.b && f === kase.pros.f && b.floors[f].room[(Math.floor(kase.pros.y) - b.y) * b.w + Math.floor(kase.pros.x) - b.x] === ri) return 'warm';
   // The station never sleeps: its corridors and the detectives' floor are lit all night.
@@ -1528,6 +1542,15 @@ function lighting(interiors: { b: Building; f: number }[]) {
 function emissive() {
   flashes = [];
   S.globalCompositeOperation = 'source-over';
+  // The switches on the floor he is on: a small plate with a light in it, to be found in the dark.
+  if (!tape && det.b >= 0) for (const s of switchesOf(city.buildings[det.b], det.f)) {
+    const x = Math.round(s.x * T - vx), y = Math.round(s.y * T - vy), lit = litRooms.has(s.id) || lampsOn.has(s.id);
+    S.fillStyle = '#16131f'; S.fillRect(x - 2, y - 2, 5, 5);
+    S.fillStyle = lit ? '#e6dfce' : '#8d8798'; S.fillRect(x - 1, y - 1, 3, 3);
+    S.fillStyle = lit ? '#a79f8c' : '#d8924a'; S.fillRect(x, y, 1, 1);
+    const near = 1 - Math.hypot(s.x - det.x, s.y - det.y) / 6;
+    if (!lit && near > 0) { S.globalCompositeOperation = 'lighter'; glow(S, x, y, 6, '255,170,70', 0.4 * near); S.globalCompositeOperation = 'source-over'; }
+  }
   for (const b of city.buildings) {
     if (!inView(b.x * T - 40, b.y * T - 40, b.w * T + 80, b.h * T + 80)) continue;
     const roofed = peek !== b.id && !xray;
@@ -1836,7 +1859,7 @@ function step(dt: number) {
     const seenW = (x: number, y: number) => inView(x - 40, y - 40, 80, 80);
     snow.tick(dtG, gameT);
     plows!.tick(snow);
-    tractors!.tick(dtG, seenW, gameT);
+    tractors!.tick(dtG, seenW, gameT, city.cordon && gameT > city.cordon.from && !kase?.closed ? city.cordon.box : undefined);
   }
 
   const ahead = garage.lookAhead();
@@ -1984,10 +2007,10 @@ function paint(dt: number) {
     const a = it?.k === 'animal' ? it.a : null;
     const m = it?.k === 'case' ? kase!.markAt(it.t) : null;
     const car = it?.k === 'car' ? garage.target() : it?.k === 'taxi' ? taxi.target() : null;
-    const d = it?.k === 'door' ? it.d : null;
+    const d = it?.k === 'door' ? it.d : null, lamp = it?.k === 'switch' ? it.s : null;
     // The lock to look at is on a door too.
     doorHere = d ?? (it?.k === 'case' && it.t.k === 'clue' && it.t.c.kind === 'door' ? doorAtTile(Math.floor(it.t.c.x), Math.floor(it.t.c.y)) ?? null : null);
-    eWhat = a ? 'Погладить' : it?.k === 'case' ? kase!.eText(it.t) : it?.k === 'taxi' ? (taxi.canLeave ? 'Выйти из такси' : 'Сесть в такси') : car ? 'Сесть в машину' : d ? (d.open ? 'Закрыть дверь' : 'Открыть дверь') : null;
+    eWhat = a ? 'Погладить' : it?.k === 'case' ? kase!.eText(it.t) : it?.k === 'taxi' ? (taxi.canLeave ? 'Выйти из такси' : 'Сесть в такси') : car ? 'Сесть в машину' : lamp ? (lampsOn.has(lamp.id) ? 'Выключить свет' : 'Включить свет') : d ? (d.open ? 'Закрыть дверь' : 'Открыть дверь') : null;
     scanQ = !!kase?.scanHint;
     // How dark it really is round him: the finished picture's light, a couple of tiles square, sampled
     // once a second; the torch hint waits for it to stay dark a while.
@@ -2012,7 +2035,7 @@ function paint(dt: number) {
       dark: darkFor > 3 && !det.torch, outside: det.b < 0,
     });
     tip = a ? { x: a.x * T - vx, y: a.y * T - vy - 8 } : m ? { x: m.x * T - vx, y: m.y * T - vy - m.up }
-      : car ? { x: car.x - vx, y: car.y - vy - 12 } : d ? { x: (d.gx + 0.5) * T - vx, y: (d.gy + 0.5) * T - vy - 8 } : null;
+      : car ? { x: car.x - vx, y: car.y - vy - 12 } : lamp ? { x: lamp.x * T - vx, y: lamp.y * T - vy - 5 } : d ? { x: (d.gx + 0.5) * T - vx, y: (d.gy + 0.5) * T - vy - 8 } : null;
     if (tip) drawMark(S, tip.x, tip.y, realT);
   }
   if (flakes) flakes.draw(S, dt, vx, vy, sw, sh, snowfall(gameT), sky.dark, insideCurrent);
@@ -2137,7 +2160,7 @@ function saveNight(): Night {
     roused: roused && { ...roused, ps: roused.ps.map((p) => p.id) },
     people: savePeople(city, carId), units: kase?.squad.save() ?? [], kase: kase?.save() ?? null,
     taxi: taxi.save(), garage: garage.saved(), traffic: traffic.save(), animals: saveAnimals(animals, city),
-    snow: snow && { depth: snow.save(), tractors: tractors!.save() },
+    snow: snow && { depth: snow.save(), tractors: tractors!.save() }, lamps: [...lampsOn],
   };
 }
 /** Over the night just made: the street first, then those who ride in its cars, then the case that has to do with both. */
@@ -2155,6 +2178,7 @@ function openNight(s: Night) {
   loadDoors(doors, s.doors);
   for (const [d, n] of s.kicks) kicks.set(d, n);
   for (const d of s.knocked) knocked.add(d);
+  for (const id of s.lamps ?? []) lampsOn.add(id);
   answer = s.answer && { ...s.answer, d: doors.get(s.answer.d)!, p: city.people[s.answer.p], asked: new Set(s.answer.asked) };
   roused = s.roused && { ...s.roused, ps: s.roused.ps.map((i) => city.people[i]) };
   if (s.kase) kase?.load(s.kase);

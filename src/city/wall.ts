@@ -709,7 +709,7 @@ function makeWall(ui: CaseUI, root: HTMLElement, around: Around) {
       if (!on && !clicked) return;
       put(d.key, on ? { x: Math.round(p.x - d.gx), y: Math.round(p.y - GRIP) } : freeSpot());
       moveTo(d.key, within(ui.wall.get(d.key)!, nodes.get(d.key)!));
-      drawDrawer(); links();
+      drawDrawer(); links(); drawFoot();
       did(() => remove(d.key));
       stale();
     } else if (d.kind === 'card') {
@@ -728,7 +728,7 @@ function makeWall(ui: CaseUI, root: HTMLElement, around: Around) {
       const hit = cardUnder(e.clientX, e.clientY, false), to = (hit && desk().stamps.get(hit)?.on) || hit;
       if (to && to !== d.from && !desk().stamps.has(to) && !ui.threads.some((t) => (t.a === d.from && t.b === to) || (t.a === to && t.b === d.from))) {
         const t = { a: d.from, b: to };
-        ui.threads.push(t);
+        ui.threads.push(t); drawFoot();
         did(() => { ui.threads = ui.threads.filter((x) => x !== t); });
       }
       links();
@@ -1008,7 +1008,8 @@ function makeWall(ui: CaseUI, root: HTMLElement, around: Around) {
     const says: [Btn3, string][] = document.activeElement?.classList.contains('say') ? [['left', 'Щёлкни мимо — готово']]
       : trayOpen ? [['left', 'Выбери метку']]
       : tool ? [['left', { marker: 'Рисовать', sponge: 'Стирать', sticker: 'Приклеить', mark: 'Приклеить' }[tool.kind]], pull0, zoom]
-      : [zoom, ['left', 'Нить между булавками']];
+      // What he has not tried yet comes first: a paper out of the drawer, then a thread.
+      : ui.wall.size < 3 ? [['left', 'Тяни записи из ящика на доску'], zoom] : ui.threads.length ? [zoom, ['left', 'Нить между булавками']] : [['left', 'Тяни нить от булавки к булавке'], zoom];
     for (const [b, word] of says) { const m = el('span', 'm'); m.append(mouseHint(b), word); tip.append(m); }
     ft.append(tip);
     const key = (caps: string[], word: string, f: () => void) => { const k = el('div', 'k'); k.append(...caps.map(hintCap), word); k.addEventListener('mousedown', (e) => e.preventDefault()); k.addEventListener('click', f); ft.append(k); };

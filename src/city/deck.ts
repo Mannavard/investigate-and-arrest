@@ -24,8 +24,8 @@ import { refuses } from './swab';
 import { eyes, onTape } from './tape/passes';
 import type { CaseRec } from './world';
 
-/** How cases are made now. 0: before the killers' hands were told apart; 1: by the hand; 2: by the people's history; 3: of cards; 4: with a robbery among the frames; 5: with a gang's shooting in the street; 6: with a killing laid out as a suicide; 7: with a suicide that is one; 8: with a body that was moved; 9: where he goes home for his own sled; 10: with one who is missing, and three ways it ends. */
-export const DECK = 10;
+/** How cases are made now. 0: before the killers' hands were told apart; 1: by the hand; 2: by the people's history; 3: of cards; 4: with a robbery among the frames; 5: with a gang's shooting in the street; 6: with a killing laid out as a suicide; 7: with a suicide that is one; 8: with a body that was moved; 9: where he goes home for his own sled; 10: with one who is missing, and three ways it ends; 11: where those of one home heard it at one time, and one of them at most looked out.; 12: what is found is told as it looks, with no conclusion */
+export const DECK = 12;
 /** By which of them this one was made. */
 export const madeBy = (r: Pick<CaseRec, 'made' | 'hands' | 'past'>): number => r.made ?? (r.past ? 2 : r.hands ? 1 : 0);
 

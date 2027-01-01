@@ -8,13 +8,13 @@
  * Dice of its own, by the town, the case and the home: the same at every visit. Draft wording.
  */
 import { Rng } from '../core/rng';
-import { shoeSize, type Case, type Surface } from './case';
+import { shoeSize, spelt, type Case, type Surface } from './case';
 import { footprint, placeOn, SURFACES, type Item, type ItemArt, type Take } from './devices';
 import type { City, Person } from './gen';
 import { kindIn, type Kind } from './grill';
 import type { HomeSpot } from './home';
 import { phoneOf } from './order';
-import { STAIN } from './hunt';
+import { boardsSay } from './hunt';
 import { sledgeSpot } from './sledge';
 import { writerOf } from './staged';
 import { WEAR } from './wear';
@@ -41,6 +41,7 @@ const PHONE: Surface[] = ['night', 'coffee', 'desk', 'sideboard', 'kitchen', 'so
 
 /** `guns`: those of the household whose gun is to be compared with the case from the scene. */
 export function hideIn(k: Case, city: City, unit: number, spots: HomeSpot[], guns: Person[]): void {
+  const old = spelt(k), stain0 = boardsSay(old);
   const P = city.people, rng = new Rng(`hide ${city.seed} ${k.n} ${unit}`);
   const all = city.units[unit].residents.map((id) => P[id]).filter((p) => !p.gone), spot = (s: Surface) => spots.find((x) => x.surf === s);
   const every = () => spots.flatMap((s) => s.items.map((it) => ({ s, it })));
@@ -58,8 +59,8 @@ export function hideIn(k: Case, city: City, unit: number, spots: HomeSpot[], gun
     const kind = kindIn(k, p);
     if (kind === 'soft') {
       const w = spot('washer') ?? spot('hamper');
-      if (w) { move(coat, w); lay(coat.it, w, 0.62, 28); say(coat.it, 'Мокрое, свёрнуто комом. Стирали одну эту вещь.'); }
-      else say(coat.it, 'Ещё сырое. Недавно стирали.');
+      if (w) { move(coat, w); lay(coat.it, w, 0.62, 28); say(coat.it, `Мокрое, свёрнуто комом.${old ? ' Стирали одну эту вещь.' : ''}`); }
+      else say(coat.it, old ? 'Ещё сырое. Недавно стирали.' : 'Ещё сырое.');
     } else if (kind === 'sly') {
       const w = coat.s.surf === 'coats' ? spots.find((s) => s.surf === 'wardrobe' && s.of.includes(p.id)) ?? spot('wardrobe') : undefined;
       if (w) { const it = coat.it; move(coat, w); w.items.pop(); w.items.unshift(it); it.x = 212 - footprint(it.art)[0]; it.y = 43; }
@@ -87,7 +88,7 @@ export function hideIn(k: Case, city: City, unit: number, spots: HomeSpot[], gun
   };
   for (const p of all) {
     const cold = kindIn(k, p) === 'cold';
-    if (guns.includes(p)) put(p, 'gun', `Девятый калибр, как у гильзы с места. ${cold ? 'Вычищен и смазан.' : 'Стреляли из него недавно или нет, по виду не скажешь.'}`);
+    if (guns.includes(p)) put(p, 'gun', `Девятый калибр${old ? ', как у гильзы с места' : ''}. ${cold ? 'Вычищен и смазан.' : 'Стреляли из него недавно или нет, по виду не скажешь.'}`);
     if (p === k.killer && k.hand.way === 'blade') put(p, 'blade', `Клинок узкий, у острия зазубрина. ${cold ? 'Вычищен и сложен.' : 'Вымыт наспех.'}`);
     // The one thing he could not bring himself to sell.
     if (p === k.killer && k.loot) put(p, 'loot', `${cap(k.loot.worn.name)}. На обороте инициалы: ${k.victim.name.split(' ').map((x) => x[0]).join('. ')}.`);
@@ -102,7 +103,7 @@ export function hideIn(k: Case, city: City, unit: number, spots: HomeSpot[], gun
   else if (dead && all.includes(k.killer)) {
     const K = k.killer, { stain } = dead, b = city.buildings[stain.b], fl = b.floors[stain.f], room = fl.rooms[fl.room[Math.floor(stain.y - b.y) * b.w + Math.floor(stain.x - b.x)]];
     put(K, 'wallet', `Документы ${he(k.victim, 'пропавшего', 'пропавшей')}. Карта на месте, денег нет.`);
-    const it: Item = { art: 'stain', name: 'Светлое пятно', x: 0, y: 0, said: STAIN, shot: { art: 'stain', name: 'Пол', text: STAIN }, ev: { key: `look:${unit}:stain:${K.id}`, title: 'Осмотр жилья', text: `Пол: ${K.name}. ${STAIN}`, tags: [], take: { kind: 'stain', pid: K.id } } };
+    const it: Item = { art: 'stain', name: 'Светлое пятно', x: 0, y: 0, said: stain0, shot: { art: 'stain', name: 'Пол', text: stain0 }, ev: { key: `look:${unit}:stain:${K.id}`, title: 'Осмотр жилья', text: `Пол: ${K.name}. ${stain0}`, tags: [], take: { kind: 'stain', pid: K.id } } };
     spots.push({ id: `${unit}:floor0`, surf: 'floor', name: FLOOR[room?.type ?? ''] ?? 'Пол', items: [it], b: stain.b, f: stain.f, x: stain.x, y: stain.y, hw: 0.4, hh: 0.4, near: 1.3, of: [], bare: 'Доски сняты, под ними перекрытие.' });
   }
   // Everybody has something written by hand at home: with whose the note is to be compared.

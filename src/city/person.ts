@@ -3,7 +3,7 @@ import { faceCanvas } from '../render/faceGen';
 import { onWall } from '../render/portrait/backdrop';
 import { row, type Card } from './card';
 import { metSelf, type DosLine } from './dossier';
-import { ACT_TEXT, T0, dressed, faceAt, headName, homeAddress, lookAt, underName, type City, type Person } from './gen';
+import { ACT_TEXT, T0, dressed, faceAt, headName, homeAddress, lookAt, underName, wornOn, type City, type Person } from './gen';
 import { locate, realize } from './move';
 import { pastLines } from './pasttext';
 import { lifeOf } from './story';
@@ -60,7 +60,7 @@ function dossierHtml(city: City, p: Person, look: Person, under: string | null) 
 /** Opens the card on someone. `debug` (the lab): everything about him, not only what the detective has learned. */
 export function showPerson(card: Card, city: City, p: Person, gameT: number, debug: boolean) {
   const inside = locate(city, p, gameT).b >= 0;
-  const photo = onWall(faceCanvas(faceAt(p, gameT, inside), undefined, true));
+  const photo = onWall(faceCanvas(faceAt(p, gameT, inside), undefined, true, inside ? undefined : wornOn(p, gameT)));
   if (!debug) {
     // He sees a face and what a person wears; the rest is the department's dossier.
     const known = metSelf(theWorld(), p.id);

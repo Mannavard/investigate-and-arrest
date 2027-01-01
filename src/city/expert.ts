@@ -48,7 +48,16 @@ export class Expert {
       return;
     }
     if (left !== undefined) { this.dlg.choose(who, `Ещё работаю. Закончу к ${hhmm(left)}. Можете подождать здесь, стул вон там.`, waitHere(this.dlg, this.h, left), () => this.dlg.close()); return; }
-    const told = ui.notes.some((n) => n.kind === 'lab');
+    const told = ui.notes.some((n) => n.kind === 'lab'), F = ui.forensics;
+    // He has looked at everything there and come here himself: the finds lie where they were till somebody is sent.
+    if (F.sceneDue || F.flatOpen || F.waiting.length) {
+      const seen = F.waiting.length || ui.k.clues.some((c) => c.takeable && c.seen);
+      this.dlg.choose(who, seen ? 'Вы там всё осмотрели, я слышал. Только сюда ничего не доехало: улики так и лежат на месте. Их привозят криминалисты, а криминалистов вызывают.' : 'С вашего места мне пока ничего не привезли. Осмотрите там всё и зовите криминалистов, я никуда не денусь.', [
+        ...(seen ? [{ text: 'Вызову их сейчас.', run: () => ui.radio.crew() }] : []),
+        { text: told ? 'Понял. Остальное у меня в записях.' : 'Понял.', run: () => this.dlg.close() },
+      ], () => this.dlg.close());
+      return;
+    }
     this.dlg.show([{ who, text: told ? 'Нового пока нет. Всё, что нашёл, у вас в записях.' : 'По вашему делу мне пока ничего не привезли. Пришлёте улики — займусь сразу.' }]);
   }
 }

@@ -46,6 +46,8 @@ export interface Night {
   traffic: TrafficSave;
   animals: AnimalSave[];
   snow: { depth: string; tractors: number[] } | null;
+  /** Rooms he has put the light on in (switches.ts). None: a save from before there were switches. */
+  lamps?: string[];
 }
 
 /** The build in a few characters: everyone's plans, the doors, the case. */

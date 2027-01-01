@@ -30,6 +30,7 @@ interface Post {
   out: Out[]; /** The door shut and taped; the detective told, and let in. */ taped: boolean; told: boolean;
   /** Only to stand by the door, till this hour. */ guard?: number;
   /** Who was at home when they came, and who came to the door after: for what he reports. */ home: number[]; came: { p: number; t: number }[];
+  /** At home when they came, but still speaking with the detective: led out a moment later. */ late?: number[];
 }
 type OutSave = Omit<Out, 'p' | 'plan'> & { p: number; plan: SegSave[] };
 export type PostsSave = (Omit<Post, 'car' | 'men' | 'out'> & { car: number; men: { n: number; s: SegSave[]; t1: number | null }[]; out: OutSave[] })[];
@@ -79,6 +80,8 @@ export class Posts {
     const fl = b.floors[w.f], ri = fl?.room[Math.floor(w.y - b.y) * b.w + Math.floor(w.x - b.x)] ?? -1;
     return ri >= 0 && fl.rooms[ri].unit === unit;
   }
+  /** They have come to hold this home: nobody of the household answers its door any more. */
+  holds(unit: number) { return this.all.some((q) => q.unit === unit && !q.guard && (q.phase === 'go' || q.phase === 'on')); }
   /** He is let in, and the home stands as they left it: it can be looked through. */
   lets(unit: number) { return this.all.some((q) => q.unit === unit && q.phase === 'on' && q.told && !q.guard); }
   detIn(unit: number) { return this.within(unit, this.h.det); }
@@ -260,15 +263,16 @@ export class Posts {
   private watch(q: Post, now: number, first = false) {
     const d = this.door(q), b = this.building(q);
     for (const p of this.folk(q)) {
-      if (this.busy(p) || q.out.some((o) => o.p === p)) continue;
+      if (q.out.some((o) => o.p === p)) continue;
       const w = locate(this.city, p, now);
+      if (this.busy(p)) { if (first && this.within(q.unit, w)) (q.late ??= []).push(p.id); continue; }
       if (w.car || w.place?.k === 'edge') continue;
       const inside = this.within(q.unit, w);
       const close = Math.hypot(w.x - d.x, w.y - d.y) < 2.2 && (d.f < 0 ? w.b < 0 : w.b === b.id && w.f === d.f);
       // Past the door on his way elsewhere is not coming home.
       const homeward = close && this.isHome(q, this.planned(p.segs!, now));
       // After the first look anyone found inside got there between two of them: he came home.
-      if (inside || homeward) this.keep(q, p, now, !first || !inside);
+      if (inside || homeward) this.keep(q, p, now, !q.late?.includes(p.id) && (!first || !inside));
     }
     for (const o of [...q.out]) if (!o.far && now > o.since + KEPT && !this.busy(o.p) && !this.onStairs(o.p, now)) this.letGoFar(q, o, now);
   }

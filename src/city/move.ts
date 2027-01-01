@@ -273,10 +273,10 @@ function reach(b: Building, par: Int32Array, end: number): number[] | null {
   return [...extra.reverse(), ...way];
 }
 
-/** In from the street door to a spot, not stepping on these tiles (the building's own, on the spot's floor); null if there is no such way. */
-export function wayRound(b: Building, to: Spot, over: { x: number; y: number }[]): Int32Array | null {
+/** In from the street door (or `from` another spot) to a spot, not stepping on these tiles (the building's own, on the spot's floor); null if there is no such way. */
+export function wayRound(b: Building, to: Spot, over: { x: number; y: number }[], from?: Spot): Int32Array | null {
   const into = new Int32Array(b.floors.length * 2 * b.w * b.h), e = spotNode(b, to);
-  indoorBfs(b, nodeOf(b, 0, b.door.x - b.x, b.door.y - b.y), e, into, new Set(over.map((q) => nodeOf(b, to.f * 2, q.x, q.y))));
+  indoorBfs(b, from ? spotNode(b, from) : nodeOf(b, 0, b.door.x - b.x, b.door.y - b.y), e, into, new Set(over.map((q) => nodeOf(b, to.f * 2, q.x, q.y))));
   const way = trace(into, e);
   return way && Int32Array.from(way.reverse());
 }

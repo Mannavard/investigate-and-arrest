@@ -127,7 +127,7 @@ export const FROZEN = (V: Person, fresh = false) => fresh ? `${he(V, 'Он', 'О
 export const stainSays = (V: Person, K: Person) => `Пол, взят дома: ${K.name}. Сверху чисто, мыли с хлоркой, а в щелях и под досками кровь. ДНК совпадает с зубной щёткой, это ${V.name}. Доски пропитаны насквозь, вытекло не меньше двух литров. После такого не живут.`;
 /** The same out of a flat where nobody lives: it tells who died there, and not by whose hand. */
 export const emptySays = (V: Person) => `Половицы из пустой квартиры. Сверху вымыто с хлоркой, а в щелях и под досками кровь, свежая. ДНК совпадает с зубной щёткой, это ${V.name}. Вытекло не меньше двух литров. После такого не живут.`;
-export const STAIN = 'Половицы здесь светлее, чем вокруг, и пахнут хлоркой. Мыли одно это место. В щелях осталось что-то тёмное.';
+export const boardsSay = (old: boolean) => `Половицы здесь светлее, чем вокруг, и пахнут хлоркой.${old ? ' Мыли одно это место.' : ''} В щелях осталось что-то тёмное.`;
 
 /** The boards that were scrubbed, seen from above. */
 export function drawStain(g: CanvasRenderingContext2D, s: Dead['stain'], vx: number, vy: number) {

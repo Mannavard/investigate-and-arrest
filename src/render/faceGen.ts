@@ -8,7 +8,7 @@
  * faces painted here are its stand-in when that art can't be loaded.
  */
 import { Rng } from '../core/rng';
-import { bust, BUST, layersReady } from './portrait/bust';
+import { bust, BUST, layersReady, type Headwear } from './portrait/bust';
 import { faceOf } from './portrait/faces';
 
 export const FACE_PX = 32;
@@ -94,7 +94,7 @@ const HAIR: { c: [string, string, string]; m: string; f: string }[] = [
   { c: ['#2e2a30', '#5a565e', '#8e8c94'], m: 'с проседью', f: 'с проседью' },
 ];
 const IRIS = ['#1c1418', '#4a2a1a', '#3a5a8a', '#3e6a40', '#5a6470'];
-const CLOTH = ['#3a4a6a', '#5a3a3a', '#3e5a48', '#6a6252', '#2c2a33', '#6a5a7a', '#7a6040', '#4a4a52', '#7a3a4a'];
+const CLOTH = ['#3a4a6a', '#6a2430', '#3e5a48', '#6a6252', '#2c2a33', '#6a5a7a', '#7a6040', '#4a4a52', '#7a3a4a'];
 const INK = '#15121c';
 const WHITE = '#ece6dc';
 const SHIRT = '#e2ddd0';
@@ -1060,14 +1060,14 @@ function frontHair(p: Px, g: Genome, geo: Geo, [hs, hb, hl]: [string, string, st
 
 // ---- canvas ---------------------------------------------------------------------------------------
 
-/** A person's portrait, 128×128. `large` only matters to the stand-in: 64 px instead of 32. */
-export function faceCanvas(g: Genome, bg?: string, large = false): HTMLCanvasElement {
+/** A person's portrait, 128×128. `large` only matters to the stand-in: 64 px instead of 32. `worn`: what is on his head outside. */
+export function faceCanvas(g: Genome, bg?: string, large = false, worn?: Headwear): HTMLCanvasElement {
   if (!layersReady()) return paintedFace(g, bg, large);
   const c = document.createElement('canvas');
   c.width = c.height = BUST;
   const x = c.getContext('2d')!;
   if (bg) { x.fillStyle = bg; x.fillRect(0, 0, BUST, BUST); }
-  x.drawImage(bust(g, faceOf(g)), 0, 0);
+  x.drawImage(bust(g, faceOf(g), worn), 0, 0);
   return c;
 }
 

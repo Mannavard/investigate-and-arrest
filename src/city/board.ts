@@ -35,7 +35,7 @@ import { behind, onSize, plate, unit } from './frame';
 import { hintCap, hintMouse } from './keyhints';
 import { artUrl, dress, PHOTO, POL, POLAROID, type Paper } from './paper';
 import { crossOff, leaveWall, pinTo, showWall, unpin, wallBusy, type Around } from './wall';
-import { doneTitle, taskOf } from './tasks';
+import { taskOf } from './tasks';
 import { NO_DNA } from './swab';
 import { tieSaid, workSaid } from './dossier';
 import { world } from './world';
@@ -165,7 +165,7 @@ export function questions(ui: CaseUI): Question[] {
   if (inside) out.push({ id: 'weapon', q: k.staged ? 'Из чего стреляли?' : 'Чем убили?', a: seen('weapon') ? `${k.weapon[0].toUpperCase()}${k.weapon.slice(1)}.` : seen(k.hand.way === 'gun' ? 'casing' : 'body') ? goneWeapon(k.hand, !!k.street) ?? theirs : theirs });
   if (k.street) out.push({ id: 'guest', q: 'Куда ушёл стрелок?', a: seen('print') ? trackWay(ui.h.city, k.street) : theirs });
   // No guest is known of till it is a murder, and then only by the cup.
-  else if (inside && (!k.staged || (!open && k.hand.guest === 'washed'))) out.push({ id: 'guest', q: 'Что оставил гость?', a: seen('cups') ? 'Две чашки: гостя угощали.' : seen('washed') ? 'Вымытую чашку: гость убрал за собой.' : seen('print') ? 'След ботинка у порога.' : theirs });
+  else if (inside && (!k.staged || (!open && k.hand.guest === 'washed'))) out.push({ id: 'guest', q: 'Был ли здесь чужой?', a: seen('cups') ? 'Две чашки: гостя угощали.' : seen('washed') ? 'Вымытую чашку: гость убрал за собой.' : seen('print') ? 'След ботинка у порога.' : theirs });
   if (!k.street && inside) out.push({ id: 'door', q: k.staged ? 'Как закрыли дверь?' : 'Как убийца попал внутрь?', a: seen('door') ? k.staged ? k.staged.signs.includes('keys') ? 'Ключом. Внутри его нет.' : 'Изнутри. Ключ в замке.' : k.loot ? `Выломал замок. ${he(k.victim, 'Хозяина', 'Хозяйки')} дома не было.` : 'Без взлома: дверь открыли сами.' : null });
   if (k.loot && (seen('door') || seen('mess') || seen('dust'))) { const { list, any } = ui.missing; out.push({ id: 'missing', q: 'Что пропало?', a: any || list.length === 4 ? `${list.map((r) => r.text).join('; ')}.` : theirs && list.length ? `${list.map((r) => r.text).join('; ')}.` : null, hint: list.length ? `в списке: ${list.length}` : undefined }); }
   if (!k.street && !open && inside) out.push({ id: 'prints', q: 'Чьи здесь отпечатки?', a: ui.notes.some((n) => n.key.startsWith('fp:')) ? 'Отпечатки с места сняты.' : theirs });
@@ -235,9 +235,15 @@ function ending(ui: CaseUI, out: Question[], motiveIds: number[], inside: boolea
   if (ui.ruling.again) out.push({ id: 'again', q: 'Всё-таки самоубийство?', a: null, hint: 'решение можно изменить' });
   const marked = SIGN_IDS.filter((s) => ui.signs[s] !== null);
   if (inside) later({ id: 'look', q: 'Как выглядит убийца?', a: marked.length >= 2 ? lookOf(ui) + '.' : null, hint: marked.length === 1 ? 'одна примета' : undefined });
+  // Once something points at one of them it is he who is asked where he was, and the rest are left in peace: first the
+  // one the laboratory has named, then those the detective has himself taken off a recording.
+  const named = motiveIds.filter((id) => ui.notes.some((n) => n.kind === 'lab' && n.tags.some((t) => t.cat === 'phys' && t.about === id)));
+  const taken = motiveIds.filter((id) => ui.tapes.noted.some((s) => s.face && s.p.id === id));
+  const asked = named.length ? named : taken.length ? taken : motiveIds;
   for (const id of motiveIds) {
     const p = P[id];
     const { note: n, stale } = A.alibi(p);
+    if (!asked.includes(id) && (!n || stale)) continue;
     later({ id: `where:${id}`, q: `Где ${he(p, 'был', 'была')} ${p.name}?`, a: n && !stale ? shortT(after(n.text), 110) : ui.freed.has(id) ? 'Больше не хочет говорить.' : null, hint: stale ? 'спросить о точном времени' : undefined });
   }
   if ((!F.sceneDue && inside) || k.lost || ui.arrested || ui.closed || ui.takedown.due || ui.takedown.ripe.length) out.push({
@@ -283,6 +289,43 @@ export function currentQ(ui: CaseUI): Question | null {
   let last = -1;
   qs.forEach((q, i) => { if (q.a !== null && q.id !== 'autopsy' && q.id !== 'lab') last = i; });
   return qs.slice(last + 1).find((q) => q.a === null) ?? open.find((q) => q.id === 'who') ?? open[0] ?? null;
+}
+
+/** What is his to work out, kept by what it is worked out from: his look round the scene, the home found later, and the rest. */
+const ROUND = new Set(['what', 'sled', 'farewell', 'name', 'weapon', 'guest', 'door', 'missing', 'prints', 'motive', 'crew']);
+const THERE = new Set(['weapon', 'guest', 'door', 'prints', 'motive', 'crew2']);
+const OWN = new Set(['name', 'place', 'motive', 'heard', 'cams', 'faces', 'way', 'house', 'look', 'where', 'proof', 'who', 'sale', 'cams2', 'grove']);
+const DAY = new Set(['call', 'home', 'seen', 'phone', 'bank', 'cams', 'where', 'hide', 'odd']);
+/**
+ * The quests he is shown. The game does not think for him: of the questions above he sees only what has happened and
+ * waits for him (one to be heard, an expert, the court), and for all that he is to find and put together himself there
+ * is one broad quest at a time. The questions themselves are for Gus, when he is asked for help (advice.ts).
+ */
+export function quests(ui: CaseUI): Question[] {
+  const { k, forensics: F } = ui, out: Question[] = [], over = !!ui.arrested || ui.closed;
+  const put = (q: Question) => { if (!out.some((x) => x.id === q.id)) out.push(q); };
+  const solve: Question = { id: 'solve', q: 'Кто это сделал?', a: over ? 'Решено.' : null };
+  for (const q of questions(ui)) {
+    const id = q.id.split(':')[0];
+    if (ui.ruling.missing) put(DAY.has(id) ? { id: 'find', q: 'Где он?', a: ui.search.found ? 'Нашёлся.' : null } : q);
+    // The squad is on its way or waits for him at the door.
+    else if (id === 'who' && ui.takedown.due) put(q);
+    else if (k.lost) put(DAY.has(id) ? { id: 'find', q: 'Где он?', a: 'Известно.' } : OWN.has(id) ? solve : q);
+    else if (k.moved && THERE.has(id)) put({ id: 'rooms', q: 'Что было в доме?', a: F.flatOpen ? null : 'Осмотрено.' });
+    else if (ROUND.has(id) && !(k.moved && id === 'name') && !(k.street && id === 'motive')) {
+      // The body was taken away before he had looked at it: the doctor has the word.
+      if (id === 'what' && !F.sceneDue && q.a === null) put(q);
+      else put({ id: 'scene', q: 'Что здесь случилось?', a: F.sceneDue ? null : 'Осмотрено.' });
+    } else if (!OWN.has(id)) put(q);
+    // Till he has ruled what it was, nobody is looked for.
+    else if (!ui.ruling.open && !ui.ruling.suicide && !(F.sceneDue && q.a === null && !over && !ui.takedown.ripe.length)) put(solve);
+  }
+  return out;
+}
+/** The one he is on: his own choice, else whoever waits for him, else what there is to look through or to solve. */
+export function currentQuest(ui: CaseUI): Question | null {
+  const open = quests(ui).filter((q) => q.a === null);
+  return open.find((q) => q.id === ui.focusQ) ?? open.find((q) => q.id === 'lab' || q.id === 'autopsy') ?? open.find((q) => q.id !== 'solve' && q.id !== 'find') ?? open[0] ?? null;
 }
 
 // ---- the board ----------------------------------------------------------------------------------------
@@ -624,7 +667,7 @@ function withEye(ui: CaseUI, id: string, line: HTMLElement) {
 function drawCase(ui: CaseUI, col: Col) {
   const k = ui.k, V = k.victim, P = ui.h.city.people;
   const left = col('case'), right = col('case:right');
-  const qs = questions(ui), cur = currentQ(ui), now = qs.find((q) => q.id === cur?.id);
+  const qs = quests(ui), cur = currentQuest(ui), now = qs.find((q) => q.id === cur?.id);
   if (now) {
     const t = taskOf(ui, now), card = el('div', 'task');
     card.append(nameTab('Активное'), withEye(ui, now.id, el('div', 'ti', esc(t.title))), el('div', 'why', esc(t.why)));
@@ -633,7 +676,7 @@ function drawCase(ui: CaseUI, col: Col) {
       if (t.where) w.append(el('span', '', `<span class="dim">Где</span> ${esc(t.where.text)}`), wayBtn(ui, t.where.route, 'big'));
       else {
         const b = el('span', 'btn big', t.tab!.text);
-        b.addEventListener('click', () => { ui.tab = t.tab!.to; if (now.id === 'look') cell = 'look'; ui.renderBoard(); });
+        b.addEventListener('click', () => { ui.tab = t.tab!.to; ui.renderBoard(); });
         w.append(el('span', 'dim', 'Вкладка'), b);
       }
       card.append(w);
@@ -650,7 +693,7 @@ function drawCase(ui: CaseUI, col: Col) {
   // The last one first, by name only: what came of it he puts together himself, from the notes.
   const done = qs.filter((q) => q.a !== null).reverse();
   if (done.length) left.append(el('h3', '', `Выполнено <span class="dim">${done.length}</span>`));
-  for (const q of done) left.append(el('div', 'was', esc(doneTitle(ui, q))));
+  for (const q of done) left.append(el('div', 'was', esc(taskOf(ui, q).title)));
 
   if (k.lost) {
     const S = ui.search, card = el('div', 'vic'), f = el('div', 'photo'), t = el('div'), d = el('div', 'kv'), job = workSaid(world(), V.id);
@@ -668,7 +711,7 @@ function drawCase(ui: CaseUI, col: Col) {
     return;
   }
   // The victim.
-  const seen = !!k.clues.find((c) => c.kind === 'body')?.seen, door = qs.find((q) => q.id === 'door')?.a;
+  const seen = !!k.clues.find((c) => c.kind === 'body')?.seen, door = questions(ui).find((q) => q.id === 'door')?.a;
   const job = workSaid(world(), V.id);
   const he0 = el('div', 'vic'), ph = el('div', 'photo'), info = el('div');
   ph.append(ui.boardFace(seen ? V : null, 'bust'));
@@ -678,23 +721,10 @@ function drawCase(ui: CaseUI, col: Col) {
   const put = (a: string, b: string | null, cls = '') => kv.append(el('span', '', a), b ? el('span', cls, esc(b)) : el('span', 'dim', 'неизвестно'));
   put('Причина', seen ? k.cause : null);
   put('Время', seen ? `${ui.autopsy.told === null ? 'примерно ' : ''}${hhmm(ui.win[0])}–${hhmm(ui.win[1])}` : null, 't');
-  if (!k.street) put('Вход', door ? k.staged ? 'заперто на ключ' : k.loot ? 'выломан замок' : 'без взлома, дверь открыли сами' : null);
+  if (!k.street) put('Вход', door ? k.staged ? 'заперто на ключ' : k.loot ? 'выломан замок' : 'замок цел' : null);
   info.append(kv);
   he0.append(ph, info);
   right.append(he0);
-  // Who had a reason.
-  const why = [...new Set(ui.notes.flatMap((n) => n.tags.filter((t) => t.cat === 'motive').map((t) => t.about)))].filter((id) => id !== V.id);
-  if (why.length) {
-    right.append(el('h3', '', ui.ruling.quiet ? 'С кем были ссоры' : 'У кого был повод'));
-    const row = el('div', 'faces');
-    for (const id of why) {
-      const f = el('div', 'fc');
-      f.append(framed(ui.boardFace(P[id], 'small')), el('div', '', `${esc(P[id].name)}<div class="dim">${esc(tie(ui, P[id]))}</div>`));
-      f.addEventListener('click', () => { ui.sel = id; ui.tab = 'people'; cell = null; ui.renderBoard(); });
-      row.append(f);
-    }
-    right.append(row);
-  }
   ui.boardCase(right);
 }
 
@@ -708,24 +738,18 @@ const said = (n: Note) => shortT(n.key.startsWith('talk:') ? after(n.text) : n.t
 const from = (n: Note) => (n.kind === 'talk' ? `со слов: ${n.src}` : n.src.toLowerCase());
 const laid = (ui: CaseUI, p: Person, c: 'm' | 'a') => ui.notes.find((n) => n.id === ui.proofs.get(`${p.id}:${c}`));
 
-/** His own word on a cell stands over what the notes say by themselves. */
+/** Motive and chance are for him to settle: the table holds his own word, and the note he has put under it. What a note means it does not say. */
 function motiveCell(ui: CaseUI, p: Person): Cell {
   const m = ui.marks.get(p.id)?.m, mine = laid(ui, p, 'm');
-  const n = mine ?? ui.notes.find((x) => x.tags.some((t) => t.cat === 'motive' && t.about === p.id));
   if (m === 2) return { st: 'нет', cls: 'bad', sub: mine ? from(mine) : 'так ты решил', note: mine };
-  if (m === 1 || n) return { st: 'есть', cls: 'ok', sub: n ? from(n) : 'пока без записи', note: n };
-  return { st: 'не найден', cls: 'dim', sub: '' };
+  if (m === 1) return { st: 'есть', cls: 'ok', sub: mine ? from(mine) : 'пока без записи', note: mine };
+  return { st: 'не решено', cls: 'dim', sub: mine ? from(mine) : '', note: mine };
 }
 function chanceCell(ui: CaseUI, p: Person): Cell {
   const a = ui.marks.get(p.id)?.a, mine = laid(ui, p, 'a');
-  const near = ui.notes.find((n) => n.who?.includes(p.id) && n.tags.some((t) => t.cat === 'opp' && t.about === p.id));
-  const { note: told, stale, covers } = ui.autopsy.alibi(p);
   if (a === 1) return { st: 'алиби', cls: 'bad', sub: mine ? from(mine) : 'пока без записи', note: mine };
-  if (a === 2 || near) { const n = mine ?? near; return { st: he(p, 'был рядом', 'была рядом'), cls: 'ok', sub: n ? from(n) : 'пока без записи', note: n }; }
-  const n = mine ?? told;
-  if (!mine && stale) return { st: 'спросить заново', cls: 'warn', sub: 'время уточнилось', note: told ?? undefined };
-  if (n) return { st: 'не проверено', cls: 'warn', sub: mine ? from(mine) : covers ? 'алиби на словах' : he(p, 'только его слова', 'только её слова'), note: n };
-  return { st: he(p, 'не спрошен', 'не спрошена'), cls: 'dim', sub: '' };
+  if (a === 2) return { st: he(p, 'был рядом', 'была рядом'), cls: 'ok', sub: mine ? from(mine) : 'пока без записи', note: mine };
+  return { st: 'не решено', cls: 'dim', sub: mine ? from(mine) : '', note: mine };
 }
 function labCell(ui: CaseUI, p: Person): Cell {
   const own = ui.k.clues.filter((c) => c.pid === p.id && KIN[c.kind]);
@@ -851,15 +875,15 @@ function drawFile(ui: CaseUI, p: Person, box: HTMLElement) {
 
   box.append(el('h3', '', 'Что можно сделать'));
   const can = (what: string, how: string, cls = 'dim') => box.append(el('div', 'pt', `${what}<div class="${cls}">${esc(how)}</div>`));
-  const g = ui.grounds(p);
+  // The rule only: whether there is enough against him he weighs himself, or hears when he asks for it.
   if (ui.warrants.has(p.id)) can('Осмотреть жильё', ui.searched.has(p.id) ? 'обыск проведён, опись в записях' : ui.posts.state(p) || 'ордер подписан', 'ok');
-  else can('Просить ордер', g.length >= 2 ? `${g.join(', ')}: достаточно` : g.length ? `есть только ${g[0]}, нужно два основания` : 'оснований пока нет', g.length >= 2 ? 'ok' : 'dim');
+  else can('Просить ордер', 'у прокурора, нужны два основания');
   if (!ui.sampleOf(p) && !ui.refused.has(p.id) && !ui.freed.has(p.id)) can('Взять образец ДНК', 'попроси при разговоре');
   if (ui.refused.has(p.id) && ui.truth.on && !ui.wasAsked(`${p.id}:why`)) can('Узнать причину отказа', 'спроси при разговоре, почему');
   const lack = cs.filter(([, c]) => c.cls !== 'ok').map(([n]) => ({ Мотив: 'мотива', Возможность: 'возможности', Экспертиза: 'экспертизы' })[n]);
   if (ui.arrested === p) can(he(p, 'Задержан', 'Задержана'), ui.whereHeld(p), 'warn');
   else {
-    const G = ui.groundsOf(p), other = ui.takedown.state || (ui.arrested ? 'уже есть задержанный' : ''), ok = !other && enough(G), way = other || (ok ? 'основания есть, группу вызывают по рации' : lackOf(G, !!ui.k.street));
+    const G = ui.groundsOf(p), other = ui.takedown.state || (ui.arrested ? 'уже есть задержанный' : ''), ok = !other && enough(G), way = other || (ok ? 'группу вызывают по рации' : lackOf(G, !!ui.k.street, true));
     can('Задержать', `${way}${ok && lack.length ? `. Для суда не хватает ${lack.join(', ')}` : ''}`, ok ? 'ok' : 'dim');
   }
 

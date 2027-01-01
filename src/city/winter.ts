@@ -267,9 +267,20 @@ export class Tractors {
     });
   }
 
-  /** `seen`: is world px (x, y) on screen (a tractor moves on to another block only out of sight). */
-  tick(dtG: number, seen: (x: number, y: number) => boolean, gameT: number) {
+  /**
+   * `seen`: is world px (x, y) on screen (a tractor moves on to another block only out of sight). `shut`: a stretch
+   * taped off by the police, in tiles: nobody clears snow there. One that comes up to it stops, and goes off
+   * elsewhere when nobody looks.
+   */
+  tick(dtG: number, seen: (x: number, y: number) => boolean, gameT: number, shut?: { x0: number; y0: number; x1: number; y1: number }) {
+    const M = 1.5, taped = (x: number, y: number) => !!shut && x > (shut.x0 - M) * T && x < (shut.x1 + M) * T && y > (shut.y0 - M) * T && y < (shut.y1 + M) * T;
+    /** Does the way round this block lead through the tape? */
+    const barred = (bx: number, by: number) => { const p = ring(bx, by); return !!shut && p.slice(1).some(([x, y], i) => { const [a, b] = p[i]; return Math.max(a, x) > (shut.x0 - M) * T && Math.min(a, x) < (shut.x1 + M) * T && Math.max(b, y) > (shut.y0 - M) * T && Math.min(b, y) < (shut.y1 + M) * T; }); };
     for (const t of this.all) {
+      if (shut && barred(t.bx, t.by) && !seen(t.x, t.y)) {
+        const other = this.freeBlocks(Math.floor(gameT / 60) + Math.round(t.ph * 100)).find(([x, y]) => { if (barred(x, y)) return false; const [[px, py]] = ring(x, y); return !seen(px, py); });
+        if (other) this.place(t, other[0], other[1], Math.floor(gameT / 60));
+      }
       const body = this.bodies.get(t)!;
       let go = TRACTOR_V * Math.min(dtG, 120);
       while (go > 0) {
@@ -277,6 +288,7 @@ export class Tractors {
         const len = Math.hypot(bx - ax, by - ay);
         t.dx = (bx - ax) / len; t.dy = (by - ay) / len;
         const st = Math.min(go, len - t.s, 4);
+        if (taped(t.x + t.dx * (st + 6), t.y + t.dy * (st + 6)) && !taped(t.x, t.y)) break;
         // Something in the way just ahead: it waits (off screen, where nobody sees, it goes on regardless).
         if (seen(t.x, t.y) && this.world.any(TRACTOR, { x: t.x + t.dx * st, y: t.y + t.dy * st, a: Math.atan2(t.dy, t.dx) }, MACHINE_STOPS_FOR, body, 2)) break;
         t.s += st; go -= st;
@@ -289,7 +301,8 @@ export class Tractors {
             // Round enough times: on to a block no other tractor works, if no one is looking.
             if (--t.laps <= 0 && !seen(t.x, t.y)) {
               const free = this.freeBlocks(Math.floor(gameT / 60) + Math.round(t.ph * 100));
-              if (free.length) { const [nbx, nby] = free[0]; this.place(t, nbx, nby, Math.floor(gameT / 60)); }
+              const open = free.find(([x, y]) => !barred(x, y));
+              if (open) { const [nbx, nby] = open; this.place(t, nbx, nby, Math.floor(gameT / 60)); }
               else t.laps = 1;
               break;
             }
